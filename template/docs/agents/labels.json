@@ -13,7 +13,7 @@
     {
       "name": "needs-review",
       "color": "5319e7",
-      "description": "PR open; a different harness reviews"
+      "description": "PR open; the other role reviews"
     },
     {
       "name": "needs-info",

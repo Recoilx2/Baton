@@ -1,9 +1,30 @@
 # baton
 
-The master copy of the owner's agent system: one ruleset and work loop shared
-by every project and every harness (Claude Code, OpenCode). The owner stays the
-architect: they say *what*, the orchestrator runs *how*, and only
-architect-level decisions come back to them.
+The master copy of the owner's agent system. The owner stays the architect:
+they say *what*, the agents work out *how*, and only architect-level decisions
+come back to them.
+
+## What it's for
+
+1. **Everyone on the same page, anywhere.** GitHub is the one central place.
+   Every ticket, decision, handoff and review lives there, so any LLM in any
+   harness, pointed at the repo, can pick up where the last one stopped. With
+   baton installed it understands the setup from `AGENTS.md` alone, and
+   everything it writes to GitHub follows one contract that `ticket.py`
+   enforces.
+2. **It works like a good engineer, not a guesser.** It diagnoses a bug
+   before fixing it, researches what it doesn't know, plans before building,
+   writes the failing test first, proves "done" with fresh evidence, and stops
+   and asks instead of repeating a fix that didn't work.
+
+Two rules follow from these:
+
+- **Roles, not harnesses.** An agent takes on a role (orchestrator or
+  implementer) for a session. Which harness or model plays it changes from
+  project to project.
+- **Skills are ours.** We take the best method from any source, change it
+  freely, and drop what we don't use. Where a skill came from is recorded in
+  its header and nowhere else.
 
 - **[DESIGN.md](DESIGN.md):** every decision and the reasoning behind it. For
   people. Agents never load it.
@@ -33,7 +54,7 @@ right steps:
 | "Do this" / "Build it" | The work loop; you hear back when it's done or stuck |
 | "X is broken" | The bug lane: root cause, then a fix with a test that reproduces it |
 | "Where are we?" | Status: done, in progress, blocked, waiting on you |
-| "Review it" | A review by the other harness, running the code |
+| "Review it" | A review by the other role, running the code |
 | "Ship it" | Final review, demo, then the merge to `main` after your go-ahead |
 | "Look at the architecture" | A codebase survey, then a grill on the candidate you pick |
 | "I don't follow" | The last point, re-explained |
@@ -54,13 +75,11 @@ Run these from the project's root. Report to the owner with the setup report
 format (`template/docs/agents/templates/report.md`).
 
 1. **Ask the owner, in one round:**
-   - which harness orchestrates (default Claude Code) and which implements
-     (default OpenCode);
    - the project's verify command (how to prove the code works).
 2. **Install:**
    ```
    python3 /workspace/baton/template/tools/agents/setup.py install \
-     --project . --orchestrator "Claude Code" --implementer OpenCode --verify "<command>"
+     --project . --verify "<command>"
    ```
    This does the following:
    - copies the template and records the contract version and master commit
@@ -126,13 +145,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 164 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 244 |
 | `bt-work` (the router skill) | Starting any work | 440 |
-| One step file | At that step | 93–291 each (12 files) |
+| One step file | At that step | 93–292 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 438 |
-| `contract.md` | Looking up a GitHub rule | 1,477 |
-| `DESIGN.md` | Never | 8,395 |
+| `contract.md` | Looking up a GitHub rule | 1,512 |
+| `DESIGN.md` | Never | 8,489 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.

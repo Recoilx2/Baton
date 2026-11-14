@@ -1,6 +1,6 @@
-# Review (a different harness, fresh context)
+# Review (the other role, fresh context)
 
-1. `ticket.py review <pr> start`. It refuses if another harness is already
+1. `ticket.py review <pr> start`. It refuses if the other role is already
    reviewing, or if you opened the PR (except an integration or batch PR,
    which the orchestrator reviews itself).
 2. `bt-code-review`: the Standards and Spec axes.

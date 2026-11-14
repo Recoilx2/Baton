@@ -143,10 +143,8 @@ def cmd_install(a) -> int:
     pj = proj / "docs/agents/project.json"
     if pj.exists() and pj.relative_to(proj).as_posix() in owned:
         cfg = json.loads(pj.read_text())
-        for key, val in (("orchestrator", a.orchestrator), ("implementer", a.implementer),
-                         ("verify_command", a.verify)):
-            if val:
-                cfg[key] = val
+        if a.verify:
+            cfg["verify_command"] = a.verify
         pj.write_text(json.dumps(cfg, indent=2) + "\n")
 
     ensure_folders(proj, Report())
@@ -431,12 +429,8 @@ def print_quick(rep: Report, a, root: Path):
     """Short block for the session-start hook; its output joins the agent's context."""
     cfg_path = root / "docs/agents/project.json"
     cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
-    role = ""
-    if a.harness:
-        if a.harness == cfg.get("orchestrator"):
-            role = "You are the ORCHESTRATOR here: also read docs/agents/orchestrator.md."
-        elif a.harness == cfg.get("implementer"):
-            role = "You are the IMPLEMENTER here."
+    role = ("Your role (orchestrator or implementer) comes from the owner or the orchestrator; "
+            "sign as '<role> · <harness> · <model>'.")
     v = vstr(contract_version(root / CONTRACT))
     print(f"[agents] Contract {v}. Rules: AGENTS.md → docs/agents/contract.md. "
           f"All work: the bt-work skill. Temp files: .work/. {role}")
@@ -521,7 +515,7 @@ def main(argv=None) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("install"); s.add_argument("--project", required=True)
-    s.add_argument("--orchestrator"); s.add_argument("--implementer"); s.add_argument("--verify")
+    s.add_argument("--verify")
     s.add_argument("--fix", action="store_true", help="also apply labels to GitHub")
     s = sub.add_parser("check"); s.add_argument("--quick", action="store_true")
     s.add_argument("--fix", action="store_true"); s.add_argument("--harness")

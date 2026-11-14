@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
-PROJECT = {"orchestrator": "Claude Code", "implementer": "OpenCode", "main_branch": "main",
+PROJECT = {"main_branch": "main",
            "review_rounds": 2, "stale_claim_hours": 24, "ladders_per_ticket": 2,
            "verify_command": "pytest -q"}
 
@@ -133,10 +133,10 @@ class Sim(unittest.TestCase):
         issues = [g.issue_view(i) for i, x in g.items.items() if x["kind"] == "issue"]
         by_number = {i["number"]: i for i in issues}
         for i in issues:
-            found += ticket.audit_issue(i, LABELS, stale_hours, g.now, g.items[i["number"]]["events"], "Claude Code")
+            found += ticket.audit_issue(i, LABELS, stale_hours, g.now, g.items[i["number"]]["events"], "orchestrator")
         for n, x in g.items.items():
             if x["kind"] == "pr":
-                found += ticket.audit_pr(g.pr_view(n), by_number, "main", "Claude Code")
+                found += ticket.audit_pr(g.pr_view(n), by_number, "main", "orchestrator")
         return found
 
     def assert_clean(self):
@@ -435,7 +435,7 @@ class AuditFindingsFixed(Sim):
         self.plan()
         self.cc("claim", "2")
         pr = self.g.open_pr("t", pr_body(2, 1, SIG_CC), self.branch_of(2), "main")
-        with self.assertRaisesRegex(ticket.ContractError, "a different harness reviews"):
+        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
             self.cc("review", str(pr), "start")
 
 
@@ -494,7 +494,20 @@ class ReviewFindingsFixed(Sim):
         finally:
             os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
         self.assertEqual(rc, 2)
-        self.assertIn("sign as the harness you run in", err.getvalue())
+        self.assertIn("sign as the role, harness and model you are", err.getvalue())
+
+    def test_roles_not_harnesses(self):
+        self.plan()
+        with self.assertRaisesRegex(ticket.ContractError, "role: orchestrator or implementer"):
+            self.run_as("OpenCode · Muse", "claim", "2")             # an old-style signature has no role
+        same_model = "orchestrator · OpenCode · Muse Contributor 1.3"  # one model playing both roles
+        pr = self.claim_and_pr(2)
+        self.run_as(same_model, "review", str(pr), "start")
+        self.run_as(same_model, "review", str(pr), "approved", "--file", self.file("Ran it."))
+        approved = [c for c in self.g.items[pr]["comments"] if c["body"].startswith("Approved")][-1]
+        self.assertIn("Same harness and model as the author", approved["body"])
+        self.run_as(same_model, "merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
 
     def next_for(self, sig, role):
         self.run_as(sig, "next", "--role", role)
