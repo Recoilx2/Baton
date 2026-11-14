@@ -451,7 +451,6 @@ class Hooks(unittest.TestCase):
         r = self.push(b, "refs/heads/main", a)
         self.assertEqual(r.returncode, 1)
         self.assertIn("never push to 'main'", r.stderr)
-        self.assertEqual(self.push(b, "refs/heads/main", ZERO).returncode, 1)
         r = self.push(b, "refs/heads/ticket/2-x", c)
         self.assertEqual(r.returncode, 1)
         self.assertIn("force-push", r.stderr)
@@ -462,6 +461,8 @@ class Hooks(unittest.TestCase):
             with self.subTest(delete=ref):
                 self.assertEqual(self.push(local, ref, a).returncode, 1)
         self.assertEqual(self.push(b, "refs/heads/ticket/2-x", a).returncode, 0, "fast-forward")
+        self.assertEqual(self.push(b, "refs/heads/main", ZERO).returncode, 0, "creating main in a new repo")
+        self.assertEqual(self.push(ZERO, "refs/heads/main", ZERO).returncode, 1, "nothing to create")
         self.assertEqual(self.push(b, "refs/heads/ticket/2-x", ZERO).returncode, 0, "new branch")
         self.assertEqual(self.push(b, "refs/tags/v1", ZERO).returncode, 0, "tags pass")
         self.assertEqual(self.push(ZERO, "refs/heads/ticket/2-x", a).returncode, 0, "other deletes pass")

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """pre-push: the branch rules, enforced by git itself (any harness, any tool).
 
-Refuses: any push to main (it changes only through `ticket.py merge`);
+Refuses: any push to main (it changes only through `ticket.py merge`) except
+creating it in a new repo;
 deleting main, spec/* or batch/*; and a push that rewrites history on the
 remote (a force-push). Everything else passes, tags included.
 Git gives lines on stdin: <local ref> <local sha> <remote ref> <remote sha>.
@@ -31,6 +32,8 @@ def zero(sha: str) -> bool:
 def refusal(local: str, remote_ref: str, remote: str, main: str) -> str | None:
     shared = remote_ref.startswith(("refs/heads/spec/", "refs/heads/batch/"))
     if remote_ref == f"refs/heads/{main}":
+        if zero(remote) and not zero(local):
+            return None                       # first push of a brand-new repo creates main
         return f"never push to '{main}'; it changes only through `ticket.py merge` with the owner's go-ahead"
     if zero(local):
         if shared:

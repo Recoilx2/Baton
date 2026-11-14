@@ -156,6 +156,10 @@ class Sim(unittest.TestCase):
         self.cc("check", "2", "--promote")
         self.cc("check", "3", "--promote")
 
+    def next_for(self, sig, role):
+        self.run_as(sig, "next", "--role", role)
+        return self.last_output.strip()
+
     def branch_of(self, n: int) -> str:
         return f"ticket/{n}-{ticket.slug(self.g.items[n]['title'])}"
 
@@ -558,10 +562,6 @@ class ReviewFindingsFixed(Sim):
         self.run_as(same_model, "merge", str(pr))
         self.assertEqual(self.status(2), ["landed-on-integration"])
 
-    def next_for(self, sig, role):
-        self.run_as(sig, "next", "--role", role)
-        return self.last_output.strip()
-
     def test_next_hands_each_role_its_turn(self):
         self.plan()
         self.assertIn("Build #2", self.next_for(SIG_OC, "implementer"))   # #3 is blocked by #2
@@ -632,6 +632,92 @@ class RulesHold(Sim):
         self.plan()
         with self.assertRaisesRegex(ticket.ContractError, "--note is required"):
             self.cc("set", "2", "needs-info")
+
+
+class QuickAndWait(Sim):
+    def quick(self, who, *extra, project=None):
+        self.run_as(who, "quick", "--title", "Fix typo", "--what", "The README says 'teh'.",
+                    "--verify", "grep -c teh README.md", *extra, project=project)
+
+    def test_orchestrator_quick_is_ready_and_unclaimed(self):
+        self.quick(SIG_CC)
+        t = self.g.items[1]
+        self.assertEqual(ticket.ticket_type(t["body"]), "fix")
+        self.assertEqual(ticket.lint_ticket(t["body"]), [])
+        self.assertIn("Part of: none", t["body"])
+        self.assertEqual(self.status(1), ["ready-for-agent"])
+        self.assertFalse(ticket.active_claim(t["comments"]))
+        self.assertTrue(any(c["body"].startswith("Ready") for c in t["comments"]))
+        self.assertIn("next --role implementer", self.last_output)
+        self.assertIn("Build #1", self.next_for(SIG_OC, "implementer"))
+
+    def test_implementer_quick_is_claimed(self):
+        self.quick(SIG_OC)
+        self.assertEqual(self.status(1), ["in-progress"])
+        claim = ticket.active_claim(self.g.items[1]["comments"])
+        self.assertEqual(ticket.role_of(ticket.parse_signature(claim["body"])), "implementer")
+        self.assertIn("Base: main", self.last_output)
+
+    def test_small_fixes_spec_is_the_default_parent(self):
+        self.plan()
+        project = dict(PROJECT, small_fixes_spec=1)
+        self.quick(SIG_OC, project=project)
+        n = max(self.g.items)
+        self.assertIn("Part of: #1", self.g.items[n]["body"])
+        self.assertIn(f"Base: {SPEC_BRANCH}", self.last_output)
+        self.quick(SIG_CC, "--parent", "1", project=dict(PROJECT, small_fixes_spec=None))
+        self.assertIn("Part of: #1", self.g.items[max(self.g.items)]["body"])
+        self.quick(SIG_CC, project=dict(PROJECT, small_fixes_spec=None))
+        self.assertIn("Part of: none", self.g.items[max(self.g.items)]["body"])
+
+    def test_quick_builds_reviews_and_merges_into_the_spec(self):
+        self.plan()
+        self.quick(SIG_CC, project=dict(PROJECT, small_fixes_spec=1))
+        n = max(self.g.items)
+        pr = self.claim_and_pr(n)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(n), ["landed-on-integration"])
+        self.assertEqual(self.audit(), [])
+
+    def test_quick_refuses_bad_verify(self):
+        for bad in ("", "a `b`"):
+            with self.assertRaises(ticket.ContractError):
+                self.run_as(SIG_CC, "quick", "--title", "x", "--what", "y", "--verify", bad)
+        self.assertEqual(self.g.items, {})
+
+    def wait(self, *extra, create_on_sleep=False):
+        sleeps, real = [], ticket.time.sleep
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            self.g.tick(seconds / 60)
+            if create_on_sleep and len(sleeps) == 1:
+                self.quick(SIG_CC)
+
+        ticket.time.sleep = fake_sleep
+        err = StringIO()
+        try:
+            with redirect_stderr(err):
+                self.run_as(SIG_OC, "next", "--role", "implementer", *extra)
+        finally:
+            ticket.time.sleep = real
+        return sleeps, err.getvalue()
+
+    def test_next_wait_wakes_when_a_job_appears(self):
+        sleeps, _ = self.wait("--wait", "1h", "--every", "30", create_on_sleep=True)
+        self.assertEqual(sleeps, [30])
+        self.assertIn("Build #1", self.last_output)
+
+    def test_next_wait_times_out_quietly(self):
+        sleeps, err = self.wait("--wait", "90s", "--every", "30")
+        self.assertEqual(self.last_output, "")
+        self.assertEqual(len(sleeps), 3)
+        self.assertIn("Nothing for the implementer after 90s.", err)
+
+    def test_next_wait_rejects_bad_duration(self):
+        with self.assertRaises(ticket.ContractError):
+            self.run_as(SIG_OC, "next", "--role", "implementer", "--wait", "soon")
 
 
 class ActionAndCli(Sim):

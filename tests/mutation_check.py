@@ -68,6 +68,9 @@ MUTATIONS = [
      "        if False:\n            raise ContractError(f\"PR #{a.number} is behind"),
     ("guard lets merges through", G, "    if group == \"pr\" and verb == \"merge\":", "    if False:"),
     ("guard ignores -R", G, "        if a in GLOBAL_WITH_VALUE:\n            skip = True\n            continue\n", ""),
+    ("quick never promotes", T, "    ctx.transition(issue, \"ready-for-agent\", \"Ready\", \"Quick fix;", "    ctx.comment(\"issue\", num, \"Ready\", \"Quick fix;"),
+    ("quick ignores small_fixes_spec", T, "ctx.project.get(\"small_fixes_spec\")", "None"),
+    ("next --wait never waits", T, "        if deadline is None:\n", "        if True:\n"),
 ]
 
 

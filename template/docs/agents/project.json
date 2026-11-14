@@ -6,5 +6,6 @@
   "stale_claim_hours": 24,
   "review_rounds": 2,
   "ladders_per_ticket": 2,
-  "notify_command": ""
+  "notify_command": "",
+  "small_fixes_spec": null
 }

@@ -86,6 +86,11 @@ Decisions made while building (2026-11-13):
   deleting main/spec/batch; keys in commits are refused; commit messages get
   `Refs #<n>` on ticket branches. A handoff must name a commit that is on
   GitHub (the PR head for `done`). Tags are skipped: nothing reads them.
+- **Quick tickets, waiting, setup** (2026-11-14). `ticket.py quick` files a
+  `fix` ticket and makes it ready in one step; `small_fixes_spec` in
+  `project.json` is an opt-in standing spec that batches small fixes under one
+  owner go-ahead; `next --wait` lets an agent wait for its turn; the owner
+  merges the setup PR; the pre-push hook allows creating `main` in a new repo.
 
 ## Goal
 
