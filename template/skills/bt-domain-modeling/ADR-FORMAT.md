@@ -24,7 +24,7 @@ Only include these when they add genuine value. Most ADRs won't need them.
 
 ## Numbering
 
-Take the number at merge time, not when drafting, so parallel branches don't collide: right before the planning branch merges, scan `docs/adr/` on the branch you're merging into for the highest existing number and increment by one. Renumber the file (and any links to it) if another branch took that number first.
+Take the number at merge time, not when drafting, so parallel branches don't collide: right before your branch merges, scan `docs/adr/` on the branch you're merging into for the highest existing number and increment by one. Renumber the file (and any links to it) if another branch took that number first.
 
 ## When to offer an ADR
 

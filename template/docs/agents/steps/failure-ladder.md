@@ -5,7 +5,8 @@ failing test during TDD doesn't count. A failure caused by your fix, in the
 same ticket, is the same failure, not a new ladder.
 
 1. **Start the ladder:** `ticket.py note <n> --keyword Ladder --file <what
-   failed>`. It refuses once the ticket has used `ladders_per_ticket` (default
+   failed, and the fixes already tried>`. Read earlier `Ladder` notes first;
+   never retry a fix they list. It refuses once the ticket has used `ladders_per_ticket` (default
    2): hand off `stuck` instead.
 2. **Evidence:** commit the outputs to the ticket branch (`<evidence_dir>/`
    from `project.json`), secrets redacted, before diagnosing.
@@ -26,5 +27,7 @@ Stop and hand off stuck at once if:
 - the spec or rule is wrong → also file a decision ticket; never work around
   it;
 - no loop that reproduces the failure can be built;
+- 3 fixes have failed on this failure: ask whether the approach is right
+  (`bt-diagnosing-bugs`, "Three hard rules");
 - the code has no sensible place to test → also see `steps/architecture.md`;
 - `ticket.py note --keyword Ladder` refuses: the ticket has used its ladders.

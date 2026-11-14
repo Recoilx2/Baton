@@ -103,7 +103,7 @@ If the owner says "move #42 to ready-for-agent", trust them and skip grilling. A
 - point 1
 - point 2
 
-**What we still need from you (@reporter):**
+**What we still need from you (the reporter):**
 
 - question 1
 - question 2

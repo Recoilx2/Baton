@@ -2,7 +2,7 @@
 name: bt-code-review
 description: "Two-axis review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?) and Spec (does it do what the issue in `Closes #<n>` asked?). Runs both axes in parallel subagents and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14. Regenerate when upstream changes. -->
 
 Two-axis review of the diff between `HEAD` and the PR's base branch:
 
@@ -61,13 +61,13 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 - The full diff command and commit list.
 - The path to `CODING_STANDARDS.md`, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Report, per file/hunk where relevant, (a) every place the diff violates `CODING_STANDARDS.md`: cite the rule (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk, marked advisory. Only (a) counts as a finding; a `CODING_STANDARDS.md` rule overrides the baseline. Rank (a) by severity, worst first. Skip anything tooling enforces. Under 400 words."
+- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report, per file/hunk where relevant, (a) every place the diff violates `CODING_STANDARDS.md`: cite the rule (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk, marked advisory. Only (a) counts as a finding; a `CODING_STANDARDS.md` rule overrides the baseline. Rank (a) by severity, worst first. Skip anything tooling enforces. Under 400 words."
 
 **Spec sub-agent prompt** should include:
 
 - The diff command and commit list.
 - The fetched contents of the spec issue.
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding; a finding without one doesn't count. Rank by severity, worst first. Under 400 words."
+- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep; the spec's silence isn't permission); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding; a finding without one doesn't count. Rank by severity, worst first. End with **Declined to judge**: anything you set aside, and why. Under 400 words."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
