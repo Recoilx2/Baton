@@ -22,8 +22,6 @@ repeat a fix that failed.
   step file it points to. Use the `bt-` skills, not Matt Pocock's originals
   of the same name.
 - **Writing to the owner:** `docs/agents/reporting.md`.
-- **Lookups** (finding files, grepping, reading docs) go to a fast, cheap
-  model when your harness can pick one; in Claude Code, the `scout` subagent.
 - **Temp files** go in `.work/`; worktrees go where `ticket.py worktree`
   says. Name anything written elsewhere in your handoff.
 - **Numbers** are computed by code or read from tool output you just ran
