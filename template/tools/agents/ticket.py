@@ -1,0 +1,1459 @@
+#!/usr/bin/env python3
+"""ticket.py: the GitHub contract as one command.
+
+Every label change, claim, handoff, review, merge and close goes through this
+script, so every harness does them the same way. Standard library only; it
+shells out to `gh` and `git`. Run `ticket.py -h` for the commands.
+
+Signature: pass --as "<harness> · <model>" or set AGENT_SIGNATURE.
+Role: the harness part of the signature, matched against docs/agents/project.json.
+Every command checks everything first and writes only when all checks pass.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+# --------------------------------------------------------------------------
+# Data: templates and keywords
+# --------------------------------------------------------------------------
+
+TYPES = {
+    "slice": ["What to build", "Behaviour", "Approach constraints", "Verify",
+              "Acceptance criteria", "Out of scope"],
+    "bug": ["Effect", "Reproduce", "Expected vs actual", "Evidence",
+            "Where found", "Root cause", "Acceptance criteria", "Out of scope"],
+    "decision": ["The decision", "Options", "Recommendation", "What it blocks",
+                 "Acceptance criteria", "Out of scope"],
+    "spec": ["Problem Statement", "Solution", "User Stories",
+             "Implementation Decisions", "Testing Decisions", "Children",
+             "Acceptance criteria", "Out of scope"],
+    "cleanup": ["What and why", "Exact targets", "Safety",
+                "Acceptance criteria", "Out of scope"],
+    "research": ["Question", "Why it matters", "Sources", "Output", "Time box",
+                 "Acceptance criteria", "Out of scope"],
+}
+# Sections that may hold a fixed "not yet" phrase when a ticket is filed.
+ALLOWED_PENDING = {
+    ("bug", "root cause"): "pending diagnosis.",
+    ("spec", "children"): "pending to-tickets.",
+}
+CLOSE_ON_MAIN = {"slice", "bug", "cleanup"}
+UNCLAIMABLE = {"spec", "decision"}           # the owner answers decisions
+PR_HEADINGS = ["Summary", "Evidence", "Merge Danger"]
+HANDOFF_FIELDS = ["Status", "Effect", "Did", "State", "Proof", "Decisions",
+                  "Left", "Next", "Questions"]
+HANDOFF_LABEL = {"done": "needs-review", "partial": "ready-for-agent",
+                 "stuck": "needs-info"}
+# What counts as naming a proof in an acceptance criterion: a `command`, or a
+# test or probe. Decisions are proved by the owner's answer; research by findings.
+PROOF = re.compile(r"`|\b(tests?|probes?|ci|pytest|unittest)\b", re.I)
+PROOF_BY_TYPE = {"decision": re.compile(r"\b(answer|comment)\b", re.I),
+                 "research": re.compile(r"\b(findings|link)\b", re.I)}
+PLACEHOLDER = re.compile(r"^\s*[-*]?\s*(TBD|TODO)\s*[:.…]*\s*$|^\s*[-*]?\s*<[^>\n]+>\s*$", re.M | re.I)
+INLINE_PLACEHOLDER = re.compile(r"<[^>\n]+>")
+SIG_LINE = re.compile(r"^\s*—\s*(?P<sig>[^\n·]+?\s·\s[^\n]+?)\s*$", re.M)
+
+KW_CLAIMED, KW_RELEASED = "Claimed", "Claim released"
+KW_HANDOFF, KW_REVIEWING = "Handoff", "Reviewing"
+KW_APPROVED, KW_CHANGES = "Approved", "Changes requested"
+KW_BATCH, KW_BATCH_END = "Batch", "Batch ended"
+KW_ORCH, KW_LANDED = "Orchestrator", "Landed"
+KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
+# Keywords only ticket.py writes, and who may write the free-form notes.
+RESERVED = {KW_CLAIMED, KW_RELEASED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
+            KW_BATCH, KW_BATCH_END, KW_ORCH, KW_LANDED, KW_INTEGRATION, "Completed",
+            "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
+NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
+                 KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator"}
+AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
+
+
+class ContractError(Exception):
+    """A contract rule refused the action. The message says which and why."""
+
+
+# --------------------------------------------------------------------------
+# Pure helpers (unit-tested; no I/O)
+# --------------------------------------------------------------------------
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S)
+
+
+def parse_body(text: str) -> dict:
+    """Split an issue body into header lines and `## ` sections."""
+    text = strip_comments(text or "")
+    head, sections, current = [], {}, None
+    for line in text.splitlines():
+        m = re.match(r"^##\s+(.+?)\s*$", line)
+        if m:
+            current = m.group(1).strip().lower()
+            sections[current] = []
+        elif current is None:
+            head.append(line)
+        else:
+            sections[current].append(line)
+    header = {}
+    for line in head:
+        m = re.match(r"^\s*(Type|Part of|Blocked by)\s*:\s*(.*?)\s*$", line, re.I)
+        if m:
+            header[m.group(1).lower()] = m.group(2)
+    return {"header": header,
+            "sections": {k: "\n".join(v).strip() for k, v in sections.items()}}
+
+
+def ticket_type(text: str) -> str | None:
+    t = parse_body(text)["header"].get("type")
+    return t.strip().lower() if t else None
+
+
+def parent_of(text: str) -> int | None:
+    m = re.fullmatch(r"#(\d+)", (parse_body(text)["header"].get("part of") or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def blocked_by_line(text: str) -> list[int]:
+    return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
+
+
+def lint_ticket(text: str) -> list[str]:
+    """Problems with a ticket body; empty list means it matches its template."""
+    parsed = parse_body(text)
+    header, sections, problems = parsed["header"], parsed["sections"], []
+    ttype = (header.get("type") or "").strip().lower()
+    if ttype not in TYPES:
+        return [f"Type line missing or unknown (expected one of: {', '.join(TYPES)})"]
+    part_of = header.get("part of")
+    if part_of is None:
+        problems.append("Part of line missing (use '#<n>' or 'none')")
+    elif not re.fullmatch(r"(#\d+|none)", part_of.strip(), re.I):
+        problems.append(f"Part of must be '#<n>' or 'none', got '{part_of}'")
+    blocked = header.get("blocked by")
+    if blocked is None:
+        problems.append("Blocked by line missing (use 'none' or '#<n>, #<n>')")
+    elif not re.match(r"^(none|#\d+(\s*,\s*#\d+)*)\b", blocked.strip(), re.I):
+        problems.append(f"Blocked by must start with 'none' or '#<n>', got '{blocked}'")
+    for name in TYPES[ttype]:
+        key = name.lower()
+        if key not in sections:
+            problems.append(f"Section missing: ## {name}")
+            continue
+        body = sections[key]
+        pending = ALLOWED_PENDING.get((ttype, key))
+        if pending and body.strip().lower() == pending:
+            continue
+        if not body:
+            problems.append(f"Section empty: ## {name}")
+        elif PLACEHOLDER.search(body):
+            problems.append(f"Section has a placeholder (a TBD/TODO line or <...>): ## {name}")
+    criteria = sections.get("acceptance criteria", "")
+    items = [l for l in criteria.splitlines() if re.match(r"^\s*-\s*\[[ xX]\]", l)]
+    if "acceptance criteria" in sections and not items:
+        problems.append("Acceptance criteria has no '- [ ]' items")
+    extra = PROOF_BY_TYPE.get(ttype)
+    for item in items:
+        if not (PROOF.search(item) or (extra and extra.search(item))):
+            problems.append(f"Criterion names no proof (a `command`, test or probe): {item.strip()}")
+    return problems
+
+
+def is_aggregate(head: str | None) -> bool:
+    return bool(head) and head.startswith(AGGREGATE_PREFIXES)
+
+
+def lint_pr(text: str, head: str | None = None) -> list[str]:
+    """PR body problems. A PR of one ticket must close it; an aggregate
+    (spec/* or batch/* head) names its spec with 'Part of'."""
+    text = strip_comments(text or "")
+    problems = []
+    if is_aggregate(head):
+        if not re.search(r"^\s*Part of\s+#\d+", text, re.M | re.I):
+            problems.append("An integration or batch PR needs 'Part of #<spec>'")
+    elif not re.search(r"^\s*Closes\s+#\d+", text, re.M | re.I):
+        problems.append("PR body needs 'Closes #<n>' (and 'Part of #<parent>')")
+    probes = re.search(r"^\s*Probes:\s*(.+)$", text, re.M | re.I)
+    if not probes or INLINE_PLACEHOLDER.search(probes.group(1)) or \
+            not re.search(r"\b(green|red)\b", probes.group(1), re.I):
+        problems.append("PR body needs a filled-in 'Probes: <command> green|red' line")
+    sections = parse_body(text)["sections"]
+    for h in PR_HEADINGS:
+        body = sections.get(h.lower())
+        if body is None:
+            problems.append(f"PR body section missing: ## {h}")
+        elif not SIG_LINE.sub("", body).strip():
+            problems.append(f"PR body section empty: ## {h}")
+    sig = parse_signature(text)
+    if not sig or INLINE_PLACEHOLDER.search(sig):
+        problems.append("PR body needs a signature line: — <harness> · <model>")
+    return problems
+
+
+def handoff_fields(text: str) -> dict:
+    fields = {}
+    for m in re.finditer(r"^\s*\*\*(?P<k>[A-Za-z ]+):\*\*\s*(?P<v>.*)$", text or "", re.M):
+        fields[m.group("k").strip()] = m.group("v").strip()
+    return fields
+
+
+def lint_handoff(text: str) -> list[str]:
+    fields, problems = handoff_fields(strip_comments(text)), []
+    for f in HANDOFF_FIELDS:
+        if not fields.get(f):
+            problems.append(f"Handoff field missing or empty: **{f}:**")
+        elif INLINE_PLACEHOLDER.search(fields[f]):
+            problems.append(f"Handoff field still has a <placeholder>: **{f}:**")
+    status = fields.get("Status", "").lower()
+    if status and status not in HANDOFF_LABEL:
+        problems.append(f"Status must be one of done, partial, stuck; got '{status}'")
+    return problems
+
+
+def parse_signature(body: str) -> str | None:
+    found = SIG_LINE.findall(body or "")
+    return found[-1].strip() if found else None
+
+
+def harness_of(sig: str | None) -> str | None:
+    return sig.split(" · ")[0].strip() if sig and " · " in sig else None
+
+
+def first_line(body: str) -> str:
+    for line in (body or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def keyword_comments(comments: list[dict], keyword: str, by: str | None = None) -> list[dict]:
+    """Signed comments whose first line is exactly `keyword`, oldest first.
+    With `by`, only those signed by that harness."""
+    out = []
+    for c in comments or []:
+        sig = parse_signature(c.get("body"))
+        if first_line(c.get("body", "")) == keyword and sig and (by is None or harness_of(sig) == by):
+            out.append(c)
+    return sorted(out, key=lambda c: c.get("createdAt", ""))
+
+
+def field(body: str, name: str) -> str | None:
+    m = re.search(rf"^{re.escape(name)}:\s*(\S+)", body or "", re.M)
+    return m.group(1) if m else None
+
+
+def active_claim(comments: list[dict]) -> dict | None:
+    """The latest Claimed comment not ended by a later handoff or Claim released.
+
+    A handoff means the claimant stopped, so after changes are requested or a
+    stuck ticket is resumed, the ticket can be claimed again.
+    """
+    claims = keyword_comments(comments, KW_CLAIMED)
+    if not claims:
+        return None
+    last = claims[-1]
+    ends = keyword_comments(comments, KW_RELEASED) + keyword_comments(comments, KW_HANDOFF)
+    if any(e["createdAt"] > last["createdAt"] for e in ends):
+        return None
+    return last
+
+
+def active_batch(comments: list[dict], orchestrator: str | None = None) -> str | None:
+    """Target branch of the latest Batch comment (signed by the orchestrator,
+    if named) not followed by Batch ended."""
+    starts = keyword_comments(comments, KW_BATCH, by=orchestrator)
+    ends = keyword_comments(comments, KW_BATCH_END, by=orchestrator)
+    if not starts or (ends and ends[-1]["createdAt"] > starts[-1]["createdAt"]):
+        return None
+    return field(starts[-1]["body"], "Target")
+
+
+def batch_target_before(comments: list[dict], orchestrator: str | None, at: str) -> set[str]:
+    """Every batch target the orchestrator set on this ticket before `at`."""
+    return {field(c["body"], "Target") for c in keyword_comments(comments, KW_BATCH, by=orchestrator)
+            if c["createdAt"] <= at} - {None}
+
+
+def integration_branch(comments: list[dict]) -> str | None:
+    found = keyword_comments(comments, KW_INTEGRATION)
+    return field(found[-1]["body"], "Branch") if found else None
+
+
+def format_comment(keyword: str, body: str, sig: str) -> str:
+    parts = [keyword]
+    if body and body.strip():
+        parts.append(body.strip())
+    parts.append(f"— {sig}")
+    return "\n\n".join(parts)
+
+
+def label_names(labels) -> list[str]:
+    return [l["name"] if isinstance(l, dict) else l for l in labels or []]
+
+
+def is_wayfinder(labels) -> bool:
+    return any(n.startswith("wayfinder:") for n in label_names(labels))
+
+
+def status_of(labels, cfg: dict) -> list[str]:
+    statuses = {s["name"] for s in cfg["status"]}
+    return [l for l in label_names(labels) if l in statuses]
+
+
+def label_problems(labels, cfg: dict, state: str = "OPEN", require_status: bool = True) -> list[str]:
+    names = label_names(labels)
+    statuses = status_of(names, cfg)
+    problems = []
+    if any(n.startswith(p) for n in names for p in cfg.get("exempt_prefixes", [])):
+        return problems
+    if "spec" in names:
+        if statuses:
+            problems.append(f"A spec carries 'spec' only, not {statuses}")
+        return problems
+    if len(statuses) > 1:
+        problems.append(f"More than one status label: {statuses}")
+    if require_status and state == "OPEN" and not statuses and "needs-triage" not in names and "wontfix" not in names:
+        problems.append("No status label (use needs-triage if it isn't triaged yet)")
+    if statuses and "needs-triage" in names:
+        problems.append("needs-triage means 'no status yet' but a status is set")
+    return problems
+
+
+def allowed(src: str, dst: str, cfg: dict) -> bool:
+    return dst in cfg["transitions"].get(src, [])
+
+
+def worktree_path(repo_top: Path, branch: str) -> Path:
+    """<workspace>/.worktrees/<repo>/<branch, slashes as dashes>, also when
+    called from inside one of the repo's worktrees."""
+    top = Path(repo_top).resolve()
+    if top.parent.parent.name == ".worktrees":      # <ws>/.worktrees/<repo>/<branch>
+        ws, repo = top.parent.parent.parent, top.parent.name
+    else:
+        ws, repo = top.parent, top.name
+    return ws / ".worktrees" / repo / branch.replace("/", "-")
+
+
+def closing_refs(pr_body: str) -> list[int]:
+    return [int(n) for n in re.findall(r"^\s*Closes\s+#(\d+)", pr_body or "", re.M | re.I)]
+
+
+def slug(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40]
+
+
+def now() -> dt.datetime:
+    """The current time; tests replace this to drive the clock."""
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def to_time(iso: str) -> dt.datetime:
+    """Parse ISO times from GitHub (Z) and git (%cI, any offset) to aware UTC."""
+    return dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(dt.timezone.utc)
+
+
+def hours_since(iso: str, at: dt.datetime | None = None) -> float:
+    return ((at or now()) - to_time(iso)).total_seconds() / 3600
+
+
+def pr_author_harness(pr: dict) -> str | None:
+    return harness_of(parse_signature(pr.get("body", "")))
+
+
+def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
+    """The approval a merge relies on: the latest Approved, after any later
+    Changes requested, for the PR's current head commit, and (unless the
+    author may approve) from a harness other than the PR's author."""
+    approvals = keyword_comments(pr.get("comments"), KW_APPROVED)
+    changes = keyword_comments(pr.get("comments"), KW_CHANGES)
+    if not approvals:
+        return None
+    last = approvals[-1]
+    if changes and changes[-1]["createdAt"] > last["createdAt"]:
+        return None
+    if field(last["body"], "Head") != pr.get("headRefOid"):
+        return None
+    if not author_may_approve and harness_of(parse_signature(last["body"])) == pr_author_harness(pr):
+        return None
+    return last
+
+
+def probes_green(pr_body: str) -> bool:
+    m = re.search(r"^\s*Probes:\s*(.+)$", pr_body or "", re.M | re.I)
+    return bool(m and re.search(r"\bgreen\b", m.group(1), re.I) and not re.search(r"\bred\b", m.group(1), re.I))
+
+
+# --------------------------------------------------------------------------
+# I/O: running gh and git
+# --------------------------------------------------------------------------
+
+class Runner:
+    """Runs gh and git. With dry_run, write commands are printed, not run."""
+
+    def __init__(self, cwd: Path, dry_run: bool = False):
+        self.cwd, self.dry_run = cwd, dry_run
+
+    def run(self, args: list[str], write: bool = False, check: bool = True,
+            input: str | None = None) -> str:
+        if write and self.dry_run:
+            print("DRY-RUN:", shlex.join(args))
+            return ""
+        env = dict(os.environ, TICKET_CONTRACT_CALL="1")
+        r = subprocess.run(args, cwd=self.cwd, text=True, capture_output=True,
+                           input=input, env=env)
+        if check and r.returncode != 0:
+            raise ContractError(f"`{shlex.join(args[:3])} …` failed: {r.stderr.strip() or r.stdout.strip()}")
+        return r.stdout
+
+    def json(self, args: list[str]):
+        out = self.run(args)
+        return json.loads(out) if out.strip() else None
+
+    def ok(self, args: list[str]) -> bool:
+        return subprocess.run(args, cwd=self.cwd, capture_output=True).returncode == 0
+
+
+class Ctx:
+    def __init__(self, root: Path, runner: Runner, sig: str | None):
+        self.root, self.r, self.sig = root, runner, sig
+        self.labels = json.loads((root / "docs/agents/labels.json").read_text())
+        pj = root / "docs/agents/project.json"
+        self.project = json.loads(pj.read_text()) if pj.exists() else {}
+
+    # identity -------------------------------------------------------------
+    def need_sig(self) -> str:
+        if not self.sig or not harness_of(self.sig):
+            raise ContractError('Signature needed: --as "<harness> · <model>" or AGENT_SIGNATURE')
+        return self.sig
+
+    def harness(self) -> str:
+        return harness_of(self.need_sig())
+
+    def role(self) -> str:
+        h = self.harness()
+        if h == self.project.get("orchestrator"):
+            return "orchestrator"
+        if h == self.project.get("implementer"):
+            return "implementer"
+        raise ContractError(f"Harness '{h}' has no role in docs/agents/project.json")
+
+    def need_role(self, role: str, what: str):
+        if self.role() != role:
+            raise ContractError(f"Only the {role} may {what}")
+
+    @property
+    def main(self) -> str:
+        return self.project.get("main_branch", "main")
+
+    @property
+    def orch(self) -> str | None:
+        return self.project.get("orchestrator")
+
+    # GitHub ---------------------------------------------------------------
+    def repo(self) -> str:
+        if not hasattr(self, "_repo"):
+            self._repo = self.r.json(["gh", "repo", "view", "--json", "nameWithOwner"])["nameWithOwner"]
+        return self._repo
+
+    def issue(self, n: int) -> dict:
+        return self.r.json(["gh", "issue", "view", str(n), "--json",
+                            "number,title,body,labels,comments,state,createdAt"])
+
+    def pr(self, n: int) -> dict:
+        return self.r.json(["gh", "pr", "view", str(n), "--json",
+                            "number,title,body,comments,headRefName,headRefOid,baseRefName,state,mergeCommit"])
+
+    def comment(self, kind: str, n: int, keyword: str, body: str = ""):
+        text = format_comment(keyword, body, self.need_sig())
+        self.r.run(["gh", kind, "comment", str(n), "--body-file", "-"], write=True, input=text)
+
+    def status(self, issue: dict) -> str:
+        s = status_of(issue["labels"], self.labels)
+        if len(s) > 1:
+            raise ContractError(f"#{issue['number']} has more than one status: {s}. The orchestrator fixes it with `set`.")
+        return s[0] if s else ""
+
+    def check_move(self, issue: dict, dst: str):
+        src = self.status(issue)
+        if src != dst and not allowed(src, dst, self.labels):
+            raise ContractError(f"#{issue['number']}: '{src or 'no status'}' → '{dst}' isn't an allowed move")
+
+    def transition(self, issue: dict, dst: str, keyword: str, body: str):
+        """Move to `dst` (checked first) and post the signed comment with it."""
+        self.check_move(issue, dst)
+        src = self.status(issue)
+        if src != dst:
+            args = ["gh", "issue", "edit", str(issue["number"]), "--add-label", dst]
+            if src:
+                args += ["--remove-label", src]
+            if "needs-triage" in label_names(issue["labels"]):
+                args += ["--remove-label", "needs-triage"]
+            self.r.run(args, write=True)
+        self.comment("issue", issue["number"], keyword, body)
+
+    def open_blockers(self, issue: dict) -> int:
+        """Open native blockers; if the API can't say, the Blocked by line decides."""
+        n = issue["number"]
+        try:
+            out = self.r.run(["gh", "api", f"repos/{self.repo()}/issues/{n}",
+                              "--jq", ".issue_dependencies_summary.blocked_by // empty"])
+            if out.strip():
+                return int(out.strip())
+        except (ContractError, ValueError):
+            pass
+        return sum(1 for b in blocked_by_line(issue["body"]) if self.issue(b)["state"] == "OPEN")
+
+    def spec_branch(self, issue: dict) -> str:
+        """The branch a ticket is cut from: its active batch's branch, else its
+        spec's integration branch, else main."""
+        batch = active_batch(issue.get("comments"), self.orch)
+        if batch:
+            return batch
+        p = parent_of(issue.get("body", ""))
+        if p:
+            branch = integration_branch(self.issue(p)["comments"])
+            if branch:
+                return branch
+        return self.main
+
+    # git ------------------------------------------------------------------
+    def on_branch(self, commit: str, branch: str) -> bool:
+        self.r.run(["git", "fetch", "--quiet", "origin", branch], check=False)
+        return self.r.ok(["git", "merge-base", "--is-ancestor", commit, f"origin/{branch}"])
+
+    def create_branch(self, name: str, base: str):
+        sha = self.r.run(["gh", "api", f"repos/{self.repo()}/git/ref/heads/{base}", "--jq", ".object.sha"]).strip()
+        self.r.run(["gh", "api", "--method", "POST", f"repos/{self.repo()}/git/refs",
+                    "-f", f"ref=refs/heads/{name}", "-f", f"sha={sha}"], write=True)
+
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+def read_file(path: str | None) -> str:
+    if not path:
+        return ""
+    return sys.stdin.read() if path == "-" else Path(path).read_text()
+
+
+def report(problems: list[str], what: str):
+    if problems:
+        print(f"FAIL {what}")
+        for p in problems:
+            print(f"  - {p}")
+    else:
+        print(f"OK   {what}")
+
+
+def cmd_lint(ctx, a):
+    text = read_file(a.file)
+    if a.kind == "pr":
+        problems = lint_pr(text, a.head)
+    else:
+        problems = {"ticket": lint_ticket, "handoff": lint_handoff}[a.kind](text)
+    report(problems, f"{a.kind} {a.file}")
+    return 1 if problems else 0
+
+
+def cmd_new(ctx, a):
+    body = read_file(a.file)
+    if a.label and not a.label.startswith("wayfinder:"):
+        raise ContractError("--label is only for wayfinder:* labels; statuses come from check --promote")
+    problems = [] if a.label else lint_ticket(body)
+    if problems:
+        report(problems, a.file)
+        raise ContractError("Ticket body doesn't match its template; not filed")
+    ctx.need_sig()
+    args = ["gh", "issue", "create", "--title", a.title, "--body-file", "-"]
+    if a.parent:
+        args += ["--parent", str(a.parent)]
+    if a.blocked_by:
+        args += ["--blocked-by", a.blocked_by]
+    if ticket_type(body) == "spec":
+        args += ["--label", "spec"]
+    if a.label:
+        args += ["--label", a.label]
+    out = ctx.r.run(args, write=True, input=body)
+    print(out.strip() or "(dry run: not created)")
+    if a.from_issue and out.strip():
+        num = out.strip().rstrip("/").split("/")[-1]
+        ctx.comment("issue", a.from_issue, "Filed", f"#{num}: {a.title}")
+    return 0
+
+
+def cmd_check(ctx, a):
+    issue = ctx.issue(a.number)
+    names = label_names(issue["labels"])
+    # No status yet is normal for a new ticket: it waits for --promote.
+    problems = label_problems(names, ctx.labels, issue["state"], require_status=False)
+    exempt = "needs-triage" in names or is_wayfinder(names)
+    if not exempt:
+        problems = lint_ticket(issue["body"]) + problems
+    report(problems, f"#{a.number}")
+    if problems or not a.promote:
+        return 1 if problems else 0
+    ctx.need_role("orchestrator", "promote a ticket to ready-for-agent")
+    if ticket_type(issue["body"]) == "spec":
+        raise ContractError("A spec is never promoted; it carries 'spec' only")
+    if ctx.status(issue):
+        raise ContractError(f"#{a.number} already has status '{ctx.status(issue)}'")
+    if ticket_type(issue["body"]) == "decision":
+        # Agents never claim a decision; it waits on the owner.
+        ctx.transition(issue, "needs-info", "Ready", "Matches its template; waiting on the owner's decision.")
+    else:
+        ctx.transition(issue, "ready-for-agent", "Ready", "Matches its template; startable once no open blockers.")
+    return 0
+
+
+def cmd_claim(ctx, a):
+    ctx.need_sig()
+    issue = ctx.issue(a.number)
+    names = label_names(issue["labels"])
+    if issue["state"] != "OPEN":
+        raise ContractError(f"#{a.number} is closed")
+    ttype = ticket_type(issue["body"])
+    if "spec" in names or ttype in UNCLAIMABLE:
+        raise ContractError(f"A {'spec' if 'spec' in names else ttype} is never claimed")
+    wayfinder = is_wayfinder(names)
+    # A claim lasts while the ticket is in-progress; once the orchestrator moves
+    # it back (an owner decision, a release), the old claim is over.
+    holder = active_claim(issue["comments"]) if (wayfinder or ctx.status(issue) == "in-progress") else None
+    if holder:
+        raise ContractError(f"#{a.number} is already claimed by {parse_signature(holder['body'])}; back off")
+    if not wayfinder and ctx.status(issue) != "ready-for-agent":
+        raise ContractError(f"#{a.number} is '{ctx.status(issue) or 'no status'}', not ready-for-agent")
+    blockers = ctx.open_blockers(issue)
+    if blockers:
+        raise ContractError(f"#{a.number} has {blockers} open blocker(s)")
+    branch = f"ticket/{a.number}-{slug(issue['title'])}"
+    base = ctx.spec_branch(issue)
+    lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}"]
+    if ctx.project.get("verify_command"):
+        lines.append(f"Verify: {ctx.project['verify_command']}")
+    handoffs = keyword_comments(issue["comments"], KW_HANDOFF)
+    if handoffs:
+        nxt = handoff_fields(handoffs[-1]["body"]).get("Next")
+        lines.append(f"Resume from the last handoff. Next: {nxt}")
+    note = "\n".join(lines)
+    if wayfinder:
+        ctx.comment("issue", a.number, KW_CLAIMED, note)  # wayfinder tickets never get a status label
+    else:
+        ctx.transition(issue, "in-progress", KW_CLAIMED, note)
+    print(note)
+    return 0
+
+
+def cmd_handoff(ctx, a):
+    text = read_file(a.file)
+    problems = lint_handoff(text)
+    if problems:
+        report(problems, a.file)
+        raise ContractError("Handoff incomplete; not posted")
+    status = handoff_fields(text)["Status"].lower()
+    issue = ctx.issue(a.number)
+    claim = active_claim(issue["comments"])
+    if not claim:
+        raise ContractError(f"#{a.number} has no active claim; claim it before handing off")
+    if harness_of(parse_signature(claim["body"])) != ctx.harness():
+        raise ContractError(f"#{a.number} is claimed by {parse_signature(claim['body'])}; only the claimant hands off")
+    if is_wayfinder(issue["labels"]):
+        ctx.comment("issue", a.number, KW_HANDOFF, text)
+        return 0
+    # A handoff moves the claimant's own in-progress ticket. After the claimant
+    # asked the owner (`set needs-info`), only a stuck handoff may follow: it
+    # records where things stand without leaving needs-info, which takes the owner.
+    current = ctx.status(issue)
+    if current == "needs-info" and status != "stuck":
+        raise ContractError(f"#{a.number} is waiting on the owner (needs-info); hand off 'stuck', "
+                            "or wait for the orchestrator to move it with the owner's answer")
+    if current not in ("in-progress", "needs-info"):
+        raise ContractError(f"#{a.number} is '{current or 'no status'}', not in-progress; nothing to hand off")
+    ctx.transition(issue, HANDOFF_LABEL[status], KW_HANDOFF, text)
+    return 0
+
+
+def cmd_release(ctx, a):
+    ctx.need_role("orchestrator", "release a claim")
+    issue = ctx.issue(a.number)
+    if not active_claim(issue["comments"]):
+        raise ContractError(f"#{a.number} has no active claim")
+    body = (a.reason or "No activity within the stale-claim period.") + \
+        " Branch and work are kept; resume from the last handoff."
+    if is_wayfinder(issue["labels"]):
+        ctx.comment("issue", a.number, KW_RELEASED, body)
+    else:
+        ctx.transition(issue, "ready-for-agent", KW_RELEASED, body)
+    return 0
+
+
+# Moves made only by their own commands, never by `set`.
+OWN_COMMAND = {"in-progress": "claim", "landed-on-integration": "merge"}
+
+
+def cmd_set(ctx, a):
+    if not a.note:
+        raise ContractError("--note is required: a label change always comes with its reason")
+    issue = ctx.issue(a.number)
+    src, dst = ctx.status(issue), a.status
+    if dst in OWN_COMMAND:
+        raise ContractError(f"'{dst}' is set by `ticket.py {OWN_COMMAND[dst]}`, never by `set`")
+    role = ctx.role()
+    if role == "implementer":
+        claim = active_claim(issue["comments"])
+        if not (src == "in-progress" and dst == "needs-info" and claim
+                and harness_of(parse_signature(claim["body"])) == ctx.harness()):
+            raise ContractError("The implementer may only move its own in-progress ticket to needs-info "
+                                "(a question for the owner); other moves are the orchestrator's")
+    if src in ("needs-info", "ready-for-human") and not a.owner:
+        raise ContractError(f"Leaving '{src}' needs the owner's answer: --owner \"<their words>\"")
+    if dst == "needs-review" and src != "needs-info":
+        raise ContractError("needs-review comes from a done handoff; `set` reaches it only when the "
+                            "owner accepts work as it is (from needs-info)")
+    note = f"→ {dst}: {a.note}" + (f"\nOwner: \"{a.owner}\"" if a.owner else "")
+    ctx.transition(issue, dst, "Status", note)
+    return 0
+
+
+def review_rounds(pr: dict, since: str = "") -> int:
+    """Changes requested on the PR since the owner last decided."""
+    return len([c for c in keyword_comments(pr["comments"], KW_CHANGES) if c["createdAt"] > since])
+
+
+def last_decided(ctx, refs: list[int]) -> str:
+    times = [c["createdAt"] for n in refs
+             for c in keyword_comments(ctx.issue(n)["comments"], KW_DECIDED, by=ctx.orch)]
+    return max(times, default="")
+
+
+def reviewer_allowed(ctx, pr: dict) -> bool:
+    """A different harness reviews. The orchestrator may also review its own
+    PR when it only aggregates already-handled tickets (spec/* or batch/*)."""
+    me, author = ctx.harness(), pr_author_harness(pr)
+    if author is None:
+        raise ContractError(f"PR #{pr['number']} body has no signature line ('— <harness> · <model>')")
+    return author != me or (is_aggregate(pr["headRefName"]) and ctx.role() == "orchestrator")
+
+
+def cmd_review(ctx, a):
+    pr = ctx.pr(a.number)
+    if pr["state"] != "OPEN":
+        raise ContractError(f"PR #{a.number} isn't open")
+    if not reviewer_allowed(ctx, pr):
+        raise ContractError(f"PR #{a.number} was opened by {pr_author_harness(pr)}; a different harness reviews")
+    me = ctx.harness()
+    reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
+    refs = closing_refs(pr["body"])
+    since = last_decided(ctx, refs)
+    if a.action == "start":
+        others = [c for c in reviewing if harness_of(parse_signature(c["body"])) != me]
+        if others:
+            raise ContractError(f"Already being reviewed by {parse_signature(others[-1]['body'])}; back off")
+        ctx.comment("pr", a.number, KW_REVIEWING, f"Round {review_rounds(pr, since) + 1}.")
+        return 0
+    if not [c for c in reviewing if harness_of(parse_signature(c["body"])) == me]:
+        raise ContractError("Post `review <pr> start` first")
+    if a.action == "approved":
+        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{read_file(a.file)}")
+        return 0
+    body = read_file(a.file)
+    if not body.strip():
+        raise ContractError("Changes requested needs --file with the cited findings")
+    rounds = review_rounds(pr, since) + 1
+    limit = int(ctx.project.get("review_rounds", 2))
+    dst = "needs-info" if rounds >= limit else "ready-for-agent"
+    issues = [ctx.issue(n) for n in refs]
+    for issue in issues:
+        ctx.check_move(issue, dst)
+    ctx.comment("pr", a.number, KW_CHANGES, f"Round {rounds}.\n\n{body}")
+    for issue in issues:
+        why = (f"→ needs-info: review hit {rounds} rounds on PR #{a.number}; owner decides." if dst == "needs-info"
+               else f"→ ready-for-agent: changes requested on PR #{a.number} (round {rounds}).")
+        ctx.transition(issue, dst, "Status", why)
+    return 0
+
+
+def cmd_merge(ctx, a):
+    pr = ctx.pr(a.number)
+    if pr["state"] != "OPEN":
+        raise ContractError(f"PR #{a.number} isn't open")
+    base, head = pr["baseRefName"], pr["headRefName"]
+    problems = lint_pr(pr["body"], head)
+    if problems:
+        report(problems, f"PR #{a.number}")
+        raise ContractError("PR body doesn't match the contract")
+    refs = closing_refs(pr["body"])
+    issues = [ctx.issue(n) for n in refs]
+    for issue in issues:
+        if "spec" in label_names(issue["labels"]):
+            raise ContractError(f"PR #{a.number} would close spec #{issue['number']}; use 'Part of', never 'Closes', for a spec")
+    if base == ctx.main:
+        ctx.need_role("orchestrator", "merge into main")
+        if not a.owner_go_ahead:
+            raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>'")
+    if a.batch:
+        if not base.startswith("batch/"):
+            raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
+        targets = {active_batch(i["comments"], ctx.orch) for i in issues}
+        if not issues or targets != {base}:
+            raise ContractError(f"Batch merge only into the batch's target; PR base is '{base}', "
+                                f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
+        if not probes_green(pr["body"]):
+            raise ContractError("Batch merge needs a green Probes line")
+    else:
+        ctx.need_role("orchestrator", "merge outside a batch run")
+        author_may = is_aggregate(head)
+        if not valid_approval(pr, author_may_approve=author_may):
+            raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
+                                "for the PR's current head commit"
+                                + ("" if author_may else ", from a different harness than the author"))
+    if not is_aggregate(head) and not refs:
+        raise ContractError("A ticket PR must say 'Closes #<n>'")
+    for issue in issues:
+        if ctx.status(issue) != "needs-review":
+            raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
+                                "finish the handoff (or review round) first")
+        if base != ctx.main:
+            ctx.check_move(issue, "landed-on-integration")
+    ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
+    if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
+        raise ContractError(f"Branch '{head}' doesn't contain the latest '{base}'. Merge '{base}' into it "
+                            "(never rebase a pushed branch), re-verify, push, then merge.")
+    # Every check has passed: now write.
+    probes = re.search(r"^\s*Probes:.*$", pr["body"], re.M | re.I).group(0).strip()
+    ctx.r.run(["gh", "pr", "merge", str(a.number), "--merge", "--subject", pr["title"],
+               "--body", probes, "--delete-branch"], write=True)
+    merged = {"mergeCommit": {"oid": "<merge-commit>"}} if ctx.r.dry_run else ctx.pr(a.number)
+    sha = (merged.get("mergeCommit") or {}).get("oid", "<merge-commit>")
+    note = f"PR #{a.number} merged into {base} as {sha}. {probes}"
+    if a.owner_go_ahead:
+        note += f"\nOwner go-ahead: \"{a.owner_go_ahead}\""
+    for issue in issues:
+        if base == ctx.main:
+            ctx.comment("issue", issue["number"], "Completed", f"Completed in {sha} on {ctx.main}. {note}")
+        else:
+            ctx.transition(issue, "landed-on-integration", KW_LANDED, note)
+            unblock_dependants(ctx, issue["number"])
+    if base == ctx.main:
+        close_landed(ctx)
+    print(note)
+    return 0
+
+
+def unblock_dependants(ctx, n: int):
+    """A landed ticket stays open, so remove its edges onto tickets it blocks."""
+    try:
+        blocker_id = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{n}", "--jq", "{id: .id}"])["id"]
+        deps = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{n}/dependencies/blocking"]) or []
+    except (ContractError, TypeError, KeyError):
+        print(f"note: couldn't list issues blocked by #{n}; remove those edges by hand")
+        return
+    for d in deps:
+        ctx.r.run(["gh", "api", "--method", "DELETE",
+                   f"repos/{ctx.repo()}/issues/{d['number']}/dependencies/blocked_by/{blocker_id}"],
+                  write=True, check=False)
+
+
+def close_landed(ctx):
+    """After a merge into main, close landed tickets whose commit is now on main."""
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label",
+                         "landed-on-integration", "--json", "number,comments", "--limit", "200"]) or []
+    for i in issues:
+        landed = keyword_comments(i["comments"], KW_LANDED)
+        m = re.search(r"as ([0-9a-f]{7,40})", landed[-1]["body"]) if landed else None
+        if m and ctx.on_branch(m.group(1), ctx.main):
+            ctx.comment("issue", i["number"], "Completed", f"Completed in {m.group(1)}, now on {ctx.main}.")
+            ctx.r.run(["gh", "issue", "close", str(i["number"]), "--reason", "completed"], write=True)
+
+
+def cmd_close(ctx, a):
+    ctx.need_role("orchestrator", "close tickets")
+    issue = ctx.issue(a.number)
+    ttype = ticket_type(issue["body"])
+    if "spec" in label_names(issue["labels"]):
+        raise ContractError("Agents never close a spec; the owner does")
+    if a.reason == "completed" and is_wayfinder(issue["labels"]) and ttype is None:
+        if not (a.answer or a.findings):
+            raise ContractError("A wayfinder ticket resolves on its answer: --answer <comment URL> "
+                                "(or --findings for research)")
+        note = f"Resolved: {a.answer or a.findings}"
+    elif a.reason == "completed":
+        if ttype in CLOSE_ON_MAIN:
+            if not a.commit or not ctx.on_branch(a.commit, ctx.main):
+                raise ContractError(f"A {ttype} closes as completed only when --commit is on {ctx.main}")
+            note = f"Completed in {a.commit} on {ctx.main}."
+        elif ttype == "decision":
+            if not a.answer:
+                raise ContractError("A decision closes on the owner's answer: --answer <comment URL>")
+            note = f"Decided: {a.answer}"
+        elif ttype == "research":
+            if not a.findings:
+                raise ContractError("Research closes on its findings: --findings <link>")
+            note = f"Findings: {a.findings}"
+        else:
+            raise ContractError(f"Unknown ticket type '{ttype}'")
+    else:
+        if not a.note:
+            raise ContractError(f"Closing as {a.reason} needs --note with the reason and what it points at")
+        note = f"Closed as {a.reason}: {a.note}"
+    ctx.comment("issue", a.number, "Closed", note)
+    gh_reason = "completed" if a.reason == "completed" else "not planned"
+    ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
+    return 0
+
+
+def cmd_block(ctx, a):
+    """Add a native blocking edge after both issues exist: <n> is blocked by --by."""
+    ctx.need_sig()
+    ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
+    ctx.comment("issue", a.number, "Blocked", f"Blocked by #{a.by}.")
+    return 0
+
+
+def cmd_note(ctx, a):
+    """A signed comment with a free-form keyword: reports, notes, ladder starts."""
+    if a.keyword in RESERVED:
+        raise ContractError(f"'{a.keyword}' is written only by its own ticket.py command")
+    who = NOTE_KEYWORDS.get(a.keyword)
+    if who is None:
+        raise ContractError(f"Unknown note keyword '{a.keyword}'; use one of {sorted(NOTE_KEYWORDS)}")
+    if who != "any":
+        ctx.need_role(who, f"post a '{a.keyword}' note")
+    body = read_file(a.file)
+    if not body.strip():
+        raise ContractError("A note needs --file with its text")
+    if a.keyword == KW_LADDER:
+        issue = ctx.issue(a.number)
+        limit = int(ctx.project.get("ladders_per_ticket", 2))
+        used = len(keyword_comments(issue["comments"], KW_LADDER))
+        if used >= limit:
+            raise ContractError(f"#{a.number} has used its {limit} failure ladders; hand off stuck")
+        body = f"Ladder {used + 1} of {limit}.\n\n{body}"
+    ctx.comment("issue", a.number, a.keyword, body)
+    return 0
+
+
+def cmd_integration(ctx, a):
+    """Create the spec's integration branch from main and record it on the spec."""
+    ctx.need_role("orchestrator", "create an integration branch")
+    spec = ctx.issue(a.spec)
+    if "spec" not in label_names(spec["labels"]):
+        raise ContractError(f"#{a.spec} isn't a spec")
+    existing = integration_branch(spec["comments"])
+    if existing:
+        raise ContractError(f"#{a.spec} already has integration branch {existing}")
+    branch = f"spec/{a.spec}-{slug(spec['title'])}"
+    ctx.create_branch(branch, ctx.main)
+    ctx.comment("issue", a.spec, KW_INTEGRATION, f"Branch: {branch}\nTickets in this spec are cut from it.")
+    print(branch)
+    return 0
+
+
+def cmd_batch(ctx, a):
+    ctx.need_role("orchestrator", "start or end a batch")
+    nums = [int(x) for x in a.tickets.split(",") if x.strip()]
+    spec = ctx.issue(a.spec)
+    integ = integration_branch(spec["comments"])
+    if not integ:
+        raise ContractError(f"Spec #{a.spec} has no integration branch; run `ticket.py integration --spec {a.spec}`")
+    issues = [ctx.issue(n) for n in nums]
+    if a.action == "start":
+        for i in issues:
+            problems = lint_ticket(i["body"])
+            if problems:
+                report(problems, f"#{i['number']}")
+                raise ContractError(f"#{i['number']} isn't batch-ready")
+            if parent_of(i["body"]) != a.spec:
+                raise ContractError(f"#{i['number']} isn't part of spec #{a.spec}")
+            if active_batch(i["comments"], ctx.orch):
+                raise ContractError(f"#{i['number']} is already in batch {active_batch(i['comments'], ctx.orch)}")
+        target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
+        ctx.create_branch(target, integ)
+        listing = ", ".join(f"#{n}" for n in nums)
+        for n in nums:
+            ctx.comment("issue", n, KW_BATCH, f"Target: {target}\nTickets: {listing}")
+        ctx.comment("issue", a.spec, "Report", f"Batch started on {target}: {listing}.")
+        print(target)
+        return 0
+    targets = {active_batch(i["comments"], ctx.orch) for i in issues} - {None}
+    if len(targets) != 1:
+        raise ContractError(f"Tickets aren't in one active batch: {targets or 'none'}")
+    if not a.probes or not re.search(r"\b(green|red)\b", a.probes, re.I):
+        raise ContractError("batch end needs --probes '<command> green|red ...' for the batch PR")
+    target = targets.pop()
+    landed = [f"#{i['number']}" for i in issues if ctx.status(i) == "landed-on-integration"]
+    stuck = [f"#{i['number']}" for i in issues if ctx.status(i) != "landed-on-integration"]
+    for n in nums:
+        ctx.comment("issue", n, KW_BATCH_END, a.note or "Batch run finished.")
+    body = (f"Part of #{a.spec}\nProbes: {a.probes}\n\n## Summary\nBatch {target}: landed "
+            f"{', '.join(landed) or 'none'}; not landed {', '.join(stuck) or 'none'}.\n\n## Evidence\n"
+            f"Each ticket's PR carries its own Probes line; this PR's: {a.probes}.\n\n## Merge Danger\n"
+            f"Two-way door: a merge commit into {integ}, revertible. Reaches every ticket listed above.\n\n"
+            f"— {ctx.need_sig()}")
+    out = ctx.r.run(["gh", "pr", "create", "--base", integ, "--head", target, "--title",
+                     f"{target}: batch for #{a.spec}", "--body-file", "-"], write=True, input=body)
+    print(out.strip() or "(dry run: batch PR not opened)")
+    return 0
+
+
+def orchestrator_lock(comments: list[dict], hours: float, at: dt.datetime) -> str | None:
+    """Session token of the orchestrator claim, or None if handed over or expired."""
+    claims = keyword_comments(comments, KW_ORCH)
+    if not claims or "handed over" in claims[-1]["body"].lower():
+        return None
+    if (at - to_time(claims[-1]["createdAt"])).total_seconds() / 3600 >= hours:
+        return None
+    return field(claims[-1]["body"], "Session") or "unknown"
+
+
+def cmd_orchestrator(ctx, a):
+    """Claim, renew or hand over the orchestrator role for this project.
+
+    Two sessions of one harness share a signature, so the claim carries a
+    session token. Renew it each session start; it expires after
+    orchestrator_lock_hours without renewal. Hand over at session end.
+    """
+    ctx.need_role("orchestrator", "hold the orchestrator claim")
+    spec_n = a.spec or ctx.project.get("active_spec")
+    if not spec_n:
+        raise ContractError("No --spec given and no active_spec in project.json")
+    issue = ctx.issue(int(spec_n))
+    if "spec" not in label_names(issue["labels"]):
+        raise ContractError(f"#{spec_n} isn't a spec; the orchestrator claim lives on the active spec")
+    hours = float(ctx.project.get("orchestrator_lock_hours", 12))
+    current = orchestrator_lock(issue["comments"], hours, now())
+    if a.action == "claim":
+        if current and current != a.session:
+            raise ContractError(f"Another session holds the orchestrator claim (session {current}) until it "
+                                f"hands over or {hours:.0f} h pass without renewal. Stay read-only.")
+        token = a.session or uuid.uuid4().hex[:8]
+        ctx.comment("issue", int(spec_n), KW_ORCH, f"Active orchestrator for this project.\nSession: {token}")
+        print(f"Session token: {token} (pass --session {token} to renew from this session)")
+    else:
+        if current and current != a.session:
+            raise ContractError("Only the session holding the claim hands it over (pass its --session)")
+        ctx.comment("issue", int(spec_n), KW_ORCH, "Handed over: no active orchestrator.")
+    return 0
+
+
+def cmd_status(ctx, a):
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                         "--json", "number,title,labels,comments,updatedAt"]) or []
+    groups: dict[str, list] = {}
+    for i in issues:
+        names = label_names(i["labels"])
+        key = "spec" if "spec" in names else (status_of(names, ctx.labels) or ["needs-triage" if "needs-triage" in names else "no status"])[0]
+        groups.setdefault(key, []).append(i)
+    order = ["needs-info", "ready-for-human", "in-progress", "needs-review",
+             "ready-for-agent", "landed-on-integration", "needs-triage", "no status", "spec"]
+    for key in order + [k for k in groups if k not in order]:
+        if key not in groups:
+            continue
+        print(f"{key} ({len(groups[key])})")
+        for i in sorted(groups[key], key=lambda i: i["updatedAt"]):
+            extra = ""
+            if key == "in-progress":
+                c = active_claim(i["comments"])
+                extra = f" · claimed by {parse_signature(c['body'])}" if c else " · no signed claim"
+            if key in ("needs-info", "ready-for-human"):
+                extra = f" · last update {hours_since(i['updatedAt']):.0f} h ago"
+            print(f"  #{i['number']} {i['title']}{extra}")
+    return 0
+
+
+def cmd_stale(ctx, a):
+    limit = float(a.hours or ctx.project.get("stale_claim_hours", 24))
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label", "in-progress",
+                         "--limit", "200", "--json", "number,title,comments"]) or []
+    heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
+             ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
+    stale = []
+    for i in issues:
+        if active_batch(i["comments"], ctx.orch):
+            continue
+        if not active_claim(i["comments"]):
+            print(f"#{i['number']} {i['title']} · in-progress with no active claim (skipped; audit flags it)")
+            continue
+        times = [to_time(c["createdAt"]) for c in i["comments"] if parse_signature(c.get("body"))]
+        for branch in [h for h in heads if h.startswith(f"ticket/{i['number']}-")]:
+            ctx.r.run(["git", "fetch", "--quiet", "origin", branch], check=False)
+            ct = ctx.r.run(["git", "log", "-1", "--format=%cI", "FETCH_HEAD"], check=False).strip()
+            if ct:
+                times.append(to_time(ct))
+        age = (now() - max(times)).total_seconds() / 3600 if times else float("inf")
+        if age >= limit:
+            stale.append((i, age))
+    for i, age in stale:
+        print(f"#{i['number']} {i['title']} · no signed activity or commits for {age:.0f} h")
+        if a.release:
+            try:
+                cmd_release(ctx, argparse.Namespace(number=i["number"],
+                            reason=f"No commits or signed comments for {age:.0f} h (limit {limit:.0f} h)."))
+            except ContractError as e:
+                print(f"  not released: {e}")
+    if not stale:
+        print(f"No stale claims (limit {limit:.0f} h).")
+    return 0
+
+
+def cmd_labels(ctx, a):
+    want = {l["name"]: l for l in ctx.labels["status"] + ctx.labels["other"]}
+    have = {l["name"]: l for l in ctx.r.json(["gh", "label", "list", "--limit", "200",
+                                               "--json", "name,color,description"]) or []}
+    diffs = []
+    for name, l in want.items():
+        h = have.get(name)
+        if not h:
+            diffs.append((name, "missing"))
+        elif h["color"].lower() != l["color"].lower() or (h.get("description") or "") != l["description"]:
+            diffs.append((name, "differs"))
+    for name, why in diffs:
+        print(f"{why:8} {name}")
+        if a.apply:
+            l = want[name]
+            ctx.r.run(["gh", "label", "create", name, "--color", l["color"],
+                       "--description", l["description"], "--force"], write=True)
+    if not diffs:
+        print("Labels match docs/agents/labels.json.")
+    return 1 if diffs and not a.apply else 0
+
+
+def cmd_worktree(ctx, a):
+    """Print the worktree path for a branch; with --create, make the worktree,
+    reusing the branch if it already exists locally or on origin."""
+    path = worktree_path(ctx.root, a.branch)
+    print(path)
+    if not a.create:
+        return 0
+    if path.exists():
+        raise ContractError(f"{path} already exists; work there")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ctx.r.run(["git", "fetch", "--quiet", "origin"], check=False)
+    local = ctx.r.ok(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"])
+    remote = ctx.r.ok(["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{a.branch}"])
+    if local:
+        ctx.r.run(["git", "worktree", "add", str(path), a.branch], write=True)
+    elif remote:
+        ctx.r.run(["git", "worktree", "add", "--track", "-b", a.branch, str(path), f"origin/{a.branch}"], write=True)
+    else:
+        if not a.base:
+            raise ContractError("New branch: pass --base (the Base line `claim` printed)")
+        ctx.r.run(["git", "worktree", "add", "-b", a.branch, str(path), f"origin/{a.base}"], write=True)
+    return 0
+
+
+def cmd_lint_event(ctx, a):
+    """For the GitHub Action: check the issue or PR that triggered the event."""
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    name = os.environ.get("GITHUB_EVENT_NAME", "")
+    sig = "Contract check · GitHub Action"
+    problems, num, kind = [], None, "issue"
+    if name == "issues":
+        issue, action = event["issue"], event.get("action")
+        num, names = issue["number"], label_names(issue.get("labels"))
+        if issue.get("pull_request"):
+            return 0
+        body = issue.get("body") or ""
+        if action == "closed":
+            ttype = ticket_type(body)
+            if ttype in CLOSE_ON_MAIN and issue.get("state_reason") == "completed":
+                # GitHub closes a 'Closes #n' ticket the moment its PR merges into main,
+                # just before ticket.py posts 'Completed in <sha>'. Wait for it.
+                waits = int(os.environ.get("TICKET_EVENT_RETRIES", "6"))
+                pause = float(os.environ.get("TICKET_EVENT_RETRY_SECONDS", "20"))
+                ok = False
+                for attempt in range(waits + 1):
+                    comments = ctx.r.json(["gh", "issue", "view", str(num), "--json", "comments"])["comments"]
+                    done = [c for c in comments if first_line(c["body"]) in ("Completed", "Closed")]
+                    m = re.search(r"Completed in ([0-9a-f]{7,40})", done[-1]["body"]) if done else None
+                    if m and ctx.on_branch(m.group(1), ctx.main):
+                        ok = True
+                        break
+                    if attempt < waits:
+                        time.sleep(pause)
+                if not ok:
+                    problems.append(f"A {ttype} was closed as completed without its commit on {ctx.main}")
+                    if a.act:
+                        args = ["gh", "issue", "edit", str(num), "--add-label", "needs-info"]
+                        for s in status_of(names, ctx.labels):
+                            if s != "needs-info":
+                                args += ["--remove-label", s]
+                        ctx.r.run(["gh", "issue", "reopen", str(num)], write=True)
+                        ctx.r.run(args, write=True)
+        elif not ticket_type(body) and not names:
+            # A raw issue (the owner's or an outsider's): mark it for triage, don't scold it.
+            if a.act:
+                ctx.r.run(["gh", "issue", "edit", str(num), "--add-label", "needs-triage"], write=True)
+            report([], f"issue #{num} (raw; marked needs-triage)")
+            return 0
+        else:
+            exempt = "needs-triage" in names or is_wayfinder(names)
+            if not exempt:
+                problems += lint_ticket(body)
+            # New tickets wait for `check --promote` with no status; don't flag that.
+            problems += label_problems(names, ctx.labels, "OPEN", require_status=False)
+    elif name == "pull_request":
+        p = event["pull_request"]
+        kind, num = "pr", p["number"]
+        problems += lint_pr(p.get("body") or "", (p.get("head") or {}).get("ref"))
+    report(problems, f"{kind} #{num}")
+    if problems and a.act and num:
+        text = format_comment("Contract check failed", "\n".join(f"- {p}" for p in problems), sig)
+        prev = ctx.r.json(["gh", kind, "view", str(num), "--json", "comments"])["comments"]
+        if not prev or prev[-1]["body"].strip() != text.strip():
+            ctx.r.run(["gh", kind, "comment", str(num), "--body-file", "-"], write=True, input=text)
+    return 1 if problems else 0
+
+
+# --------------------------------------------------------------------------
+# Audit: count contract violations in a repo's history
+# --------------------------------------------------------------------------
+
+LABEL_COMMENT_WINDOW_MIN = 5  # a status change and its signed comment land together
+
+
+def audit_issue(issue: dict, cfg: dict, stale_hours: float, at: dt.datetime,
+                events: list[dict] | None = None, orchestrator: str | None = None) -> list[tuple[str, str]]:
+    """Contract violations on one issue, as (check, detail) pairs."""
+    out, n = [], issue["number"]
+    names = label_names(issue.get("labels"))
+    statuses = status_of(names, cfg)
+    comments = issue.get("comments") or []
+    body = issue.get("body", "")
+    open_ = issue.get("state", "OPEN").upper() == "OPEN"
+    exempt = "needs-triage" in names or is_wayfinder(names)
+    if open_:
+        if len(statuses) > 1:
+            out.append(("two-statuses", f"#{n} has {statuses}"))
+        if "spec" in names and statuses:
+            out.append(("spec-with-status", f"#{n} is a spec with {statuses}"))
+        if not exempt and "spec" not in names and not statuses:
+            if lint_ticket(body):
+                out.append(("no-status", f"#{n} has no status and doesn't pass its template"))
+            elif issue.get("createdAt") and hours_since(issue["createdAt"], at) >= stale_hours:
+                out.append(("unpromoted", f"#{n} passes its template but was never promoted"))
+        if not exempt and ticket_type(body) and lint_ticket(body):
+            out.append(("template", f"#{n}: " + "; ".join(lint_ticket(body)[:2])))
+        if "in-progress" in statuses and not active_claim(comments):
+            out.append(("in-progress-unclaimed", f"#{n} is in-progress with no active signed claim"))
+    for c in comments:
+        if first_line(c.get("body", "")) in RESERVED | set(NOTE_KEYWORDS) and not parse_signature(c.get("body")):
+            out.append(("unsigned", f"#{n}: '{first_line(c['body'])}' comment without a signature"))
+    if orchestrator:
+        for c in keyword_comments(comments, KW_BATCH):
+            if harness_of(parse_signature(c["body"])) != orchestrator:
+                out.append(("batch-by-non-orchestrator", f"#{n}: a Batch comment not signed by {orchestrator}"))
+    if not open_ and (issue.get("stateReason") or "").upper() == "COMPLETED" and ticket_type(body) in CLOSE_ON_MAIN:
+        if not any(re.search(r"Completed in [0-9a-f]{7,40}", c.get("body", "")) for c in comments):
+            out.append(("closed-without-commit", f"#{n} closed as completed with no 'Completed in <sha>'"))
+    statusset = {x["name"] for x in cfg["status"]}
+    signed_times = [to_time(c["createdAt"]) for c in comments if parse_signature(c.get("body"))]
+    for e in events or []:
+        if e.get("event") in ("labeled", "unlabeled") and (e.get("label") or {}).get("name") in statusset:
+            when = to_time(e["created_at"])
+            # ticket.py changes the label, then posts the signed comment.
+            if not any(0 <= (t - when).total_seconds() <= LABEL_COMMENT_WINDOW_MIN * 60 for t in signed_times):
+                out.append(("label-without-comment",
+                            f"#{n}: '{e['label']['name']}' {e['event']} with no signed comment in the next "
+                            f"{LABEL_COMMENT_WINDOW_MIN} min"))
+    return out
+
+
+def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
+             orchestrator: str | None = None) -> list[tuple[str, str]]:
+    out, n = [], pr["number"]
+    merged = bool(pr.get("mergedAt"))
+    head = pr.get("headRefName")
+    if pr.get("state", "").upper() == "OPEN" or merged:
+        problems = lint_pr(pr.get("body", ""), head)
+        if problems:
+            out.append(("pr-body", f"PR #{n}: " + "; ".join(problems[:2])))
+    for r in closing_refs(pr.get("body", "")):
+        if "spec" in label_names((issues_by_number.get(r) or {}).get("labels")):
+            out.append(("pr-closes-spec", f"PR #{n} says 'Closes' a spec (#{r})"))
+    if merged:
+        # Judge the merge by the rule that applied when it happened (cmd_merge).
+        author = pr_author_harness(pr)
+        author_may = is_aggregate(head)
+        approvals = [c for c in keyword_comments(pr.get("comments"), KW_APPROVED)
+                     if c["createdAt"] <= pr["mergedAt"]]
+        changes = [c for c in keyword_comments(pr.get("comments"), KW_CHANGES) if c["createdAt"] <= pr["mergedAt"]]
+        good = bool(approvals) and not (changes and changes[-1]["createdAt"] > approvals[-1]["createdAt"]) \
+            and (author_may or harness_of(parse_signature(approvals[-1]["body"])) != author)
+        batch = pr.get("baseRefName", "").startswith("batch/") and any(
+            pr.get("baseRefName") in batch_target_before((issues_by_number.get(r) or {}).get("comments", []),
+                                                         orchestrator, pr["mergedAt"])
+            for r in closing_refs(pr.get("body", "")))
+        if not good and not batch:
+            out.append(("merged-without-approval", f"PR #{n} merged without a valid signed Approved "
+                        "and not in an orchestrator's batch run"))
+    return out
+
+
+def summarise(violations: list[tuple[str, str]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for check, _ in violations:
+        counts[check] = counts.get(check, 0) + 1
+    return counts
+
+
+def cmd_audit(ctx, a):
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
+                         "number,title,body,labels,comments,state,stateReason,createdAt"]) or []
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
+                      "number,body,comments,state,baseRefName,headRefName,mergedAt"]) or []
+    by_number = {i["number"]: i for i in issues}
+    at = now()
+    hours = float(ctx.project.get("stale_claim_hours", 24))
+    found = []
+    for i in issues:
+        events = None
+        if a.timeline:
+            events = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{i['number']}/timeline",
+                                 "--paginate"]) or []
+        found += audit_issue(i, ctx.labels, hours, at, events, ctx.orch)
+    for p in prs:
+        found += audit_pr(p, by_number, ctx.main, ctx.orch)
+    counts = summarise(found)
+    print(f"Audit of {len(issues)} issues and {len(prs)} PRs: {len(found)} violation(s)")
+    for check, count in sorted(counts.items()):
+        print(f"  {count:4}  {check}")
+    for check, detail in found:
+        print(f"    - [{check}] {detail}")
+    if not a.timeline:
+        print("  (label-without-comment not checked; add --timeline)")
+    print("  (stale claims: see `ticket.py stale`, which also reads branch commits)")
+    return 1 if found else 0
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def find_root(start: Path) -> Path:
+    for q in [start, *start.parents]:
+        if (q / "docs/agents/labels.json").exists():
+            return q
+    raise ContractError("No docs/agents/labels.json found here or above; run from a set-up project")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ticket.py", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--as", dest="sig", help='signature "<harness> · <model>"')
+    p.add_argument("--dry-run", action="store_true", help="print write commands instead of running them")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("lint", help="check a draft body file offline")
+    s.add_argument("kind", choices=["ticket", "pr", "handoff"]); s.add_argument("file")
+    s.add_argument("--head", help="for a PR: its head branch (spec/* and batch/* use 'Part of')")
+    s.set_defaults(fn=cmd_lint)
+
+    s = sub.add_parser("new", help="file a ticket from a body file (linted first)")
+    s.add_argument("--title", required=True); s.add_argument("--file", required=True)
+    s.add_argument("--parent", type=int); s.add_argument("--blocked-by")
+    s.add_argument("--from", dest="from_issue", type=int, help="ticket or PR where it was found")
+    s.add_argument("--label", help="wayfinder:* only (maps and their tickets skip the template check)")
+    s.set_defaults(fn=cmd_new)
+
+    s = sub.add_parser("check", help="check a ticket against its template and labels")
+    s.add_argument("number", type=int); s.add_argument("--promote", action="store_true")
+    s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("claim", help="claim a ready ticket"); s.add_argument("number", type=int)
+    s.set_defaults(fn=cmd_claim)
+
+    s = sub.add_parser("handoff", help="post a handoff (claimant only) and set the label from its Status")
+    s.add_argument("number", type=int); s.add_argument("--file", required=True)
+    s.set_defaults(fn=cmd_handoff)
+
+    s = sub.add_parser("release", help="release a stale claim (orchestrator)")
+    s.add_argument("number", type=int); s.add_argument("--reason")
+    s.set_defaults(fn=cmd_release)
+
+    s = sub.add_parser("set", help="move a ticket to another status, with a reason")
+    s.add_argument("number", type=int); s.add_argument("status"); s.add_argument("--note")
+    s.add_argument("--owner", help="the owner's words, needed to leave needs-info or ready-for-human")
+    s.set_defaults(fn=cmd_set)
+
+    s = sub.add_parser("review", help="review a PR: start, approved, or changes")
+    s.add_argument("number", type=int); s.add_argument("action", choices=["start", "approved", "changes"])
+    s.add_argument("--file"); s.set_defaults(fn=cmd_review)
+
+    s = sub.add_parser("merge", help="merge a PR under the contract's rules")
+    s.add_argument("number", type=int); s.add_argument("--batch", action="store_true")
+    s.add_argument("--owner-go-ahead"); s.set_defaults(fn=cmd_merge)
+
+    s = sub.add_parser("close", help="close a ticket under its type's close rule (orchestrator)")
+    s.add_argument("number", type=int)
+    s.add_argument("--reason", required=True, choices=["completed", "not-planned", "duplicate", "wontfix"])
+    s.add_argument("--commit"); s.add_argument("--answer"); s.add_argument("--findings"); s.add_argument("--note")
+    s.set_defaults(fn=cmd_close)
+
+    s = sub.add_parser("note", help="post a signed note (reports, decisions, ladder starts)")
+    s.add_argument("number", type=int); s.add_argument("--keyword", default="Note")
+    s.add_argument("--file", required=True); s.set_defaults(fn=cmd_note)
+
+    s = sub.add_parser("block", help="add a blocking edge: <n> is blocked by --by")
+    s.add_argument("number", type=int); s.add_argument("--by", type=int, required=True)
+    s.set_defaults(fn=cmd_block)
+
+    s = sub.add_parser("integration", help="create a spec's integration branch (orchestrator)")
+    s.add_argument("--spec", type=int, required=True); s.set_defaults(fn=cmd_integration)
+
+    s = sub.add_parser("batch", help="start a batch (creates its branch) or end it (opens its PR)")
+    s.add_argument("action", choices=["start", "end"]); s.add_argument("--tickets", required=True)
+    s.add_argument("--spec", type=int, required=True); s.add_argument("--probes")
+    s.add_argument("--note"); s.set_defaults(fn=cmd_batch)
+
+    s = sub.add_parser("orchestrator", help="claim, renew or hand over the orchestrator role")
+    s.add_argument("action", choices=["claim", "handover"]); s.add_argument("--spec", type=int)
+    s.add_argument("--session", help="this session's token from an earlier claim")
+    s.set_defaults(fn=cmd_orchestrator)
+
+    s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("stale", help="list (and optionally release) stale claims")
+    s.add_argument("--hours", type=float); s.add_argument("--release", action="store_true")
+    s.set_defaults(fn=cmd_stale)
+
+    s = sub.add_parser("labels", help="compare repo labels with labels.json")
+    s.add_argument("--apply", action="store_true"); s.set_defaults(fn=cmd_labels)
+
+    s = sub.add_parser("worktree", help="print (or create) the worktree path for a branch")
+    s.add_argument("branch"); s.add_argument("--create", action="store_true"); s.add_argument("--base")
+    s.set_defaults(fn=cmd_worktree)
+
+    s = sub.add_parser("audit", help="count contract violations in this repo's history")
+    s.add_argument("--limit", type=int, default=200)
+    s.add_argument("--timeline", action="store_true", help="also check label changes (one API call per issue)")
+    s.set_defaults(fn=cmd_audit)
+
+    s = sub.add_parser("lint-event", help="GitHub Action entry point")
+    s.add_argument("--act", action="store_true"); s.set_defaults(fn=cmd_lint_event)
+    return p
+
+
+def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
+    a = build_parser().parse_args(argv)
+    try:
+        if a.cmd == "lint":
+            return cmd_lint(None, a)
+        root = find_root(Path.cwd().resolve())
+        ctx = Ctx(root, runner_factory(root, a.dry_run), a.sig or os.environ.get("AGENT_SIGNATURE"))
+        return a.fn(ctx, a) or 0
+    except ContractError as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

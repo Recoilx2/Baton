@@ -1,0 +1,482 @@
+"""Tests for ticket.py, the gh guard and setup.py. Run: python3 -m unittest -v
+
+ticket.py commands run against a fake gh (FakeRunner), so nothing reaches
+GitHub. setup.py runs against throwaway git repos in a temp directory.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import re
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+MASTER = Path(__file__).resolve().parents[1]
+TPL = MASTER / "template"
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ticket = load("ticket", TPL / "tools/agents/ticket.py")
+guard = load("gh_guard", TPL / "tools/agents/guard/gh")
+setup = load("agents_setup", TPL / "tools/agents/setup.py")
+LABELS = json.loads((TPL / "docs/agents/labels.json").read_text())
+SIG_CC = "Claude Code · Opus 5.5"
+SIG_OC = "OpenCode · Muse Contributor 1.3"
+
+SLICE = """Type: slice
+Part of: #10
+Blocked by: none
+
+## What to build
+Chapters are cut from story units, one per unit.
+
+## Behaviour
+A plan with 55 units yields 55 chapters.
+
+## Approach constraints
+ADR 0009: Python derives the value.
+
+## Verify
+`python3 -m pytest tests/test_chapters.py`
+
+## Acceptance criteria
+- [ ] `pytest tests/test_chapters.py` passes
+- [ ] gate run shows no chapter-count failures (probe)
+
+## Out of scope
+Stage 4 prose.
+"""
+
+PR = """Closes #12
+Part of #10
+Probes: pytest tests/ green 41/41
+
+## Summary
+Cut chapters from units.
+
+## Evidence
+Before: 7 chapters. After: 55, from `pytest -k chapters`.
+
+## Merge Danger
+Two-way door; touches the planner only.
+
+— OpenCode · Muse Contributor 1.3
+"""
+
+HANDOFF = """**Status:** done
+**Effect:** Plans now produce one chapter per story unit.
+**Did:** Cut chapters from units; PR #12
+**State:** branch ticket/12-cut @ abc1234; worktree none; .work/tickets/12/ cleaned; written outside the project: none
+**Proof:** pytest tests/ → 41 passed
+**Decisions:** Kept the old field name for now.
+**Left:** none
+**Next:** Review PR #12.
+**Questions:** none
+**Suggested skills:** code-review
+"""
+
+
+def comment(body, sig, at):
+    return {"body": f"{body}\n\n— {sig}", "createdAt": at}
+
+
+class Lint(unittest.TestCase):
+    def test_unfilled_templates_fail(self):
+        for t in ticket.TYPES:
+            body = (TPL / f"docs/agents/templates/{t}.md").read_text()
+            self.assertTrue(ticket.lint_ticket(body), f"blank {t} template should fail")
+        self.assertTrue(ticket.lint_pr((TPL / "docs/agents/templates/pr.md").read_text()))
+        self.assertTrue(ticket.lint_handoff((TPL / "docs/agents/templates/handoff.md").read_text()))
+
+    def test_filled_examples_pass(self):
+        self.assertEqual(ticket.lint_ticket(SLICE), [])
+        self.assertEqual(ticket.lint_pr(PR), [])
+        self.assertEqual(ticket.lint_handoff(HANDOFF), [])
+
+    def test_ticket_problems(self):
+        self.assertIn("Type line", ticket.lint_ticket("no header")[0])
+        p = ticket.lint_ticket(SLICE.replace("Stage 4 prose.", "TBD"))
+        self.assertTrue(any("placeholder" in x for x in p))
+        p = ticket.lint_ticket(SLICE.replace("- [ ] `pytest tests/test_chapters.py` passes", "- [ ] works correctly"))
+        self.assertTrue(any("names no proof" in x for x in p))
+        p = ticket.lint_ticket(SLICE.replace("## Verify", "## Verification"))
+        self.assertTrue(any("missing: ## Verify" in x for x in p))
+
+    def test_allowed_pending_phrases(self):
+        bug = (TPL / "docs/agents/templates/bug.md").read_text()
+        filled = bug.replace("Part of: #<parent> or none", "Part of: none") \
+                    .replace("Blocked by: none or #<n>, #<n>", "Blocked by: none")
+        for name in ["Effect", "Reproduce", "Expected vs actual", "Evidence", "Where found"]:
+            filled = filled.replace(f"## {name}\n", f"## {name}\nSomething concrete.\n")
+        filled = filled.replace("## Root cause\n", "## Root cause\nPending diagnosis.\n")
+        filled = filled.replace("- [ ]\n", "- [ ] regression test passes\n")
+        filled = filled.replace("## Out of scope\n", "## Out of scope\nOther stages.\n")
+        self.assertEqual(ticket.lint_ticket(filled), [])
+
+    def test_pr_and_handoff_problems(self):
+        self.assertTrue(any("Probes" in x for x in ticket.lint_pr(PR.replace("green 41/41", "<green|red>"))))
+        self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— OpenCode · Muse Contributor 1.3", ""))))
+        self.assertTrue(any("Status must be" in x for x in ticket.lint_handoff(HANDOFF.replace("done", "finished", 1))))
+
+
+class Labels(unittest.TestCase):
+    def test_status_count(self):
+        self.assertEqual(ticket.label_problems(["ready-for-agent"], LABELS), [])
+        self.assertTrue(ticket.label_problems(["ready-for-agent", "in-progress"], LABELS))
+        self.assertTrue(ticket.label_problems(["spec", "ready-for-agent"], LABELS))
+        self.assertEqual(ticket.label_problems(["spec"], LABELS), [])
+        self.assertEqual(ticket.label_problems(["needs-triage"], LABELS), [])
+        self.assertEqual(ticket.label_problems(["wayfinder:task"], LABELS), [])
+        self.assertTrue(ticket.label_problems([], LABELS))
+        self.assertEqual(ticket.label_problems([], LABELS, require_status=False), [])
+
+    def test_transitions(self):
+        self.assertTrue(ticket.allowed("ready-for-agent", "in-progress", LABELS))
+        self.assertTrue(ticket.allowed("", "ready-for-agent", LABELS))
+        self.assertFalse(ticket.allowed("ready-for-agent", "needs-review", LABELS))
+        self.assertFalse(ticket.allowed("landed-on-integration", "ready-for-agent", LABELS))
+
+    def test_colours_distinct(self):
+        colours = [l["color"].lower() for l in LABELS["status"]]
+        self.assertEqual(len(colours), len(set(colours)))
+
+
+class Comments(unittest.TestCase):
+    def test_claims(self):
+        cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z")]
+        self.assertIsNotNone(ticket.active_claim(cs))
+        cs.append(comment("Claim released\n\nstale", SIG_CC, "2026-11-14T11:00:00Z"))
+        self.assertIsNone(ticket.active_claim(cs))
+        unsigned = [{"body": "Claimed", "createdAt": "2026-11-13T10:00:00Z"}]
+        self.assertIsNone(ticket.active_claim(unsigned))
+
+    def test_batch_and_orchestrator(self):
+        cs = [comment("Batch\n\nTarget: ticket/40-batch", SIG_CC, "2026-11-13T10:00:00Z")]
+        self.assertEqual(ticket.active_batch(cs), "ticket/40-batch")
+        cs.append(comment("Batch ended", SIG_CC, "2026-11-13T12:00:00Z"))
+        self.assertIsNone(ticket.active_batch(cs))
+        oc = [comment("Orchestrator\n\nActive orchestrator for this project.\nSession: ab12cd34", SIG_CC, "2026-11-13T09:00:00Z")]
+        at = ticket.to_time("2026-11-13T09:10:00Z")
+        self.assertEqual(ticket.orchestrator_lock(oc, 12, at), "ab12cd34")
+        self.assertIsNone(ticket.orchestrator_lock(oc, 12, ticket.to_time("2026-11-13T22:00:00Z")), "expired")
+        oc.append(comment("Orchestrator\n\nHanded over: no active orchestrator.", SIG_CC, "2026-11-13T09:30:00Z"))
+        self.assertIsNone(ticket.orchestrator_lock(oc, 12, at))
+
+    def test_signature_and_format(self):
+        text = ticket.format_comment("Approved", "Ran it on my own inputs.", SIG_CC)
+        self.assertEqual(ticket.first_line(text), "Approved")
+        self.assertEqual(ticket.parse_signature(text), SIG_CC)
+        self.assertEqual(ticket.harness_of(SIG_OC), "OpenCode")
+
+    def test_worktree_path(self):
+        p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
+        self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))
+
+
+class Guard(unittest.TestCase):
+    def test_refusals(self):
+        self.assertTrue(guard.refusal(["pr", "merge", "12"]))
+        self.assertTrue(guard.refusal(["pr", "review", "12", "--approve"]))
+        self.assertTrue(guard.refusal(["issue", "close", "12"]))
+        self.assertTrue(guard.refusal(["issue", "edit", "12", "--add-label", "in-progress"]))
+        self.assertTrue(guard.refusal(["issue", "edit", "12", "--remove-label=needs-review"]))
+        self.assertTrue(guard.refusal(["label", "create", "x"]))
+
+    def test_passes(self):
+        self.assertIsNone(guard.refusal(["issue", "view", "12"]))
+        self.assertIsNone(guard.refusal(["pr", "create", "--title", "x"]))
+        self.assertIsNone(guard.refusal(["issue", "edit", "12", "--add-label", "bug"]))
+        self.assertIsNone(guard.refusal(["pr", "review", "12", "--comment", "-b", "x"]))
+
+
+class Fixes(unittest.TestCase):
+    """Unit checks for minor audit findings."""
+
+    def test_lint_todo_and_proof_words(self):
+        cleanup = SLICE.replace("Type: slice", "Type: cleanup")
+        cleanup = cleanup.replace("## What to build", "## What and why").replace("## Behaviour", "## Exact targets") \
+                         .replace("## Approach constraints", "## Safety").replace("## Verify\n`python3 -m pytest tests/test_chapters.py`\n\n", "")
+        cleanup = cleanup.replace("Chapters are cut from story units, one per unit.", "Remove stale TODO comments in planner.py.")
+        self.assertEqual(ticket.lint_ticket(cleanup), [], "a ticket about TODO comments isn't a placeholder")
+        vague = SLICE.replace("- [ ] `pytest tests/test_chapters.py` passes", "- [ ] It works and the owner is happy to run with it")
+        self.assertTrue(any("names no proof" in p for p in ticket.lint_ticket(vague)))
+
+    def test_pr_needs_closes_unless_aggregate(self):
+        part_only = PR.replace("Closes #12\n", "")
+        self.assertTrue(ticket.lint_pr(part_only, "ticket/12-x"))
+        self.assertEqual(ticket.lint_pr(part_only, "spec/1-x"), [])
+
+    def test_worktree_path_from_inside_a_worktree(self):
+        p = ticket.worktree_path(Path("/ws/.worktrees/demo/ticket-2-x"), "ticket/3-y")
+        self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-3-y"))
+
+    def test_mixed_timestamp_formats(self):
+        a, b = ticket.to_time("2026-11-13T15:00:00Z"), ticket.to_time("2026-11-13T11:30:00-04:00")
+        self.assertGreater(b, a, "11:30 Toronto (15:30 UTC) is later than 15:00 UTC")
+
+    def test_guard_bypasses_closed(self):
+        for argv in (["-R", "o/r", "pr", "merge", "5"], ["--repo=o/r", "issue", "close", "5"],
+                     ["issue", "create", "-l", "in-progress", "-t", "x"], ["issue", "create", "--label=needs-review"],
+                     ["api", "-X", "PUT", "repos/o/r/pulls/5/merge"], ["api", "repos/o/r/issues/5", "-f", "state=closed"],
+                     ["api", "--method", "POST", "repos/o/r/git/refs", "-f", "ref=refs/heads/x"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5"]))
+        self.assertIsNone(guard.refusal(["issue", "create", "-l", "bug", "-t", "x"]))
+
+    def test_guard_sees_past_flag_values_and_graphql(self):
+        for argv in (["api", "-H", "Accept: application/vnd.github+json", "-X", "PATCH", "repos/o/r/issues/5",
+                      "-f", "state=closed"],
+                     ["api", "--jq", ".a/.b", "-X", "PUT", "repos/o/r/pulls/5/merge"],
+                     ["api", "graphql", "-f", "query=mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}"],
+                     ["pr", "edit", "5", "--add-label", "needs-review"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "graphql", "-f", "query={viewer{login}}"]))
+        self.assertIsNone(guard.refusal(["api", "-H", "Accept: application/vnd.github+json", "repos/o/r/issues/5"]))
+
+    def test_claude_hook_blocks_raw_merges(self):
+        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        def run(cmd):
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            return subprocess.run([sys.executable, str(hook)], input=payload, text=True, capture_output=True).returncode
+        self.assertEqual(run("cd x && FOO=1 gh -R o/r pr merge 5"), 2)
+        self.assertEqual(run("gh api graphql -f query='mutation{closeIssue(input:{issueId:\"x\"}){clientMutationId}}'"), 2)
+        self.assertEqual(run("gh issue view 5 | head"), 0)
+        self.assertEqual(run("python3 tools/agents/ticket.py merge 5"), 0)
+        payload = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "x"}})
+        self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True).returncode, 0)
+
+    def test_global_rule_conflicts_detected(self):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "ws/.claude").mkdir(parents=True)
+        (tmp / "ws/.claude/CLAUDE.md").write_text("Approve → comment; the human merges.\n")
+        repo = tmp / "ws/demo"; repo.mkdir()
+        found = setup.global_rule_conflicts(repo)
+        self.assertTrue(any("the human merges" in f for f in found))
+        (tmp / "ws/.claude/CLAUDE.md").write_text(setup.GOVERNS_LINE + "\nApprove → comment; the human merges.\n")
+        self.assertFalse([f for f in setup.global_rule_conflicts(repo) if str(tmp) in f])
+        shutil.rmtree(tmp)
+
+
+class ReadmeNumbers(unittest.TestCase):
+    def test_word_counts_are_current(self):
+        w = lambda p: len(Path(p).read_text().split())
+        readme = (MASTER / "README.md").read_text()
+        steps = [w(p) for p in (TPL / "docs/agents/steps").glob("*.md")]
+        skills = sorted((w(p / "SKILL.md"), p.name) for p in (TPL / "skills").iterdir()
+                        if p.is_dir() and p.name != "bt-work")
+        expected = [
+            f"| Always | {w(TPL / 'AGENTS.md') + w(TPL / 'CLAUDE.md'):,} |",
+            f"| Starting any work | {w(TPL / 'skills/bt-work/SKILL.md'):,} |",
+            f"| {min(steps):,}–{max(steps):,} each ({len(steps)} files) |",
+            f"{skills[0][0]:,} ({skills[0][1]}) to {skills[-1][0]:,} ({skills[-1][1]})",
+            f"| Orchestrator only | {w(TPL / 'docs/agents/orchestrator.md'):,} |",
+            f"| Looking up a GitHub rule | {w(TPL / 'docs/agents/contract.md'):,} |",
+            f"| Never | {w(MASTER / 'DESIGN.md'):,} |",
+        ]
+        for e in expected:
+            with self.subTest(expected=e):
+                self.assertIn(e, readme, "README word counts are stale; recompute them")
+
+
+# ---------------------------------------------------------------- skills
+
+import re
+
+SKILLS = TPL / "skills"
+SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
+COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
+
+
+def frontmatter(text):
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    return dict(re.findall(r"^(\w[\w-]*):\s*(.*)$", m.group(1), re.M)) if m else {}
+
+
+class Skills(unittest.TestCase):
+    def test_ours_listed_match_folders(self):
+        dirs = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+        self.assertEqual(dirs, set(SKILLS_CFG["ours"]))
+
+    def test_each_skill_is_callable_and_traceable(self):
+        for name in SKILLS_CFG["ours"]:
+            text = (SKILLS / name / "SKILL.md").read_text()
+            fm = frontmatter(text)
+            with self.subTest(skill=name):
+                self.assertEqual(fm.get("name"), name)
+                self.assertTrue(fm.get("description"))
+                self.assertNotIn("disable-model-invocation", text)
+                if name != "bt-work":
+                    self.assertRegex(text, r"Derived from mattpocock/skills .* \(computedHash [0-9a-f]{12}\)")
+
+    def test_no_references_to_superseded_or_excluded_skills(self):
+        names = SKILLS_CFG["superseded"] + SKILLS_CFG["excluded"]
+        alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+        # A skill reference: the Skill tool, "the X skill", "skill X", or a /slash command.
+        bare = re.compile(r"(?:Skill tool (?:with|for) [\"`]|skills? [\"`])(" + alt + r")[\"`]"
+                          r"|[\"`](" + alt + r")[\"`] skill\b"
+                          r"|(?<![\w./-])/(" + alt + r")\b(?![./-])")
+        docs = list(SKILLS.rglob("*.md")) + list((TPL / "docs/agents").rglob("*.md")) + [TPL / "AGENTS.md"]
+        # Example ticket text and the attribution note name things on purpose.
+        exempt = {"skills/bt-triage/AGENT-BRIEF.md", "skills/bt-pr/CREDITS.md"}
+        for p in docs:
+            if str(p.relative_to(TPL)) in exempt:
+                continue
+            hits = [h for t in bare.findall(p.read_text()) for h in t if h]
+            with self.subTest(file=str(p.relative_to(TPL))):
+                self.assertEqual(hits, [], f"bare references to Matt's originals: {hits}")
+
+    def test_no_tmp_in_skills(self):
+        for p in SKILLS.rglob("SKILL.md"):
+            with self.subTest(file=str(p.relative_to(TPL))):
+                text = re.sub(r"never `/tmp`|not `/tmp`|never /tmp", "", p.read_text())
+                self.assertNotRegex(text, r"(?<![\w.])/tmp\b|\$TMPDIR")
+
+    def test_paths_and_commands_exist(self):
+        docs = list(SKILLS.rglob("*.md")) + list((TPL / "docs/agents").rglob("*.md")) + [TPL / "AGENTS.md"]
+        for p in docs:
+            text = p.read_text()
+            for ref in re.findall(r"`((?:docs/agents/|steps/|templates/)[\w./-]+\.(?:md|json))`", text):
+                path = TPL / ref if ref.startswith("docs/") else TPL / "docs/agents" / ref
+                if not path.exists() and ref.startswith(("steps/", "templates/")):
+                    path = TPL / "docs/agents" / ref
+                with self.subTest(file=str(p.relative_to(TPL)), ref=ref):
+                    self.assertTrue(path.exists(), f"{ref} doesn't exist")
+            for cmd in re.findall(r"ticket\.py\s+([a-z][a-z-]+)", text):
+                with self.subTest(file=str(p.relative_to(TPL)), cmd=cmd):
+                    self.assertIn(cmd, COMMANDS | {"py"})
+
+
+class EverySkillIsUsed(unittest.TestCase):
+    """No dead skills: each one is reached from what agents load at the start."""
+
+    def test_reachable_from_router(self):
+        cfg = SKILLS_CFG
+        names = cfg["ours"] + cfg["required"] + cfg.get("optional", [])
+        steps = {p.name for p in (TPL / "docs/agents/steps").glob("*.md")}
+
+        def text(n):
+            p = SKILLS / n / "SKILL.md" if n in cfg["ours"] else TPL / n
+            return p.read_text() if p.exists() else ""
+
+        def refs(t):
+            out = {n for n in names if re.search(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", t)}
+            out |= {"docs/agents/" + m for m in re.findall(r"((?:steps|templates)/[\w.-]+\.md)", t)}
+            out |= {"docs/agents/steps/" + m for m in re.findall(r"`([\w-]+\.md)`", t) if m in steps}
+            return out
+
+        seen, stack = set(), ["AGENTS.md", "docs/agents/orchestrator.md", "bt-work"]
+        while stack:
+            n = stack.pop()
+            if n not in seen:
+                seen.add(n)
+                stack += refs(text(n)) - seen
+        self.assertEqual([n for n in names if n not in seen], [], "skills nothing leads to")
+        self.assertEqual(sorted(s for s in steps if "docs/agents/steps/" + s not in seen), [],
+                         "step files the router never reaches")
+
+
+# ---------------------------------------------------------------- setup
+
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.ws = self.tmp / "workspace"
+        self.proj = self.ws / "demo"
+        self.proj.mkdir(parents=True)
+        git("init", "-q", cwd=self.proj)
+        git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
+        self.master = self.tmp / "baton"
+        shutil.copytree(MASTER / "template", self.master / "template")
+        self.setup_py = self.master / "template/tools/agents/setup.py"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_py(self, *args, cwd):
+        return subprocess.run([sys.executable, *map(str, args)], cwd=cwd, capture_output=True, text=True)
+
+    def test_install_check_sync(self):
+        v = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
+        major, minor = int(v.group(1)), int(v.group(2))
+        cur, nxt, big = f"{major}.{minor}", f"{major}.{minor + 1}", f"{major + 1}.0"
+        (self.proj / "AGENTS.md").write_text("# Old rules\n")
+        r = self.run_py(self.setup_py, "install", "--project", self.proj, "--verify", "pytest -q", cwd=self.proj)
+        self.assertIn("MIGRATION: 1 existing files differ", r.stdout)
+        self.assertEqual((self.proj / "AGENTS.md").read_text(), "# Old rules\n", "existing file untouched")
+        self.assertTrue((self.proj / ".work").is_dir())
+        self.assertTrue((self.ws / ".worktrees/demo").is_dir())
+        self.assertIn(".work/", (self.proj / ".gitignore").read_text())
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["verify_command"], "pytest -q")
+        for d in (".claude", ".agents"):
+            self.assertTrue((self.proj / d / "skills/bt-work/SKILL.md").exists(), f"bt-work missing in {d}")
+        man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
+        self.assertEqual(man["contract_version"], cur)
+
+        q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", "--harness", "Claude Code", cwd=self.proj)
+        self.assertIn("You are the ORCHESTRATOR here", q.stdout)
+        self.assertIn(f"[agents] Contract {cur}", q.stdout)
+
+        # A secret file inside the repo is reported by path, never by contents.
+        (self.proj / ".env").write_text("KEY=super-secret-value\n")
+        q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        self.assertIn("secret files inside the repo", q.stdout)
+        self.assertNotIn("super-secret-value", q.stdout)
+
+        # MINOR master update applies; a hand-edited file is left alone.
+        contract = self.master / "template/docs/agents/contract.md"
+        contract.write_text(contract.read_text().replace(f"Contract-Version: {cur}", f"Contract-Version: {nxt}"))
+        (self.master / "template/docs/agents/steps/after.md").write_text("# After (v1.1)\n")
+        (self.proj / "docs/agents/steps/review.md").write_text("hand edit\n")
+        (self.master / "template/docs/agents/steps/review.md").write_text("# Review (v1.1)\n")
+        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.assertIn(f"Contract {cur} → {nxt}", s.stdout)
+        self.assertEqual((self.proj / "docs/agents/steps/after.md").read_text(), "# After (v1.1)\n")
+        self.assertEqual((self.proj / "docs/agents/steps/review.md").read_text(), "hand edit\n")
+        self.assertIn("CONFLICT docs/agents/steps/review.md", s.stdout)
+
+        # A file retired from the master copy is removed from the project.
+        (self.master / "template/docs/agents/steps/paid-run.md").unlink()
+        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.assertFalse((self.proj / "docs/agents/steps/paid-run.md").exists())
+        self.assertIn("removed  docs/agents/steps/paid-run.md", s.stdout)
+
+        # MAJOR needs the owner's approval.
+        contract.write_text(contract.read_text().replace(f"Contract-Version: {nxt}", f"Contract-Version: {big}"))
+        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.assertIn("MAJOR update", s.stdout)
+        self.assertEqual(s.returncode, 1)
+
+    def test_skills_resolved_by_path(self):
+        skills = self.ws / ".agents/skills"
+        cfg = json.loads((TPL / "docs/agents/skills.json").read_text())
+        for name in cfg["required"]:
+            (skills / name).mkdir(parents=True)
+            (skills / name / "SKILL.md").write_text(f"# {name}\n")
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        resolved = json.loads((self.proj / ".work/skills.json").read_text())
+        self.assertTrue(set(cfg["required"]) <= set(resolved))
+        self.assertTrue(resolved["codebase-design"].startswith(str(skills)))
+
+
+if __name__ == "__main__":
+    unittest.main()

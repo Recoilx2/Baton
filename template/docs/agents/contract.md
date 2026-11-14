@@ -1,0 +1,182 @@
+# GitHub contract
+
+Contract-Version: 1.2
+
+The same in every repo; don't edit it here. Project-specific settings and rules
+go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
+below goes through `python3 tools/agents/ticket.py`, so label, comment and
+signature always happen together, the same way in every harness.
+
+## Identity
+
+- One shared GitHub account. Sign every comment and PR body with a last line
+  `— <harness> · <model>` (`ticket.py` adds it; pass `--as` or set
+  `AGENT_SIGNATURE`).
+- Keywords are the first line of a signed comment: `Claimed`,
+  `Claim released`, `Handoff`, `Reviewing`, `Approved`, `Changes requested`,
+  `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Orchestrator`.
+- Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
+  rejects self-approval on one account (HTTP 422).
+- Repos are private by default. Still never post secrets, tokens, `.env`
+  contents or raw logs in issues, PRs or comments. Evidence files committed to
+  a branch have secrets redacted first.
+
+## Labels
+
+Defined in `docs/agents/labels.json`; apply with `ticket.py labels --apply`.
+
+| Status (exactly one) | Meaning |
+|---|---|
+| `ready-for-agent` | Matches its template; startable once no open blockers |
+| `in-progress` | Claimed |
+| `needs-review` | PR open; a different harness reviews |
+| `needs-info` | Waiting on an owner decision |
+| `ready-for-human` | Agents stop; the owner decides |
+| `landed-on-integration` | Merged into an integration branch; open until `main` |
+
+- `spec` parents carry `spec` only. `needs-triage` means no status yet.
+- `wayfinder:*` issues are exempt from the status count.
+- `bug` / `enhancement` are triage categories for raw issues only; filed
+  tickets use their `Type:` line.
+- Blocked is never a label: use GitHub's native dependencies.
+
+Allowed moves (anything else is refused):
+
+| From | To |
+|---|---|
+| no status | `ready-for-agent` (`check --promote`; a decision goes to `needs-info`), `needs-info`, `ready-for-human` |
+| `ready-for-agent` | `in-progress` (`claim`), `needs-info`, `ready-for-human` |
+| `in-progress` | `needs-review` / `ready-for-agent` / `needs-info` (`handoff` done / partial / stuck) |
+| `needs-review` | `ready-for-agent` (changes), `landed-on-integration` (`merge`), `needs-info` (review limit) |
+| `needs-info` | `ready-for-agent`, `ready-for-human`, `needs-review` (owner accepts as is) (`set`, with the owner's answer) |
+| `ready-for-human` | `ready-for-agent`, `needs-info` |
+
+## Commands
+
+| Do | Command |
+|---|---|
+| Check a draft offline | `ticket.py lint ticket\|pr\|handoff <file>` |
+| File a ticket | `ticket.py new --title T --file body.md [--parent P] [--blocked-by N,M] [--from N]` |
+| Wayfinder map or ticket | `ticket.py new --title T --file body.md --label wayfinder:<type>` (no template; never a status) |
+| Add a blocking edge later | `ticket.py block <n> --by <m>` |
+| Check / promote | `ticket.py check <n> [--promote]` (promote: orchestrator) |
+| Claim | `ticket.py claim <n>` |
+| Hand off (claimant only) | `ticket.py handoff <n> --file handoff.md` |
+| Other status moves | `ticket.py set <n> <status> --note "<why>" [--owner "<owner's words>"]` |
+| Review | `ticket.py review <pr> start`, then `approved` or `changes --file findings.md` |
+| Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` |
+| Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
+| Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
+| Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
+| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided --file f` |
+| Orchestrator lock | `ticket.py orchestrator claim [--spec <n>] [--session <token>]` / `handover --session <token>` |
+| Audit | `ticket.py audit [--timeline]` |
+| Status | `ticket.py status` |
+| Stale claims | `ticket.py stale [--release]` |
+| Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
+
+Add `--dry-run` to any command to print the `gh` calls instead of making them.
+
+## Tickets
+
+- Templates: `docs/agents/templates/<type>.md`. Types: `slice`, `bug`,
+  `decision`, `spec`, `cleanup`, `research`.
+- Every ticket has `Type:`, `Part of:` and `Blocked by:` lines, the type's
+  sections, `## Acceptance criteria` (checkboxes, each naming its proof:
+  command, probe or test) and `## Out of scope`. No `TBD`, `TODO` or `<...>`.
+- Sub-issues for parents (`--parent`); native dependencies for blocking
+  (`--blocked-by`), also written in the `Blocked by:` line.
+- Bugs found anywhere are filed on the bug template (`new --from <n>`), never
+  left as a comment.
+
+## Close rules (orchestrator)
+
+| Type | Closes as completed when |
+|---|---|
+| slice, bug, cleanup | Its commit is on `main` (`--commit <sha>`) |
+| decision | The owner has answered (`--answer <comment URL>`) |
+| research | The findings are linked (`--findings <link>`) |
+| spec | Never by agents; the owner closes it |
+| wayfinder ticket | Its answer is posted (`--answer <comment URL>`, or `--findings`) |
+
+Not-planned, duplicate and wontfix closes need `--note` with the reason.
+Merging into `main` closes its tickets and any landed tickets now on `main`.
+
+## Status moves
+
+- `in-progress` comes only from `claim`; `landed-on-integration` only from
+  `merge`; `needs-review` from a `done` handoff (or, from `needs-info`, when
+  the owner accepts the work as it is).
+- `handoff` moves only the claimant's own `in-progress` ticket. On a
+  `needs-info` ticket it may only be `stuck`, which records state and keeps
+  the ticket waiting on the owner.
+- The implementer's only `set` is its own in-progress ticket to `needs-info`
+  (a question for the owner). Every other `set` is the orchestrator's.
+- Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
+  words.
+- Notes: `Decided` and `Report` are the orchestrator's; `Ladder` and
+  `Batch report` the implementer's. Contract keywords (`Claimed`, `Batch`,
+  `Approved`, …) are written only by their own commands.
+- Specs and decision tickets are never claimed.
+
+## Branches and merges
+
+- Names: `ticket/<n>-<slug>`; `spec/<n>-<slug>` (integration, made by
+  `ticket.py integration`); `batch/<spec>-<time>` (made by `batch start`);
+  `prototype/<name>` and `research/<name>` (never merged; deleted when their
+  ticket closes).
+- A ticket's base is its active batch's branch, else its spec's integration
+  branch, else `main`; `claim` prints it. Commit messages include `#<n>`.
+- Worktrees: the path `ticket.py worktree <branch>` prints
+  (`<workspace>/.worktrees/<repo>/<branch>`). Remove only after merge, with
+  `git worktree remove` (no force), then `git worktree prune`.
+- One session pushes a branch. Bring the base in with `git merge
+  origin/<base>`, never a rebase or force-push of a pushed branch. Push fixes
+  to the open PR's branch; one PR per ticket.
+- The orchestrator merges, with a merge commit, the PR title as subject and
+  the `Probes:` line as body. `merge` checks everything before it writes:
+  - the branch contains the base's latest commit;
+  - every `Closes` ticket is `needs-review`, and none is a spec;
+  - the latest review is `Approved`, after any `Changes requested`, for the
+    PR's current head commit (`approved` records it; a later push needs a new
+    approval).
+- Who approves:
+  - Ticket PRs: a different harness than the author.
+  - Integration and batch PRs (`spec/*`, `batch/*` heads): the orchestrator's
+    own review, since they only carry already-handled tickets.
+  - Into `main`: also the owner's go-ahead in that session.
+  - Batch run: the implementer merges ticket PRs into the `batch/*` branch
+    the orchestrator set, on a green `Probes:` line, with no `Approved`.
+    `batch end` opens the batch PR; the orchestrator reviews and merges it.
+- The implementer never merges into a shared branch outside a batch run.
+
+## PR body
+
+Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
+`Probes: <command> <green|red + reason>` line, then `## Summary`,
+`## Evidence`, `## Merge Danger`, then the signature line.
+
+## Claims
+
+- `claim` refuses if another signed claim is active or the ticket has open
+  blockers.
+- A claim with no commits on its branch and no signed comments for
+  `stale_claim_hours` (default 24) is released by housekeeping; branch and
+  work are kept. Tickets in an active batch are exempt.
+- One active orchestrator per project: `ticket.py orchestrator claim` on the
+  active spec (`active_spec` in project.json). Renew it each session start
+  with your `--session` token; hand it over at session end. An unrenewed
+  claim expires after `orchestrator_lock_hours` (default 12). Other sessions
+  stay read-only while it's held.
+
+## Enforcement
+
+- The gh guard refuses raw `gh pr merge`, `gh issue close`, `gh pr review
+  --approve`, status labels (on edit or create), label definitions and raw
+  `gh api` writes to merges, labels, issue state and branches, and says which
+  `ticket.py` command to use. Claude Code runs it as a PreToolUse hook
+  (`.claude/settings.json`); other harnesses put `tools/agents/guard` first
+  on their PATH (recorded in `project.md`).
+- `.github/workflows/agents-contract.yml` checks every issue and PR on open
+  and edit, comments when one breaks the contract, and reopens a slice, bug
+  or cleanup closed without its commit on `main`.

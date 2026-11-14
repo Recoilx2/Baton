@@ -1,0 +1,42 @@
+---
+name: bt-implement-spec
+description: "Run an owner-approved batch run: implement the named tickets of a spec onto the batch's target branch, frontier first, with one implementer subagent and one PR per ticket, merging each on a green Probes line. Use only when the orchestrator has started a batch (`ticket.py batch start`; each ticket carries a signed `Batch` comment naming the target), per docs/agents/steps/batch.md, or when the owner says to run implement-spec over named tickets. For a single ticket, use docs/agents/steps/build.md instead."
+---
+<!-- Derived from mattpocock/skills skills/engineering/implement-spec/SKILL.md (computedHash c3474ef32086), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+
+You are running an approved batch run (`docs/agents/steps/batch.md`). The orchestrator has started it, and each ticket in the run carries a signed `Batch` comment naming the **target** branch and the tickets in the run. These tickets describe how to implement part of a spec.
+
+The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If the setup looks missing, run `python3 tools/agents/setup.py check`.
+
+The goal is every ticket in the run merged into the target branch through its own PR and handed off, ready for the orchestrator to review the whole batch.
+
+The tickets are not a list of steps. They are a **task graph** with blocking relationships between them (GitHub's native dependencies). This means there is always a **frontier** of tickets which are ready to be grabbed: those with no open blockers.
+
+Start every subagent with a fresh context window.
+
+Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
+
+**Implementer subagents** should be run in the background where possible for maximum concurrency.
+
+## Steps
+
+1. Read the spec and the tickets in the run to understand the task graph. Read the target branch from the tickets' `Batch` comment (`Target: <branch>`). It is the `batch/<spec>-<time>` branch the orchestrator's `ticket.py batch start` created from the integration branch. Use it as it is; never create one yourself.
+
+2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. It saves its markdown notes in `.work/`, where all future subagents can read them. This lets **implementer subagents** focus on implementation rather than exploration.
+
+3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Each implementer subagent:
+   - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
+   - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it is based on the target before starting, and resets onto it if not;
+   - builds it by `docs/agents/steps/build.md` steps 2–8, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review`, then one PR into the target written with `bt-pr`, then a `done` handoff;
+   - keeps its notes and temp files in `.work/tickets/<n>/`;
+   - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
+
+4. Once a ticket's PR has a green `Probes:` line, merge it with a **merger subagent**: merge the target's latest commit into the ticket branch (`git merge origin/<target>`, never a rebase), re-verify, push, then `python3 tools/agents/ticket.py merge <pr> --batch`.
+
+5. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency. A stuck ticket stops only the tickets that depend on it; carry on with the rest.
+
+6. Once every ticket is merged or stuck, stop building. Leave the review to the orchestrator, which reviews the whole batch diff (`docs/agents/steps/review.md`).
+
+7. Resolve each ticket with a handoff (`python3 tools/agents/ticket.py handoff <n> --file .work/tickets/<n>/handoff.md`, from `docs/agents/templates/handoff.md`): merged tickets carry the `done` handoff from build step 8; post a `stuck` handoff on each stuck ticket. Tickets stay open; the close rules belong to the orchestrator. Then tell the orchestrator with `python3 tools/agents/ticket.py note <spec> --keyword "Batch report" --file .work/batch-report.md`: what landed, what's stuck, and the target branch.
+
+8. Clean up the worktrees of merged tickets: `git worktree remove <path>` (no force), then `git worktree prune`. Keep stuck tickets' worktrees, and name them in their handoffs.

@@ -1,0 +1,13 @@
+{
+  "orchestrator": "Claude Code",
+  "implementer": "OpenCode",
+  "main_branch": "main",
+  "verify_command": "",
+  "evidence_dir": "evidence",
+  "paid_run_switch": "PAID_RUN",
+  "stale_claim_hours": 24,
+  "review_rounds": 2,
+  "ladders_per_ticket": 2,
+  "active_spec": null,
+  "orchestrator_lock_hours": 12
+}

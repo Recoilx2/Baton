@@ -1,0 +1,273 @@
+"""An in-memory GitHub and git for scenario tests.
+
+FakeGitHubRunner answers the exact `gh` and `git` commands ticket.py runs,
+keeping state: issues, PRs, labels, comments, blocking edges, a label
+timeline, branches as sets of commits, and a clock that moves forward on
+every write. Unknown commands raise, so a new command in ticket.py can't
+silently pass.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+
+import ticket
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.now = dt.datetime(2026, 11, 13, 9, 0, tzinfo=dt.timezone.utc)
+        self.items: dict[int, dict] = {}   # issues and PRs share one number space
+        self.labels: dict[str, dict] = {}
+        self.branches: dict[str, set[str]] = {"main": {"c0"}}
+        self.heads: dict[str, str] = {"main": "c0"}
+        self.commit_time: dict[str, str] = {"c0": self.iso()}
+        self.next = 1
+        self.local_branches: set[str] = set()
+        self.worktrees: list[tuple[str, str]] = []
+
+    # clock -----------------------------------------------------------------
+    def iso(self) -> str:
+        return self.now.isoformat().replace("+00:00", "Z")
+
+    def tick(self, minutes: float = 1):
+        self.now += dt.timedelta(minutes=minutes)
+
+    # helpers used by scenarios -------------------------------------------
+    def commit(self, branch: str, base: str | None = None) -> str:
+        self.tick()
+        if branch not in self.branches:
+            self.branches[branch] = set(self.branches[base or "main"])
+        sha = hashlib.sha1(f"{branch}{self.now}".encode()).hexdigest()[:12]
+        self.branches[branch].add(sha)
+        self.heads[branch] = sha
+        self.commit_time[sha] = self.iso()
+        return sha
+
+    def merge_in(self, branch: str, other: str):
+        """`git merge origin/<other>` into branch: a merge commit, no rewrite."""
+        self.branches[branch] |= self.branches[other]
+        self.commit(branch)
+
+    def open_pr(self, title: str, body: str, head: str, base: str) -> int:
+        self.tick()
+        n = self.next; self.next += 1
+        self.items[n] = {"kind": "pr", "number": n, "title": title, "body": body, "state": "OPEN",
+                         "headRefName": head, "baseRefName": base, "comments": [],
+                         "mergeCommit": None, "mergedAt": None}
+        return n
+
+    def raw_label(self, n: int, name: str):
+        """A label change made outside ticket.py (what the guard exists to stop)."""
+        self.tick()
+        self.items[n]["labels"].add(name)
+        self.items[n]["events"].append({"event": "labeled", "label": {"name": name}, "created_at": self.iso()})
+
+    def raw_comment(self, n: int, body: str):
+        self.tick()
+        self.items[n]["comments"].append({"body": body, "createdAt": self.iso()})
+
+    # views ---------------------------------------------------------------
+    def issue_view(self, n: int) -> dict:
+        i = self.items[n]
+        return {"number": n, "title": i["title"], "body": i["body"], "state": i["state"],
+                "createdAt": i["createdAt"],
+                "stateReason": i.get("stateReason"), "labels": [{"name": l} for l in sorted(i["labels"])],
+                "comments": list(i["comments"]), "updatedAt": i["comments"][-1]["createdAt"] if i["comments"] else self.iso()}
+
+    def pr_view(self, n: int) -> dict:
+        p = self.items[n]
+        return {"number": n, "title": p["title"], "body": p["body"], "state": p["state"],
+                "headRefName": p["headRefName"], "headRefOid": self.heads.get(p["headRefName"]),
+                "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
+                "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"]}
+
+    def open_blockers(self, n: int) -> int:
+        return sum(1 for b in self.items[n]["blocked_by"] if self.items[b]["state"] == "OPEN")
+
+
+def _opt(args: list[str], name: str, default=None):
+    return args[args.index(name) + 1] if name in args else default
+
+
+class FakeGitHubRunner(ticket.Runner):
+    def __init__(self, gh: FakeGitHub, dry_run: bool = False):
+        super().__init__(Path("/nonexistent/demo"), dry_run)
+        self.gh = gh
+
+    def ok(self, args: list[str]) -> bool:
+        if args[:2] == ["git", "rev-parse"]:
+            ref = args[-1]
+            if ref.startswith("refs/remotes/origin/"):
+                return ref.removeprefix("refs/remotes/origin/") in self.gh.branches
+            return ref.removeprefix("refs/heads/") in self.gh.local_branches
+        if args[:3] == ["git", "merge-base", "--is-ancestor"]:
+            a, b = args[3], args[4]
+            def commits(ref):
+                ref = ref.removeprefix("origin/")
+                return self.gh.branches.get(ref, {ref})
+            return commits(a) <= commits(b)
+        raise AssertionError(f"unexpected ok() call: {args}")
+
+    def run(self, args, write=False, check=True, input=None) -> str:
+        g = self.gh
+        if write and self.dry_run:
+            print("DRY-RUN:", " ".join(args))
+            return ""
+        if args[0] == "git":
+            if args[1] == "fetch":
+                return ""
+            if args[1] == "worktree":
+                g.worktrees.append((args[-2] if "-b" not in args else args[args.index("-b") + 1], " ".join(args)))
+                return ""
+            if args[1] == "ls-remote":
+                return "".join(f"{sha}\trefs/heads/{b}\n" for b, s in g.branches.items() for sha in list(s)[:1])
+            if args[1] == "log":
+                return ""
+            raise AssertionError(f"unexpected git call: {args}")
+        assert args[0] == "gh", args
+        group, verb, rest = args[1], args[2] if len(args) > 2 else "", args[3:]
+        if group == "repo" and verb == "view":
+            return json.dumps({"nameWithOwner": "o/demo"})
+        if group == "issue":
+            return self._issue(verb, rest, input)
+        if group == "pr":
+            return self._pr(verb, rest, input)
+        if group == "label":
+            if verb == "list":
+                return json.dumps(list(g.labels.values()))
+            if verb == "create":
+                g.labels[rest[0]] = {"name": rest[0], "color": _opt(rest, "--color"),
+                                     "description": _opt(rest, "--description")}
+                return ""
+        if group == "api":
+            return self._api(args[2:])
+        raise AssertionError(f"unexpected gh call: {args}")
+
+    # -- gh issue ---------------------------------------------------------
+    def _issue(self, verb, rest, input):
+        g = self.gh
+        if verb == "view":
+            n = int(rest[0])
+            view = g.issue_view(n)
+            if _opt(rest, "--json") == "comments":
+                return json.dumps({"comments": view["comments"]})
+            return json.dumps(view)
+        if verb == "create":
+            g.tick()
+            n = g.next; g.next += 1
+            labels = {rest[i + 1] for i, a in enumerate(rest) if a == "--label"}
+            blocked = {int(x) for x in (_opt(rest, "--blocked-by") or "").split(",") if x}
+            g.items[n] = {"kind": "issue", "number": n, "title": _opt(rest, "--title"), "body": input,
+                          "state": "OPEN", "stateReason": None, "labels": labels, "comments": [],
+                          "createdAt": g.iso(),
+                          "blocked_by": blocked, "parent": _opt(rest, "--parent"), "events": []}
+            for l in labels:
+                g.items[n]["events"].append({"event": "labeled", "label": {"name": l}, "created_at": g.iso()})
+            return f"https://github.com/o/demo/issues/{n}\n"
+        if verb == "edit":
+            n = int(rest[0]); g.tick()
+            item = g.items[n]
+            for i, a in enumerate(rest):
+                if a == "--add-label":
+                    item["labels"].add(rest[i + 1])
+                    item["events"].append({"event": "labeled", "label": {"name": rest[i + 1]}, "created_at": g.iso()})
+                if a == "--remove-label":
+                    item["labels"].discard(rest[i + 1])
+                    item["events"].append({"event": "unlabeled", "label": {"name": rest[i + 1]}, "created_at": g.iso()})
+                if a == "--add-blocked-by":
+                    item["blocked_by"].add(int(rest[i + 1]))
+            return ""
+        if verb == "comment":
+            n = int(rest[0]); g.tick()
+            g.items[n]["comments"].append({"body": input, "createdAt": g.iso()})
+            return ""
+        if verb == "close":
+            n = int(rest[0]); g.tick()
+            g.items[n]["state"] = "CLOSED"
+            g.items[n]["stateReason"] = "COMPLETED" if _opt(rest, "--reason") == "completed" else "NOT_PLANNED"
+            return ""
+        if verb == "reopen":
+            g.items[int(rest[0])]["state"] = "OPEN"
+            return ""
+        if verb == "list":
+            state, label = _opt(rest, "--state", "open").upper(), _opt(rest, "--label")
+            out = []
+            for i in g.items.values():
+                if i["kind"] != "issue":
+                    continue
+                if state != "ALL" and i["state"] != state:
+                    continue
+                if label and label not in i["labels"]:
+                    continue
+                out.append(g.issue_view(i["number"]))
+            return json.dumps(out)
+        raise AssertionError(f"unexpected gh issue {verb}")
+
+    # -- gh pr ------------------------------------------------------------
+    def _pr(self, verb, rest, input):
+        g = self.gh
+        if verb == "view":
+            n = int(rest[0]); view = g.pr_view(n)
+            if _opt(rest, "--json") == "comments":
+                return json.dumps({"comments": view["comments"]})
+            return json.dumps(view)
+        if verb == "comment":
+            g.tick(); g.items[int(rest[0])]["comments"].append({"body": input, "createdAt": g.iso()})
+            return ""
+        if verb == "create":
+            g.tick()
+            n = g.next; g.next += 1
+            g.items[n] = {"kind": "pr", "number": n, "title": _opt(rest, "--title"), "body": input,
+                          "state": "OPEN", "headRefName": _opt(rest, "--head"), "baseRefName": _opt(rest, "--base"),
+                          "comments": [], "mergeCommit": None, "mergedAt": None}
+            return f"https://github.com/o/demo/pull/{n}\n"
+        if verb == "merge":
+            n = int(rest[0]); p = g.items[n]; g.tick()
+            if p["state"] != "OPEN":
+                raise AssertionError(f"gh pr merge on a {p['state']} PR")
+            sha = hashlib.sha1(f"merge{n}{g.now}".encode()).hexdigest()[:12]
+            g.branches[p["baseRefName"]] |= g.branches[p["headRefName"]] | {sha}
+            g.heads[p["baseRefName"]] = sha
+            g.commit_time[sha] = g.iso()
+            p.update(state="MERGED", mergeCommit={"oid": sha}, mergedAt=g.iso())
+            # GitHub closes "Closes #n" issues only on merges into the default branch.
+            if p["baseRefName"] == "main":
+                for r in ticket.closing_refs(p["body"]):
+                    g.items[r]["state"], g.items[r]["stateReason"] = "CLOSED", "COMPLETED"
+            return ""
+        if verb == "list":
+            return json.dumps([g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"])
+        raise AssertionError(f"unexpected gh pr {verb}")
+
+    # -- gh api -----------------------------------------------------------
+    def _api(self, rest):
+        g = self.gh
+        if rest[0] == "--method" and rest[1] == "POST" and rest[2].endswith("/git/refs"):
+            ref = _opt(rest, "-f", "").removeprefix("ref=refs/heads/")
+            sha = [x for x in rest if x.startswith("sha=")][0].removeprefix("sha=")
+            base = next(b for b, h in g.heads.items() if h == sha)
+            g.branches[ref] = set(g.branches[base]); g.heads[ref] = sha
+            return ""
+        if "/git/ref/heads/" in rest[0]:
+            return g.heads[rest[0].split("/git/ref/heads/", 1)[1]] + "\n"
+        if rest[0] == "--method" and rest[1] == "DELETE":
+            parts = rest[2].split("/")  # repos/o/demo/issues/<child>/dependencies/blocked_by/<id>
+            child, blocker = int(parts[4]), int(parts[7]) - 1000
+            g.items[child]["blocked_by"].discard(blocker)
+            return ""
+        path = rest[0].split("/")
+        n = int(path[4])
+        if path[5:] == ["timeline"]:
+            return json.dumps(g.items[n].get("events", []))
+        if path[5:] == ["dependencies", "blocking"]:
+            return json.dumps([{"number": i["number"]} for i in g.items.values()
+                               if i["kind"] == "issue" and n in i["blocked_by"]])
+        jq = _opt(rest, "--jq", "")
+        if "issue_dependencies_summary" in jq:
+            return str(g.open_blockers(n))
+        if "{id: .id}" in jq:
+            return json.dumps({"id": 1000 + n})
+        raise AssertionError(f"unexpected gh api {rest}")

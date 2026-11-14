@@ -1,0 +1,267 @@
+{
+  "_about": "Every loop in the system, as data. tests/test_loops.py checks it against template/. An exit target is another loop, 'end', or 'owner:<interruption>' (the owner's answer comes back through the 'decisions' loop). Every cycle that doesn't pass through the owner must include a loop with a limit.",
+  "starts": [
+    "session-start",
+    "implementer-start"
+  ],
+  "interruptions": {
+    "breakdown": "approving a ticket breakdown or batch proposal",
+    "decision": "owner decisions",
+    "merge-main": "merges into `main`",
+    "paid-run": "paid runs",
+    "stuck": "stuck halts"
+  },
+  "loops": {
+    "session-start": {
+      "who": "orchestrator",
+      "doc": "docs/agents/orchestrator.md",
+      "commands": [
+        "orchestrator",
+        "status"
+      ],
+      "exits": {
+        "routed": "router"
+      }
+    },
+    "implementer-start": {
+      "who": "implementer",
+      "doc": "AGENTS.md",
+      "skills": [
+        "bt-work"
+      ],
+      "exits": {
+        "routed": "router"
+      }
+    },
+    "router": {
+      "who": "any",
+      "doc": "skills/bt-work/SKILL.md",
+      "skills": [
+        "wait-what",
+        "bt-wizard",
+        "writing-for-agents"
+      ],
+      "commands": [
+        "status",
+        "set",
+        "new",
+        "handoff"
+      ],
+      "exits": {
+        "plan": "planning",
+        "build": "build",
+        "failure": "failure-ladder",
+        "batch": "batch",
+        "review": "review",
+        "bug": "bugs",
+        "after": "after",
+        "ship": "ship",
+        "paid": "paid-run",
+        "architecture": "architecture",
+        "housekeeping": "housekeeping",
+        "answered": "decisions",
+        "question": "owner:decision",
+        "status": "end"
+      }
+    },
+    "planning": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/planning.md",
+      "skills": [
+        "bt-grill-with-docs",
+        "bt-research",
+        "bt-prototype",
+        "bt-wayfinder",
+        "bt-improve-codebase-architecture",
+        "bt-to-spec",
+        "bt-to-tickets"
+      ],
+      "commands": [
+        "integration",
+        "check",
+        "batch"
+      ],
+      "exits": {
+        "proposal": "owner:breakdown",
+        "approved-batch": "batch",
+        "single-ticket": "build"
+      }
+    },
+    "build": {
+      "who": "implementer",
+      "doc": "docs/agents/steps/build.md",
+      "skills": [
+        "bt-implement",
+        "bt-tdd",
+        "bt-code-review",
+        "bt-pr"
+      ],
+      "commands": [
+        "claim",
+        "worktree",
+        "new",
+        "lint",
+        "handoff",
+        "block"
+      ],
+      "exits": {
+        "done": "review",
+        "unexpected-failure": "failure-ladder",
+        "baseline-failing": "bugs",
+        "new-seam": "owner:decision"
+      },
+      "limit": "one bug per failing baseline; an existing bug is blocked on, not re-filed"
+    },
+    "failure-ladder": {
+      "who": "implementer",
+      "doc": "docs/agents/steps/failure-ladder.md",
+      "skills": [
+        "bt-diagnosing-bugs"
+      ],
+      "limit": "ticket.py note --keyword Ladder refuses past ladders_per_ticket; moa once per ladder",
+      "exits": {
+        "fixed": "build",
+        "still-failing": "owner:stuck",
+        "spec-wrong": "owner:decision",
+        "no-seam": "architecture"
+      },
+      "commands": [
+        "note"
+      ]
+    },
+    "review": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/review.md",
+      "skills": [
+        "bt-code-review"
+      ],
+      "commands": [
+        "review",
+        "merge",
+        "new"
+      ],
+      "limit": "review_rounds since the owner last decided (counted by ticket.py), then needs-info",
+      "exits": {
+        "clean": "after",
+        "changes": "build",
+        "round-limit": "owner:decision",
+        "bug-outside": "bugs"
+      }
+    },
+    "batch": {
+      "who": "implementer",
+      "doc": "docs/agents/steps/batch.md",
+      "skills": [
+        "bt-implement-spec"
+      ],
+      "commands": [
+        "batch",
+        "merge",
+        "note"
+      ],
+      "exits": {
+        "each-ticket": "build",
+        "landed": "review",
+        "stuck-ticket": "owner:stuck"
+      }
+    },
+    "bugs": {
+      "who": "any",
+      "doc": "docs/agents/steps/bugs.md",
+      "skills": [
+        "bt-triage",
+        "bt-diagnosing-bugs",
+        "bt-tdd"
+      ],
+      "commands": [
+        "new"
+      ],
+      "exits": {
+        "ticket": "build",
+        "product-call": "owner:decision"
+      }
+    },
+    "after": {
+      "who": "any",
+      "doc": "docs/agents/steps/after.md",
+      "skills": [
+        "bt-retro"
+      ],
+      "exits": {
+        "done": "end",
+        "major-rule": "owner:decision"
+      },
+      "commands": [
+        "orchestrator"
+      ]
+    },
+    "ship": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/ship.md",
+      "commands": [
+        "review",
+        "merge"
+      ],
+      "exits": {
+        "go-ahead": "owner:merge-main",
+        "merged": "end",
+        "bad-change": "bugs"
+      }
+    },
+    "paid-run": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/paid-run.md",
+      "skills": [
+        "bt-wizard"
+      ],
+      "exits": {
+        "approve": "owner:paid-run",
+        "result": "after",
+        "fix-needed": "bugs"
+      }
+    },
+    "architecture": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/architecture.md",
+      "skills": [
+        "bt-improve-codebase-architecture",
+        "bt-to-spec"
+      ],
+      "exits": {
+        "propose": "owner:decision",
+        "chosen": "planning"
+      }
+    },
+    "housekeeping": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/housekeeping.md",
+      "commands": [
+        "stale",
+        "audit"
+      ],
+      "exits": {
+        "done": "end",
+        "cleanup-ticket": "build",
+        "major-update": "owner:decision"
+      }
+    },
+    "decisions": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/decisions.md",
+      "skills": [
+        "bt-domain-modeling"
+      ],
+      "commands": [
+        "note",
+        "close",
+        "set",
+        "lint"
+      ],
+      "exits": {
+        "resume": "build",
+        "stop": "end",
+        "accept-as-is": "review"
+      }
+    }
+  }
+}

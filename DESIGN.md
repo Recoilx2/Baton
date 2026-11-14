@@ -1,0 +1,1055 @@
+# Working ruleset and loop: plan
+
+Status: built on 2026-11-13. This file holds the design and its reasoning,
+for people. Agents never load it. What gets installed is in `template/`; see
+`README.md`.
+
+Decisions made while building (2026-11-13):
+
+- **Heading names.** The ticket footer heading is `## Acceptance criteria`
+  (Matt's `to-tickets` name) instead of `## Done when`, and slices use
+  `## What to build` (also his). Same meaning; it keeps the templates
+  supersets of his.
+- **Session token.** The orchestrator claim carries one, because two sessions
+  of one harness share a signature.
+- **One guard for both harnesses.** The `gh` guard goes first on both
+  harnesses' PATH, not only the implementer's, so every contract action goes
+  through `ticket.py`. Roles are enforced inside `ticket.py`.
+- **Skills by path.** Setup resolves skills by path into `.work/skills.json`,
+  so "loadable" means "found on disk": the loop reads SKILL.md files by path.
+- **Merged skills instead of a wrapper** (owner, 2026-11-13). The 17 override
+  cards were replaced by `bt-` skills: Matt's text with our rules folded in,
+  generated once in the master copy. This fixes three problems at once:
+  - conflicting instructions (gap 20);
+  - skills the loop couldn't start (gap 1);
+  - the `code-review` name clash.
+
+  It's a fork under Matt's MIT licence. His updates arrive through setup's
+  upstream-changed warning and a regeneration here, released as MINOR. The
+  router became the `bt-work` skill. `ticket.py` gained `--label wayfinder:*`,
+  wayfinder claims and closes, `block` (add an edge later) and `note` (signed
+  reports).
+- **Testing method** (owner, 2026-11-13): five layers. These are in the
+  README: loop inventory, simulations, contract audit, pilot and ongoing.
+  Building the first three found and fixed:
+  - three missing return paths: after an owner decision, resuming another
+    agent's work, and Matt's upstream changes;
+  - an unbounded bugs → build → bugs cycle;
+  - claims that never ended after a handoff, so a ticket sent back for
+    changes couldn't be re-claimed;
+  - a merge-to-`main` rule that would have made the implementer review the
+    whole integration branch (now: the orchestrator's signed final review
+    plus the owner's go-ahead);
+  - three places where the audit disagreed with the merge and comment rules.
+- **First blind audit** (2026-11-13). It found 2 critical and 9 major problems.
+  All are fixed in contract 1.1:
+  - `merge` checks everything before writing;
+  - an approval records the head commit it approved;
+  - `integration` and `batch start` create the branches, and `batch end` opens
+    the batch PR;
+  - `set` and `note` are role-gated, and contract keywords are reserved;
+  - the orchestrator lock expires and has a handover step;
+  - pushed branches are never rebased (the base is merged in);
+  - review rounds restart after an owner decision, and the owner can accept
+    work as it is;
+  - unpromoted tickets are found by housekeeping and the audit;
+  - the Action waits for `Completed` before reopening, and replaces the
+    status instead of adding one;
+  - the guard runs in Claude Code as a PreToolUse hook, and setup warns about
+    global rule files that contradict the contract.
+
+  Owner decisions: keep the orchestrator lock, with an expiry; don't add a
+  second GitHub account; the global `~/.claude/CLAUDE.md` is left as it is
+  (setup warns about the conflict; the owner decides whether to edit it). A mutation check
+  (`tests/mutation_check.py`) now proves the tests catch 25 deliberate breaks.
+
+## Goal
+
+Build a ruleset and work loop, used the same way in every project and by every
+harness (Claude Code, OpenCode, others). It should keep the owner in the
+architect role:
+
+- The owner says *what*; the system knows *how*.
+- The system handles results on its own, whether they go well or badly.
+- Only architect-level decisions come back to the owner.
+
+Matt Pocock's skills, Claude Code's built-in tools and anything else we adopt
+are the machinery underneath. This ruleset is the layer on top that steers them.
+
+## Roles
+
+| Role | Default | Does |
+|---|---|---|
+| Architect | The owner | Makes product and architecture decisions. Approves plans, scope, spending and merges. Doesn't read the code. |
+| Orchestrator and reviewer | Claude Code | Always in charge of the process. Runs setup, owns the contract, labels and gate. Turns decisions into specs and tickets, reviews by running the code, and reports to the owner. |
+| Implementer | OpenCode | Claims tickets, writes the code and tests, opens PRs. |
+
+Each project sets which harness fills which role. The issue tracker is the only
+channel between harnesses.
+
+**One active orchestrator per project.** The orchestrator session posts a
+signed claim on the active spec issue. Any other session is limited to reading
+and chatting until the owner hands over.
+
+## Audience: how agents talk to the owner
+
+Agents write as **a systems engineer talking to an architect who has never
+seen the code**. The architect is a programmer, so full technical terms are fine:
+schema, validator, retry, race condition. What the architect lacks is the
+project's private vocabulary, history and file layout.
+
+The test: *would a senior engineer from another team, reading this on their
+first day, understand it without opening the code or the tickets?*
+
+Reporting rules:
+
+1. **Start with the effect.** Say what works, what doesn't and what's on hold,
+   in terms of the product or the pipeline.
+2. **Then the mechanism.** Say what the code is doing wrong, in normal
+   engineering terms.
+3. **Identifiers come last, as references.** Ticket numbers, rule names and file
+   paths are links, never the subject of a sentence.
+4. **Explain each internal name once.** The first time a project term appears
+   in a message, add a clause saying what it does.
+5. **Every number says what it counts** and which run or script produced it.
+6. **No guessing hard numbers** (general rule, decided 2026-11-13). Any count,
+   total, size, cost, duration or estimate is computed with code (Python), and
+   preferably taken from the product's own code path or real output. If it
+   can't be computed, it's reported as "unmeasured", never estimated. This
+   rules out guesses like "about 10 minutes left" or "roughly 50k words".
+7. **Decision requests:** state the decision, the options, each option's
+   trade-offs and a recommendation.
+
+Example:
+
+> **Before:** #191 blocks #156: stays_at enforcement failing; placements halt.
+>
+> **After:** The full paid run is on hold. Stage 3 stops at the placement step
+> in every test plan. The model is asked where each character stays between
+> chapters, and nothing checks that answer against where the story actually
+> left them, so the continuity check rejects the plan. Fix: #191. Paid run:
+> #156.
+
+## Report and handoff formats
+
+There are two audiences, so there are two kinds of message:
+
+- **Handoffs**, posted on the ticket, for the next agent picking the work up
+  cold.
+- **Reports**, sent to the owner, written as a systems engineer to an architect.
+
+Both follow the reporting rules above: effect first, then mechanism, IDs last,
+and numbers with their source. Both are written as dated history ("as of 2026-11-13,
+X"), not as the present tense, so a cold reader knows when each fact was true.
+
+### Handoff (on the ticket, every time an agent stops)
+
+```
+**Status:** done | partial | stuck
+**Effect:** <what now works or doesn't, in product terms>
+**Did:** <summary of the change>; PR #<n>
+**State:** branch <name> @ <commit>; worktree <path or none>; .work/tickets/<n>/ <kept or cleaned>
+**Proof:** <command> → <result it printed>
+**Decisions:** <what was decided and why; only decisions within the agent's authority>
+**Left:** <remaining "Done when" items, or "none">
+**Next:** <the exact first step for whoever picks this up>
+**Questions:** <for the owner, in decision format, or "none">
+```
+
+Label after handoff: done → `needs-review`, partial → `ready-for-agent`,
+stuck → `needs-info`.
+
+### Report to the owner (end of a request)
+
+```
+**Outcome:** <one line: done | partly done | stuck, and what that means for the product>
+**What changed:** <effects, in product or pipeline terms>
+**Proof:** <each number with what it counts and what produced it>
+**Problems hit:** <one line each: "hit X, fixed by Y">
+**Decisions needed:** <decision format, or "none">
+**Next:** <what happens next, and whether it waits on the owner>
+```
+
+Rules:
+
+- It fits on one screen. Detail goes in links, not the report.
+- There's no code, and internal names appear only with a short explanation.
+- Ticket numbers come at the end of a sentence, as references.
+
+### Stuck report (halting loudly)
+
+```
+**Stopped:** <what can't proceed, in product terms>
+**Broke:** <the failure: effect, then mechanism>
+**Tried:** <each ladder step and what it showed: diagnosis, fix, moa>
+**Evidence:** <link to the committed logs and outputs>
+**Decision needed:** <options, trade-offs, recommendation>
+```
+
+### Status ("Where are we?")
+
+```
+**Done:** <effects delivered since the last status>
+**In progress:** <what's being worked on, by which harness>
+**Blocked:** <what is blocked by what, in words; IDs at the end>
+**Waiting on you:** <decisions, oldest first>
+```
+
+## What the owner says
+
+The owner speaks in requests, not procedures. Each request maps to a lane, and
+the agent picks the skills.
+
+| Owner says | System does | Owner gets back |
+|---|---|---|
+| "Let's think about X" | Grill session; records decisions and terms | All open questions in one round, numbered, each with a recommended answer ("yes" accepts it) |
+| "Plan it" | Writes the spec, then breaks it into tickets | The breakdown, for approval |
+| "Do this" / "Build it" | Runs the work loop on approved tickets | A report when done or stuck |
+| "X is broken" | Bug lane | Root cause and the fix |
+| "Where are we?" | Reads the tracker | Done, in progress, blocked, waiting on the owner |
+| "Review it" | Review lane | Findings, by severity |
+| "Ship it" | Merges what's approved | Confirmation |
+| "Look at the architecture" | `improve-codebase-architecture` survey, then grill on the chosen candidate | Report of candidates, then questions |
+| "I don't follow" | `wait-what`: re-explains the last message | The same point, re-explained |
+
+## Who decides what
+
+| Agents decide | The owner decides |
+|---|---|
+| How to implement | What to build |
+| How to test | How the product behaves |
+| How to fix, within the ticket's scope | Architecture trade-offs |
+| Retries, within the failure ladder | Scope changes |
+| | Anything that costs money (for example, paid model runs) |
+| Merges into integration branches (orchestrator, after its own review) | Merges into `main` |
+| | Whether a spec or rule that looks wrong is wrong |
+
+When an agent reaches an owner decision, it stops and asks in the decision
+format above. It never decides and carries on.
+
+## What happens when things go well or badly
+
+| Outcome | System does | Owner sees |
+|---|---|---|
+| Went well | Finishes the loop and attaches proof | Short report: done, proof, next step, any decision needed |
+| Went wrong, fixable | Runs the failure ladder on its own | One line in the next report: "hit X, fixed by Y" |
+| Went wrong, stuck | Halts loudly after the ladder | One message: what broke, what was tried, what decision is needed |
+| The plan itself looks wrong | Doesn't work around it | A decision request |
+
+## Playbook: what to use, when, and what happens next
+
+Each entry: **when** → **do** → **if it goes well** / **if it doesn't**.
+Skills that only a human can start are read from their SKILL.md path and
+followed.
+
+### Starting
+
+- **Session starts** → quick setup check, then read the latest handoff on the
+  active spec. Well: continue from its "Next". Not: setup report to the owner.
+- **New project** → full setup. Well: setup report. Not: report what couldn't
+  be fixed and ask.
+
+### Thinking and planning
+
+- **Owner has an idea, still fuzzy** → `grill-with-docs` (records glossary and
+  ADRs as decisions land).
+  - Too big for one session → `wayfinder` map, resolve its decisions, then
+    `to-spec` from the map.
+  - Needs facts → `research` (findings doc, committed).
+  - Needs a feel for a design → `prototype` (throwaway branch, never merged).
+- **"Plan it"** → `to-spec`, then `to-tickets` in the same session → owner
+  approves the breakdown → ticket check.
+  - Passes → `ready-for-agent`.
+  - Fails → fix the ticket before anyone claims it.
+- **Small change that fits one session** → skip the spec; one slice ticket,
+  then build.
+- **Shape every breakdown to run as a batch.** It's a goal for `to-tickets`,
+  and a check before the orchestrator asks for approval:
+  1. Decisions come first. Anything that needs the owner is settled in the
+     grill and the spec; no ticket in a batch holds an open owner question.
+  2. Every ticket runs unattended: a verify command needing no human and no
+     paid calls.
+  3. Blocking edges are correct, including "touches the same files" edges, so
+     parallel tickets don't collide.
+  4. A stuck ticket only blocks its dependants.
+  5. The breakdown ends with a batch proposal (see Building many tickets).
+
+### Building one ticket ("do this")
+
+1. Claim, create branch and worktree, run the tests once (clean baseline).
+   - Baseline already failing → stop; file a bug for the existing failure
+     first.
+2. `implement` (uses `tdd`), then verify (the project's verify command).
+3. **Verify passes** → commit → self-check with `code-review` → PR (with
+   Merge Danger) → handoff "done" → `needs-review`.
+4. **Unexpected failure** → failure ladder:
+   - commit the evidence → `diagnosing-bugs` in a subagent → fix → re-run the
+     check that failed.
+   - Fixed → back to verify.
+   - Not fixed → `moa` once (OpenCode) → fixed → verify; not fixed → stuck
+     handoff, `needs-info`.
+   - Diagnosis can't build a loop that reproduces the bug → stuck handoff.
+   - Diagnosis finds the code has no sensible place to test → codebase
+     health (below).
+   - Diagnosis finds the spec or rule itself is wrong → decision ticket for
+     the owner; don't work around it.
+5. **Hits a question the ticket doesn't answer** (new seam, scope, behaviour)
+   → `needs-info` with a decision request. Never guess.
+6. **Finds a bug outside the ticket** → file it on the bug template; carry on.
+
+### Building many tickets (batch run)
+
+The goal: the owner approves once and can leave while the implementer runs
+for hours.
+
+- **Orchestrator posts a batch proposal:** "Batch B1: these tickets, onto this
+  ticket branch, nothing needs you until the end." The owner says go.
+- **Implementer runs `implement-spec`** onto that target branch, never `main`
+  or `spec/*`. One PR per ticket, merged into the target on green. The `gh`
+  wrapper allows merges only into the named target.
+  - A ticket gets stuck → only its dependants stop; the rest carry on.
+  - At the end → a handoff on each ticket, then one review of the whole batch
+    diff by the orchestrator before the target goes anywhere.
+- **The owner hears from it three times:** the proposal, a stuck halt
+  (dependants only), and the end-of-batch report.
+
+### Review (orchestrator, fresh context)
+
+- **PR is `needs-review`** → `code-review` (standards and spec) + run the
+  code on the reviewer's own inputs.
+  - **Clean** → "Approved" → orchestrator merges into the integration branch
+    → `landed-on-integration` → retro.
+  - **Cited findings** → request changes, `ready-for-agent` → implementer
+    responds (checks each finding, pushes back with evidence) → round 2.
+    After 2 rounds → `needs-info`.
+  - **Bugs outside the PR** → bug tickets.
+
+### After the work
+
+- **Ticket merged, or session ending** → `retro`.
+  - Candidates found → each filed as a rule ticket → split approval.
+  - Nothing found → post "retro: no candidates" and stop.
+  - Session was long or messy → run retro in a fresh session on the old log.
+- **"Ship it"** (merge into `main`) → PR with Merge Danger → owner's
+  go-ahead → merge → close tickets per the close rule for their type.
+
+### Bugs ("X is broken")
+
+- **Raw report from the owner or outside** → `triage` (reproduce, categorise,
+  write the brief) → bug ticket.
+- **Bug an agent found** → straight onto the bug template; no triage.
+- **Then** → `diagnosing-bugs` → `tdd` (a failing test that reproduces it
+  first) → fix → verify → review, as above.
+  - Retro asks what kind of bug it was and what check would catch that kind
+    next time.
+
+### Other situations
+
+- **Owner says "I don't follow"** → `wait-what` (re-explains in plain
+  engineering terms).
+- **Step only a human can do** (paid API keys, dashboards) → `wizard`,
+  which puts keys in the secret store, never in the repo.
+- **Codebase health** → `improve-codebase-architecture`. It ends by
+  grilling the owner on one candidate, so the orchestrator **proposes** it and
+  the owner says go; the owner can also ask at any time ("look at the
+  architecture"). The orchestrator proposes it when:
+  - a large spec is about to be planned: aimed at that spec ("how can we make
+    this change easy?"), before `to-spec`;
+  - `diagnosing-bugs` finds the code has no sensible place to test;
+  - retro finds agents repeatedly struggling in the same area;
+  - a ticket uses its full ladder ceiling, or review hits 2 rounds, in an area
+    where that has happened before.
+
+  Then: report → owner picks one candidate → grill → decision → spec →
+  tickets. Rejected candidates can be recorded as ADRs so they aren't proposed
+  again.
+- **Writing or changing rules, templates or skills** → `writing-for-agents`.
+- **A merged change on `main` turns out bad** → revert PR, never a
+  force-push, with the owner's go-ahead since it touches `main` → bug ticket
+  carrying the original PR's Merge Danger notes → bug lane.
+
+## Autonomy and check-ins (decided 2026-11-13)
+
+Agents act within their authority without asking. The owner is brought in only
+at the points listed here.
+
+1. **A fixed list of when the owner is interrupted:**
+   - approving a ticket breakdown or batch proposal;
+   - owner decisions (see Who decides what);
+   - merges to `main`;
+   - paid runs;
+   - stuck halts.
+
+   Everything else (fixes, retries, review rounds, integration merges, MINOR
+   contract updates) appears in reports afterwards, never as a question
+   beforehand.
+2. **Queue decisions; don't stop the work.** An owner decision parks only the
+   ticket that needs it; agents carry on with anything not blocked by it.
+   Decisions are batched to the owner in the grilling format. The status
+   report shows how long each has been waiting.
+3. **Push reports at milestones, unasked:** spec done, batch landed,
+   something stuck, decisions waiting. Never once per ticket.
+4. **Push back.** If a request conflicts with an earlier decision, ADR or
+   spec, the agent says so, gives the trade-offs and asks which wins, before
+   acting.
+5. **End-of-spec review and demo** before "ship it":
+   - **final review** of the whole integration branch against the spec, for
+     problems that only show when tickets interact;
+   - **demo:** the orchestrator runs the real product end to end and reports
+     the effect. That's what the owner approves.
+6. **Housekeeping sweep** at session start or weekly. It finds stale tickets,
+   leftover branches and worktrees, blocker edges onto landed tickets, rules
+   that never fire, and labels that drift from the contract. It also triages
+   every issue still labelled `needs-triage`. The orchestrator acts as triage's
+   "maintainer" for routine calls (is it a bug, can it be reproduced, which
+   template); product calls ("is this even wanted?") go to the owner as
+   decisions. Mechanical items are fixed; anything else becomes a cleanup
+   ticket. **Stale claims** (decided 2026-11-13): a claimed ticket with no
+   commits pushed to its branch and no signed comments for 24 hours is
+   released. Housekeeping posts "Claim released", keeps the branch and work,
+   and returns the ticket to `ready-for-agent`; the next agent resumes from the
+   handoff. Exception: tickets in an approved batch run aren't released early.
+   The batch's end report or stuck halt settles them.
+7. **Paid-run request**, in this format:
+
+   ```
+   **Runs:** <what it runs and why>
+   **Ready:** <proof: stub runs passing, with the command>
+   **Expected cost:** <computed from earlier run logs, or "unmeasured">
+   **Success means:** <the result that counts as success>
+   ```
+8. **Notifications.** On one shared account, GitHub doesn't notify the owner
+   about comments that account posts, so agents' posts alone never reach an
+   owner who's away. Reports are posted on the spec issue so they persist, and
+   the orchestrator also sends a push notification for every event on the
+   interruption list (item 1). Claude Code can send push notifications;
+   OpenCode is unverified, so the orchestrator relays the implementer's halts.
+
+## Lanes
+
+### 1. New work
+
+1. `research` or `prototype`, if there are unknowns.
+2. `grill-with-docs`: decisions, glossary, ADRs.
+3. `to-spec`: the spec issue.
+4. `to-tickets`: the owner approves the breakdown before anything is published.
+5. **Ticket check (ours):** a ticket can't be claimed until it matches its
+   template.
+6. `implement` with `tdd`, one ticket at a time, starting from a clean baseline
+   (tests run before any change).
+7. **Verify (ours):** run the project's verify command and print its output.
+8. **Review:** `code-review` plus running the code on the reviewer's own inputs,
+   in a fresh context, by a different harness.
+9. **Respond to review (ours):** the implementer checks each finding before
+   acting on it and pushes back with evidence. At most 2 rounds, then ask the
+   owner.
+10. `pr`. The orchestrator merges into the integration branch after approving the review; a merge into `main` waits for the owner's go-ahead.
+11. `retro`: proposes rules as tickets; it never edits the rules itself.
+
+### 2. Bugs
+
+1. A bug found outside the current ticket gets filed, not fixed on the spot.
+   `triage` categorises it, reproduces it and writes a brief an agent can act on.
+2. Bug template: steps to reproduce, expected versus actual, evidence
+   (committed), where it was found.
+3. `diagnosing-bugs`: the root cause, plus "is the rule or spec itself wrong?"
+   The diagnosis states whether the fix is a patch or a root fix.
+4. `tdd`: a failing test that reproduces the bug comes first, then the fix.
+5. Rejoin lane 1 at Verify.
+6. `retro` asks what kind of bug this was and what check would catch that kind
+   next time.
+
+### 3. Something fails during a ticket
+
+1. **Trigger:** an unexpected failure, or one that survives one direct fix. A
+   failing test during TDD doesn't count.
+2. **Evidence:** commit the logs and outputs before diagnosing.
+3. **Diagnose:** a subagent runs `diagnosing-bugs`.
+4. **Fix**, then re-run the exact check that failed. "Fixed" means that check
+   passes, with the output shown.
+5. **Still failing:** run `moa` once.
+6. **Still failing:** halt loudly. Post a stuck handoff, ask the owner, and stop.
+
+### 4. Big or unclear work
+
+- `wayfinder` for work that spans several sessions.
+- `to-questionnaire` when the decision belongs to the owner.
+- `handoff` every time an agent stops.
+
+## Tickets always match
+
+### Template shape
+
+Every ticket has the same header and footer; the middle depends on the type.
+
+Header:
+
+```
+Type: slice | bug | decision | spec | cleanup | research
+Part of: #<parent>
+Blocked by: (native dependency; also stated here in words)
+```
+
+Footer:
+
+```
+## Done when
+- [ ] <each criterion, testable, with the command that proves it>
+## Out of scope
+- <what this ticket must not touch>
+```
+
+Middle, by type:
+
+| Type | Middle sections |
+|---|---|
+| **Slice** (new work) | **What and why**, in the architect's terms. **Behaviour**: inputs → expected outputs. **Approach constraints**: the ADRs or rules it must follow. **Verify**: the exact command or probe. |
+| **Bug** | **Effect**: what's wrong, in product terms. **Reproduce**: exact steps or command. **Expected vs actual.** **Evidence**: link to committed output. **Where found**: ticket, review or run. **Root cause**: filled in by diagnosis, marked patch or root fix. |
+| **Decision** | **The decision**, in one sentence. **Options**, each with its trade-offs. **Recommendation** and why. **What it blocks.** The owner's answer is posted as a comment and is final. |
+| **Spec** (parent) | **Goal.** **Decisions made**, with links. **Children**, as sub-issues. **Definition of done** for the whole spec. Never claimed. |
+| **Cleanup** | **What and why**: dead code, stale files, drift. **Exact targets**: paths, branches, labels. **Safety**: what must still pass, and what to back up or archive first. Behaviour must not change. |
+| **Research** | **Question**, in one sentence. **Why it matters**: which decision or ticket waits on it. **Sources**: primary sources to check. **Output**: a findings doc or decision ticket, never code. **Time box.** |
+
+### Rules
+
+- A ticket isn't `ready-for-agent` until every section is filled in. A blank
+  section or "TBD" fails the check.
+- Every "Done when" line names its proof: a command, probe or test. "Works
+  correctly" doesn't count.
+- "Out of scope" is required. It's what stops a fix from growing into a rewrite.
+- Bugs found in a review or a run are filed with the bug template, never left
+  as a comment on the ticket that found them.
+- The enforcement workflow checks the section headings and the type line, not
+  the wording.
+- The templates live in the master copy and are copied into each project's
+  `docs/agents/`.
+- Everything that creates tickets uses them: `to-tickets`, `triage` and filed
+  review findings.
+- A check enforces them. For example, a GitHub Action that runs when an issue
+  is opened or edited flags missing sections or more than one status label.
+
+## GitHub contract
+
+This is the cornerstone. Both harnesses must expect exactly the same
+deliverables on GitHub, so its rules are **one document, copied unchanged into
+every repo**. No harness has GitHub rules the other can't see.
+
+Decided (2026-11-13):
+
+- One document, the same in every repo. No split between global and repo rules
+  for now.
+- Integration branches and `landed-on-integration` stay in the standard
+  contract.
+- Role files (CLAUDE.md and the like) say which role a harness plays. They
+  can't add to or override the contract.
+
+What the document covers:
+
+- **Identity.** One shared account. Every comment and PR is signed
+  `<harness> · <model>`. Agents look for the keywords "Claimed", "Reviewing"
+  and "Approved".
+- **Labels as a state machine.** For each label: name, colour, description and
+  meaning, plus who may move an issue from which state to which.
+  - Status labels, exactly one per issue: `ready-for-agent`, `in-progress`,
+    `needs-review`, `needs-info`, `ready-for-human`, `landed-on-integration`.
+  - Other labels: `spec`, `needs-triage`, `wontfix`.
+- **Labels as data.** A labels file, applied to each new repo by a script, so
+  names and colours are identical everywhere.
+- **Artifacts and what they must contain.** One template each:
+  - spec issue
+  - each ticket type
+  - claim comment
+  - PR title and body (`Closes`, `Part of`, `Probes:`)
+  - review comments
+  - handoff
+  - decision request
+  - closing comment
+- **Relationships.** Sub-issues for parents. Native dependencies for blocking;
+  there is no "blocked" label. A ticket closes as completed only when its commit
+  is on `main`.
+- **Branches.** Naming, which branch a PR targets, merge commits only, delete
+  the branch after merge, one session pushes a given branch.
+- **Hygiene.** A label change and its explanatory comment always happen
+  together.
+- **Reviews are signed comments.** On one shared account, GitHub rejects
+  approving your own PR (HTTP 422), so the contract says:
+  - a review is a signed PR comment with the exact keyword "Approved" or
+    "Changes requested";
+  - never use `gh pr review --approve`;
+  - if branch protection is ever enabled, it must not require native
+    approvals.
+
+  As of 2026-11-13, Novel-Crafter-V2's PRs follow this: none of the last 30
+  has a native review, and 5 have an "Approved" comment. A second account or
+  GitHub App would allow native approvals, at the cost of more credentials;
+  not adopted.
+- **Private by default.** Most of the owner's repos are private. The "no
+  secrets, tokens, `.env` contents or logs" rule still applies to every ticket
+  and comment, as caution rather than because the repo is public.
+- **Enforcement.** A GitHub workflow runs when an issue or PR is opened or
+  edited. It flags missing sections and wrong status-label counts.
+
+Copied from Novel-Crafter-V2, with these fixes:
+
+| Today | Fix |
+|---|---|
+| GitHub rules live in Claude's global file, which OpenCode never loads | Moved into the single document |
+| Rules spread across global CLAUDE.md, AGENTS.md, CLAUDE.md and four `docs/agents/` files | One document |
+| `wayfinder:*` labels are referenced but don't exist | Define them in the labels file, or drop them |
+| Two ways to claim: signed comment, or assignee (meaningless on a shared account) | Signed comment only |
+| `repo-map.md` says there's no long-lived integration branch, then names one | Settled by the decision above |
+| `ready-for-agent` and `landed-on-integration` share a colour | Distinct colours |
+| Nothing on GitHub enforces the rules | The workflow above |
+
+## Project scratch folder
+
+Requirement: all temporary files for tickets and runs stay inside the
+project, in one gitignored folder. Nothing goes in the parent directory or in
+`/tmp`.
+
+What went wrong before, as found in the workspace on 2026-11-13:
+
+- **Plan files outside the repo.** OpenCode's plan files for Novel-Crafter-V2
+  are in `/workspace/.opencode/plan/`, not in the repo. The likely cause is that
+  OpenCode was started from `/workspace`, so it treated the parent directory as
+  the project.
+- **A backup in the parent directory.** A backup of uncommitted
+  Iron-Fellowship work is in `/workspace/scratch-25-backup/`.
+- **Rules that point to `/tmp`.** Novel-Crafter-V2's rules send worktrees and
+  the run registry to `/tmp/opencode/`, which is now empty. Evidence kept there
+  has been lost before.
+- **No gitignore entry.** Novel-Crafter-V2's `.gitignore` has no scratch-folder
+  entry.
+
+Design:
+
+- **Location.** One folder at the repo root, `.work/` (decided 2026-11-13),
+  listed in the template `.gitignore`.
+- **Layout.** `tickets/<n>/` for drafts, notes and outputs; `runs/` for the
+  run registry and logs; `backups/`.
+- **Scratch versus evidence.** Scratch is throwaway and never committed.
+  Evidence a ticket or review depends on is committed to the project's evidence
+  folder.
+- **Tool exclusions.** Test runners, linters, type checkers and search configs
+  exclude the folder. Otherwise they pick up stray files.
+- **Start check.** The loop's first step confirms the harness is running at
+  the repo root (`git rev-parse --show-toplevel`). It refuses to start otherwise.
+- **Temp locations, not a write guard** (decided 2026-11-13). Nothing blocks
+  writes outside the project: it's a sandbox, and agents sometimes need to go
+  outside. Instead, the rules name the temp locations (`.work/` and the
+  worktree folder), and everything temporary goes there. A write outside them
+  is allowed but must be stated in the handoff.
+- **Cleanup.** A ticket's folder is deleted when the ticket closes.
+
+Why `.work/`, not the other names:
+
+- `.scratch/`: Matt's skills use it for local-markdown tickets, and
+  `code-review` searches it for specs. A stale draft there could be read as
+  the spec.
+- `.agents/`: the skills installer manages it.
+- `.workspace/`: the parent directory is already `/workspace`, so "put it in
+  the workspace" is ambiguous.
+
+### Worktrees (decided 2026-11-13)
+
+Worktrees live outside the project, in one hidden folder at the workspace
+level with a subfolder per repo:
+
+```
+/workspace/.worktrees/<repo>/<branch>
+e.g. /workspace/.worktrees/Novel-Crafter-V2/ticket-191-stays-at
+```
+
+Why outside:
+
+- Test runners, linters and editors don't scan them. Nested inside the
+  project, every repo would need exclusions.
+- Cleaning `.work/` can't delete a worktree that has uncommitted changes.
+- They're on the persistent `/workspace` volume, unlike `/tmp`.
+- One folder for all repos instead of one per repo.
+
+Rules:
+
+1. **The path is derived, never chosen.** One command in the contract builds
+   it from the repo name and branch.
+2. **This is the named temp location outside the project.** Worktrees go in
+   `/workspace/.worktrees/<this repo>/` and nowhere else.
+3. **The start check accepts worktrees.** It asks "is this a checkout of this
+   repo, including its worktrees?" (git's common directory), not "is this the
+   main folder?".
+4. **Remove a worktree only after its branch merges.** Use
+   `git worktree remove` without force, so git refuses if there's uncommitted
+   work. Run `git worktree prune` at session end.
+
+## Setup, run by the orchestrator
+
+The orchestrator is always in charge (decided 2026-11-13). It runs setup
+automatically when it starts in a project, fixes anything mechanical, and
+asks the owner only for decisions.
+
+- Setup is safe to re-run.
+- A quick version runs at every session start.
+
+Checks:
+
+1. **Git.** The session is inside a git repo, at its top level or in one of its
+   worktrees. The remote points at GitHub. `gh` is authenticated and targets
+   the owner's repo.
+2. **Folders.** `.work/` exists and is gitignored. The repo's folder under
+   `/workspace/.worktrees/` exists. Tool configs exclude `.work/`.
+3. **Contract.** The single contract document is present and identical to the
+   master copy. The always-on rules file points at it. Role files don't
+   override it.
+4. **GitHub.** Labels match the labels file; create or fix any that don't. The
+   enforcement workflow is present.
+5. **Skills.** The required skills are loadable by this harness, not just
+   present on disk. Versions match the other harness's (compare the lock files).
+   Known name clashes are handled.
+6. **Other harness.** Find its config and skills locations, and confirm it
+   loads the contract and sees the same skills. If it can't tell where they
+   are, it says so instead of guessing.
+7. **Hooks.** The re-load hooks are installed in both harnesses. Their
+   locations are looked up at setup time.
+8. **Secrets.** Paid API keys come from a managed secret store or the
+   harness's environment, never a file inside the repo, not even a gitignored
+   `.env`. Agents read files freely, so a key in the repo is one pasted log
+   away from a ticket. `wizard` sets keys up in the store, not in the repo.
+9. **Report.** One setup report to the owner: what was checked, what was
+   fixed, what couldn't be fixed, and any decision needed.
+
+**Migration mode, for existing repos** (decided 2026-11-13). Repos that
+already have their own rules, labels and templates (Novel-Crafter-V2,
+Iron-Fellowship) aren't overwritten. Setup takes stock of the existing rules,
+maps them onto the contract, shows the owner what would change, and carries
+out the move as a cleanup ticket breakdown.
+
+What it fixes on its own:
+
+- missing folders and gitignore entries
+- labels
+- the contract copy
+- hooks
+
+What it asks the owner:
+
+- which harness plays which role
+- the project's verify command
+- anything that would overwrite a file that differs from the master copy
+
+Why "loadable, not just on disk": on 2026-11-13, Matt's skills were on disk
+in three places: `/workspace/.claude/skills`, `/workspace/.agents/skills` and
+`Novel-Crafter-V2/.agents/skills`. Claude Code runs with its home at `/root`
+and loaded none of them; the only one it loaded was `setup-matt-pocock-skills`,
+from `/root/.claude/skills`. The likely cause is that the installer ran as the
+workspace user, whose home is `/workspace`, so its "global" install went there.
+
+## Getting agents to follow it
+
+Three layers:
+
+1. **Global rules, the same in every project:** roles, audience, owner
+   requests, who decides what, report formats. These go in each harness's
+   global rules file.
+2. **Per-project settings:** tracker, labels, verify command, standards file,
+   where specs live. A setup skill writes them by asking once.
+3. **The loop skill:** the lanes above, with an exit proof for each step.
+   Both harnesses load it.
+
+Plus:
+
+- **Keep the always-on rules file short** and point it at the skill. Long
+  always-on pages get followed loosely, especially after compaction.
+- **Re-load the workflow** at session start and after compaction, using hooks
+  in each harness.
+- **Turn anything checkable into a check** (script, test, hook, CI) rather
+  than a sentence.
+- **Avoid override clauses.** Global and project rules never contradict each
+  other; project differences are settings.
+- **Install the same skills in every harness.**
+
+## Building blocks
+
+- **Matt Pocock's skills** (installed): grill-with-docs, to-spec, to-tickets,
+  triage, implement, implement-spec, tdd, diagnosing-bugs, code-review, retro,
+  pr, handoff, wayfinder, to-questionnaire, research, prototype, loop-me,
+  writing-for-agents, ask-matt.
+- **Claude Code built-ins:** plan mode, `/loop`, hooks, its own bug-hunting
+  `/code-review`.
+- **Ideas borrowed from Superpowers.** We are not adopting it: it enforces its
+  own loop, has no issue-tracker integration, and has no guidance for
+  multiple agents sharing a repo. Four ideas are worth taking:
+  - verify before claiming done
+  - rules for receiving a review
+  - a clean baseline before starting
+  - re-loading the workflow at session start and after compaction
+
+Known issues:
+
+- Matt's `code-review` has the same name as Claude Code's built-in one.
+  Rename or prefix it so both harnesses run the same thing.
+- Matt's `code-review` subagents can start more reviewers. Add the page's
+  guard line before running it unattended.
+- `moa` runs only in OpenCode, because it's built on the owner's OpenCode Go
+  agents and can't move to another harness. When a ladder in Claude Code
+  reaches the `moa` step, it follows the same steps without the skill, or
+  hands the step to OpenCode through the ticket.
+
+## Rollout
+
+**Pilot first** (decided 2026-11-13). Before adopting the system on a real
+repo, run one small throwaway project through every lane:
+
+- plan
+- batch
+- a deliberate failure
+- review
+- a bug
+- a paid-run request, using a stub
+- ship
+
+Then migrate existing repos one at a time (see Migration mode).
+
+## Gaps to resolve
+
+Found on 2026-11-13 by comparing the plan with Matt's installed skills and his
+skills pages. Each gap gives the problem and the proposed fix. **(Owner)** marks
+the ones that need a decision.
+
+1. **The loop can't start most skills.** 23 of the 38 installed skills are
+   user-invoke only (`disable-model-invocation: true`, counted by grep), among
+   them implement, to-spec, to-tickets, triage, retro and wayfinder. Matt's
+   guide says "no other skill can" start them. **Fix:** the loop reads each
+   skill's SKILL.md by path and follows it, as chief-of-staff does. Setup checks
+   that the paths exist for both harnesses. Changing the setting would count as
+   a fork.
+2. **Skills are configured through `docs/agents/*.md`.** They read
+   `issue-tracker.md`, `triage-labels.md` and `domain.md`. **Fix:**
+   - the contract (in `docs/agents/contract.md`) is the single source;
+   - setup generates those three files from it and checks they match;
+   - AGENTS.md stays a short pointer;
+   - the orchestrator's setup replaces `setup-matt-pocock-skills`.
+3. **Labels clash with "exactly one status".** **Fix:**
+   - the wrapper makes `to-spec` label the spec `spec`;
+   - the wrapper makes `to-tickets` publish without `ready-for-agent`, which the
+     ticket check adds once a ticket passes;
+   - define the `wayfinder:*` labels and exempt them from the status count;
+   - point triage's bug/enhancement category at the ticket's `Type:` line, or
+     add those labels;
+   - `needs-triage` means "no status yet";
+   - the state machine defines how an issue leaves `needs-info` and
+     `ready-for-human`, and who moves it.
+4. **Every ticket-making skill has its own template.** **Fix:** our templates
+   are supersets that use Matt's headings where they overlap:
+   - spec = to-spec's sections, plus Children and Definition of done;
+   - slice = to-tickets' sections, plus Type, Verify and Out of scope;
+   - the PR keeps Summary, Evidence and Merge Danger, and adds `Closes`,
+     `Part of` and `Probes:`.
+
+   The wrapper points each skill at our templates.
+5. **Skills close, merge or open PRs on their own.** `implement-spec` merges
+   without review and opens a PR that would close the spec; `triage` and
+   `wayfinder` close issues. **Fix:**
+   - the batch lane (in the playbook) overrides `implement-spec`'s PR and close
+     steps;
+   - close rules per type: a decision closes on the owner's answer, research
+     on the findings link, `wontfix` on triage, slices, bugs and cleanup when
+     the commit is on `main`.
+6. **Wayfinder claims by assignee**, which is meaningless on one shared
+   account. **Fix:** the tracker doc and the wrapper say the signed "Claimed"
+   comment overrides it.
+7. **Matt's `handoff` writes to `/tmp`; `claude-handoff` launches a Claude-only
+   agent.** **Fix:**
+   - our handoff is the template posted on the ticket;
+   - borrow Matt's "Suggested skills" line and his redaction rule;
+   - exclude both skills.
+8. **Skills write files wherever they like** (`/tmp`, the current directory,
+   folders they choose). **Fix:**
+   - a table mapping each skill's output to its destination: `.work/` for
+     scratch, named committed folders for findings and `.out-of-scope/`;
+   - the wrapper sets `TMPDIR` to `.work/tmp`.
+9. **Branches that never merge** (`prototype/*`, `research/*`) are never cleaned
+   up by "delete after merge". **Fix:** add them to the branch rules, cleaned up
+   when their ticket closes.
+10. **Skills that assume a human is watching.** `tdd` and `to-spec` confirm test
+    seams with the user; `diagnosing-bugs` can fall back to a script that needs
+    someone at a terminal. **Fix:**
+    - the spec's testing decisions count as the agreed seams;
+    - a new seam goes to `needs-info`;
+    - "can't build a reproducing loop" becomes a stuck handoff.
+11. **Code-review details.** **Fix:**
+    - invoke it by path, which avoids the name clash without renaming (a
+      rename would be a fork);
+    - setup creates `CODING_STANDARDS.md`;
+    - code-smell findings are advisory;
+    - the contract requires `#<n>` in commit messages, which is how it finds
+      the spec;
+    - findings are ranked within each of its two areas and filed as bug
+      tickets.
+
+    Also: the "subagents spawn more reviewers" warning comes from Matt's
+    website, not the skill itself. Keep the guard, and credit the source.
+12. **Grilling style. Decided (2026-11-13): Matt's way.** Every open question
+    in one round, numbered, each with a recommended answer that "yes"
+    accepts.
+13. **Triage is only for issues agents didn't create.** **Fix:** agents file
+    the bugs they find straight onto the bug template. Matt's AI disclaimer goes
+    before the signature.
+14. **Retro has no defined output.** **Fix:**
+    - the wrapper files each candidate as a rule ticket;
+    - setup looks up both harnesses' session-log locations.
+15. **`diagnosing-bugs` lacks two of our questions:** "is the spec wrong?" and
+    "patch or root fix?". **Fix:** wrapper steps. "No sensible place to test"
+    leads to the codebase-health entry in the playbook.
+16. **`to-questionnaire` is for third parties.** **Fix:** owner decisions go
+    through decision tickets, or grilling when the owner is in the session.
+17. **Skills to place or exclude. Decided (2026-11-13), as listed:**
+    - **use as building blocks:** domain-modeling, grilling, codebase-design;
+    - **use when writing this system:** writing-for-agents, loop-me;
+    - **new owner request:** wait-what;
+    - **at setup:** wizard;
+    - **build the idea per language:** setup-pre-commit (JavaScript only, but
+      the idea, running the verify command before each commit, is sound);
+    - **exclude:** setup-ts-deep-modules (TypeScript only, edits AGENTS.md),
+      claude-handoff, and setup-pre-commit as a skill;
+    - **excluded (2026-11-13):** chief-of-staff. It's a second orchestrator,
+      its wiki competes with GitHub, and it adopts its own retro proposals.
+      Borrowed idea: notes and handoffs are written as dated history ("on
+      2026-11-13, X was true"), never as the present tense;
+    - **excluded (2026-11-13):** git-guardrails-claude-code. It blocks the
+      pushes the orchestrator needs, and only works in Claude Code.
+18. **ADR numbering collides** across parallel branches (Novel-Crafter already
+    skips 0006). **Fix:** number ADRs at merge, or use date-based names.
+19. **Baseline test run.** `implement` only runs the tests at the end. **Fix:**
+    the wrapper runs them before starting; the playbook already says so.
+
+### From external review (2026-11-13)
+
+20. **Wrapper overrides lose to the skill's own instructions.** Deep into a
+    long session, a skill's direct instruction ("merge the branch") tends to
+    beat a wrapper's earlier "don't". **Fix, in three layers:**
+    - **Prompt:** wrapper rules come after the skill's text, as a checklist
+      that replaces steps ("when `implement-spec` reaches its merge step, do
+      this instead: …"), not as prohibitions.
+    - **Machine:** a thin `gh` wrapper on the implementer's path refuses
+      `gh pr merge`, except into the named target branch during an approved
+      batch run. It also refuses `gh issue close` on slice, bug and cleanup
+      tickets. A role setting in each harness's config decides who gets the
+      wrapper, since both share one account. It catches accidents, not
+      deliberate bypass.
+    - **GitHub:** the Action detects after the fact: it reopens a wrongly
+      closed ticket and flags it with `needs-info`. On private repos without
+      GitHub Pro there is no branch protection or rulesets (confirmed 403 on
+      Novel-Crafter-V2), so GitHub can't block anything.
+    - **Corrected (2026-11-13): the implementer does run `implement-spec`**,
+      in batch mode, so the owner can leave during long runs. The wrapper
+      replaces its PR and close steps. The `gh` wrapper limits merges to the
+      batch's target branch, never `main` or `spec/*`. Its PR that would close
+      the spec is never opened.
+21. **Batch PRs collide on the integration branch.** **Fix:**
+    - rebase onto the integration branch's latest commit right before verify,
+      so verify runs on what will merge;
+    - the orchestrator merges only PRs that fast-forward (their branch already
+      contains the latest integration commit), and sends the rest back to
+      rebase and re-verify;
+    - tickets that touch the same files (export lists, schemas, the ADR folder)
+      get a blocking edge; only independent tickets run in parallel. Related
+      to gap 18.
+22. **Scope of the no-guessing rule.** **Fix:** any figure written as a number
+    must be computed. Qualitative words ("several files", "a few retries") are
+    allowed in narrative where the exact count doesn't affect a decision.
+    Still banned: precise-looking made-up numbers ("roughly 10 files", "about
+    50k words") and time or effort estimates, which are either measured or
+    reported as "unmeasured". Update reporting rule 6 to match when building.
+    **Reading a count from tool output counts as measured.** "3 failed
+    assertions" read from pytest output, or "4 files" from
+    `git diff --stat`, needs no Python, as long as the number is read straight
+    from output the agent just ran and the message names that command. Python
+    is for anything computed, combined or estimated.
+23. **Contract updates churn across repos.** **Fix:**
+    - `Contract-Version: MAJOR.MINOR` header in `contract.md`;
+    - MINOR = orchestrator-approved changes (checks, template fixes, wording).
+      Setup syncs them automatically and reports one line ("contract
+      1.3 → 1.4: added commit-message check");
+    - MAJOR = owner-approved changes (roles, merging, spending, who decides
+      what). Setup interrupts the owner before applying;
+    - where an approved retro rule goes: a general rule goes to the master copy
+      and spreads by version bump; a project-specific rule goes in that
+      project's settings, never into its copy of the contract. The copies are
+      never edited by hand.
+24. **Context cost.** **Fix:**
+    - the built `contract.md` and wrappers hold only tables, commands and
+      templates;
+    - rationale moves to `DESIGN.md` in the master folder (this PLAN.md
+      becomes it), which agents don't load while working;
+    - load only the current step's skill, never all of them;
+    - keep a one-clause reason beside rules that need judgement on edge cases
+      ("signed comments, because self-approval fails on one account").
+
+## Open questions
+
+1. **Decided (2026-11-13):** the orchestrator is always in charge, but which
+   harness plays it is set per project, just in case. The default is Claude
+   Code. Setup asks.
+2. **Decided (2026-11-13): the orchestrator merges; the implementer never
+   merges into a shared branch.**
+   - The orchestrator merges into integration branches after it has approved
+     the review itself.
+   - Merges into `main` need the owner's go-ahead.
+3. **Decided (2026-11-13): costs money** = the product's own calls to paid
+   model APIs (for example OpenRouter or DeepSeek direct) and any other paid
+   service the product calls. The harnesses' own model use (OpenCode, Claude
+   Code) doesn't count. Enforcement (proposed):
+   - stub mode by default; paid calls need an explicit switch
+   - an agent sets the switch only after the owner approves that run
+   - paid runs never share a branch with code changes
+4. **Decided (2026-11-13): ladder and review limits.**
+   - **Same failure:** a failure in the same ticket that the fix caused counts
+     as the same failure, not a new ladder.
+   - **Per-ticket ceiling:** 2 ladders per ticket, then halt and report, even
+     if each failure was different. A ticket that keeps breaking in new ways
+     usually means the ticket or spec is wrong, which is the owner's decision.
+   - **`moa`** runs once per ladder.
+   - **Review:** at most 2 rounds. Each round fully reviews the latest commit,
+     not just the earlier findings.
+   - **Uncited findings** (no rule or spec line) don't count towards a round
+     and aren't acted on.
+5. **Decided (2026-11-13): split approval of retro rule proposals.**
+   - The orchestrator approves checks, template tweaks and wording
+     clarifications within the contract's intent.
+   - The owner approves anything that changes roles, who decides what, what
+     costs money, or the merge rules.
+   - Every adopted rule names the incident that caused it, and is a check
+     wherever it can be.
+   - The implementer proposes rules but never adopts them.
+   - The orchestrator periodically proposes deleting rules that never trigger.
+6. **Decided (2026-11-13): wrap, don't fork.** Matt's skills stay untouched,
+   so the installer can update them. Our loop calls them and adds our rules
+   around them. Fork only a skill that is wrong for us and can't be fixed by
+   wrapping, and record the fork.
+7. **Decided (2026-11-13): names.**
+   - Owner requests stay plain English; the orchestrator maps them to lanes.
+   - Master folder: `baton` (named `programming-skill` until 2026-11-14).
+   - Skill prefix: `bt-` (was `ps-` until 2026-11-14).
+   - Setup step: `setup` (the folder's README).
+   - Loop: `work-ticket`.
+   - Contract in each repo: `docs/agents/contract.md`.
+   - Scratch folder: `.work/`.
+8. Where do OpenCode's global rules and hooks live? Looked up by setup at
+   initialisation; no need to decide in advance.
+9. **Decided (2026-11-13): GitHub is always the hub.** A local markdown copy of
+   the tickets is optional, on request only, and not built now. If it's ever
+   needed, start with a one-way export script, not a second tracker.
+10. **Decided (2026-11-13): worktrees live outside the project**, at
+    `/workspace/.worktrees/<repo>/<branch>`.
+11. **Decided (2026-11-13): no write guard.** It's a sandbox; the rules name
+    the temp locations instead (see Project scratch folder).
+12. **Decided (2026-11-13): the master copy is the `baton` folder** (named
+    `programming-skill` until 2026-11-14).
+    - It's a plain folder with a README, not a skill. The owner points the
+      orchestrator at it, and setup copies in what the project needs.
+    - It becomes its own git repo, so rule changes are tracked and can be
+      undone.
+    - Each project's `contract.md` records which commit of the master copy it
+      came from, which is how setup detects drift.
+    - Re-running setup re-copies the files and reports what changed. It asks
+      before overwriting a copy that was edited by hand.

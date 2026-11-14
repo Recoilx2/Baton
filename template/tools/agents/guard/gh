@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""gh guard: put this folder first on a harness's PATH.
+
+It passes every `gh` command through to the real `gh`, except the ones the
+contract routes through tools/agents/ticket.py (merges, closes, native
+approvals, status-label edits, label definitions). Calls made by ticket.py
+itself carry TICKET_CONTRACT_CALL=1 and pass straight through.
+
+This catches accidents, such as a skill's own "merge the branch" step. It
+doesn't stop a deliberate bypass.
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
+          "ready-for-human", "landed-on-integration", "spec"}
+
+
+GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}
+API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/issues/\d+/?$|/git/refs")
+# gh api flags that take a value; the value (e.g. "Accept: application/vnd...") isn't the path.
+API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "-X", "--method", "-f", "-F",
+                   "--field", "--raw-field", "--input", "--cache", "-p", "--preview", "--hostname"}
+GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"
+                            r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"
+                            r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge)\b")
+
+
+def strip_globals(argv: list[str]) -> list[str]:
+    """Drop gh's global flags (-R owner/repo, --repo=...) so matching sees the command."""
+    out, skip = [], False
+    for i, a in enumerate(argv):
+        if skip:
+            skip = False
+            continue
+        if a in GLOBAL_WITH_VALUE:
+            skip = True
+            continue
+        if a.startswith(("--repo=", "--hostname=")) or (a.startswith("-R") and len(a) > 2):
+            continue
+        out.append(a)
+    return out
+
+
+def _labels_in(args: list[str], flags: tuple[str, ...]) -> set[str]:
+    found = set()
+    for i, a in enumerate(args):
+        if a in flags and i + 1 < len(args):
+            found |= set(args[i + 1].split(","))
+        for f in flags:
+            if f.startswith("--") and a.startswith(f + "="):
+                found |= set(a.split("=", 1)[1].split(","))
+    return found
+
+
+def refusal(argv: list[str]) -> str | None:
+    """Why this gh command must go through ticket.py, or None if it's fine."""
+    argv = strip_globals(argv)
+    if len(argv) < 2:
+        return None
+    group, verb = argv[0], argv[1]
+    rest = argv[2:]
+    if group == "api":
+        args = argv[1:]
+        method = "GET"
+        for i, a in enumerate(args):
+            if a in ("-X", "--method") and i + 1 < len(args):
+                method = args[i + 1].upper()
+            elif a.startswith("--method="):
+                method = a.split("=", 1)[1].upper()
+        if method == "GET" and any(a in ("-f", "-F", "--field", "--raw-field", "--input") for a in args):
+            method = "POST"
+        positional, skip = [], False
+        for a in args:
+            if skip:
+                skip = False
+            elif a in API_VALUE_FLAGS:
+                skip = True
+            elif not a.startswith("-"):
+                positional.append(a)
+        path = positional[0] if positional else ""
+        if path == "graphql" and any(GRAPHQL_WRITES.search(a) for a in args):
+            return "contract actions go through ticket.py, not raw GraphQL mutations"
+        if method != "GET" and API_WRITE_PATHS.search(path):
+            return "contract actions go through ticket.py, not raw `gh api` writes"
+        return None
+    if group == "issue" and verb == "create" and _labels_in(rest, ("-l", "--label")) & STATUS:
+        return "file tickets with `ticket.py new`; statuses come from `check --promote`"
+    if group == "pr" and verb == "merge":
+        return "merge with `ticket.py merge <pr>` (checks approval, base and fast-forward)"
+    if group == "pr" and verb == "review" and ("--approve" in rest or "-a" in rest):
+        return "review with `ticket.py review <pr> approved`; self-approval fails on one shared account"
+    if group == "issue" and verb == "close":
+        return "close with `ticket.py close <n>` (applies the close rule for the ticket's type)"
+    if group in ("issue", "pr") and verb == "edit":
+        if _labels_in(rest, ("--add-label", "--remove-label")) & STATUS:
+            return "change status with `ticket.py claim|handoff|set` (label and comment together)"
+    if group == "label" and verb in ("create", "edit", "delete"):
+        return "labels come from docs/agents/labels.json: `ticket.py labels --apply`"
+    return None
+
+
+def real_gh() -> str:
+    here = Path(__file__).resolve().parent
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not d or Path(d).resolve() == here:
+            continue
+        cand = Path(d) / "gh"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    sys.exit("gh guard: no real gh found on PATH after the guard")
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    if os.environ.get("TICKET_CONTRACT_CALL") != "1":
+        why = refusal(argv)
+        if why:
+            sys.exit(f"gh guard: refused `gh {' '.join(argv[:2])}`: {why}")
+    gh = real_gh()
+    os.execv(gh, [gh, *argv])
+
+
+if __name__ == "__main__":
+    main()

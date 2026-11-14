@@ -1,0 +1,71 @@
+{
+  "ours": [
+    "bt-work",
+    "bt-to-spec",
+    "bt-to-tickets",
+    "bt-implement",
+    "bt-implement-spec",
+    "bt-tdd",
+    "bt-diagnosing-bugs",
+    "bt-code-review",
+    "bt-pr",
+    "bt-retro",
+    "bt-triage",
+    "bt-wayfinder",
+    "bt-grilling",
+    "bt-grill-with-docs",
+    "bt-domain-modeling",
+    "bt-research",
+    "bt-prototype",
+    "bt-improve-codebase-architecture",
+    "bt-wizard"
+  ],
+  "required": [
+    "codebase-design",
+    "wait-what",
+    "writing-for-agents"
+  ],
+  "superseded": [
+    "to-spec",
+    "to-tickets",
+    "implement",
+    "implement-spec",
+    "tdd",
+    "diagnosing-bugs",
+    "code-review",
+    "pr",
+    "retro",
+    "triage",
+    "wayfinder",
+    "grilling",
+    "grill-with-docs",
+    "domain-modeling",
+    "research",
+    "prototype",
+    "improve-codebase-architecture",
+    "wizard"
+  ],
+  "excluded": [
+    "chief-of-staff",
+    "claude-handoff",
+    "handoff",
+    "git-guardrails-claude-code",
+    "setup-ts-deep-modules",
+    "setup-pre-commit",
+    "setup-matt-pocock-skills",
+    "loop-me",
+    "ask-matt",
+    "to-questionnaire"
+  ],
+  "search": [
+    "{root}/.agents/skills",
+    "{root}/.claude/skills",
+    "{root}/.opencode/skills",
+    "{workspace}/.agents/skills",
+    "{workspace}/.claude/skills",
+    "~/.agents/skills",
+    "~/.claude/skills",
+    "~/.config/opencode/skills"
+  ],
+  "optional": []
+}

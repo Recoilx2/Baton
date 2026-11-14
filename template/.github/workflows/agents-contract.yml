@@ -1,0 +1,26 @@
+name: agents-contract
+
+# Checks every issue and PR against docs/agents/contract.md. On a private repo
+# without GitHub Pro this can only flag and repair after the fact; it can't block.
+on:
+  issues:
+    types: [opened, edited, labeled, unlabeled, closed]
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Contract check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/agents/ticket.py lint-event --act
