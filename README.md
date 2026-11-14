@@ -95,7 +95,7 @@ format (`template/docs/agents/templates/report.md`).
 5. **Look up the harness locations and record them** in
    `docs/agents/project.md`:
    - where each harness keeps its rules, hooks and session logs;
-   - how `tools/agents/guard` (its `gh` and `git`) is put first on each
+   - how `tools/agents/guard` is put first on each
      harness's PATH;
    - how each harness sets `AGENT_SIGNATURE` (`<harness> · <model>`) in its
      own environment.
@@ -135,6 +135,7 @@ tools/agents/
   ticket.py                    every GitHub action, done the contract's way
   setup.py                     install, check, sync
   guard/gh                     refuses raw merges, closes, approvals and status edits
+  hooks/                       git hooks: no pushes to main or force-pushes, Refs #n, key scan
 .work/                         scratch (gitignored); skills.json resolved by setup
 ```
 
@@ -150,8 +151,8 @@ the suite when it goes stale:
 | One step file | At that step | 93–332 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 438 |
-| `contract.md` | Looking up a GitHub rule | 1,512 |
-| `DESIGN.md` | Never | 8,489 |
+| `contract.md` | Looking up a GitHub rule | 1,561 |
+| `DESIGN.md` | Never | 8,548 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -199,7 +200,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 40 of 40 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 44 of 44 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit weekly | Starts with the first project |
 
@@ -269,7 +270,7 @@ Then migrate existing repos one at a time.
 - **Global rule files can contradict the contract.** `setup.py check` warns and prints
   the one line to add. On this machine, `~/.claude/CLAUDE.md` does (it says the
   human merges); whether to edit it is the owner's call.
-- **The guard catches accidents, not deliberate bypass.** On private repos
+- **The guard and hooks catch accidents, not deliberate bypass.** On private repos
   without GitHub Pro there's no branch protection, so the workflow can only
   flag and repair after the fact.
 - **Notifications** go through `notify_command`, so they need one set up

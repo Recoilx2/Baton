@@ -710,6 +710,24 @@ def cmd_handoff(ctx, a):
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
+    # The handed-off commit must be on GitHub, where the next agent starts from.
+    st = re.search(r"branch\s+(\S+)\s+@\s+([0-9a-f]{7,40})", handoff_fields(text).get("State", ""))
+    if not st:
+        raise ContractError("State must name `branch <name> @ <commit>`")
+    branch, commit = st.groups()
+    problems = []
+    if not ctx.on_branch(commit, branch):
+        problems.append(f"commit {commit} isn't on origin/{branch}; push it")
+    elif status == "done" and not pr["headRefOid"].startswith(commit):
+        problems.append(f"State commit {commit} isn't PR #{pr['number']}'s head ({pr['headRefOid'][:7]}); "
+                        "the reviewer sees the head")
+    wt = worktree_path(ctx.root, branch)
+    if wt.exists() and ctx.r.run(["git", "-C", str(wt), "status", "--porcelain"], check=False).strip():
+        problems.append(f"{wt} has uncommitted changes; commit and push them, or say so in Left")
+    if problems and status == "stuck":
+        print("Note: " + "; ".join(problems))
+    elif problems:
+        raise ContractError("; ".join(problems))
     ctx.transition(issue, HANDOFF_LABEL[status], KW_HANDOFF, text)
     return 0
 
@@ -790,6 +808,11 @@ def cmd_review(ctx, a):
         others = [c for c in reviewing if role_of(parse_signature(c["body"])) != me]
         if others:
             raise ContractError(f"Already being reviewed by {parse_signature(others[-1]['body'])}; back off")
+        base, head = pr["baseRefName"], pr["headRefName"]
+        ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
+        if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
+            raise ContractError(f"PR #{a.number} is behind '{base}'; send it back first: "
+                                "`ticket.py set <ticket> ready-for-agent --note ...`")
         ctx.comment("pr", a.number, KW_REVIEWING, f"Round {review_rounds(pr, since) + 1}.")
         return 0
     if not [c for c in reviewing if role_of(parse_signature(c["body"])) == me]:

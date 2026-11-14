@@ -29,6 +29,7 @@ class FakeGitHub:
         self.worktrees: list[tuple[str, str]] = []
         self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
         self.notifications: list[str] = []
+        self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
 
     # clock -----------------------------------------------------------------
     def iso(self) -> str:
@@ -124,6 +125,8 @@ class FakeGitHubRunner(ticket.Runner):
         if args[0] == "git":
             if args[1] == "fetch":
                 return ""
+            if args[1] == "-C" and args[3:] == ["status", "--porcelain"]:
+                return self.gh.dirty
             if args[1] == "worktree":
                 g.worktrees.append((args[-2] if "-b" not in args else args[args.index("-b") + 1], " ".join(args)))
                 return ""

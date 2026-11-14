@@ -57,7 +57,7 @@ def main() -> int:
             print(f"gh guard: refused `gh {' '.join(argv[:2])}`: {why}", file=sys.stderr)
             return 2
     for argv in git_calls:
-        why = guard.git_refusal(argv, call.get("cwd"))
+        why = guard.git_refusal(argv)
         if why:
             print(f"git guard: refused `git {' '.join(argv[:3])}`: {why}", file=sys.stderr)
             return 2

@@ -252,33 +252,15 @@ class Fixes(unittest.TestCase):
                 self.assertTrue(guard.refusal(argv))
         self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", "Pushing back: test_x covers it."]))
 
-    def test_git_push_rules(self):
-        for argv in (["push", "--force"], ["push", "-f", "origin", "ticket/2-x"], ["push", "-uf", "origin", "x"],
-                     ["push", "--force-with-lease=x", "origin", "x"], ["push", "origin", "+ticket/2-x"],
-                     ["push", "origin", "main"], ["push", "origin", "HEAD:refs/heads/main"],
-                     ["push", "origin", "--delete", "spec/1-x"], ["push", "origin", ":batch/1-x"],
-                     ["-C", "d", "push", "--force"]):
+    def test_git_guard_refuses_skipping_hooks(self):
+        for argv in (["commit", "--no-verify", "-m", "x"], ["commit", "-n", "-m", "x"], ["commit", "-an"],
+                     ["push", "--no-verify", "origin", "x"], ["-C", "d", "commit", "-nm", "x"]):
             with self.subTest(argv=argv):
                 self.assertTrue(guard.git_refusal(argv))
-        for argv in (["push", "origin", "ticket/2-x"], ["push", "-u", "origin", "ticket/2-x"], ["status"],
-                     ["push", "origin", "spec/1-x"], ["push", "origin", "--delete", "prototype/x"]):
+        for argv in (["commit", "-m", "x"], ["commit", "-am", "x"], ["push", "-n", "origin", "x"],
+                     ["push", "origin", "ticket/2-x"], ["status"], ["log", "-n", "3"]):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.git_refusal(argv))
-        repo = Path(tempfile.mkdtemp())
-        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
-        self.assertTrue(guard.git_refusal(["push"], cwd=str(repo)), "a bare push from main pushes main")
-        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/2-x"], check=True)
-        self.assertIsNone(guard.git_refusal(["push", "origin"], cwd=str(repo)))
-        shutil.rmtree(repo)
-
-    def test_git_wrapper_on_path(self):
-        wrapper = TPL / "tools/agents/guard/git"
-        env = dict(os.environ, PATH=f"{wrapper.parent}{os.pathsep}{os.environ['PATH']}")
-        env.pop("TICKET_CONTRACT_CALL", None)
-        r = subprocess.run([str(wrapper), "push", "--force"], capture_output=True, text=True, env=env)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("never force-push", r.stderr)
-        self.assertEqual(subprocess.run([str(wrapper), "--version"], capture_output=True, env=env).returncode, 0)
 
     def test_claude_hook_blocks_raw_merges(self):
         hook = TPL / "tools/agents/guard/claude_pretooluse.py"
@@ -289,7 +271,7 @@ class Fixes(unittest.TestCase):
         self.assertEqual(run("gh api graphql -f query='mutation{closeIssue(input:{issueId:\"x\"}){clientMutationId}}'"), 2)
         self.assertEqual(run("gh issue view 5 | head"), 0)
         self.assertEqual(run("python3 tools/agents/ticket.py merge 5"), 0)
-        self.assertEqual(run("git add -A && git push --force origin ticket/2-x"), 2)
+        self.assertEqual(run("git add -A && git commit --no-verify -m x"), 2)
         self.assertEqual(run("git push origin ticket/2-x"), 0)
         payload = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "x"}})
         self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True).returncode, 0)
@@ -430,6 +412,105 @@ def git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
+# ---------------------------------------------------------------- hooks
+
+HOOKS = TPL / "tools/agents/hooks"
+ZERO = "0" * 40
+
+
+class Hooks(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        git("init", "-q", "-b", "main", cwd=self.repo)
+
+    def tearDown(self):
+        shutil.rmtree(self.repo)
+
+    def commit(self, name="f", text="x\n") -> str:
+        (self.repo / name).write_text(text)
+        git("add", name, cwd=self.repo)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name, cwd=self.repo)
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+
+    def hook(self, name, *args, stdin=""):
+        return subprocess.run([sys.executable, str(HOOKS / name), *args], cwd=self.repo, input=stdin,
+                              capture_output=True, text=True)
+
+    def push(self, local, ref, remote):
+        return self.hook("pre-push", stdin=f"refs/heads/x {local} {ref} {remote}\n")
+
+    def test_hooks_are_executable(self):
+        for f in HOOKS.iterdir():
+            self.assertTrue(os.access(f, os.X_OK), f"{f.name} must be executable")
+
+    def test_pre_push_rules(self):
+        a = self.commit()
+        b = self.commit("g")
+        git("checkout", "-q", "-b", "other", a, cwd=self.repo)
+        c = self.commit("h")
+        r = self.push(b, "refs/heads/main", a)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("never push to 'main'", r.stderr)
+        self.assertEqual(self.push(b, "refs/heads/main", ZERO).returncode, 1)
+        r = self.push(b, "refs/heads/ticket/2-x", c)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("force-push", r.stderr)
+        r = self.push(b, "refs/heads/ticket/2-x", "f" * 40)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("fetch first", r.stderr)
+        for local, ref in ((ZERO, "refs/heads/spec/1-x"), (ZERO, "refs/heads/batch/1-x"), (ZERO, "refs/heads/main")):
+            with self.subTest(delete=ref):
+                self.assertEqual(self.push(local, ref, a).returncode, 1)
+        self.assertEqual(self.push(b, "refs/heads/ticket/2-x", a).returncode, 0, "fast-forward")
+        self.assertEqual(self.push(b, "refs/heads/ticket/2-x", ZERO).returncode, 0, "new branch")
+        self.assertEqual(self.push(b, "refs/tags/v1", ZERO).returncode, 0, "tags pass")
+        self.assertEqual(self.push(ZERO, "refs/heads/ticket/2-x", a).returncode, 0, "other deletes pass")
+        (self.repo / "docs/agents").mkdir(parents=True)
+        (self.repo / "docs/agents/project.json").write_text('{"main_branch": "trunk"}')
+        self.assertEqual(self.push(b, "refs/heads/main", a).returncode, 0)
+        self.assertEqual(self.push(b, "refs/heads/trunk", a).returncode, 1)
+
+    def msg(self, branch, text, source=None):
+        git("checkout", "-q", "-B", branch, cwd=self.repo)
+        f = self.repo / "MSG"
+        f.write_text(text)
+        self.hook("prepare-commit-msg", str(f), *([source] if source else []))
+        return f.read_text()
+
+    def test_prepare_commit_msg(self):
+        self.commit()
+        self.assertEqual(self.msg("ticket/12-x", "Add thing\n"), "Add thing\n\nRefs #12\n")
+        self.assertEqual(self.msg("ticket/12-x", "Add thing\n\n# Please enter\n# more\n"),
+                         "Add thing\n\nRefs #12\n\n# Please enter\n# more\n")
+        self.assertEqual(self.msg("ticket/12-x", "Add thing (#12)\n"), "Add thing (#12)\n", "already mentioned")
+        self.assertEqual(self.msg("ticket/12-x", "Merge x\n", "merge"), "Merge x\n")
+        self.assertEqual(self.msg("ticket/12-x", "\n# only comments\n"), "\n# only comments\n")
+        self.assertEqual(self.msg("feature/x", "Add thing\n"), "Add thing\n")
+        self.assertNotIn("Closes", self.msg("ticket/7-y", "Fix it\n"))
+        scissors = "# ------------------------ >8 ------------------------\ndiff --git a/x b/x\n+x\n"
+        self.assertEqual(self.msg("ticket/12-x", "Add thing\n" + scissors),
+                         "Add thing\n\nRefs #12\n" + scissors, "git commit -v: above the scissors")
+
+    def stage(self, line):
+        (self.repo / "k.txt").write_text(line + "\n")
+        git("add", "k.txt", cwd=self.repo)
+        return self.hook("pre-commit")
+
+    def test_pre_commit_refuses_keys_without_printing_them(self):
+        self.commit()
+        kinds = {"GitHub token": "ghp_" + "a" * 36, "AWS access key": "AKIA" + "B" * 16,
+                 "Anthropic key": "sk-ant-" + "c" * 30, "private key": "-----BEGIN RSA PRIVATE " + "KEY-----"}
+        for kind, secret in kinds.items():
+            with self.subTest(kind=kind):
+                r = self.stage(f"token = {secret}")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(kind, r.stderr)
+                self.assertIn("k.txt", r.stderr)
+                self.assertNotIn(secret, r.stderr + r.stdout)
+        self.assertEqual(self.stage("token = " + "ghp_" + "a" * 36 + "  # not-a-secret").returncode, 0)
+        self.assertEqual(self.stage("ghp_ is a prefix").returncode, 0)
+
+
 class Setup(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -499,6 +580,46 @@ class Setup(unittest.TestCase):
         s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         self.assertIn("MAJOR update", s.stdout)
         self.assertEqual(s.returncode, 1)
+
+    def config(self, key):
+        return subprocess.run(["git", "config", "--get", key], cwd=self.proj, capture_output=True, text=True).stdout.strip()
+
+    def test_ensure_hooks(self):
+        rep = setup.Report()
+        setup.ensure_hooks(self.proj, rep, fix=False)
+        self.assertTrue(rep.failed)
+        self.assertEqual(self.config("core.hooksPath"), "")
+        rep = setup.Report()
+        setup.ensure_hooks(self.proj, rep, fix=True)
+        self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks")
+        self.assertEqual([l for l, _ in rep.lines], ["FIXED"])
+
+    def test_ensure_hooks_leaves_another_manager_alone(self):
+        git("config", "core.hooksPath", ".husky", cwd=self.proj)
+        rep = setup.Report()
+        setup.ensure_hooks(self.proj, rep, fix=True)
+        self.assertEqual(self.config("core.hooksPath"), ".husky")
+        self.assertEqual([l for l, _ in rep.lines], ["WARN"])
+        git("config", "--unset", "core.hooksPath", cwd=self.proj)
+        (self.proj / ".git/hooks/pre-commit").write_text("#!/bin/sh\n")
+        rep = setup.Report()
+        setup.ensure_hooks(self.proj, rep, fix=True)
+        self.assertEqual(self.config("core.hooksPath"), "")
+        self.assertEqual([l for l, _ in rep.lines], ["WARN"])
+
+    def test_install_enables_hooks_and_ignores_env_files(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks")
+        ignored = (self.proj / ".gitignore").read_text().splitlines()
+        for line in (".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template"):
+            self.assertIn(line, ignored)
+
+    def test_quick_check_enables_hooks_on_a_fresh_clone(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        git("config", "--unset", "core.hooksPath", cwd=self.proj)
+        q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        self.assertIn("[agents] Fixed: git hooks enabled", q.stdout)
+        self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks")
 
     def test_skills_resolved_by_path(self):
         skills = self.ws / ".agents/skills"

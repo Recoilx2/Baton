@@ -14,6 +14,7 @@ from pathlib import Path
 MASTER = Path(__file__).resolve().parents[1]
 T = "template/tools/agents/ticket.py"
 G = "template/tools/agents/guard/gh"
+H = "template/tools/agents/hooks/"
 
 MUTATIONS = [
     ("lint-event always passes", T, "    return 1 if problems else 0\n\n\n# ----", "    return 0\n\n\n# ----"),
@@ -27,8 +28,8 @@ MUTATIONS = [
     ("approval not tied to head", T, "    if field(last[\"body\"], \"Head\") != pr.get(\"headRefOid\"):", "    if False:"),
     ("approval ignores later changes", T, "    if changes and changes[-1][\"createdAt\"] > last[\"createdAt\"]:\n        return None", "    pass"),
     ("merge skips needs-review check", T, "        if ctx.status(issue) != \"needs-review\":", "        if False:"),
-    ("merge skips fast-forward", T, "    if not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\"",
-     "    if False and not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\""),
+    ("merge skips fast-forward", T, "\n    if not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\"",
+     "\n    if False and not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\""),
     ("merge into main without go-ahead", T, "        if not a.owner_go_ahead:", "        if False:"),
     ("anyone hands off", T, "    if role_of(parse_signature(claim[\"body\"])) != ctx.harness():", "    if False:"),
     ("leave needs-info without owner", T, "    if src in (\"needs-info\", \"ready-for-human\") and not a.owner:", "    if False:"),
@@ -57,8 +58,14 @@ MUTATIONS = [
     ("next offers blocked tickets", T, "            if not ctx.open_blockers(i):", "            if True:"),
     ("next misses the owner's reply", T, "        if st(i) in OWNER_STATES and owner_answered(i[\"comments\"]):", "        if False:"),
     ("guard allows keyword comments", G, "        if first in KEYWORDS:", "        if False:"),
-    ("git guard allows force-push", G, "    if \"f\" in short or any(", "    if False and any("),
-    ("git guard allows pushes to main", G, "        if not delete and dst == main:", "        if False:"),
+    ("pre-push allows force-push", H + "pre-push", "        if git(\"merge-base\", \"--is-ancestor\", remote, local).returncode != 0:",
+     "        if False:"),
+    ("pre-push allows pushes to main", H + "pre-push", "    if remote_ref == f\"refs/heads/{main}\":", "    if False:"),
+    ("guard allows --no-verify", G, "    if \"--no-verify\" in args or", "    if False or"),
+    ("pre-commit scan disabled", H + "pre-commit", "                if re.search(pat, line):", "                if False:"),
+    ("handoff commit not required on origin", T, "    if not ctx.on_branch(commit, branch):", "    if False:"),
+    ("review start ignores a PR behind its base", T, "        if not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\", f\"origin/{head}\"]):\n            raise ContractError(f\"PR #{a.number} is behind",
+     "        if False:\n            raise ContractError(f\"PR #{a.number} is behind"),
     ("guard lets merges through", G, "    if group == \"pr\" and verb == \"merge\":", "    if False:"),
     ("guard ignores -R", G, "        if a in GLOBAL_WITH_VALUE:\n            skip = True\n            continue\n", ""),
 ]

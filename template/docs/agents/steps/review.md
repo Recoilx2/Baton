@@ -19,7 +19,7 @@
      (counted since the owner last decided) it goes to `needs-info`.
    - **Bugs outside the PR** → `ticket.py new --from <pr>` on the bug
      template.
-   - **`merge` says the branch is behind its base** (another ticket landed
+   - **`review start` says the branch is behind its base** (another ticket landed
      first) → `ticket.py set <n> ready-for-agent --note "Behind <base>: merge
      it in, re-verify, hand off done"`. The new head needs a new approval.
    - **Findings on an integration or batch PR** (it closes no tickets, so

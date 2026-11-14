@@ -6,16 +6,15 @@ contract routes through tools/agents/ticket.py (merges, closes, native
 approvals, status-label edits, label definitions). Calls made by ticket.py
 itself carry TICKET_CONTRACT_CALL=1 and pass straight through.
 
-It also holds the `git push` rule used by guard/git and the Claude hook:
-no force-pushes, no pushes to main, no deleting main, spec/* or batch/*.
+It also holds the git rule used by the Claude hook: no `--no-verify` or
+commit `-n`, which would skip the git hooks (tools/agents/hooks) that enforce
+the branch rules.
 
 This catches accidents, such as a skill's own "merge the branch" step. It
 doesn't stop a deliberate bypass.
 """
-import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -135,58 +134,18 @@ def _first_line(text: str) -> str:
     return next((l.strip() for l in text.splitlines() if l.strip()), "")
 
 
-def main_branch() -> str:
-    pj = Path(__file__).resolve().parents[2] / "docs/agents/project.json"
-    try:
-        return json.loads(pj.read_text()).get("main_branch", "main")
-    except (OSError, ValueError):
-        return "main"
-
-
-def _current_branch(cwd: str | None) -> str:
-    r = subprocess.run(["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=cwd or None, capture_output=True,
-                       text=True, env=dict(os.environ, TICKET_CONTRACT_CALL="1"))
-    return r.stdout.strip()
-
-
-FORCE_FLAGS = {"--force", "--force-with-lease", "--force-if-includes", "--mirror"}
-DELETE_FLAGS = {"--delete", "--prune"}
-
-
-def git_refusal(argv: list[str], cwd: str | None = None) -> str | None:
-    """Why this git command breaks the branch rules, or None. Only `push` is checked."""
+def git_refusal(argv: list[str]) -> str | None:
+    """Why this git command skips the hooks, or None: `--no-verify` on commit or push,
+    and `-n` on commit (on push, -n is a dry run)."""
     i = 0
-    while i < len(argv) and argv[i].startswith("-"):     # git -C dir push ...
+    while i < len(argv) and argv[i].startswith("-"):     # git -C dir commit ...
         i += 2 if argv[i] in ("-C", "-c") else 1
-    if i >= len(argv) or argv[i] != "push":
+    if i >= len(argv) or argv[i] not in ("commit", "push"):
         return None
     args = argv[i + 1:]
     short = "".join(a[1:] for a in args if re.fullmatch(r"-[A-Za-z]+", a))
-    if "f" in short or any(a.split("=")[0] in FORCE_FLAGS for a in args):
-        return "never force-push (contract: merge the base in instead of rebasing)"
-    deleting = "d" in short or any(a in DELETE_FLAGS for a in args)
-    positional, skip = [], False
-    for a in args:
-        if skip:
-            skip = False
-        elif a in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"):
-            skip = True
-        elif not a.startswith("-"):
-            positional.append(a)
-    refspecs = positional[1:] or ["HEAD"]
-    main = main_branch()
-    for spec in refspecs:
-        if spec.startswith("+"):
-            return "never force-push (a '+' refspec forces)"
-        src, _, dst = spec.partition(":")
-        delete = deleting or (spec.startswith(":") and dst)
-        dst = (dst or src).removeprefix("refs/heads/")
-        if dst == "HEAD" or (not dst and not delete):
-            dst = _current_branch(cwd)
-        if delete and (dst == main or dst.startswith(("spec/", "batch/"))):
-            return f"never delete '{dst}' (main, spec/* and batch/* are shared branches)"
-        if not delete and dst == main:
-            return f"never push to '{main}'; it changes only through `ticket.py merge` with the owner's go-ahead"
+    if "--no-verify" in args or (argv[i] == "commit" and "n" in short):
+        return "hooks enforce the branch rules; don't skip them"
     return None
 
 
