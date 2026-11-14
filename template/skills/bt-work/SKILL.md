@@ -25,6 +25,7 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
 | A paid run is wanted | `paid-run.md` |
 | Code getting hard to change, or "look at the architecture" | `architecture.md` |
 | Session start or weekly (orchestrator) | `housekeeping.md` |
+| Starting a session with no task given | Run `python3 tools/agents/ticket.py next --role <your role>` and do what it prints; nothing printed means nothing to do |
 | "Where are we?" | Run `python3 tools/agents/ticket.py status`, then answer in the status format in `docs/agents/templates/report.md` |
 | "I don't follow" | `wait-what`, then re-explain per `docs/agents/reporting.md` |
 | A step only a human can do (API keys, a dashboard, an account) | `bt-wizard` |
@@ -37,7 +38,8 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
   guess.
 - A bug outside your ticket: file it on `docs/agents/templates/bug.md` with
   `ticket.py new --from <n>`, then carry on.
-- Every GitHub write goes through `python3 tools/agents/ticket.py`
-  (`docs/agents/contract.md`).
+- Every label, claim, handoff, review, merge, close and keyword comment goes
+  through `python3 tools/agents/ticket.py` (`docs/agents/contract.md`).
+  Editing a ticket's body and adding `needs-triage` are plain `gh issue edit`.
 - Stopping for any reason: post a handoff (`docs/agents/templates/handoff.md`,
   `ticket.py handoff`).

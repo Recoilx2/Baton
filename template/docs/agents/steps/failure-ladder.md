@@ -16,8 +16,9 @@ same ticket, is the same failure, not a new ladder.
    - whether the spec or rule itself is wrong.
 4. **Fix**, then re-run the exact check that failed. Fixed means that check
    passes, with its output shown. Then back to verify.
-5. **Still failing** → `moa` once. It runs in OpenCode only; from another
-   harness, hand the step to OpenCode through the ticket. Fixed → verify.
+5. **Still failing** → one second opinion from a different model, if your
+   harness has a way to ask one (OpenCode's `moa`, for example). Give it the
+   evidence and the diagnosis. Fixed → verify. No way to ask → skip to 6.
 6. **Still failing** → stuck handoff (`needs-info`). Stop.
 
 Stop and hand off stuck at once if:

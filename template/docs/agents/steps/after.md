@@ -11,5 +11,8 @@ When a ticket merges, or before a session ends:
 3. Remove worktrees whose branches have merged (`git worktree remove`, no
    force; then `git worktree prune`). Clean `.work/tickets/<n>/` for closed
    tickets.
-4. Hand off. The orchestrator also releases its lock at session end:
+4. Hand off: the implementer with `ticket.py handoff` on its ticket. The
+   orchestrator holds no ticket, so it posts its session-end report on the
+   active spec instead (`ticket.py note <spec> --keyword Report --file
+   <report>`; the next session reads it), then releases its lock:
    `ticket.py orchestrator handover --session <token>`.

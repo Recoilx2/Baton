@@ -27,6 +27,8 @@ class FakeGitHub:
         self.next = 1
         self.local_branches: set[str] = set()
         self.worktrees: list[tuple[str, str]] = []
+        self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
+        self.notifications: list[str] = []
 
     # clock -----------------------------------------------------------------
     def iso(self) -> str:
@@ -115,6 +117,9 @@ class FakeGitHubRunner(ticket.Runner):
         g = self.gh
         if write and self.dry_run:
             print("DRY-RUN:", " ".join(args))
+            return ""
+        if args[0] == "notify-test":                  # a project's notify_command, in tests
+            g.notifications.append(" ".join(args[1:]))
             return ""
         if args[0] == "git":
             if args[1] == "fetch":
@@ -210,7 +215,10 @@ class FakeGitHubRunner(ticket.Runner):
     def _pr(self, verb, rest, input):
         g = self.gh
         if verb == "view":
-            n = int(rest[0]); view = g.pr_view(n)
+            n = int(rest[0])
+            if g.items.get(n, {}).get("kind") != "pr":
+                raise ticket.ContractError(f"gh pr view {n}: no pull requests found")
+            view = g.pr_view(n)
             if _opt(rest, "--json") == "comments":
                 return json.dumps({"comments": view["comments"]})
             return json.dumps(view)
@@ -224,10 +232,15 @@ class FakeGitHubRunner(ticket.Runner):
                           "state": "OPEN", "headRefName": _opt(rest, "--head"), "baseRefName": _opt(rest, "--base"),
                           "comments": [], "mergeCommit": None, "mergedAt": None}
             return f"https://github.com/o/demo/pull/{n}\n"
+        if verb == "checks":
+            return json.dumps(g.checks.get(int(rest[0]), []))
         if verb == "merge":
             n = int(rest[0]); p = g.items[n]; g.tick()
             if p["state"] != "OPEN":
                 raise AssertionError(f"gh pr merge on a {p['state']} PR")
+            match = _opt(rest, "--match-head-commit")
+            if match is not None and match != g.heads.get(p["headRefName"]):
+                raise ticket.ContractError("gh pr merge: head branch was modified")
             sha = hashlib.sha1(f"merge{n}{g.now}".encode()).hexdigest()[:12]
             g.branches[p["baseRefName"]] |= g.branches[p["headRefName"]] | {sha}
             g.heads[p["baseRefName"]] = sha
@@ -239,7 +252,9 @@ class FakeGitHubRunner(ticket.Runner):
                     g.items[r]["state"], g.items[r]["stateReason"] = "CLOSED", "COMPLETED"
             return ""
         if verb == "list":
-            return json.dumps([g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"])
+            state = _opt(rest, "--state", "open").upper()
+            return json.dumps([g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"
+                               and (state == "ALL" or i["state"] == state)])
         raise AssertionError(f"unexpected gh pr {verb}")
 
     # -- gh api -----------------------------------------------------------

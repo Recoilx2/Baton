@@ -18,7 +18,7 @@
      same files (export lists, schemas, migrations, the ADR folder);
    - a stuck ticket blocks only its dependants.
 4. Show the owner the breakdown, with a batch proposal: "Batch: these
-   tickets, onto this ticket branch, nothing needs you until the end."
+   tickets, onto a batch branch, nothing needs you until the end."
 5. **After approval:** `ticket.py integration --spec <n>` (once per spec; it
    creates `spec/<n>-<slug>`), publish the tickets (blockers first), run
    `ticket.py check <n> --promote` on each, then `ticket.py batch start

@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 1.2
+Contract-Version: 1.3
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -14,7 +14,12 @@ signature always happen together, the same way in every harness.
   `AGENT_SIGNATURE`).
 - Keywords are the first line of a signed comment: `Claimed`,
   `Claim released`, `Handoff`, `Reviewing`, `Approved`, `Changes requested`,
-  `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Orchestrator`.
+  `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Orchestrator`,
+  `Integration`, `Ready`, `Status`, `Filed`, `Blocked`, `Resolved`, and the
+  note keywords below. The gh guard refuses a raw comment that starts with
+  one.
+- Each harness sets `AGENT_SIGNATURE` in its own environment; `ticket.py`
+  refuses an `--as` naming a different harness.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
   rejects self-approval on one account (HTTP 422).
 - Repos are private by default. Still never post secrets, tokens, `.env`
@@ -72,6 +77,7 @@ Allowed moves (anything else is refused):
 | Orchestrator lock | `ticket.py orchestrator claim [--spec <n>] [--session <token>]` / `handover --session <token>` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
+| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner` (prints nothing if none) |
 | Stale claims | `ticket.py stale [--release]` |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
@@ -171,12 +177,20 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 
 ## Enforcement
 
+- `merge` also refuses a ticket PR whose base isn't the ticket's Base, and a
+  PR with failing or pending CI checks, and merges only the head it checked.
+- Entering `needs-info` or `ready-for-human`, and `batch end`, run
+  `notify_command` from `project.json`, whichever harness made the move.
+- Editing a ticket's body and adding `needs-triage` are plain `gh issue edit`.
+- The git guard refuses force-pushes, pushes to `main`, and deleting `main`,
+  `spec/*` or `batch/*`.
 - The gh guard refuses raw `gh pr merge`, `gh issue close`, `gh pr review
-  --approve`, status labels (on edit or create), label definitions and raw
-  `gh api` writes to merges, labels, issue state and branches, and says which
+  --approve`, status labels (on edit or create), keyword comments, label definitions and raw
+  `gh api` or GraphQL writes to merges, labels, issue state and branches, and says which
   `ticket.py` command to use. Claude Code runs it as a PreToolUse hook
-  (`.claude/settings.json`); other harnesses put `tools/agents/guard` first
-  on their PATH (recorded in `project.md`).
+  (`.claude/settings.json`) for both gh and git; other harnesses put
+  `tools/agents/guard` (its `gh` and `git`) first on their PATH (recorded in
+  `project.md`).
 - `.github/workflows/agents-contract.yml` checks every issue and PR on open
   and edit, comments when one breaks the contract, and reopens a slice, bug
   or cleanup closed without its commit on `main`.
