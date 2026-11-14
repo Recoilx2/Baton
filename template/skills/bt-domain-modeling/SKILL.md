@@ -40,7 +40,7 @@ If a `GLOSSARY-MAP.md` exists at the root, the repo has multiple contexts. The m
 
 Create files lazily: only when you have something to write. If no `GLOSSARY.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
 
-Commit glossary and ADR changes on the planning branch named in the session, never straight to `main`.
+Commit glossary and ADR changes on the branch of the ticket you're working (or the spec's `spec/<n>-…` branch once it has one); they reach `main` through a PR, never directly.
 
 ## During the session
 

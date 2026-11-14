@@ -27,6 +27,8 @@
      (`ticket.py new --from <pr> --parent <spec>`). Merge once they land.
 
 **Implementer, receiving a review:** `ticket.py claim <n>` again, then check
-each finding before acting on it. Fix what holds up; push back with evidence
-on what doesn't, in a PR comment. Push to the same PR, verify, and hand off
+each finding against the code before changing anything. If a finding is
+unclear, ask in a PR comment first. Fix what holds up; push back with evidence
+on what doesn't. Never reply with bare agreement ("you're right"); say what
+you checked. Push to the same PR, verify, and hand off
 `done`.

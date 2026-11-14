@@ -17,7 +17,11 @@
    ticket's Behaviour and Verify sections are the agreed seams. A new seam →
    `ticket.py set <n> needs-info --note "<the question>"`.
 5. Bring the base in (`git merge origin/<Base>`; never rebase or force-push a
-   pushed branch), then **verify**. Print the output.
+   pushed branch), then **verify**. Print the output. "Done" needs fresh
+   evidence: run the check now and read it; never claim from memory or a
+   subagent's report. For a bug fix, also prove the test catches the bug:
+   revert the fix, watch the test fail, restore it. Put both runs in the PR's
+   Evidence and the handoff's Proof.
    - Passes → step 6.
    - Unexpected failure → `steps/failure-ladder.md`.
 6. Commit (messages include `#<n>`), then `bt-code-review` as a self-check.

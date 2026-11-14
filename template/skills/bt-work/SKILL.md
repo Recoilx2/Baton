@@ -8,7 +8,7 @@ description: Router for all ticket and project work in a repo set up with baton.
 
 Find the situation, read that one step file in `docs/agents/steps/`, and use
 the skills it names. Our skills are the `bt-` ones. Matt Pocock's unmodified
-skills (`codebase-design`, `wait-what`, `writing-for-agents`) are called by
+skills (`codebase-design`, `writing-for-agents`) are called by
 name; their paths are in `.work/skills.json` if a harness can't find them.
 
 | Situation | Step file |
@@ -27,7 +27,7 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
 | Session start or weekly (orchestrator) | `housekeeping.md` |
 | Starting a session with no task given | Run `python3 tools/agents/ticket.py next --role <your role>` and do what it prints; nothing printed means nothing to do |
 | "Where are we?" | Run `python3 tools/agents/ticket.py status`, then answer in the status format in `docs/agents/templates/report.md` |
-| "I don't follow" | `wait-what`, then re-explain per `docs/agents/reporting.md` |
+| "I don't follow" | Re-explain the last point more simply, in plain engineering terms, per `docs/agents/reporting.md` |
 | A step only a human can do (API keys, a dashboard, an account) | `bt-wizard` |
 | Writing or changing rules, templates or skills (orchestrator) | `writing-for-agents` |
 

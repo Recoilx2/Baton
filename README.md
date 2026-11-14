@@ -146,8 +146,8 @@ the suite when it goes stale:
 | Layer | Loaded when | Words |
 |---|---|---|
 | AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 244 |
-| `bt-work` (the router skill) | Starting any work | 440 |
-| One step file | At that step | 93–292 each (12 files) |
+| `bt-work` (the router skill) | Starting any work | 446 |
+| One step file | At that step | 93–332 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 438 |
 | `contract.md` | Looking up a GitHub rule | 1,512 |
@@ -164,8 +164,10 @@ of his skill plus corrections. They're a fork, under his MIT licence:
 `template/skills/LICENSE-mattpocock-skills` ships with them. Each `SKILL.md`
 records the upstream path and hash it came from.
 
+- `bt-diagnosing-bugs`, `bt-tdd` and `bt-code-review` also carry a few rules
+  adapted from obra/superpowers (MIT), noted in their headers.
 - `bt-work` is our own: the router every session starts from.
-- Matt's `codebase-design`, `wait-what` and `writing-for-agents` are still
+- Matt's `codebase-design` and `writing-for-agents` are still
   used as they are.
 - His originals of the merged skills can stay installed. Setup warns when
   they're there, and agents are told to use the `bt-` ones.

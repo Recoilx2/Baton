@@ -2,7 +2,7 @@
 name: bt-tdd
 description: Test-driven development, red → green, at the ticket's agreed seams. Use whenever building a ticket or fixing a bug test-first (bt-implement uses it; docs/agents/steps/build.md step 4; docs/agents/steps/bugs.md step 2 writes the failing reproduction first), when someone mentions "red-green-refactor" or TDD, or when writing integration tests.
 ---
-<!-- Derived from mattpocock/skills skills/engineering/tdd/SKILL.md (computedHash e3e0f78ff1c2), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/tdd/SKILL.md (computedHash e3e0f78ff1c2), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14. Regenerate when upstream changes. -->
 
 # Test-Driven Development
 
@@ -35,5 +35,6 @@ When the shape of that interface is itself in question (how deep the module is, 
 ## Rules of the loop
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
+- **Watch it fail for the right reason.** If the new test passes straight away, it tests something that already works: fix the test, not the code. Put the red run in the PR's Evidence.
 - **One slice at a time.** One seam, one test, one minimal implementation per cycle.
 - **Refactoring is not part of the loop.** It belongs to the review stage (see the `bt-code-review` skill), not the red → green implementation cycle.

@@ -1,8 +1,8 @@
 ---
 name: bt-diagnosing-bugs
-description: Diagnosis loop for hard bugs and performance regressions; finds the root cause, says whether the fix is a patch or a root fix, and whether the spec or rule itself is wrong. Use when asked to "diagnose" or "debug this"; when something is broken, throwing, failing or slow; at step 2 of the failure ladder (docs/agents/steps/failure-ladder.md), usually as a subagent; and at step 1 of a bug ticket (docs/agents/steps/bugs.md).
+description: Diagnosis loop for hard bugs and performance regressions; finds the root cause, says whether the fix is a patch or a root fix, and whether the spec or rule itself is wrong. Use when asked to "diagnose" or "debug this"; when something is broken, throwing, failing or slow; at step 3 of the failure ladder (docs/agents/steps/failure-ladder.md), usually as a subagent; and at step 1 of a bug ticket (docs/agents/steps/bugs.md).
 ---
-<!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14. Regenerate when upstream changes. -->
 
 # Diagnosing Bugs
 
@@ -17,6 +17,12 @@ Debug output, captured artifacts, repro files and throwaway harnesses go in `.wo
 This skill has you show commands, outputs and captured artifacts. **Redact every secret first**: write `<REDACTED>` in its place. Build loops against env vars, so the credential stays in the environment rather than in what you show. Captured artifacts carry auth headers: quote only the lines that carry the signal.
 
 If the redacted output is not enough to diagnose the bug, say so in a stuck handoff (below).
+
+## Three hard rules
+
+- **No fix without a root cause.** A fix the confirmed hypothesis doesn't explain is a guess.
+- **Fix where it starts.** Trace the bad value or state back to its origin; never fix only where the error shows.
+- **Never repeat a failed fix.** Keep a tried-fixes list in `.work/tickets/<n>/tried.md`: what you changed, what you predicted, what happened. Check it before every attempt, and copy it into each `Ladder` note. After **3 failed fixes**, stop: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`).
 
 ## Phase 0: Commit the evidence
 
