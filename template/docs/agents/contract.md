@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 1.3
+Contract-Version: 2.0
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -10,8 +10,9 @@ signature always happen together, the same way in every harness.
 ## Identity
 
 - One shared GitHub account. Sign every comment and PR body with a last line
-  `— <harness> · <model>` (`ticket.py` adds it; pass `--as` or set
-  `AGENT_SIGNATURE`).
+  `— <role> · <harness> · <model>`, where the role is `orchestrator` or
+  `implementer` (`ticket.py` adds it; pass `--as` or set `AGENT_SIGNATURE`).
+  Roles aren't tied to harnesses: any harness and model can play either.
 - Keywords are the first line of a signed comment: `Claimed`,
   `Claim released`, `Handoff`, `Reviewing`, `Approved`, `Changes requested`,
   `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Integration`,
@@ -19,7 +20,7 @@ signature always happen together, the same way in every harness.
   note keywords below. The gh guard refuses a raw comment that starts with
   one.
 - Each harness sets `AGENT_SIGNATURE` in its own environment; `ticket.py`
-  refuses an `--as` naming a different harness.
+  refuses an `--as` that differs from it.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
   rejects self-approval on one account (HTTP 422).
 - Repos are private by default. Still never post secrets, tokens, `.env`
@@ -34,7 +35,7 @@ Defined in `docs/agents/labels.json`; apply with `ticket.py labels --apply`.
 |---|---|
 | `ready-for-agent` | Matches its template; startable once no open blockers |
 | `in-progress` | Claimed |
-| `needs-review` | PR open; a different harness reviews |
+| `needs-review` | PR open; the other role reviews |
 | `needs-info` | Waiting on an owner decision |
 | `ready-for-human` | Agents stop; the owner decides |
 | `landed-on-integration` | Merged into an integration branch; open until `main` |
@@ -146,7 +147,8 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
     PR's current head commit (`approved` records it; a later push needs a new
     approval).
 - Who approves:
-  - Ticket PRs: a different harness than the author.
+  - Ticket PRs: the other role than the author's. The same harness and model
+    may play both roles; the approval then says so.
   - Integration and batch PRs (`spec/*`, `batch/*` heads): the orchestrator's
     own review, since they only carry already-handled tickets.
   - Into `main`: also the owner's go-ahead in that session.
@@ -174,7 +176,7 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 - `merge` also refuses a ticket PR whose base isn't the ticket's Base, and a
   PR with failing or pending CI checks, and merges only the head it checked.
 - Entering `needs-info` or `ready-for-human`, and `batch end`, run
-  `notify_command` from `project.json`, whichever harness made the move.
+  `notify_command` from `project.json`, whichever role made the move.
 - Editing a ticket's body and adding `needs-triage` are plain `gh issue edit`.
 - The git guard refuses force-pushes, pushes to `main`, and deleting `main`,
   `spec/*` or `batch/*`.

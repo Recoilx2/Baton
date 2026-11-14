@@ -33,8 +33,8 @@ ticket = load("ticket", TPL / "tools/agents/ticket.py")
 guard = load("gh_guard", TPL / "tools/agents/guard/gh")
 setup = load("agents_setup", TPL / "tools/agents/setup.py")
 LABELS = json.loads((TPL / "docs/agents/labels.json").read_text())
-SIG_CC = "Claude Code · Opus 5.5"
-SIG_OC = "OpenCode · Muse Contributor 1.3"
+SIG_CC = "orchestrator · Claude Code · Opus 5.5"
+SIG_OC = "implementer · OpenCode · Muse Contributor 1.3"
 
 SLICE = """Type: slice
 Part of: #10
@@ -173,7 +173,8 @@ class Comments(unittest.TestCase):
         text = ticket.format_comment("Approved", "Ran it on my own inputs.", SIG_CC)
         self.assertEqual(ticket.first_line(text), "Approved")
         self.assertEqual(ticket.parse_signature(text), SIG_CC)
-        self.assertEqual(ticket.harness_of(SIG_OC), "OpenCode")
+        self.assertEqual(ticket.role_of(SIG_OC), "implementer")
+        self.assertEqual(ticket.model_of(SIG_OC), "OpenCode · Muse Contributor 1.3")
 
     def test_worktree_path(self):
         p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
@@ -466,7 +467,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(man["contract_version"], cur)
 
         q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", "--harness", "Claude Code", cwd=self.proj)
-        self.assertIn("You are the ORCHESTRATOR here", q.stdout)
+        self.assertIn("Your role (orchestrator or implementer)", q.stdout)
         self.assertIn(f"[agents] Contract {cur}", q.stdout)
 
         # A secret file inside the repo is reported by path, never by contents.

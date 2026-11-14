@@ -5,8 +5,9 @@ Every label change, claim, handoff, review, merge and close goes through this
 script, so every harness does them the same way. Standard library only; it
 shells out to `gh` and `git`. Run `ticket.py -h` for the commands.
 
-Signature: pass --as "<harness> · <model>" or set AGENT_SIGNATURE.
-Role: the harness part of the signature, matched against docs/agents/project.json.
+Signature: pass --as "<role> · <harness> · <model>" or set AGENT_SIGNATURE.
+Role: orchestrator or implementer, the first part of the signature. Roles
+aren't tied to harnesses: whichever harness and model plays a role signs as it.
 Every command checks everything first and writes only when all checks pass.
 """
 from __future__ import annotations
@@ -194,7 +195,7 @@ def lint_pr(text: str, head: str | None = None) -> list[str]:
             problems.append(f"PR body section empty: ## {h}")
     sig = parse_signature(text)
     if not sig or INLINE_PLACEHOLDER.search(sig):
-        problems.append("PR body needs a signature line: — <harness> · <model>")
+        problems.append("PR body needs a signature line: — <role> · <harness> · <model>")
     return problems
 
 
@@ -223,8 +224,17 @@ def parse_signature(body: str) -> str | None:
     return found[-1].strip() if found else None
 
 
-def harness_of(sig: str | None) -> str | None:
+ROLES = ("orchestrator", "implementer")
+
+
+def role_of(sig: str | None) -> str | None:
+    """The actor a signature speaks for: its first part (a role, for agents)."""
     return sig.split(" · ")[0].strip() if sig and " · " in sig else None
+
+
+def model_of(sig: str | None) -> str | None:
+    """Everything after the role: '<harness> · <model>'."""
+    return sig.split(" · ", 1)[1].strip() if sig and " · " in sig else None
 
 
 def first_line(body: str) -> str:
@@ -236,11 +246,11 @@ def first_line(body: str) -> str:
 
 def keyword_comments(comments: list[dict], keyword: str, by: str | None = None) -> list[dict]:
     """Signed comments whose first line is exactly `keyword`, oldest first.
-    With `by`, only those signed by that harness."""
+    With `by`, only those signed by that role."""
     out = []
     for c in comments or []:
         sig = parse_signature(c.get("body"))
-        if first_line(c.get("body", "")) == keyword and sig and (by is None or harness_of(sig) == by):
+        if first_line(c.get("body", "")) == keyword and sig and (by is None or role_of(sig) == by):
             out.append(c)
     return sorted(out, key=lambda c: c.get("createdAt", ""))
 
@@ -364,14 +374,14 @@ def hours_since(iso: str, at: dt.datetime | None = None) -> float:
     return ((at or now()) - to_time(iso)).total_seconds() / 3600
 
 
-def pr_author_harness(pr: dict) -> str | None:
-    return harness_of(parse_signature(pr.get("body", "")))
+def pr_author_role(pr: dict) -> str | None:
+    return role_of(parse_signature(pr.get("body", "")))
 
 
 def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     """The approval a merge relies on: the latest Approved, after any later
     Changes requested, for the PR's current head commit, and (unless the
-    author may approve) from a harness other than the PR's author."""
+    author may approve) from a role other than the PR's author's."""
     approvals = keyword_comments(pr.get("comments"), KW_APPROVED)
     changes = keyword_comments(pr.get("comments"), KW_CHANGES)
     if not approvals:
@@ -381,7 +391,7 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
         return None
     if field(last["body"], "Head") != pr.get("headRefOid"):
         return None
-    if not author_may_approve and harness_of(parse_signature(last["body"])) == pr_author_harness(pr):
+    if not author_may_approve and role_of(parse_signature(last["body"])) == pr_author_role(pr):
         return None
     return last
 
@@ -430,20 +440,17 @@ class Ctx:
 
     # identity -------------------------------------------------------------
     def need_sig(self) -> str:
-        if not self.sig or not harness_of(self.sig):
-            raise ContractError('Signature needed: --as "<harness> · <model>" or AGENT_SIGNATURE')
+        if not self.sig or role_of(self.sig) not in ROLES or " · " not in (model_of(self.sig) or ""):
+            raise ContractError('Signature needed: --as "<role> · <harness> · <model>" (role: orchestrator '
+                                'or implementer) or AGENT_SIGNATURE')
         return self.sig
 
     def harness(self) -> str:
-        return harness_of(self.need_sig())
+        """Who is acting, for "same actor?" checks: the role."""
+        return role_of(self.need_sig())
 
     def role(self) -> str:
-        h = self.harness()
-        if h == self.project.get("orchestrator"):
-            return "orchestrator"
-        if h == self.project.get("implementer"):
-            return "implementer"
-        raise ContractError(f"Harness '{h}' has no role in docs/agents/project.json")
+        return role_of(self.need_sig())
 
     def need_role(self, role: str, what: str):
         if self.role() != role:
@@ -454,8 +461,8 @@ class Ctx:
         return self.project.get("main_branch", "main")
 
     @property
-    def orch(self) -> str | None:
-        return self.project.get("orchestrator")
+    def orch(self) -> str:
+        return "orchestrator"
 
     # GitHub ---------------------------------------------------------------
     def repo(self) -> str:
@@ -679,7 +686,7 @@ def cmd_handoff(ctx, a):
     claim = active_claim(issue["comments"])
     if not claim:
         raise ContractError(f"#{a.number} has no active claim; claim it before handing off")
-    if harness_of(parse_signature(claim["body"])) != ctx.harness():
+    if role_of(parse_signature(claim["body"])) != ctx.harness():
         raise ContractError(f"#{a.number} is claimed by {parse_signature(claim['body'])}; only the claimant hands off")
     if is_wayfinder(issue["labels"]):
         ctx.comment("issue", a.number, KW_HANDOFF, text)
@@ -736,7 +743,7 @@ def cmd_set(ctx, a):
     if role == "implementer":
         claim = active_claim(issue["comments"])
         if not (src == "in-progress" and dst == "needs-info" and claim
-                and harness_of(parse_signature(claim["body"])) == ctx.harness()):
+                and role_of(parse_signature(claim["body"])) == ctx.harness()):
             raise ContractError("The implementer may only move its own in-progress ticket to needs-info "
                                 "(a question for the owner); other moves are the orchestrator's")
     if src in ("needs-info", "ready-for-human") and not a.owner:
@@ -761,11 +768,11 @@ def last_decided(ctx, refs: list[int]) -> str:
 
 
 def reviewer_allowed(ctx, pr: dict) -> bool:
-    """A different harness reviews. The orchestrator may also review its own
+    """A different role reviews. The orchestrator may also review its own
     PR when it only aggregates already-handled tickets (spec/* or batch/*)."""
-    me, author = ctx.harness(), pr_author_harness(pr)
+    me, author = ctx.harness(), pr_author_role(pr)
     if author is None:
-        raise ContractError(f"PR #{pr['number']} body has no signature line ('— <harness> · <model>')")
+        raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role> · <harness> · <model>')")
     return author != me or (is_aggregate(pr["headRefName"]) and ctx.role() == "orchestrator")
 
 
@@ -774,21 +781,23 @@ def cmd_review(ctx, a):
     if pr["state"] != "OPEN":
         raise ContractError(f"PR #{a.number} isn't open")
     if not reviewer_allowed(ctx, pr):
-        raise ContractError(f"PR #{a.number} was opened by {pr_author_harness(pr)}; a different harness reviews")
+        raise ContractError(f"PR #{a.number} was opened by {pr_author_role(pr)}; a different role reviews")
     me = ctx.harness()
     reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
     refs = closing_refs(pr["body"])
     since = last_decided(ctx, refs)
     if a.action == "start":
-        others = [c for c in reviewing if harness_of(parse_signature(c["body"])) != me]
+        others = [c for c in reviewing if role_of(parse_signature(c["body"])) != me]
         if others:
             raise ContractError(f"Already being reviewed by {parse_signature(others[-1]['body'])}; back off")
         ctx.comment("pr", a.number, KW_REVIEWING, f"Round {review_rounds(pr, since) + 1}.")
         return 0
-    if not [c for c in reviewing if harness_of(parse_signature(c["body"])) == me]:
+    if not [c for c in reviewing if role_of(parse_signature(c["body"])) == me]:
         raise ContractError("Post `review <pr> start` first")
     if a.action == "approved":
-        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{read_file(a.file)}")
+        same = model_of(ctx.sig) == model_of(parse_signature(pr.get("body", "")))
+        note = "\nSame harness and model as the author: review independence is by role only." if same else ""
+        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}{note}\n\n{read_file(a.file)}")
         return 0
     body = read_file(a.file)
     if not body.strip():
@@ -1082,10 +1091,10 @@ def next_job(ctx, role: str) -> str | None:
         return bool(refs) and all(st(by_n.get(r, {})) == "needs-review" for r in refs)
 
     if role == "implementer":
-        me = ctx.project.get("implementer")
+        me = "implementer"
         for i in issues:
             c = active_claim(i["comments"]) if st(i) == "in-progress" else None
-            if c and harness_of(parse_signature(c["body"])) == me:
+            if c and role_of(parse_signature(c["body"])) == me:
                 return f"Resume #{i['number']} ({i['title']}): you hold its claim. bt-work → steps/build.md."
         for p in prs:                                   # batch run: the implementer merges into batch/*
             if p["baseRefName"].startswith("batch/") and ready_for_review(p) and probes_green(p["body"]):
@@ -1332,7 +1341,7 @@ def audit_issue(issue: dict, cfg: dict, stale_hours: float, at: dt.datetime,
             out.append(("unsigned", f"#{n}: '{first_line(c['body'])}' comment without a signature"))
     if orchestrator:
         for c in keyword_comments(comments, KW_BATCH):
-            if harness_of(parse_signature(c["body"])) != orchestrator:
+            if role_of(parse_signature(c["body"])) != orchestrator:
                 out.append(("batch-by-non-orchestrator", f"#{n}: a Batch comment not signed by {orchestrator}"))
     if not open_ and (issue.get("stateReason") or "").upper() == "COMPLETED" and ticket_type(body) in CLOSE_ON_MAIN:
         if not any(re.search(r"Completed in [0-9a-f]{7,40}", c.get("body", "")) for c in comments):
@@ -1364,13 +1373,13 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
             out.append(("pr-closes-spec", f"PR #{n} says 'Closes' a spec (#{r})"))
     if merged:
         # Judge the merge by the rule that applied when it happened (cmd_merge).
-        author = pr_author_harness(pr)
+        author = pr_author_role(pr)
         author_may = is_aggregate(head)
         approvals = [c for c in keyword_comments(pr.get("comments"), KW_APPROVED)
                      if c["createdAt"] <= pr["mergedAt"]]
         changes = [c for c in keyword_comments(pr.get("comments"), KW_CHANGES) if c["createdAt"] <= pr["mergedAt"]]
         good = bool(approvals) and not (changes and changes[-1]["createdAt"] > approvals[-1]["createdAt"]) \
-            and (author_may or harness_of(parse_signature(approvals[-1]["body"])) != author)
+            and (author_may or role_of(parse_signature(approvals[-1]["body"])) != author)
         batch = pr.get("baseRefName", "").startswith("batch/") and any(
             pr.get("baseRefName") in batch_target_before((issues_by_number.get(r) or {}).get("comments", []),
                                                          orchestrator, pr["mergedAt"])
@@ -1530,9 +1539,9 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
         if a.cmd == "lint":
             return cmd_lint(None, a)
         env_sig = os.environ.get("AGENT_SIGNATURE")
-        if a.sig and env_sig and harness_of(a.sig) != harness_of(env_sig):
-            raise ContractError(f"--as says '{harness_of(a.sig)}' but this harness is '{harness_of(env_sig)}' "
-                                "(AGENT_SIGNATURE); sign as the harness you run in")
+        if a.sig and env_sig and a.sig.strip() != env_sig.strip():
+            raise ContractError(f"--as says '{a.sig}' but this session is '{env_sig}' (AGENT_SIGNATURE); "
+                                "sign as the role, harness and model you are")
         root = find_root(Path.cwd().resolve())
         ctx = Ctx(root, runner_factory(root, a.dry_run), a.sig or env_sig)
         return a.fn(ctx, a) or 0

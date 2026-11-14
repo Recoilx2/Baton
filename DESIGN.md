@@ -4,6 +4,18 @@ Status: built on 2026-11-13. This file holds the design and its reasoning,
 for people. Agents never load it. What gets installed is in `template/`; see
 `README.md`.
 
+**Goals (owner, 2026-11-14).** Everything else serves these.
+
+1. Everyone on the same page, anywhere: GitHub is the one central place, any
+   LLM in any harness can pick up from it, and every write follows the
+   contract.
+2. Good engineering method: diagnose before fixing, research, plan, test
+   first, prove "done", and stop instead of repeating a failed fix.
+
+Roles are separate from harnesses, since the owner won't always use the same
+ones. Skills are ours: take the best parts from any source (Matt Pocock's,
+Superpowers, or our own), change them, and drop what isn't used.
+
 Decisions made while building (2026-11-13):
 
 - **Heading names.** The ticket footer heading is `## Acceptance criteria`

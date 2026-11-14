@@ -1,6 +1,4 @@
 {
-  "orchestrator": "Claude Code",
-  "implementer": "OpenCode",
   "main_branch": "main",
   "verify_command": "",
   "evidence_dir": "evidence",

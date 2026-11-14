@@ -22,7 +22,7 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 ## Status ("Where are we?")
 
 **Done:** <effects delivered since the last status>
-**In progress:** <what's being worked on, by which harness>
+**In progress:** <what's being worked on, by which role>
 **Blocked:** <what is blocked by what, in words; IDs at the end>
 **Waiting on you:** <decisions, oldest first, with how long each has waited>
 

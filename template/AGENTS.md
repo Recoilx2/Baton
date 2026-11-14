@@ -4,9 +4,17 @@ Shared by every harness in this repo. Don't add rules here: project settings
 and project-specific rules live in `docs/agents/project.json` and
 `docs/agents/project.md`.
 
-- **Roles.** `docs/agents/project.json` names the orchestrator and the
-  implementer. If it names your harness as orchestrator, also read
-  `docs/agents/orchestrator.md`. The owner is the architect.
+**What this is.** GitHub is the one place this project's work lives: tickets,
+decisions, handoffs, reviews. Read it to pick up where the last agent stopped,
+and write to it only through `ticket.py`, so every agent stays on the same
+page. Work like a careful engineer: diagnose before fixing, research what you
+don't know, plan before building, prove "done", and stop and ask rather than
+repeat a fix that failed.
+
+- **Roles.** Each session is the orchestrator or the implementer; the owner
+  (or the orchestrator) says which. Sign as `<role> · <harness> · <model>`.
+  The orchestrator also reads `docs/agents/orchestrator.md`. The owner is the
+  architect.
 - **GitHub** is the only channel between harnesses. Its rules:
   `docs/agents/contract.md`. Use `python3 tools/agents/ticket.py` for every
   label, claim, handoff, review, merge and close.
