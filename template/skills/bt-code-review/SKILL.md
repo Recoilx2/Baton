@@ -67,7 +67,7 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 - The diff command and commit list.
 - The fetched contents of the spec issue.
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep; the spec's silence isn't permission); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding; a finding without one doesn't count. Rank by severity, worst first. End with **Declined to judge**: anything you set aside, and why. Under 400 words."
+- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep; the spec's silence isn't permission); (c) requirements that look implemented but where the implementation looks wrong; (d) new or changed dependencies the ticket doesn't call for. Quote the spec line for each finding; a finding without one doesn't count. Rank by severity, worst first. End with **Declined to judge**: anything you set aside, and why. Under 400 words."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 

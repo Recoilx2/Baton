@@ -148,6 +148,7 @@ def cmd_install(a) -> int:
         pj.write_text(json.dumps(cfg, indent=2) + "\n")
 
     ensure_folders(proj, Report())
+    ensure_hooks(proj, Report(), True)
     manifest = {
         "contract_version": vstr(contract_version(master / "template" / CONTRACT)),
         "master": str(master),
@@ -198,6 +199,17 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
             rep.fail(".work/ not in .gitignore")
     else:
         rep.ok(".work/ is gitignored")
+    if not any(l.strip() in (".env", "/.env", ".env*") for l in lines):
+        if fix:
+            with gi.open("a") as f:
+                f.write(("\n" if gi.read_text().strip() else "")
+                        + "# Env files hold secrets (baton)\n.env\n.env.*\n"
+                        + "".join(f"!{n}\n" for n in sorted(ENV_OK)))
+            rep.fixed("env files added to .gitignore")
+        else:
+            rep.fail("env files (.env) not in .gitignore")
+    else:
+        rep.ok("env files are gitignored")
     wt = root.parent / ".worktrees" / root.name
     if not wt.exists():
         if fix:
@@ -207,6 +219,27 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
             rep.warn(f"worktree folder missing: {wt}")
     else:
         rep.ok(f"worktree folder: {wt}")
+
+
+HOOKS = "tools/agents/hooks"
+
+
+def ensure_hooks(root: Path, rep: Report, fix: bool):
+    """Git hooks (branch rules, Refs #n, key scan) via core.hooksPath, unless another hook manager has the repo."""
+    _, path = run(["git", "config", "--get", "core.hooksPath"], cwd=root)
+    code, hooks_dir = run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks"], cwd=root)
+    own = Path(hooks_dir) if code == 0 else None
+    existing = [f for f in own.iterdir() if f.is_file() and f.suffix != ".sample"] if own and own.is_dir() else []
+    if path == HOOKS:
+        rep.ok(f"git hooks enabled (core.hooksPath={HOOKS})")
+    elif path or existing:
+        rep.warn(f"another hook manager owns git hooks ({path or hooks_dir}); call {HOOKS}/pre-push, "
+                 "pre-commit and prepare-commit-msg from it")
+    elif fix:
+        run(["git", "config", "core.hooksPath", HOOKS], cwd=root)
+        rep.fixed(f"git hooks enabled (core.hooksPath={HOOKS})")
+    else:
+        rep.fail("git hooks not enabled; run setup.py check --fix")
 
 
 def find_project_root() -> Path:
@@ -246,6 +279,7 @@ def cmd_check(a, root: Path | None = None) -> int:
 
     # 2. folders
     ensure_folders(root, rep, fix=a.fix)
+    ensure_hooks(root, rep, fix=a.fix or a.quick)
 
     # 3. contract
     mpath = root / MANIFEST
@@ -434,6 +468,9 @@ def print_quick(rep: Report, a, root: Path):
     v = vstr(contract_version(root / CONTRACT))
     print(f"[agents] Contract {v}. Rules: AGENTS.md → docs/agents/contract.md. "
           f"All work: the bt-work skill. Temp files: .work/. {role}")
+    for l, m in rep.lines:
+        if l == "FIXED":
+            print(f"[agents] Fixed: {m}")
     problems = [(l, m) for l, m in rep.lines if l in ("WARN", "FAIL")]
     if problems:
         print("[agents] Setup check: " + "; ".join(f"{l} {m}" for l, m in problems))

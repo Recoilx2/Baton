@@ -81,6 +81,11 @@ Decisions made while building (2026-11-13):
   second GitHub account; the global `~/.claude/CLAUDE.md` is left as it is
   (setup warns about the conflict; the owner decides whether to edit it). A mutation check
   (`tests/mutation_check.py`) now proves the tests catch 25 deliberate breaks.
+- **Git hooks replace the git guard** (2026-11-14). Hooks (`tools/agents/hooks`,
+  enabled by setup) work for any harness: no pushes to main, force-pushes or
+  deleting main/spec/batch; keys in commits are refused; commit messages get
+  `Refs #<n>` on ticket branches. A handoff must name a commit that is on
+  GitHub (the PR head for `done`). Tags are skipped: nothing reads them.
 
 ## Goal
 

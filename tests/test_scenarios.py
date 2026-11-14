@@ -77,11 +77,12 @@ Other fields.
 SPEC_BRANCH = "spec/1-chapters-from-units"
 
 
-def handoff(status: str, pr: int | None = None, nxt: str = "Review the PR.") -> str:
+def handoff(status: str, pr: int | None = None, nxt: str = "Review the PR.",
+            state: str = "branch ticket/x @ abc1234") -> str:
     return f"""**Status:** {status}
 **Effect:** Plans cut one chapter per story unit.
 **Did:** The change; PR #{pr or 0}
-**State:** branch ticket/x @ abc1234; worktree none; .work/tickets/x/ cleaned; written outside the project: none
+**State:** {state}; worktree none; .work/tickets/x/ cleaned; written outside the project: none
 **Proof:** pytest tests/ → 41 passed
 **Decisions:** none
 **Left:** none
@@ -167,8 +168,13 @@ class Sim(unittest.TestCase):
         self.g.commit(branch, base)
         pr = self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, base)
         if handoff_now:
-            self.oc("handoff", str(n), "--file", self.file(handoff("done", pr)))
+            self.oc("handoff", str(n), "--file", self.file(self.done(pr)))
         return pr
+
+    def done(self, pr: int, commit: str | None = None) -> str:
+        """A done handoff whose State names the PR's branch and, by default, its pushed head."""
+        branch = self.g.items[pr]["headRefName"]
+        return handoff("done", pr, state=f"branch {branch} @ {commit or self.g.heads[branch]}")
 
     def approve(self, pr: int, sig=SIG_CC):
         self.run_as(sig, "review", str(pr), "start")
@@ -191,7 +197,7 @@ class MainLoop(Sim):
         self.oc("claim", "2")                                    # receiving the review: claim again
         self.assertIn("Resume from the last handoff", self.last_output)
         self.g.commit(self.branch_of(2))                         # push to the open PR
-        self.oc("handoff", "2", "--file", self.file(handoff("done", pr)))
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
             self.cc("merge", str(pr))
         self.approve(pr)
@@ -206,7 +212,7 @@ class MainLoop(Sim):
             self.cc("review", str(pr3), "changes", "--file", self.file(f"- Round {rnd} finding (rule 2)."))
             if rnd == 1:
                 self.oc("claim", "3"); self.g.commit(self.branch_of(3))
-                self.oc("handoff", "3", "--file", self.file(handoff("done", pr3)))
+                self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
         self.assertEqual(self.status(3), ["needs-info"], "2 rounds → owner")
         with self.assertRaisesRegex(ticket.ContractError, "owner's answer"):
             self.cc("set", "3", "ready-for-agent", "--note", "resume")
@@ -214,7 +220,7 @@ class MainLoop(Sim):
         self.cc("set", "3", "ready-for-agent", "--note", "Owner decided; resume", "--owner", "keep the old field")
         self.oc("claim", "3")
         self.g.merge_in(self.branch_of(3), SPEC_BRANCH)          # bring the base in, never rebase
-        self.oc("handoff", "3", "--file", self.file(handoff("done", pr3)))
+        self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
         self.cc("review", str(pr3), "start")
         self.assertIn("Round 1.", self.g.items[pr3]["comments"][-1]["body"], "rounds restart after the owner decides")
         self.cc("review", str(pr3), "approved", "--file", self.file("Ran it."))
@@ -315,7 +321,7 @@ class AuditFindingsFixed(Sim):
         self.cc("review", str(pr), "changes", "--file", self.file("- x (rule 1)."))
         self.oc("claim", "2")
         with self.assertRaisesRegex(ticket.ContractError, "only the claimant hands off"):
-            self.cc("handoff", "2", "--file", self.file(handoff("done", pr)))
+            self.cc("handoff", "2", "--file", self.file(self.done(pr)))
         with self.assertRaisesRegex(ticket.ContractError, "implementer may only"):
             self.oc("set", "3", "needs-info", "--note", "x")
         self.assert_clean()
@@ -347,7 +353,7 @@ class AuditFindingsFixed(Sim):
             self.cc("review", str(pr), "changes", "--file", self.file("- y (rule 1)."))
             if self.status(2) == ["ready-for-agent"]:
                 self.oc("claim", "2"); self.g.commit(self.branch_of(2))
-                self.oc("handoff", "2", "--file", self.file(handoff("done", pr)))
+                self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.assertEqual(self.status(2), ["needs-info"])
         self.cc("note", "2", "--keyword", "Decided", "--file", self.file("Owner: \"accept as is\"."))
         self.cc("set", "2", "needs-review", "--note", "Owner accepts as is", "--owner", "accept as is")
@@ -426,6 +432,7 @@ class AuditFindingsFixed(Sim):
             self.cc("close", "2", "--reason", "completed", "--commit", "deadbee")
         sha = self.g.commit("main")
         self.cc("close", "2", "--reason", "completed", "--commit", sha)
+        self.g.merge_in(SPEC_BRANCH, "main")
         ship = self.g.open_pr("x", pr_body(1, 1, SIG_CC), SPEC_BRANCH, "main")
         self.approve(ship)
         with self.assertRaisesRegex(ticket.ContractError, "would close spec"):
@@ -448,6 +455,48 @@ class ReviewFindingsFixed(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "names its open PR"):
             self.oc("handoff", "2", "--file", self.file(handoff("done")))
         self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_handoff_commit_must_be_on_github(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        branch = self.branch_of(2)
+        with self.assertRaisesRegex(ticket.ContractError, "State must name"):
+            self.oc("handoff", "2", "--file", self.file(handoff("done", pr, state="no branch here")))
+        with self.assertRaisesRegex(ticket.ContractError, "isn't on origin"):
+            self.oc("handoff", "2", "--file", self.file(self.done(pr, commit="abc1234")))
+        old = self.g.heads[branch]
+        self.g.commit(branch)                                     # PR head moves past the handed-off commit
+        with self.assertRaisesRegex(ticket.ContractError, "isn't PR #\\d+'s head"):
+            self.oc("handoff", "2", "--file", self.file(self.done(pr, commit=old)))
+        self.assertEqual(self.status(2), ["in-progress"])
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_handoff_refuses_a_dirty_worktree(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        (self.tmp / "workspace/.worktrees/demo" / self.branch_of(2).replace("/", "-")).mkdir(parents=True)
+        self.g.dirty = " M file.py\n"
+        with self.assertRaisesRegex(ticket.ContractError, "uncommitted changes"):
+            self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.g.dirty = ""
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+
+    def test_stuck_handoff_notes_a_missing_commit(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.oc("handoff", "2", "--file", self.file(handoff("stuck", state="branch ticket/2-x @ abc1234")))
+        self.assertIn("isn't on origin/ticket/2-x", self.last_output)
+        self.assertEqual(self.status(2), ["needs-info"])
+
+    def test_review_start_refuses_a_pr_behind_its_base(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.commit(SPEC_BRANCH)                                # another ticket landed
+        with self.assertRaisesRegex(ticket.ContractError, "is behind"):
+            self.cc("review", str(pr), "start")
+        self.g.merge_in(self.branch_of(2), SPEC_BRANCH)
+        self.cc("review", str(pr), "start")
 
     def test_merge_checks_base_ci_and_head(self):
         self.plan()
@@ -522,7 +571,7 @@ class ReviewFindingsFixed(Sim):
         branch = self.branch_of(2)
         self.g.commit(branch, SPEC_BRANCH)
         pr = self.g.open_pr(f"{branch}: change", pr_body(2, 1), branch, SPEC_BRANCH)
-        self.oc("handoff", "2", "--file", self.file(handoff("done", pr)))
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.assertEqual(self.next_for(SIG_OC, "implementer"), "", "#3 is still blocked")
         self.assertIn(f"Review PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
         self.approve(pr)

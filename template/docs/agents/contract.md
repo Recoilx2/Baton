@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 2.0
+Contract-Version: 2.1
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -116,6 +116,10 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
 - `handoff` moves only the claimant's own `in-progress` ticket. On a
   `needs-info` ticket it may only be `stuck`, which records state and keeps
   the ticket waiting on the owner.
+- The handoff's State commit must be on GitHub (on `origin/<branch>`, with a
+  clean worktree), and for `done` it must be the PR's head. `stuck` only
+  gets a note.
+- `review start` refuses a PR whose branch is behind its base.
 - The implementer's only `set` is its own in-progress ticket to `needs-info`
   (a question for the owner). Every other `set` is the orchestrator's.
 - Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
@@ -178,14 +182,15 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 - Entering `needs-info` or `ready-for-human`, and `batch end`, run
   `notify_command` from `project.json`, whichever role made the move.
 - Editing a ticket's body and adding `needs-triage` are plain `gh issue edit`.
-- The git guard refuses force-pushes, pushes to `main`, and deleting `main`,
-  `spec/*` or `batch/*`.
+- Git hooks (`core.hooksPath=tools/agents/hooks`, enabled by setup) refuse
+  pushes to `main`, force-pushes, deleting `main`, `spec/*` or `batch/*`, and
+  commits that add obvious keys; the guard refuses `--no-verify`.
 - The gh guard refuses raw `gh pr merge`, `gh issue close`, `gh pr review
   --approve`, status labels (on edit or create), keyword comments, label definitions and raw
   `gh api` or GraphQL writes to merges, labels, issue state and branches, and says which
   `ticket.py` command to use. Claude Code runs it as a PreToolUse hook
   (`.claude/settings.json`) for both gh and git; other harnesses put
-  `tools/agents/guard` (its `gh` and `git`) first on their PATH (recorded in
+  `tools/agents/guard` first on their PATH (recorded in
   `project.md`).
 - `.github/workflows/agents-contract.yml` checks every issue and PR on open
   and edit, comments when one breaks the contract, and reopens a slice, bug
