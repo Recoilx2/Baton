@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 2.1
+Contract-Version: 2.2
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -63,6 +63,7 @@ Allowed moves (anything else is refused):
 |---|---|
 | Check a draft offline | `ticket.py lint ticket\|pr\|handoff <file>` |
 | File a ticket | `ticket.py new --title T --file body.md [--parent P] [--blocked-by N,M] [--from N]` |
+| Small fix, no spec | `ticket.py quick --title T --what W --verify CMD [--parent P]` (files a `fix`, makes it ready; the implementer also claims it) |
 | Wayfinder map or ticket | `ticket.py new --title T --file body.md --label wayfinder:<type>` (no template; never a status) |
 | Add a blocking edge later | `ticket.py block <n> --by <m>` |
 | Check / promote | `ticket.py check <n> [--promote]` (promote: orchestrator) |
@@ -77,7 +78,7 @@ Allowed moves (anything else is refused):
 | Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
-| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner` (prints nothing if none) |
+| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; `--wait` keeps checking every `--every` seconds, default 120) |
 | Stale claims | `ticket.py stale [--release]` |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
@@ -86,12 +87,16 @@ Add `--dry-run` to any command to print the `gh` calls instead of making them.
 ## Tickets
 
 - Templates: `docs/agents/templates/<type>.md`. Types: `slice`, `bug`,
-  `decision`, `spec`, `cleanup`, `research`.
+  `decision`, `spec`, `cleanup`, `research`, `fix`.
 - Every ticket has `Type:`, `Part of:` and `Blocked by:` lines, the type's
   sections, `## Acceptance criteria` (checkboxes, each naming its proof:
   command, probe or test) and `## Out of scope`. No `TBD`, `TODO` or `<...>`.
 - Sub-issues for parents (`--parent`); native dependencies for blocking
   (`--blocked-by`), also written in the `Blocked by:` line.
+- To ship small fixes together instead of one owner go-ahead each, file a
+  standing spec "Small fixes" (`ticket.py new`, then `ticket.py integration
+  --spec <n>`), set `small_fixes_spec` in `project.json`, and ship it like any
+  spec; `quick` then files under it by default.
 - Bugs found anywhere are filed on the bug template (`new --from <n>`), never
   left as a comment.
 
@@ -137,6 +142,8 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   ticket closes).
 - A ticket's base is its active batch's branch, else its spec's integration
   branch, else `main`; `claim` prints it. Commit messages include `#<n>`.
+- The setup PR that installs baton is merged by the owner on GitHub; it's the
+  one PR before the contract applies.
 - Worktrees: the path `ticket.py worktree <branch>` prints
   (`<workspace>/.worktrees/<repo>/<branch>`). Remove only after merge, with
   `git worktree remove` (no force), then `git worktree prune`.

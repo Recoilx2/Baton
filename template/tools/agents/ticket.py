@@ -39,6 +39,7 @@ TYPES = {
              "Acceptance criteria", "Out of scope"],
     "cleanup": ["What and why", "Exact targets", "Safety",
                 "Acceptance criteria", "Out of scope"],
+    "fix": ["What and why", "Verify", "Acceptance criteria", "Out of scope"],
     "research": ["Question", "Why it matters", "Sources", "Output", "Time box",
                  "Acceptance criteria", "Out of scope"],
 }
@@ -47,7 +48,7 @@ ALLOWED_PENDING = {
     ("bug", "root cause"): "pending diagnosis.",
     ("spec", "children"): "pending to-tickets.",
 }
-CLOSE_ON_MAIN = {"slice", "bug", "cleanup"}
+CLOSE_ON_MAIN = {"slice", "bug", "cleanup", "fix"}
 UNCLAIMABLE = {"spec", "decision"}           # the owner answers decisions
 PR_HEADINGS = ["Summary", "Evidence", "Merge Danger"]
 HANDOFF_FIELDS = ["Status", "Effect", "Did", "State", "Proof", "Decisions",
@@ -587,6 +588,25 @@ def cmd_lint(ctx, a):
     return 1 if problems else 0
 
 
+def file_ticket(ctx, title: str, body: str, parent=None, blocked_by=None, label=None, from_issue=None) -> str:
+    """File a ticket (body already linted by the caller); print and return its URL."""
+    ctx.need_sig()
+    args = ["gh", "issue", "create", "--title", title, "--body-file", "-"]
+    if parent:
+        args += ["--parent", str(parent)]
+    if blocked_by:
+        args += ["--blocked-by", blocked_by]
+    if ticket_type(body) == "spec":
+        args += ["--label", "spec"]
+    if label:
+        args += ["--label", label]
+    out = ctx.r.run(args, write=True, input=body).strip()
+    print(out or "(dry run: not created)")
+    if from_issue and out:
+        ctx.comment("issue", from_issue, "Filed", f"#{out.rstrip('/').split('/')[-1]}: {title}")
+    return out
+
+
 def cmd_new(ctx, a):
     body = read_file(a.file)
     if a.label and not a.label.startswith("wayfinder:"):
@@ -595,21 +615,37 @@ def cmd_new(ctx, a):
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
+    file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
+    return 0
+
+
+def cmd_quick(ctx, a):
+    """File a small fix and make it startable at once; the body is valid by construction."""
     ctx.need_sig()
-    args = ["gh", "issue", "create", "--title", a.title, "--body-file", "-"]
-    if a.parent:
-        args += ["--parent", str(a.parent)]
-    if a.blocked_by:
-        args += ["--blocked-by", a.blocked_by]
-    if ticket_type(body) == "spec":
-        args += ["--label", "spec"]
-    if a.label:
-        args += ["--label", a.label]
-    out = ctx.r.run(args, write=True, input=body)
-    print(out.strip() or "(dry run: not created)")
-    if a.from_issue and out.strip():
-        num = out.strip().rstrip("/").split("/")[-1]
-        ctx.comment("issue", a.from_issue, "Filed", f"#{num}: {a.title}")
+    parent = a.parent if a.parent is not None else ctx.project.get("small_fixes_spec")
+    if parent is not None and not isinstance(parent, int):
+        raise ContractError("project.json small_fixes_spec must be an issue number or null")
+    verify = a.verify.strip()
+    if not verify or "`" in verify or "\n" in verify:
+        raise ContractError("--verify must be one command, without backticks or newlines")
+    body = (f"Type: fix\nPart of: {'#' + str(parent) if parent else 'none'}\nBlocked by: none\n\n"
+            f"## What and why\n{a.what.strip()}\n\n## Verify\n`{verify}`\n\n"
+            f"## Acceptance criteria\n- [ ] `{verify}` passes\n\n"
+            "## Out of scope\nAnything beyond What and why; file a new ticket.\n")
+    problems = lint_ticket(body)
+    if problems:
+        report(problems, "quick ticket")
+        raise ContractError("The quick ticket doesn't match its template; not filed")
+    url = file_ticket(ctx, a.title, body, parent)
+    if not url:
+        return 0                                        # dry run
+    num = int(url.rstrip("/").split("/")[-1])
+    issue = ctx.issue(num)
+    ctx.transition(issue, "ready-for-agent", "Ready", "Quick fix; its body matches the template by construction.")
+    if ctx.role() == "implementer":
+        a.number = num
+        return cmd_claim(ctx, a)
+    print(f"#{num} is ready; the implementer picks it up with `next --role implementer`.")
     return 0
 
 
@@ -1149,14 +1185,29 @@ def next_job(ctx, role: str) -> str | None:
     return None
 
 
+def parse_duration(text: str) -> float:
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smh]?)", text.strip())
+    if not m:
+        raise ContractError(f"--wait must look like 90s, 30m, 4h or plain seconds, got '{text}'")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
 def cmd_next(ctx, a):
-    """Print the job that is this role's turn; print nothing if none. Read-only."""
-    job = next_job(ctx, a.role)
-    if job:
-        print(job)
-    else:
-        print(f"Nothing for the {a.role} right now.", file=sys.stderr)
-    return 0
+    """Print the job that is this role's turn; print nothing if none. Read-only.
+    With --wait, poll until one appears or the time is up."""
+    deadline = now() + dt.timedelta(seconds=parse_duration(a.wait)) if a.wait else None
+    while True:
+        job = next_job(ctx, a.role)
+        if job:
+            print(job)
+            return 0
+        if deadline is None:
+            print(f"Nothing for the {a.role} right now.", file=sys.stderr)
+            return 0
+        if now() >= deadline:
+            print(f"Nothing for the {a.role} after {a.wait}.", file=sys.stderr)
+            return 0
+        time.sleep(max(1.0, a.every))
 
 
 def cmd_status(ctx, a):
@@ -1479,6 +1530,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--label", help="wayfinder:* only (maps and their tickets skip the template check)")
     s.set_defaults(fn=cmd_new)
 
+    s = sub.add_parser("quick", help="file a small fix and make it ready (claimed too, if you are the implementer)")
+    s.add_argument("--title", required=True); s.add_argument("--what", required=True)
+    s.add_argument("--verify", required=True, help="the command that proves it")
+    s.add_argument("--parent", type=int, help="default: project.json small_fixes_spec, else none")
+    s.set_defaults(fn=cmd_quick)
+
     s = sub.add_parser("check", help="check a ticket against its template and labels")
     s.add_argument("number", type=int); s.add_argument("--promote", action="store_true")
     s.set_defaults(fn=cmd_check)
@@ -1533,6 +1590,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("next", help="the one job that is this role's turn (prints nothing if none)")
     s.add_argument("--role", required=True, choices=["implementer", "orchestrator", "owner"])
+    s.add_argument("--wait", help="keep checking for this long (90s, 30m, 4h or seconds)")
+    s.add_argument("--every", type=float, default=120, help="seconds between checks with --wait (default 120)")
     s.set_defaults(fn=cmd_next)
 
     s = sub.add_parser("stale", help="list (and optionally release) stale claims")
