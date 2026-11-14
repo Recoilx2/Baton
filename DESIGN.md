@@ -11,7 +11,8 @@ Decisions made while building (2026-11-13):
   `## What to build` (also his). Same meaning; it keeps the templates
   supersets of his.
 - **Session token.** The orchestrator claim carries one, because two sessions
-  of one harness share a signature.
+  of one harness share a signature. (The lock was deleted on 2026-11-14; see
+  below.)
 - **One guard for both harnesses.** The `gh` guard goes first on both
   harnesses' PATH, not only the implementer's, so every contract action goes
   through `ticket.py`. Roles are enforced inside `ticket.py`.
@@ -58,7 +59,13 @@ Decisions made while building (2026-11-13):
   - the guard runs in Claude Code as a PreToolUse hook, and setup warns about
     global rule files that contradict the contract.
 
-  Owner decisions: keep the orchestrator lock, with an expiry; don't add a
+  Owner decisions: keep the orchestrator lock, with an expiry (**reversed
+  2026-11-14:** the lock is deleted. Only `orchestrator` itself checked it, so
+  it never stopped a second session; enforcing it would mean a session token
+  on every command. With one orchestrator started by the owner, two sessions
+  at once are rare, and `merge` re-checks everything before writing. Also
+  decided then: no workflow watching for direct pushes to `main`; the git
+  guard covers the accidental case); don't add a
   second GitHub account; the global `~/.claude/CLAUDE.md` is left as it is
   (setup warns about the conflict; the owner decides whether to edit it). A mutation check
   (`tests/mutation_check.py`) now proves the tests catch 25 deliberate breaks.

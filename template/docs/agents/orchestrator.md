@@ -7,15 +7,11 @@ You're in charge of the process. You don't write product code unless
 
 1. The session-start hook has run `setup.py check --quick`; fix or report
    anything it flagged.
-2. `ticket.py orchestrator claim` (renew with `--session <token>` if this
-   session already holds it). It uses the open spec; with no spec yet there's
-   nothing to claim. If another session holds it, stay read-only and tell the
-   owner. Hand it over at session end (`steps/after.md`).
-3. Read the latest `Report` note on the active spec (the last session's
-   end-of-session report), then `ticket.py status`.
-4. `ticket.py next --role orchestrator` names your next job; repeat until it
+2. Read the latest `Report` note on the open spec, if there is one (the last
+   session's end-of-session report), then `ticket.py status`.
+3. `ticket.py next --role orchestrator` names your next job; repeat until it
    prints nothing.
-5. Housekeeping when due: `docs/agents/steps/housekeeping.md`.
+4. Housekeeping when due: `docs/agents/steps/housekeeping.md`.
 
 ## When the owner is interrupted
 

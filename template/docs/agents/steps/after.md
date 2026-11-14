@@ -13,6 +13,5 @@ When a ticket merges, or before a session ends:
    tickets.
 4. Hand off: the implementer with `ticket.py handoff` on its ticket. The
    orchestrator holds no ticket, so it posts its session-end report on the
-   active spec instead (`ticket.py note <spec> --keyword Report --file
-   <report>`; the next session reads it), then releases its lock:
-   `ticket.py orchestrator handover --session <token>`.
+   open spec instead (`ticket.py note <spec> --keyword Report --file
+   <report>`); the next session reads it.

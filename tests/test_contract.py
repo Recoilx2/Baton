@@ -163,17 +163,11 @@ class Comments(unittest.TestCase):
         unsigned = [{"body": "Claimed", "createdAt": "2026-11-13T10:00:00Z"}]
         self.assertIsNone(ticket.active_claim(unsigned))
 
-    def test_batch_and_orchestrator(self):
+    def test_batch(self):
         cs = [comment("Batch\n\nTarget: ticket/40-batch", SIG_CC, "2026-11-13T10:00:00Z")]
         self.assertEqual(ticket.active_batch(cs), "ticket/40-batch")
         cs.append(comment("Batch ended", SIG_CC, "2026-11-13T12:00:00Z"))
         self.assertIsNone(ticket.active_batch(cs))
-        oc = [comment("Orchestrator\n\nActive orchestrator for this project.\nSession: ab12cd34", SIG_CC, "2026-11-13T09:00:00Z")]
-        at = ticket.to_time("2026-11-13T09:10:00Z")
-        self.assertEqual(ticket.orchestrator_lock(oc, 12, at), "ab12cd34")
-        self.assertIsNone(ticket.orchestrator_lock(oc, 12, ticket.to_time("2026-11-13T22:00:00Z")), "expired")
-        oc.append(comment("Orchestrator\n\nHanded over: no active orchestrator.", SIG_CC, "2026-11-13T09:30:00Z"))
-        self.assertIsNone(ticket.orchestrator_lock(oc, 12, at))
 
     def test_signature_and_format(self):
         text = ticket.format_comment("Approved", "Ran it on my own inputs.", SIG_CC)

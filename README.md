@@ -56,8 +56,7 @@ format (`template/docs/agents/templates/report.md`).
 1. **Ask the owner, in one round:**
    - which harness orchestrates (default Claude Code) and which implements
      (default OpenCode);
-   - the project's verify command (how to prove the code works);
-   - the active spec issue, if there is one.
+   - the project's verify command (how to prove the code works).
 2. **Install:**
    ```
    python3 /workspace/baton/template/tools/agents/setup.py install \
@@ -131,9 +130,9 @@ the suite when it goes stale:
 | `bt-work` (the router skill) | Starting any work | 440 |
 | One step file | At that step | 93–291 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 479 |
-| `contract.md` | Looking up a GitHub rule | 1,540 |
-| `DESIGN.md` | Never | 8,322 |
+| `orchestrator.md` | Orchestrator only | 438 |
+| `contract.md` | Looking up a GitHub rule | 1,477 |
+| `DESIGN.md` | Never | 8,395 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -179,7 +178,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 41 of 41 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 40 of 40 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit weekly | Starts with the first project |
 

@@ -26,7 +26,7 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
 # First lines only ticket.py writes (its own keywords and note keywords; keep in
 # sync with ticket.py RESERVED and NOTE_KEYWORDS: a test checks).
 KEYWORDS = {"Claimed", "Claim released", "Handoff", "Reviewing", "Approved", "Changes requested", "Batch",
-            "Batch ended", "Orchestrator", "Landed", "Integration", "Completed", "Closed", "Ready", "Status",
+            "Batch ended", "Landed", "Integration", "Completed", "Closed", "Ready", "Status",
             "Filed", "Blocked", "Resolved", "Note", "Resolution", "Batch report", "Ladder", "Report", "Decided"}
 
 GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}

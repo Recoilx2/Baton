@@ -22,7 +22,7 @@ from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
 PROJECT = {"orchestrator": "Claude Code", "implementer": "OpenCode", "main_branch": "main",
            "review_rounds": 2, "stale_claim_hours": 24, "ladders_per_ticket": 2,
-           "orchestrator_lock_hours": 12, "verify_command": "pytest -q"}
+           "verify_command": "pytest -q"}
 
 SPEC = """Type: spec
 Part of: none
@@ -178,7 +178,6 @@ class Sim(unittest.TestCase):
 class MainLoop(Sim):
     def test_plan_build_review_ship(self):
         self.plan()
-        self.cc("orchestrator", "claim", "--spec", "1")
         self.assertEqual(self.g.items[1]["labels"], {"spec"})
         with self.assertRaisesRegex(ticket.ContractError, "open blocker"):
             self.oc("claim", "3")
@@ -320,22 +319,6 @@ class AuditFindingsFixed(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "implementer may only"):
             self.oc("set", "3", "needs-info", "--note", "x")
         self.assert_clean()
-
-    def test_M2_orchestrator_lock_expires_and_hands_over(self):
-        self.plan()
-        self.cc("orchestrator", "claim", "--spec", "1")
-        token = self.last_output.split("Session token: ")[1].split()[0]
-        with self.assertRaisesRegex(ticket.ContractError, "Another session"):
-            self.cc("orchestrator", "claim", "--spec", "1")
-        self.cc("orchestrator", "claim", "--spec", "1", "--session", token)      # renew
-        with self.assertRaisesRegex(ticket.ContractError, "Only the session holding"):
-            self.cc("orchestrator", "handover", "--spec", "1")
-        self.cc("orchestrator", "handover", "--spec", "1", "--session", token)
-        self.cc("orchestrator", "claim", "--spec", "1")                          # next session
-        self.g.tick(13 * 60)
-        self.cc("orchestrator", "claim", "--spec", "1")                          # expired: free again
-        with self.assertRaisesRegex(ticket.ContractError, "isn't a spec"):
-            self.cc("orchestrator", "claim", "--spec", "2")
 
     def test_M3_worktree_reuses_existing_branches(self):
         self.plan()
@@ -512,14 +495,6 @@ class ReviewFindingsFixed(Sim):
             os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
         self.assertEqual(rc, 2)
         self.assertIn("sign as the harness you run in", err.getvalue())
-
-    def test_orchestrator_claim_finds_the_active_spec(self):
-        project = dict(PROJECT, active_spec=None)
-        self.assertEqual(self.run_as(SIG_CC, "orchestrator", "claim", project=project), 0)
-        self.assertIn("No open spec yet", self.last_output)
-        self.plan()
-        self.run_as(SIG_CC, "orchestrator", "claim", project=project)
-        self.assertIn("Session token:", self.last_output)
 
     def next_for(self, sig, role):
         self.run_as(sig, "next", "--role", role)
