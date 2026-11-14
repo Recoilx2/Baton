@@ -54,7 +54,7 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 - **Blocked by**: which other tickets (if any) must complete first
 - **What it delivers**: the end-to-end behaviour this ticket makes work
 
-End with a batch proposal: "Batch: these tickets, onto this ticket branch, nothing needs you until the end."
+End with a batch proposal: "Batch: these tickets, onto a batch branch cut from the spec's integration branch, nothing needs you until the end."
 
 Ask the owner:
 
@@ -73,7 +73,7 @@ Publish the approved tickets one issue per ticket, in dependency order (blockers
 2. File it with `python3 tools/agents/ticket.py new --title "<title>" --file <file> --parent <spec> --blocked-by <n>,<n>`. This makes it a sub-issue of the spec and sets native blocking edges; write the same numbers in its `Blocked by:` line.
 3. Leave it with no status label at this point.
 
-Once every ticket is filed, promote each with `python3 tools/agents/ticket.py check <n> --promote`, then start the approved batch with `python3 tools/agents/ticket.py batch start --tickets N,M,… --target <ticket branch>`.
+Once every ticket is filed, promote each with `python3 tools/agents/ticket.py check <n> --promote`, then, once the spec has its integration branch (`python3 tools/agents/ticket.py integration --spec <spec>`), start the approved batch with `python3 tools/agents/ticket.py batch start --tickets N,M,… --spec <spec>`. It creates the `batch/<spec>-<time>` branch.
 
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 

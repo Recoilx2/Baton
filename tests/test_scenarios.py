@@ -12,7 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
@@ -454,6 +454,99 @@ class AuditFindingsFixed(Sim):
         pr = self.g.open_pr("t", pr_body(2, 1, SIG_CC), self.branch_of(2), "main")
         with self.assertRaisesRegex(ticket.ContractError, "a different harness reviews"):
             self.cc("review", str(pr), "start")
+
+
+class ReviewFindingsFixed(Sim):
+    """Fixes from the 2026-11-14 gap review."""
+
+    def test_done_handoff_needs_its_open_pr(self):
+        self.plan()
+        self.oc("claim", "2")
+        with self.assertRaisesRegex(ticket.ContractError, "names its open PR"):
+            self.oc("handoff", "2", "--file", self.file(handoff("done")))
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_merge_checks_base_ci_and_head(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.items[pr]["baseRefName"] = "main"
+        with self.assertRaisesRegex(ticket.ContractError, "retarget the PR"):
+            self.cc("merge", str(pr), "--owner-go-ahead", "go")
+        self.g.items[pr]["baseRefName"] = SPEC_BRANCH
+        self.g.checks[pr] = [{"name": "agents-contract", "bucket": "fail"}]
+        with self.assertRaisesRegex(ticket.ContractError, "aren't green: agents-contract"):
+            self.cc("merge", str(pr))
+        self.g.checks[pr] = [{"name": "agents-contract", "bucket": "pass"}]
+        real = FakeGitHubRunner._pr
+        def push_during_merge(runner, verb, rest, input):
+            if verb == "merge":                           # someone pushes between the checks and the merge
+                self.g.commit(self.g.items[pr]["headRefName"])
+            return real(runner, verb, rest, input)
+        FakeGitHubRunner._pr = push_during_merge
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "head branch was modified"):
+                self.cc("merge", str(pr))
+        finally:
+            FakeGitHubRunner._pr = real
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+
+    def test_owner_is_notified_by_whichever_harness_moves(self):
+        project = dict(PROJECT, notify_command="notify-test {message}")
+        self.plan()
+        self.run_as(SIG_OC, "claim", "2", project=project)
+        self.run_as(SIG_OC, "set", "2", "needs-info", "--note", "Which API?", project=project)
+        self.assertEqual(len(self.g.notifications), 1)
+        self.assertIn("#2 waits on you (needs-info)", self.g.notifications[0])
+        self.run_as(SIG_OC, "handoff", "2", "--file", self.file(handoff("stuck")), project=project)
+        self.assertEqual(len(self.g.notifications), 1, "no second notice when the status doesn't change")
+
+    def test_signature_must_match_the_harness(self):
+        old = os.environ.get("AGENT_SIGNATURE")
+        os.environ["AGENT_SIGNATURE"] = SIG_OC
+        err = StringIO()
+        try:
+            with redirect_stderr(err):
+                rc = ticket.main(["--as", SIG_CC, "status"])
+        finally:
+            os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
+        self.assertEqual(rc, 2)
+        self.assertIn("sign as the harness you run in", err.getvalue())
+
+    def test_orchestrator_claim_finds_the_active_spec(self):
+        project = dict(PROJECT, active_spec=None)
+        self.assertEqual(self.run_as(SIG_CC, "orchestrator", "claim", project=project), 0)
+        self.assertIn("No open spec yet", self.last_output)
+        self.plan()
+        self.run_as(SIG_CC, "orchestrator", "claim", project=project)
+        self.assertIn("Session token:", self.last_output)
+
+    def next_for(self, sig, role):
+        self.run_as(sig, "next", "--role", role)
+        return self.last_output.strip()
+
+    def test_next_hands_each_role_its_turn(self):
+        self.plan()
+        self.assertIn("Build #2", self.next_for(SIG_OC, "implementer"))   # #3 is blocked by #2
+        self.oc("claim", "2")
+        self.assertIn("Resume #2", self.next_for(SIG_OC, "implementer"))
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"), "")
+        branch = self.branch_of(2)
+        self.g.commit(branch, SPEC_BRANCH)
+        pr = self.g.open_pr(f"{branch}: change", pr_body(2, 1), branch, SPEC_BRANCH)
+        self.oc("handoff", "2", "--file", self.file(handoff("done", pr)))
+        self.assertEqual(self.next_for(SIG_OC, "implementer"), "", "#3 is still blocked")
+        self.assertIn(f"Review PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
+        self.approve(pr)
+        self.assertIn(f"Merge PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("merge", str(pr))
+        self.assertIn("Build #3", self.next_for(SIG_OC, "implementer"))
+        self.oc("claim", "3")
+        self.oc("set", "3", "needs-info", "--note", "Which API?")
+        self.assertIn("#3 waits on you", self.next_for(SIG_CC, "owner"))
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"), "")
+        self.g.tick(); self.g.items[3]["comments"].append({"body": "Use the stub.", "createdAt": self.g.iso()})
+        self.assertIn("#3 has an unsigned reply", self.next_for(SIG_CC, "orchestrator"))
 
 
 class RulesHold(Sim):

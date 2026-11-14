@@ -76,6 +76,7 @@ RESERVED = {KW_CLAIMED, KW_RELEASED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_C
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator"}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
+OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
 
 
 class ContractError(Exception):
@@ -498,6 +499,22 @@ class Ctx:
                 args += ["--remove-label", "needs-triage"]
             self.r.run(args, write=True)
         self.comment("issue", issue["number"], keyword, body)
+        if src != dst and dst in OWNER_STATES:
+            self.notify(f"{self.repo()}#{issue['number']} waits on you ({dst}): {issue.get('title', '')}")
+
+    def notify(self, message: str):
+        """Tell the owner through project.json's notify_command, whichever harness
+        made the move. `{message}` in the command is replaced; no command, no-op."""
+        cmd = self.project.get("notify_command") or ""
+        if not cmd.strip():
+            return
+        args = [t.replace("{message}", message) for t in shlex.split(cmd)]
+        if "{message}" not in cmd:
+            args.append(message)
+        try:
+            self.r.run(args, write=True, check=False)
+        except OSError as e:
+            print(f"note: notify_command failed ({e}); the owner wasn't notified")
 
     def open_blockers(self, issue: dict) -> int:
         """Open native blockers; if the API can't say, the Blocked by line decides."""
@@ -677,6 +694,16 @@ def cmd_handoff(ctx, a):
                             "or wait for the orchestrator to move it with the owner's answer")
     if current not in ("in-progress", "needs-info"):
         raise ContractError(f"#{a.number} is '{current or 'no status'}', not in-progress; nothing to hand off")
+    if status == "done":
+        # needs-review means there is something to review: an open PR that closes this ticket.
+        m = re.search(r"PR #(\d+)", handoff_fields(text).get("Did", ""))
+        try:
+            pr = ctx.pr(int(m.group(1))) if m else None
+        except ContractError:
+            pr = None
+        if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
+            raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
+                                f"'Closes #{a.number}'")
     ctx.transition(issue, HANDOFF_LABEL[status], KW_HANDOFF, text)
     return 0
 
@@ -821,16 +848,24 @@ def cmd_merge(ctx, a):
         if ctx.status(issue) != "needs-review":
             raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
                                 "finish the handoff (or review round) first")
+        expected = ctx.spec_branch(issue)
+        if not is_aggregate(head) and base != expected:
+            raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
+                                "(the Base line `claim` printed); retarget the PR")
         if base != ctx.main:
             ctx.check_move(issue, "landed-on-integration")
+    failing = failing_checks(ctx, a.number)
+    if failing:
+        raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
     ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
     if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
         raise ContractError(f"Branch '{head}' doesn't contain the latest '{base}'. Merge '{base}' into it "
                             "(never rebase a pushed branch), re-verify, push, then merge.")
     # Every check has passed: now write.
     probes = re.search(r"^\s*Probes:.*$", pr["body"], re.M | re.I).group(0).strip()
+    # --match-head-commit: a push after these checks makes GitHub refuse the merge.
     ctx.r.run(["gh", "pr", "merge", str(a.number), "--merge", "--subject", pr["title"],
-               "--body", probes, "--delete-branch"], write=True)
+               "--body", probes, "--delete-branch", "--match-head-commit", pr["headRefOid"]], write=True)
     merged = {"mergeCommit": {"oid": "<merge-commit>"}} if ctx.r.dry_run else ctx.pr(a.number)
     sha = (merged.get("mergeCommit") or {}).get("oid", "<merge-commit>")
     note = f"PR #{a.number} merged into {base} as {sha}. {probes}"
@@ -846,6 +881,18 @@ def cmd_merge(ctx, a):
         close_landed(ctx)
     print(note)
     return 0
+
+
+def failing_checks(ctx, n: int) -> list[str]:
+    """CI checks on the PR that failed, were cancelled or are still running. A
+    repo with no checks has none to fail."""
+    out = ctx.r.run(["gh", "pr", "checks", str(n), "--json", "name,bucket"], check=False)
+    try:
+        checks = json.loads(out) if out.strip() else []
+    except ValueError:
+        return []
+    return [f"{c.get('name')} ({c.get('bucket')})" for c in checks
+            if c.get("bucket") in ("fail", "pending", "cancel")]
 
 
 def unblock_dependants(ctx, n: int):
@@ -1001,6 +1048,8 @@ def cmd_batch(ctx, a):
     out = ctx.r.run(["gh", "pr", "create", "--base", integ, "--head", target, "--title",
                      f"{target}: batch for #{a.spec}", "--body-file", "-"], write=True, input=body)
     print(out.strip() or "(dry run: batch PR not opened)")
+    ctx.notify(f"{ctx.repo()} batch {target} ended: landed {', '.join(landed) or 'none'}; "
+               f"not landed {', '.join(stuck) or 'none'}")
     return 0
 
 
@@ -1024,7 +1073,16 @@ def cmd_orchestrator(ctx, a):
     ctx.need_role("orchestrator", "hold the orchestrator claim")
     spec_n = a.spec or ctx.project.get("active_spec")
     if not spec_n:
-        raise ContractError("No --spec given and no active_spec in project.json")
+        # No spec named: the one open spec is the active one. None yet: nothing to lock.
+        specs = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label", "spec",
+                            "--json", "number,title,body,labels,comments,state"]) or []
+        if not specs:
+            print("No open spec yet, so there's no orchestrator claim to take. Carry on.")
+            return 0
+        if len(specs) > 1:
+            raise ContractError(f"{len(specs)} open specs ({', '.join('#%d' % s['number'] for s in specs)}); "
+                                "pass --spec, or set active_spec in project.json")
+        spec_n = specs[0]["number"]
     issue = ctx.issue(int(spec_n))
     if "spec" not in label_names(issue["labels"]):
         raise ContractError(f"#{spec_n} isn't a spec; the orchestrator claim lives on the active spec")
@@ -1041,6 +1099,81 @@ def cmd_orchestrator(ctx, a):
         if current and current != a.session:
             raise ContractError("Only the session holding the claim hands it over (pass its --session)")
         ctx.comment("issue", int(spec_n), KW_ORCH, "Handed over: no active orchestrator.")
+    return 0
+
+
+def owner_answered(comments: list[dict]) -> bool:
+    """An unsigned comment after the last signed one. Agents always sign
+    (ticket.py does it), so on one shared account that's the owner."""
+    last = max((c["createdAt"] for c in comments or [] if parse_signature(c.get("body"))), default="")
+    return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
+
+
+def next_job(ctx, role: str) -> str | None:
+    """The one job that is `role`'s turn, as an instruction any agent can follow."""
+    issues = sorted(ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                                "number,title,body,labels,comments,state,createdAt"]) or [],
+                    key=lambda i: i["number"])
+    by_n = {i["number"]: i for i in issues}
+
+    def st(i):
+        s = status_of(i.get("labels"), ctx.labels)
+        return s[0] if len(s) == 1 else ""
+
+    if role == "owner":
+        waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
+        return "\n".join(waiting) or None
+    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--json",
+                             "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]) or [],
+                 key=lambda p: p["number"])
+
+    def ready_for_review(p):
+        refs = closing_refs(p["body"])
+        return bool(refs) and all(st(by_n.get(r, {})) == "needs-review" for r in refs)
+
+    if role == "implementer":
+        me = ctx.project.get("implementer")
+        for i in issues:
+            c = active_claim(i["comments"]) if st(i) == "in-progress" else None
+            if c and harness_of(parse_signature(c["body"])) == me:
+                return f"Resume #{i['number']} ({i['title']}): you hold its claim. bt-work → steps/build.md."
+        for p in prs:                                   # batch run: the implementer merges into batch/*
+            if p["baseRefName"].startswith("batch/") and ready_for_review(p) and probes_green(p["body"]):
+                return f"Merge PR #{p['number']} into {p['baseRefName']}: steps/batch.md step 3."
+        for i in issues:
+            if st(i) != "ready-for-agent" or is_wayfinder(i["labels"]) or ticket_type(i["body"]) in UNCLAIMABLE:
+                continue
+            if not ctx.open_blockers(i):
+                return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md."
+        return None
+    for p in prs:                                       # orchestrator
+        if p["baseRefName"] == ctx.main or p["baseRefName"].startswith("batch/"):
+            continue                                    # main waits for "ship it"; batch/* is the implementer's
+        if not (is_aggregate(p["headRefName"]) or ready_for_review(p)):
+            continue
+        if valid_approval(p, author_may_approve=is_aggregate(p["headRefName"])):
+            return f"Merge PR #{p['number']}: `ticket.py merge {p['number']}` (steps/review.md)."
+        return f"Review PR #{p['number']} ({p['title']}): steps/review.md."
+    for i in issues:
+        if st(i) in OWNER_STATES and owner_answered(i["comments"]):
+            return f"#{i['number']} has an unsigned reply, likely the owner's: steps/decisions.md."
+    for i in issues:
+        names = label_names(i["labels"])
+        if "needs-triage" in names:
+            return f"Triage #{i['number']} ({i['title']}): steps/bugs.md."
+        if not st(i) and "spec" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
+                and not lint_ticket(i["body"]):
+            return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
+    return None
+
+
+def cmd_next(ctx, a):
+    """Print the job that is this role's turn; print nothing if none. Read-only."""
+    job = next_job(ctx, a.role)
+    if job:
+        print(job)
+    else:
+        print(f"Nothing for the {a.role} right now.", file=sys.stderr)
     return 0
 
 
@@ -1421,6 +1554,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
 
+    s = sub.add_parser("next", help="the one job that is this role's turn (prints nothing if none)")
+    s.add_argument("--role", required=True, choices=["implementer", "orchestrator", "owner"])
+    s.set_defaults(fn=cmd_next)
+
     s = sub.add_parser("stale", help="list (and optionally release) stale claims")
     s.add_argument("--hours", type=float); s.add_argument("--release", action="store_true")
     s.set_defaults(fn=cmd_stale)
@@ -1447,8 +1584,12 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
     try:
         if a.cmd == "lint":
             return cmd_lint(None, a)
+        env_sig = os.environ.get("AGENT_SIGNATURE")
+        if a.sig and env_sig and harness_of(a.sig) != harness_of(env_sig):
+            raise ContractError(f"--as says '{harness_of(a.sig)}' but this harness is '{harness_of(env_sig)}' "
+                                "(AGENT_SIGNATURE); sign as the harness you run in")
         root = find_root(Path.cwd().resolve())
-        ctx = Ctx(root, runner_factory(root, a.dry_run), a.sig or os.environ.get("AGENT_SIGNATURE"))
+        ctx = Ctx(root, runner_factory(root, a.dry_run), a.sig or env_sig)
         return a.fn(ctx, a) or 0
     except ContractError as e:
         print(f"REFUSED: {e}", file=sys.stderr)

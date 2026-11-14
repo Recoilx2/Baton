@@ -16,8 +16,9 @@ branch, records it on each ticket, and prints it.
    it (`git merge origin/<batch>`), re-verify, then
    `ticket.py merge <pr> --batch`.
 4. A stuck ticket stops only its dependants; carry on with the rest.
-5. At the end: merged tickets already have their `done` handoff; post a
-   `stuck` handoff on each stuck one. Then tell the orchestrator with
+5. At the end: merged tickets already have their `done` handoff, and a
+   ticket that hit the failure ladder already has its `stuck` one. Post a
+   handoff only on tickets still `in-progress`. Then tell the orchestrator with
    `ticket.py note <spec> --keyword "Batch report" --file <report>`.
 
 **Orchestrator, at the end:**

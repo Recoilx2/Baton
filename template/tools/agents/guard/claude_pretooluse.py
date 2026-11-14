@@ -20,8 +20,8 @@ loader.exec_module(guard)
 SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
 
 
-def gh_calls(command: str) -> list[list[str]]:
-    """Each `gh ...` invocation in a shell command line, as argv after `gh`."""
+def gh_calls(command: str, tool: str = "gh") -> list[list[str]]:
+    """Each `gh ...` (or `git ...`) invocation in a shell command line, as argv after it."""
     lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
     tokens, calls, seg = list(lexer), [], []
@@ -31,7 +31,7 @@ def gh_calls(command: str) -> list[list[str]]:
             # skip leading VAR=value assignments and wrappers like `env` or `command`
             while words and (("=" in words[0] and not words[0].startswith("-")) or words[0] in ("env", "command", "exec")):
                 words = words[1:]
-            if words and Path(words[0]).name == "gh":
+            if words and Path(words[0]).name == tool:
                 calls.append(words[1:])
             seg = []
         else:
@@ -48,13 +48,18 @@ def main() -> int:
         return 0
     command = (call.get("tool_input") or {}).get("command", "")
     try:
-        calls = gh_calls(command)
+        calls, git_calls = gh_calls(command), gh_calls(command, "git")
     except ValueError:
         return 0
     for argv in calls:
         why = guard.refusal(argv)
         if why:
             print(f"gh guard: refused `gh {' '.join(argv[:2])}`: {why}", file=sys.stderr)
+            return 2
+    for argv in git_calls:
+        why = guard.git_refusal(argv, call.get("cwd"))
+        if why:
+            print(f"git guard: refused `git {' '.join(argv[:3])}`: {why}", file=sys.stderr)
             return 2
     return 0
 

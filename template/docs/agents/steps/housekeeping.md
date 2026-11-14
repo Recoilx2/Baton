@@ -17,11 +17,13 @@
    - blocker edges onto landed tickets;
    - leftover branches and worktrees (`git worktree list`);
    - `prototype/*` and `research/*` branches whose ticket has closed.
-5. Propose deleting rules that haven't fired in a long time.
-6. `setup.py check` warns that Matt's upstream changed → regenerate that
+5. Re-ask: everything still waiting on the owner (`ticket.py next --role
+   owner`) goes in the next report, oldest first.
+6. Propose deleting rules that haven't fired in a long time.
+7. `setup.py check` warns that Matt's upstream changed → regenerate that
    `bt-` skill in the master copy from his new version (README, "Our
    skills"), run the master's tests, bump the contract MINOR, then
    `setup.py sync` here.
-7. `ticket.py audit`: count contract violations on this repo. Each kind that
+8. `ticket.py audit`: count contract violations on this repo. Each kind that
    recurs becomes a retro candidate; the counts go in the next report.
-8. Anything not mechanical becomes a cleanup ticket.
+9. Anything not mechanical becomes a cleanup ticket.

@@ -77,7 +77,14 @@ format (`template/docs/agents/templates/report.md`).
 5. **Look up the harness locations and record them** in
    `docs/agents/project.md`:
    - where each harness keeps its rules, hooks and session logs;
-   - how `tools/agents/guard` is put first on each harness's PATH.
+   - how `tools/agents/guard` (its `gh` and `git`) is put first on each
+     harness's PATH;
+   - how each harness sets `AGENT_SIGNATURE` (`<harness> · <model>`) in its
+     own environment.
+
+   Ask the owner how they want to be notified and set `notify_command` in
+   `docs/agents/project.json` (for example `curl -d {message}
+   ntfy.sh/<topic>`). Empty means no notifications.
 
    For Claude Code, the template's `.claude/settings.json` adds the
    session-start hook. For OpenCode, look the locations up; they're
@@ -121,12 +128,12 @@ the suite when it goes stale:
 | Layer | Loaded when | Words |
 |---|---|---|
 | AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 164 |
-| `bt-work` (the router skill) | Starting any work | 393 |
-| One step file | At that step | 93–282 each (12 files) |
+| `bt-work` (the router skill) | Starting any work | 440 |
+| One step file | At that step | 93–291 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 446 |
-| `contract.md` | Looking up a GitHub rule | 1,401 |
-| `DESIGN.md` | Never | 8,311 |
+| `orchestrator.md` | Orchestrator only | 479 |
+| `contract.md` | Looking up a GitHub rule | 1,540 |
+| `DESIGN.md` | Never | 8,322 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -172,7 +179,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 30 of 30 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 41 of 41 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit weekly | Starts with the first project |
 
@@ -233,11 +240,17 @@ Then migrate existing repos one at a time.
   If it fails, `merge` prints a note to remove those edges by hand.
 - **The guard is active in Claude Code** through a PreToolUse hook. For OpenCode, setup
   reports it until `tools/agents/guard` is on its PATH (recorded in `project.md`).
+- **Owner approvals are typed text.** `--owner` and `--owner-go-ahead` record
+  the owner's words as the agent typed them. On one shared account nothing can
+  check that the owner said them.
+- **Waking up is pull, not push.** `ticket.py next --role …` names each role's
+  next job, but something still has to start a session: the owner, a
+  harness's own loop, or a shell loop around its command-line mode.
 - **Global rule files can contradict the contract.** `setup.py check` warns and prints
   the one line to add. On this machine, `~/.claude/CLAUDE.md` does (it says the
   human merges); whether to edit it is the owner's call.
 - **The guard catches accidents, not deliberate bypass.** On private repos
   without GitHub Pro there's no branch protection, so the workflow can only
   flag and repair after the fact.
-- **Push notifications** come from Claude Code only; the orchestrator relays
-  the implementer's halts.
+- **Notifications** go through `notify_command`, so they need one set up
+  per project.

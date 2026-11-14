@@ -248,6 +248,43 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "graphql", "-f", "query={viewer{login}}"]))
         self.assertIsNone(guard.refusal(["api", "-H", "Accept: application/vnd.github+json", "repos/o/r/issues/5"]))
 
+    def test_guard_refuses_raw_keyword_comments(self):
+        self.assertEqual(guard.KEYWORDS, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
+        f = Path(tempfile.mkdtemp()) / "c.md"; f.write_text("\nChanges requested\n\nFix it.")
+        for argv in (["pr", "comment", "5", "--body", "Approved\n\nHead: abc"], ["issue", "comment", "5", "-b", "Claimed"],
+                     ["pr", "comment", "5", "--body-file", str(f)], ["issue", "comment", "5", "--body=Handoff"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", "Pushing back: test_x covers it."]))
+
+    def test_git_push_rules(self):
+        for argv in (["push", "--force"], ["push", "-f", "origin", "ticket/2-x"], ["push", "-uf", "origin", "x"],
+                     ["push", "--force-with-lease=x", "origin", "x"], ["push", "origin", "+ticket/2-x"],
+                     ["push", "origin", "main"], ["push", "origin", "HEAD:refs/heads/main"],
+                     ["push", "origin", "--delete", "spec/1-x"], ["push", "origin", ":batch/1-x"],
+                     ["-C", "d", "push", "--force"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.git_refusal(argv))
+        for argv in (["push", "origin", "ticket/2-x"], ["push", "-u", "origin", "ticket/2-x"], ["status"],
+                     ["push", "origin", "spec/1-x"], ["push", "origin", "--delete", "prototype/x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.git_refusal(argv))
+        repo = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        self.assertTrue(guard.git_refusal(["push"], cwd=str(repo)), "a bare push from main pushes main")
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-b", "ticket/2-x"], check=True)
+        self.assertIsNone(guard.git_refusal(["push", "origin"], cwd=str(repo)))
+        shutil.rmtree(repo)
+
+    def test_git_wrapper_on_path(self):
+        wrapper = TPL / "tools/agents/guard/git"
+        env = dict(os.environ, PATH=f"{wrapper.parent}{os.pathsep}{os.environ['PATH']}")
+        env.pop("TICKET_CONTRACT_CALL", None)
+        r = subprocess.run([str(wrapper), "push", "--force"], capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("never force-push", r.stderr)
+        self.assertEqual(subprocess.run([str(wrapper), "--version"], capture_output=True, env=env).returncode, 0)
+
     def test_claude_hook_blocks_raw_merges(self):
         hook = TPL / "tools/agents/guard/claude_pretooluse.py"
         def run(cmd):
@@ -257,6 +294,8 @@ class Fixes(unittest.TestCase):
         self.assertEqual(run("gh api graphql -f query='mutation{closeIssue(input:{issueId:\"x\"}){clientMutationId}}'"), 2)
         self.assertEqual(run("gh issue view 5 | head"), 0)
         self.assertEqual(run("python3 tools/agents/ticket.py merge 5"), 0)
+        self.assertEqual(run("git add -A && git push --force origin ticket/2-x"), 2)
+        self.assertEqual(run("git push origin ticket/2-x"), 0)
         payload = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "x"}})
         self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True).returncode, 0)
 

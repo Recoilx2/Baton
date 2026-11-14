@@ -946,11 +946,12 @@ the ones that need a decision.
       batch's target branch, never `main` or `spec/*`. Its PR that would close
       the spec is never opened.
 21. **Batch PRs collide on the integration branch.** **Fix:**
-    - rebase onto the integration branch's latest commit right before verify,
-      so verify runs on what will merge;
+    - merge the integration branch's latest commit in right before verify,
+      so verify runs on what will merge (corrected 2026-11-14: merge, never
+      rebase, as the contract says);
     - the orchestrator merges only PRs that fast-forward (their branch already
       contains the latest integration commit), and sends the rest back to
-      rebase and re-verify;
+      merge it in and re-verify;
     - tickets that touch the same files (export lists, schemas, the ADR folder)
       get a blocking edge; only independent tickets run in parallel. Related
       to gap 18.

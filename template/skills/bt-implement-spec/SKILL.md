@@ -26,7 +26,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Each implementer subagent:
    - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
-   - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it is based on the target before starting, and resets onto it if not;
+   - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it contains the target's latest commit before starting, and if not merges it in (`git merge origin/<target>`; never reset a branch that has pushed commits);
    - builds it by `docs/agents/steps/build.md` steps 2–8, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review`, then one PR into the target written with `bt-pr`, then a `done` handoff;
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
