@@ -8,7 +8,5 @@
   "stale_claim_hours": 24,
   "review_rounds": 2,
   "ladders_per_ticket": 2,
-  "active_spec": null,
-  "orchestrator_lock_hours": 12,
   "notify_command": ""
 }

@@ -14,8 +14,8 @@ signature always happen together, the same way in every harness.
   `AGENT_SIGNATURE`).
 - Keywords are the first line of a signed comment: `Claimed`,
   `Claim released`, `Handoff`, `Reviewing`, `Approved`, `Changes requested`,
-  `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Orchestrator`,
-  `Integration`, `Ready`, `Status`, `Filed`, `Blocked`, `Resolved`, and the
+  `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Integration`,
+  `Ready`, `Status`, `Filed`, `Blocked`, `Resolved`, and the
   note keywords below. The gh guard refuses a raw comment that starts with
   one.
 - Each harness sets `AGENT_SIGNATURE` in its own environment; `ticket.py`
@@ -74,7 +74,6 @@ Allowed moves (anything else is refused):
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
 | Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided --file f` |
-| Orchestrator lock | `ticket.py orchestrator claim [--spec <n>] [--session <token>]` / `handover --session <token>` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner` (prints nothing if none) |
@@ -169,11 +168,6 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 - A claim with no commits on its branch and no signed comments for
   `stale_claim_hours` (default 24) is released by housekeeping; branch and
   work are kept. Tickets in an active batch are exempt.
-- One active orchestrator per project: `ticket.py orchestrator claim` on the
-  active spec (`active_spec` in project.json). Renew it each session start
-  with your `--session` token; hand it over at session end. An unrenewed
-  claim expires after `orchestrator_lock_hours` (default 12). Other sessions
-  stay read-only while it's held.
 
 ## Enforcement
 

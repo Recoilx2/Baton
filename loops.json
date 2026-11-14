@@ -16,8 +16,8 @@
       "who": "orchestrator",
       "doc": "docs/agents/orchestrator.md",
       "commands": [
-        "orchestrator",
-        "status"
+        "status",
+        "next"
       ],
       "exits": {
         "routed": "router"
@@ -192,7 +192,8 @@
         "major-rule": "owner:decision"
       },
       "commands": [
-        "orchestrator"
+        "note",
+        "handoff"
       ]
     },
     "ship": {

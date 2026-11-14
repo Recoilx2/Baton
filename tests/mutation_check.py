@@ -34,7 +34,6 @@ MUTATIONS = [
     ("leave needs-info without owner", T, "    if src in (\"needs-info\", \"ready-for-human\") and not a.owner:", "    if False:"),
     ("reserved note keywords allowed", T, "    if a.keyword in RESERVED:", "    if False:"),
     ("no ladder ceiling", T, "        if used >= limit:", "        if False:"),
-    ("orchestrator lock never expires", T, "    if (at - to_time(claims[-1][\"createdAt\"])).total_seconds() / 3600 >= hours:", "    if False:"),
     ("audit misses raw label changes", T, "            if not any(0 <= (t - when).total_seconds()", "            if False and not any(0 <= (t - when).total_seconds()"),
     ("audit misses unapproved merges", T, "        if not good and not batch:", "        if False:"),
     ("decisions claimable", T, "UNCLAIMABLE = {\"spec\", \"decision\"}", "UNCLAIMABLE = {\"spec\"}"),

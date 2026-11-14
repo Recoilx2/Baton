@@ -20,7 +20,6 @@ import shlex
 import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 
 # --------------------------------------------------------------------------
@@ -67,11 +66,11 @@ KW_CLAIMED, KW_RELEASED = "Claimed", "Claim released"
 KW_HANDOFF, KW_REVIEWING = "Handoff", "Reviewing"
 KW_APPROVED, KW_CHANGES = "Approved", "Changes requested"
 KW_BATCH, KW_BATCH_END = "Batch", "Batch ended"
-KW_ORCH, KW_LANDED = "Orchestrator", "Landed"
+KW_LANDED = "Landed"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
-            KW_BATCH, KW_BATCH_END, KW_ORCH, KW_LANDED, KW_INTEGRATION, "Completed",
+            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator"}
@@ -1053,55 +1052,6 @@ def cmd_batch(ctx, a):
     return 0
 
 
-def orchestrator_lock(comments: list[dict], hours: float, at: dt.datetime) -> str | None:
-    """Session token of the orchestrator claim, or None if handed over or expired."""
-    claims = keyword_comments(comments, KW_ORCH)
-    if not claims or "handed over" in claims[-1]["body"].lower():
-        return None
-    if (at - to_time(claims[-1]["createdAt"])).total_seconds() / 3600 >= hours:
-        return None
-    return field(claims[-1]["body"], "Session") or "unknown"
-
-
-def cmd_orchestrator(ctx, a):
-    """Claim, renew or hand over the orchestrator role for this project.
-
-    Two sessions of one harness share a signature, so the claim carries a
-    session token. Renew it each session start; it expires after
-    orchestrator_lock_hours without renewal. Hand over at session end.
-    """
-    ctx.need_role("orchestrator", "hold the orchestrator claim")
-    spec_n = a.spec or ctx.project.get("active_spec")
-    if not spec_n:
-        # No spec named: the one open spec is the active one. None yet: nothing to lock.
-        specs = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label", "spec",
-                            "--json", "number,title,body,labels,comments,state"]) or []
-        if not specs:
-            print("No open spec yet, so there's no orchestrator claim to take. Carry on.")
-            return 0
-        if len(specs) > 1:
-            raise ContractError(f"{len(specs)} open specs ({', '.join('#%d' % s['number'] for s in specs)}); "
-                                "pass --spec, or set active_spec in project.json")
-        spec_n = specs[0]["number"]
-    issue = ctx.issue(int(spec_n))
-    if "spec" not in label_names(issue["labels"]):
-        raise ContractError(f"#{spec_n} isn't a spec; the orchestrator claim lives on the active spec")
-    hours = float(ctx.project.get("orchestrator_lock_hours", 12))
-    current = orchestrator_lock(issue["comments"], hours, now())
-    if a.action == "claim":
-        if current and current != a.session:
-            raise ContractError(f"Another session holds the orchestrator claim (session {current}) until it "
-                                f"hands over or {hours:.0f} h pass without renewal. Stay read-only.")
-        token = a.session or uuid.uuid4().hex[:8]
-        ctx.comment("issue", int(spec_n), KW_ORCH, f"Active orchestrator for this project.\nSession: {token}")
-        print(f"Session token: {token} (pass --session {token} to renew from this session)")
-    else:
-        if current and current != a.session:
-            raise ContractError("Only the session holding the claim hands it over (pass its --session)")
-        ctx.comment("issue", int(spec_n), KW_ORCH, "Handed over: no active orchestrator.")
-    return 0
-
-
 def owner_answered(comments: list[dict]) -> bool:
     """An unsigned comment after the last signed one. Agents always sign
     (ticket.py does it), so on one shared account that's the owner."""
@@ -1546,11 +1496,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("action", choices=["start", "end"]); s.add_argument("--tickets", required=True)
     s.add_argument("--spec", type=int, required=True); s.add_argument("--probes")
     s.add_argument("--note"); s.set_defaults(fn=cmd_batch)
-
-    s = sub.add_parser("orchestrator", help="claim, renew or hand over the orchestrator role")
-    s.add_argument("action", choices=["claim", "handover"]); s.add_argument("--spec", type=int)
-    s.add_argument("--session", help="this session's token from an earlier claim")
-    s.set_defaults(fn=cmd_orchestrator)
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
 
