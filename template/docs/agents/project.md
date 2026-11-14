@@ -1,0 +1,14 @@
+# Project settings and rules
+
+Owned by this project; sync never overwrites it. Machine-readable settings
+are in `project.json`.
+
+## Harness locations
+
+<!-- Filled in by the orchestrator at setup: where each harness keeps its
+rules, hooks and session logs, and how the gh guard is put first on its PATH. -->
+
+## Project-specific rules
+
+<!-- Rules that apply only to this project, each naming the incident that
+caused it. General rules go to the master copy instead. -->

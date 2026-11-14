@@ -1,0 +1,14 @@
+Closes #<n>
+Part of #<parent>
+Probes: <command> <green|red + reason>
+
+## Summary
+<!-- The smallest picture of the change: call tree, file tree, shaped diff or a short diagram, plus a few lines. -->
+
+## Evidence
+<!-- Before and after: the failing-then-passing test, or changed output. "Tests are green" alone isn't evidence. -->
+
+## Merge Danger
+<!-- One-way or two-way door (can it be undone?), and blast radius (what it reaches). -->
+
+— <harness> · <model>

@@ -1,0 +1,43 @@
+---
+name: bt-work
+description: Router for all ticket and project work in a repo set up with baton. Use at the start of any task (the owner asks to think, plan, build, fix, review, ship, or "where are we?"), when holding a ticket, when something fails, when a PR needs review, or when a session is ending. It names the one step file and skill to use next.
+---
+<!-- baton's own router, 2026-11-13. -->
+
+# Work router
+
+Find the situation, read that one step file in `docs/agents/steps/`, and use
+the skills it names. Our skills are the `bt-` ones. Matt Pocock's unmodified
+skills (`codebase-design`, `wait-what`, `writing-for-agents`) are called by
+name; their paths are in `.work/skills.json` if a harness can't find them.
+
+| Situation | Step file |
+|---|---|
+| The owner has an idea or wants to plan ("let's think about X", "plan it") | `planning.md` |
+| You hold a ready ticket ("do this", "build it") | `build.md` |
+| Something failed unexpectedly during a ticket | `failure-ladder.md` |
+| An approved batch run | `batch.md` |
+| A PR is `needs-review` (orchestrator), or "review it" | `review.md` |
+| A bug report, or "X is broken" | `bugs.md` |
+| A ticket merged, or the session is ending | `after.md` |
+| "Ship it", or a bad change on `main` | `ship.md` |
+| The owner answered a decision or a stuck halt | `decisions.md` |
+| A paid run is wanted | `paid-run.md` |
+| Code getting hard to change, or "look at the architecture" | `architecture.md` |
+| Session start or weekly (orchestrator) | `housekeeping.md` |
+| "Where are we?" | Run `python3 tools/agents/ticket.py status`, then answer in the status format in `docs/agents/templates/report.md` |
+| "I don't follow" | `wait-what`, then re-explain per `docs/agents/reporting.md` |
+| A step only a human can do (API keys, a dashboard, an account) | `bt-wizard` |
+| Writing or changing rules, templates or skills (orchestrator) | `writing-for-agents` |
+
+## Always
+
+- A question the ticket doesn't answer (new seam, scope, behaviour): move the
+  ticket to `needs-info` with a decision request (`ticket.py set`). Never
+  guess.
+- A bug outside your ticket: file it on `docs/agents/templates/bug.md` with
+  `ticket.py new --from <n>`, then carry on.
+- Every GitHub write goes through `python3 tools/agents/ticket.py`
+  (`docs/agents/contract.md`).
+- Stopping for any reason: post a handoff (`docs/agents/templates/handoff.md`,
+  `ticket.py handoff`).

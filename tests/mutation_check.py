@@ -1,0 +1,83 @@
+"""Mutation check: do the tests catch broken rules?
+
+Copies the master folder to a temp directory, makes one deliberate break at a
+time in the copy, runs the full suite there, and reports every break the
+suite failed to catch. Run: python3 tests/mutation_check.py (exit 1 if any survive).
+Nothing in the real master copy is changed.
+"""
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+MASTER = Path(__file__).resolve().parents[1]
+T = "template/tools/agents/ticket.py"
+G = "template/tools/agents/guard/gh"
+
+MUTATIONS = [
+    ("lint-event always passes", T, "    return 1 if problems else 0\n\n\n# ----", "    return 0\n\n\n# ----"),
+    ("state machine unchecked", T, "if src != dst and not allowed(src, dst, self.labels):", "if False:"),
+    ("batch merge ignores Probes", T, "        if not probes_green(pr[\"body\"]):", "        if False:"),
+    ("stale ignores batch exemption", T, "        if active_batch(i[\"comments\"], ctx.orch):\n            continue\n        if not active_claim",
+     "        if not active_claim"),
+    ("closed tickets claimable", T, "    if issue[\"state\"] != \"OPEN\":\n        raise ContractError(f\"#{a.number} is closed\")", "    pass"),
+    ("handoff not linted", T, "    problems = lint_handoff(text)", "    problems = []"),
+    ("set without a reason", T, "    if not a.note:\n        raise ContractError(\"--note is required", "    if False:\n        raise ContractError(\"--note is required"),
+    ("approval not tied to head", T, "    if field(last[\"body\"], \"Head\") != pr.get(\"headRefOid\"):", "    if False:"),
+    ("approval ignores later changes", T, "    if changes and changes[-1][\"createdAt\"] > last[\"createdAt\"]:\n        return None", "    pass"),
+    ("merge skips needs-review check", T, "        if ctx.status(issue) != \"needs-review\":", "        if False:"),
+    ("merge skips fast-forward", T, "    if not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\"",
+     "    if False and not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\""),
+    ("merge into main without go-ahead", T, "        if not a.owner_go_ahead:", "        if False:"),
+    ("anyone hands off", T, "    if harness_of(parse_signature(claim[\"body\"])) != ctx.harness():", "    if False:"),
+    ("leave needs-info without owner", T, "    if src in (\"needs-info\", \"ready-for-human\") and not a.owner:", "    if False:"),
+    ("reserved note keywords allowed", T, "    if a.keyword in RESERVED:", "    if False:"),
+    ("no ladder ceiling", T, "        if used >= limit:", "        if False:"),
+    ("orchestrator lock never expires", T, "    if (at - to_time(claims[-1][\"createdAt\"])).total_seconds() / 3600 >= hours:", "    if False:"),
+    ("audit misses raw label changes", T, "            if not any(0 <= (t - when).total_seconds()", "            if False and not any(0 <= (t - when).total_seconds()"),
+    ("audit misses unapproved merges", T, "        if not good and not batch:", "        if False:"),
+    ("decisions claimable", T, "UNCLAIMABLE = {\"spec\", \"decision\"}", "UNCLAIMABLE = {\"spec\"}"),
+    ("blocked tickets claimable", T, "    if blockers:\n        raise", "    if False:\n        raise"),
+    ("implementer may set anything", T, "    if role == \"implementer\":", "    if False:"),
+    ("PR may close a spec", T, "        if \"spec\" in label_names(issue[\"labels\"]):\n            raise ContractError(f\"PR #",
+     "        if False:\n            raise ContractError(f\"PR #"),
+    ("handoff may leave needs-info", T, "    if current == \"needs-info\" and status != \"stuck\":", "    if False:"),
+    ("decisions promoted to ready-for-agent", T, "    if ticket_type(issue[\"body\"]) == \"decision\":\n        # Agents never",
+     "    if False:\n        # Agents never"),
+    ("claim ignores the batch branch", T, "        if batch:\n            return batch", "        if False:\n            return batch"),
+    ("guard reads header values as the path", G, "            elif a in API_VALUE_FLAGS:\n                skip = True",
+     "            elif False:\n                skip = True"),
+    ("guard allows GraphQL writes", G, "        if path == \"graphql\" and any(", "        if False and any("),
+    ("guard lets merges through", G, "    if group == \"pr\" and verb == \"merge\":", "    if False:"),
+    ("guard ignores -R", G, "        if a in GLOBAL_WITH_VALUE:\n            skip = True\n            continue\n", ""),
+]
+
+
+def main() -> int:
+    survivors = []
+    for name, rel, old, new in MUTATIONS:
+        work = Path(tempfile.mkdtemp())
+        copy = work / "baton"
+        shutil.copytree(MASTER, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        f = copy / rel
+        text = f.read_text()
+        if text.count(old) != 1:
+            print(f"SETUP  {name}: target text found {text.count(old)} times; fix the mutation")
+            survivors.append(name)
+            shutil.rmtree(work)
+            continue
+        f.write_text(text.replace(old, new))
+        r = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
+                           cwd=copy, capture_output=True, text=True)
+        caught = r.returncode != 0
+        print(f"{'caught ' if caught else 'MISSED '} {name}")
+        if not caught:
+            survivors.append(name)
+        shutil.rmtree(work)
+    print(f"\n{len(MUTATIONS) - len(survivors)} of {len(MUTATIONS)} breaks caught")
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

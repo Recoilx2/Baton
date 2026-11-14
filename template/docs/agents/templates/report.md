@@ -1,0 +1,40 @@
+# Report formats (to the owner)
+
+Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
+
+## Report (end of a request)
+
+**Outcome:** <done | partly done | stuck, and what that means for the product>
+**What changed:** <effects, in product or pipeline terms>
+**Proof:** <each number with what it counts and what produced it>
+**Problems hit:** <one line each: "hit X, fixed by Y">
+**Decisions needed:** <decision format, or "none">
+**Next:** <what happens next, and whether it waits on the owner>
+
+## Stuck report
+
+**Stopped:** <what can't proceed, in product terms>
+**Broke:** <the failure: effect, then mechanism>
+**Tried:** <each ladder step and what it showed>
+**Evidence:** <link to the committed logs and outputs>
+**Decision needed:** <options, trade-offs, recommendation>
+
+## Status ("Where are we?")
+
+**Done:** <effects delivered since the last status>
+**In progress:** <what's being worked on, by which harness>
+**Blocked:** <what is blocked by what, in words; IDs at the end>
+**Waiting on you:** <decisions, oldest first, with how long each has waited>
+
+## Decision request
+
+**Decision:** <one sentence>
+**Options:** <each with its trade-offs>
+**Recommendation:** <which, and why; "yes" accepts it>
+
+## Paid-run request
+
+**Runs:** <what it runs and why>
+**Ready:** <proof: stub runs passing, with the command>
+**Expected cost:** <computed from earlier run logs, or "unmeasured">
+**Success means:** <the result that counts as success>

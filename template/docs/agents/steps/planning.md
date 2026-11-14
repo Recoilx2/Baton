@@ -1,0 +1,26 @@
+# Planning (orchestrator)
+
+1. **Fuzzy idea** → `bt-grill-with-docs`, grilling style: every open question in
+   one round, numbered, each with a recommended answer that "yes" accepts.
+   It records glossary terms and ADRs as decisions land.
+   - Needs facts → `bt-research`. Needs a feel for a design → `bt-prototype`.
+   - Too big for one session → `bt-wayfinder` map; resolve its decisions; then
+     `bt-to-spec` from the map.
+   - A large spec coming → offer `bt-improve-codebase-architecture` aimed at it
+     first (`steps/architecture.md`).
+2. **"Plan it"** → `bt-to-spec`, then `bt-to-tickets`, in the same session.
+3. **Shape the breakdown for a batch run:**
+   - every owner decision is settled in the grill and spec; no ticket holds
+     an open owner question;
+   - every ticket runs unattended: a verify command with no human and no paid
+     calls;
+   - blocking edges are correct, including between tickets that touch the
+     same files (export lists, schemas, migrations, the ADR folder);
+   - a stuck ticket blocks only its dependants.
+4. Show the owner the breakdown, with a batch proposal: "Batch: these
+   tickets, onto this ticket branch, nothing needs you until the end."
+5. **After approval:** `ticket.py integration --spec <n>` (once per spec; it
+   creates `spec/<n>-<slug>`), publish the tickets (blockers first), run
+   `ticket.py check <n> --promote` on each, then `ticket.py batch start
+   --tickets … --spec <n>` (`steps/batch.md`).
+6. **Small change that fits one session:** skip the spec; one slice ticket.
