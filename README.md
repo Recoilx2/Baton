@@ -118,7 +118,8 @@ format (`template/docs/agents/templates/report.md`).
 AGENTS.md                      always loaded: roles and pointers
 CLAUDE.md                      @AGENTS.md
 CODING_STANDARDS.md            the reviewer's rules (project-owned)
-.claude/settings.json          session-start hook (Claude Code)
+.claude/settings.json          session-start hook, guard and model (`opusplan`) (Claude Code)
+.claude/agents/scout.md        read-only lookup subagent on Haiku (Claude Code)
 .github/workflows/agents-contract.yml   flags issues and PRs that break the contract
 docs/agents/
   contract.md                  the GitHub contract (versioned)
@@ -145,7 +146,7 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 244 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 269 |
 | `bt-work` (the router skill) | Starting any work | 446 |
 | One step file | At that step | 93–332 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
@@ -272,5 +273,9 @@ Then migrate existing repos one at a time.
 - **The guard catches accidents, not deliberate bypass.** On private repos
   without GitHub Pro there's no branch protection, so the workflow can only
   flag and repair after the fact.
+- **Models are set per harness.** In Claude Code, `opusplan` uses Opus in plan
+  mode and Sonnet otherwise, so reviews and diagnosis outside plan mode run on
+  Sonnet; lookups go to the `scout` subagent on Haiku. Other harnesses record
+  their choice in `project.md`.
 - **Notifications** go through `notify_command`, so they need one set up
   per project.
