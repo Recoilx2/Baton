@@ -4,8 +4,17 @@
 
 1. Bring `main` into the integration branch (`git merge origin/main`; never
    rebase it, so landed tickets' commits stay findable), then verify.
-2. Final review of the whole integration branch against the spec, for
-   problems that only appear when tickets interact.
+2. Final review, for problems that only appear when tickets interact:
+   - run `bt-code-review` over the whole integration branch against the spec,
+     on the most capable model the harness offers;
+   - its Fit section covers the whole spec: reuse, drift, and code the spec
+     superseded and left behind;
+   - feed it every Minor and advisory finding carried forward in the spec's
+     ticket reviews (their `Approved` and `Changes requested` comments);
+   - file the findings as `cleanup` tickets (one per theme), then post a
+     `Cleanup` note on the spec: `ticket.py note <spec> --keyword Cleanup
+     --file f`, listing them or saying "none found". `merge` into `main`
+     refuses without it.
 3. Demo: run the real product end to end; report the effect.
 4. Open the PR to `main` with `Part of #<spec>` (never `Closes` a spec) and
    Merge Danger filled in: can it be undone, and how far does it reach.

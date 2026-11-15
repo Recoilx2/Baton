@@ -1,15 +1,16 @@
 ---
 name: bt-code-review
-description: "Two-axis review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?) and Spec (does it do what the issue in `Closes #<n>` asked?). Runs both axes in parallel subagents and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
+description: "Two-axis review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?), Spec (does it do what the issue in `Closes #<n>` asked?) and Fit (does it fit the existing codebase?). Runs the sections in parallel subagents and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (severity scale, reasonable-user requirements, bounded outside-the-diff checks, whole-branch final review), and from mattpocock/skills triage (search by domain concept, record where you looked). Regenerate when upstream changes. -->
 
-Two-axis review of the diff between `HEAD` and the PR's base branch:
+Review of the diff between `HEAD` and the PR's base branch, in three sections:
 
 - **Standards**: does the code conform to `CODING_STANDARDS.md`?
 - **Spec**: does the code faithfully implement the issue the PR closes?
+- **Fit**: does the change fit the codebase it landed in? (step 4)
 
-Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
+The sections run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
 
 The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If the setup looks missing, run `python3 tools/agents/setup.py check`.
 
@@ -33,7 +34,7 @@ If there is no `Closes #<n>`, the **Spec** sub-agent skips and reports "no spec 
 
 The standards file is `CODING_STANDARDS.md` at the repo root.
 
-On top of it, the Standards axis carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory**: only findings that cite a rule or a spec line count. Two rules bind the baseline:
+On top of it, the Standards axis carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory**: only findings that cite a rule, a spec line or a reproduced failure count. A reproduced failure is the exact command and its output, quoted in the finding. Two rules bind the baseline:
 
 - **The repo overrides.** A rule in `CODING_STANDARDS.md` always wins; where it endorses something the baseline would flag, suppress the smell.
 - **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
@@ -53,9 +54,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Spawn the sub-agents in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue all three sub-agent calls together, in the foreground, and aggregate the reports they return.
 
 **Standards sub-agent prompt** should include:
 
@@ -67,15 +68,27 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 - The diff command and commit list.
 - The fetched contents of the spec issue.
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep; the spec's silence isn't permission); (c) requirements that look implemented but where the implementation looks wrong; (d) new or changed dependencies the ticket doesn't call for. Quote the spec line for each finding; a finding without one doesn't count. Rank by severity, worst first. End with **Declined to judge**: anything you set aside, and why. Under 400 words."
+- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep: extra features, options or files the spec doesn't call for; but what a reasonable user would expect is a requirement, and silence in the spec is not permission to skip it); (c) requirements that look implemented but where the implementation looks wrong; (d) new or changed dependencies the ticket doesn't call for. Quote the spec line for each finding (or, for a reasonable-user expectation, the command and output that reproduces the failure); a finding with neither doesn't count. Rank by severity, worst first. End with **Declined to judge**: anything you set aside, and why. Under 400 words."
+
+**Fit sub-agent prompt** should include the diff command and commit list, and the brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Focus on what this change contributed. Inspect code outside the diff only to evaluate a concrete risk you can name. Report: (a) **Reuse**: anything the change re-implements that already exists. Search by domain concept, not only by name, and record where you looked; cite the existing code (file:line). (b) **Drift**: where the change departs from an established pattern in the surrounding code (naming, error handling, structure, tests); cite a working example (file:line). (c) **Leftovers**: code the change made dead (superseded code, unused parameters, `[DEBUG-` lines), and Speculative Generality. A finding without a cited location doesn't count. Under 300 words."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
+### Severity
+
+Every finding gets one level:
+
+- **Critical**: broken functionality, a requirement missing, a security hole, data loss.
+- **Important**: wrong behaviour in an edge case, verbatim duplication of logic, a swallowed error, a test that asserts nothing, a pattern the change breaks.
+- **Minor**: naming, style, small leftovers. Not everything is Critical.
+
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned, each ranked by severity within its axis, with advisory smells listed after the cited findings. Do **not** merge findings or rank across axes, because the two axes are deliberately separate (see _Why two axes_).
+Present the three reports under `## Standards`, `## Spec` and `## Fit` headings, verbatim or lightly cleaned, each ranked by severity within its axis, with advisory smells listed after the cited findings. Do **not** merge findings or rank across sections, because the sections are deliberately separate (see _Why two axes_).
 
-End with a one-line summary: cited findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
+End with a one-line summary: cited findings per section, and the worst issue _within each section_ (if any). Don't pick a single winner across sections: that's the reranking the separation exists to prevent.
+
+Mark each finding Critical, Important or Minor. List the Minor and advisory ones under `## Carried forward`: they go in the review comment and on to the ship review (`docs/agents/steps/ship.md`), never dropped.
 
 Write the report to `.work/tickets/<n>/findings.md`.
 

@@ -70,13 +70,15 @@ KW_HANDOFF, KW_REVIEWING = "Handoff", "Reviewing"
 KW_APPROVED, KW_CHANGES = "Approved", "Changes requested"
 KW_BATCH, KW_BATCH_END = "Batch", "Batch ended"
 KW_LANDED = "Landed"
+KW_CLEANUP = "Cleanup"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
             KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
-                 KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator"}
+                 KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
+                 KW_CLEANUP: "orchestrator"}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
 
@@ -907,6 +909,11 @@ def cmd_merge(ctx, a):
         ctx.need_role("orchestrator", "merge into main")
         if not a.owner_go_ahead:
             raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>'")
+        spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
+        if head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
+            raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
+                                "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
+                                "tickets filed, or 'none found'")
     if a.batch:
         if not base.startswith("batch/"):
             raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
