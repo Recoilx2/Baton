@@ -1,6 +1,6 @@
 ---
 name: bt-code-review
-description: "Two-axis review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?) and Spec (does it do what the issue in `Closes #<n>` asked?). Runs both axes in parallel subagents and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
+description: "Two-axis review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?) and Spec (does it do what the issue in `Closes #<n>` asked?). Runs both axes in parallel subagents (inline, one after the other, when already inside a subagent) and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14. Regenerate when upstream changes. -->
 
@@ -10,6 +10,8 @@ Two-axis review of the diff between `HEAD` and the PR's base branch:
 - **Spec**: does the code faithfully implement the issue the PR closes?
 
 Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
+
+**A sub-agent never starts sub-agents.** If you are running inside one (the implementer's self-check), run both axes yourself, inline and one after the other, in your own context, using the same briefs as below; do the Standards axis first, and judge the Spec axis from the ticket and diff, not from your memory of building it.
 
 The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If the setup looks missing, run `python3 tools/agents/setup.py check`.
 
@@ -53,7 +55,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Spawn both sub-agents in parallel (or run both inline, inside a sub-agent)
 
 Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
 

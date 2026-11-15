@@ -3,6 +3,12 @@
 Owned by this project; sync never overwrites it. Machine-readable settings
 are in `project.json`.
 
+## Settings
+
+- `max_parallel_implementers` (default 3): the most implementer sub-agents
+  running at once. `ticket.py batch start` prints it; `bt-implement-spec`
+  keeps to it.
+
 ## Harness locations
 
 <!-- Filled in by the orchestrator at setup: where each harness keeps its
