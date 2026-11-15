@@ -20,7 +20,7 @@ Run typechecking regularly and single test files regularly. At the end, bring th
 
 Commit your work to the ticket branch; every commit message includes `#<n>`.
 
-Then call the Skill tool with "bt-code-review" as a self-check of the work. Act only on findings that cite a rule or spec line; smells are advisory. This self-check doesn't replace the cross-harness review.
+Then call the Skill tool with "bt-code-review" as a self-check of the work. Act only on findings that cite a rule or spec line; smells are advisory. This self-check doesn't replace the review by the other role (a separate harness or a separate sub-agent).
 
 Open the PR from `docs/agents/templates/pr.md`, based on the ticket's base branch, after `ticket.py lint pr <file>` passes. Then post a handoff from `docs/agents/templates/handoff.md` with `python3 tools/agents/ticket.py handoff <n> --file <file>`, Status `done`.
 

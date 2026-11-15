@@ -586,6 +586,112 @@ class ReviewFindingsFixed(Sim):
         self.assertIn("#3 has an unsigned reply", self.next_for(SIG_CC, "orchestrator"))
 
 
+class ParallelImplementers(Sim):
+    """One session playing both roles: implementer sub-agents tagged #1, #2 work tickets in parallel."""
+    I1 = "implementer#1 · Claude Code · Sonnet 5.5"
+    I2 = "implementer#2 · Claude Code · Sonnet 5.5"
+
+    def two_ready(self):
+        self.plan()
+        self.cc("new", "--title", "Trim titles", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+
+    def build(self, sig: str, n: int) -> int:
+        self.run_as(sig, "claim", str(n))
+        branch = self.branch_of(n)
+        self.g.commit(branch, SPEC_BRANCH)
+        return self.g.open_pr(f"{branch}: change", pr_body(n, 1, sig), branch, SPEC_BRANCH)
+
+    def test_tagged_implementers_claim_in_parallel_and_resume_their_own(self):
+        self.two_ready()
+        self.run_as(self.I1, "claim", "2")
+        self.run_as(self.I2, "claim", "4")
+        self.assertEqual(self.status(2), ["in-progress"])
+        self.assertEqual(self.status(4), ["in-progress"])
+        self.assertIn("Resume #2", self.next_for(self.I1, "implementer"))
+        self.assertIn("Resume #4", self.next_for(self.I2, "implementer"))
+        self.assertNotIn("#4", self.next_for(self.I1, "implementer"))
+        self.assertNotIn("#2", self.next_for(self.I2, "implementer"))
+        self.assertNotIn("Resume", self.next_for(SIG_OC, "implementer"), "an untagged implementer holds neither")
+        with self.assertRaisesRegex(ticket.ContractError, "already claimed by implementer#1"):
+            self.run_as(self.I2, "claim", "2")
+
+    def test_one_tagged_implementer_cannot_hand_off_anothers_claim(self):
+        self.two_ready()
+        pr = self.build(self.I1, 2)
+        self.run_as(self.I2, "claim", "4")
+        with self.assertRaisesRegex(ticket.ContractError, "only the claimant hands off"):
+            self.run_as(self.I2, "handoff", "2", "--file", self.file(self.done(pr)))
+        with self.assertRaisesRegex(ticket.ContractError, "only the claimant hands off"):
+            self.oc("handoff", "2", "--file", self.file(self.done(pr)))      # untagged vs tagged
+        with self.assertRaisesRegex(ticket.ContractError, "may only move its own"):
+            self.run_as(self.I2, "set", "2", "needs-info", "--note", "Which API?")
+        self.run_as(self.I1, "handoff", "2", "--file", self.file(self.done(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_untagged_cannot_take_over_a_tagged_claim_or_the_reverse(self):
+        self.two_ready()
+        self.oc("claim", "2")
+        self.run_as(self.I1, "claim", "4")
+        self.g.commit(self.branch_of(2), SPEC_BRANCH)
+        pr2 = self.g.open_pr("t", pr_body(2, 1), self.branch_of(2), SPEC_BRANCH)
+        with self.assertRaisesRegex(ticket.ContractError, "only the claimant hands off"):
+            self.run_as(self.I1, "handoff", "2", "--file", self.file(self.done(pr2)))
+        self.g.commit(self.branch_of(4), SPEC_BRANCH)
+        pr4 = self.g.open_pr("t4", pr_body(4, 1, self.I1), self.branch_of(4), SPEC_BRANCH)
+        with self.assertRaisesRegex(ticket.ContractError, "only the claimant hands off"):
+            self.oc("handoff", "4", "--file", self.file(self.done(pr4)))
+        self.cc("release", "2", "--reason", "stale")                        # the orchestrator's path still works
+        self.cc("release", "4", "--reason", "stale")
+
+    def test_tagged_implementer_cannot_review_another_tagged_implementers_pr(self):
+        self.two_ready()
+        pr = self.build(self.I2, 4)
+        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
+            self.run_as(self.I1, "review", str(pr), "start")
+        self.run_as(SIG_CC, "review", str(pr), "start")                     # the orchestrator may
+
+    def test_tagged_pr_cannot_be_approved_by_the_same_role(self):
+        self.two_ready()
+        pr = self.build(self.I1, 2)
+        self.run_as(self.I1, "handoff", "2", "--file", self.file(self.done(pr)))
+        self.approve(pr)
+        approval = ticket.valid_approval(self.g.pr_view(pr), author_may_approve=False)
+        self.assertIsNotNone(approval)
+        self.assertIsNone(ticket.valid_approval(
+            dict(self.g.pr_view(pr), body=pr_body(2, 1, SIG_CC)), author_may_approve=False))
+
+    def test_bad_tags_are_refused(self):
+        self.two_ready()
+        for sig in ("implementer# · X · Y", "implementer#a b · X · Y", "implementer#1#2 · X · Y"):
+            with self.assertRaisesRegex(ticket.ContractError, "Signature needed"):
+                self.run_as(sig, "claim", "2")
+
+    def test_env_signature_still_rules_so_sub_agents_set_their_own(self):
+        old = os.environ.get("AGENT_SIGNATURE")
+        os.environ["AGENT_SIGNATURE"] = SIG_CC
+        err = StringIO()
+        try:
+            with redirect_stderr(err):
+                rc = ticket.main(["--as", self.I1, "status"])
+        finally:
+            os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
+        self.assertEqual(rc, 2)
+        self.assertIn("sign as the role, harness and model you are", err.getvalue())
+
+    def test_untagged_flow_is_unchanged(self):
+        self.plan()
+        self.assertIn("Build #2", self.next_for(SIG_OC, "implementer"))
+        pr = self.claim_and_pr(2)
+        self.assertEqual(self.status(2), ["needs-review"])
+        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
+            self.oc("review", str(pr), "start")
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertIn("Build #3", self.next_for(SIG_OC, "implementer"))
+        self.assert_clean()
+
+
 class RulesHold(Sim):
     """One scenario per rule that the mutation check showed was untested."""
 
