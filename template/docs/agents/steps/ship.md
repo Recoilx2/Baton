@@ -27,7 +27,10 @@
    This closes the landed tickets now on `main`.
 7. Propose an architecture survey of the areas the spec touched
    (`steps/architecture.md`), delivered as the HTML report, not an
-   interruption. The owner picks a candidate before any grilling.
+   interruption. The owner picks a candidate before any grilling. When you
+   deliver the report, post the `Survey` note
+   (`ticket.py note <spec> --keyword Survey --file <report>`); it resets the
+   merged-ticket counter `ticket.py next` uses.
 
 **A merged change on `main` turns out bad:**
 

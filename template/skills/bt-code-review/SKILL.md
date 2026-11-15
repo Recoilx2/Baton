@@ -24,7 +24,7 @@ The fixed point is the PR's base branch: `gh pr view <pr> --json baseRefName`. B
 
 Fetch it, then capture the diff command once: `git diff origin/<base>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log origin/<base>..HEAD --oneline`.
 
-Before going further, confirm the fixed point resolves (`git rev-parse origin/<base>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
+Before going further, confirm the fixed point resolves (`git rev-parse origin/<base>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside the sub-agents.
 
 ### 2. Identify the spec source
 
@@ -36,7 +36,7 @@ If there is no `Closes #<n>`, the **Spec** sub-agent skips and reports "no spec 
 
 The standards file is `CODING_STANDARDS.md` at the repo root.
 
-On top of it, the Standards axis carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory** (except Speculative Generality, below): only findings that cite a rule, a spec line or a reproduced failure count. A reproduced failure is the exact command and its output, quoted in the finding. Two rules bind the baseline:
+On top of it, the Standards section carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory** (except Speculative Generality, below): only findings that cite a rule, a spec line or a reproduced failure count. A reproduced failure is the exact command and its output, quoted in the finding. Two rules bind the baseline:
 
 - **The repo overrides.** A rule in `CODING_STANDARDS.md` always wins; where it endorses something the baseline would flag, suppress the smell.
 - **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
@@ -86,7 +86,7 @@ Every finding gets one level:
 
 ### 5. Aggregate
 
-Present the three reports under `## Standards`, `## Spec` and `## Fit` headings, verbatim or lightly cleaned, each ranked by severity within its axis, with advisory smells listed after the cited findings. Do **not** merge findings or rank across sections, because the sections are deliberately separate (see _Why separate sections_).
+Present the three reports under `## Standards`, `## Spec` and `## Fit` headings, verbatim or lightly cleaned, each ranked by severity within its section, with advisory smells listed after the cited findings. Do **not** merge findings or rank across sections, because the sections are deliberately separate (see _Why separate sections_).
 
 End with a one-line summary: cited findings per section, and the worst issue _within each section_ (if any). Don't pick a single winner across sections: that's the reranking the separation exists to prevent.
 
