@@ -3,6 +3,12 @@
 Owned by this project; sync never overwrites it. Machine-readable settings
 are in `project.json`.
 
+## Settings worth knowing
+
+- `survey_every_merged_tickets` (default 10, 0 turns it off): once this many
+  ticket PRs have merged since the last signed `Survey` note, `ticket.py next
+  --role orchestrator` reports "Architecture survey due". Activity, not time.
+
 ## Harness locations
 
 <!-- Filled in by the orchestrator at setup: where each harness keeps its

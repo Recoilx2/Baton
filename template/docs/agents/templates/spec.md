@@ -11,6 +11,15 @@ Blocked by: none or #<n>, #<n>
 ## User Stories
 <!-- Numbered. -->
 
+## Owner decided
+<!-- Their answers from the grill, only theirs. -->
+
+## Agent's calls
+<!-- Choices the agent made that the owner didn't, each marked as such. -->
+
+## Approaches considered
+<!-- Two or three, each with why chosen or set aside. -->
+
 ## Implementation Decisions
 <!-- Decisions made, with links to ADRs. -->
 

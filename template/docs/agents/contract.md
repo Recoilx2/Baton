@@ -88,7 +88,7 @@ Allowed moves (anything else is refused):
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
-| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided --file f` |
+| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Survey --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; `--wait` keeps checking every `--every` seconds, default 120) |
@@ -142,7 +142,7 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   (a question for the owner). Every other `set` is the orchestrator's.
 - Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
   words.
-- Notes: `Decided` and `Report` are the orchestrator's; `Ladder` and
+- Notes: `Decided`, `Report` and `Survey` are the orchestrator's; `Ladder` and
   `Batch report` the implementer's. Contract keywords (`Claimed`, `Batch`,
   `Approved`, …) are written only by their own commands.
 - Specs and decision tickets are never claimed.

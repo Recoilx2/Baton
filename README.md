@@ -210,7 +210,7 @@ Five layers, each catching what the one before can't.
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
 | Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 53 of 53 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
-| 5. Ongoing | Is it still working? | Housekeeping runs the audit weekly | Starts with the first project |
+| 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
 - **Layer 1** checks that every loop's doc exists and names its skills and
   commands. It also checks that every exit leads to a loop, the owner or an
