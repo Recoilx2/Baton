@@ -106,6 +106,11 @@ class Lint(unittest.TestCase):
         self.assertEqual(ticket.lint_pr(PR), [])
         self.assertEqual(ticket.lint_handoff(HANDOFF), [])
 
+    def test_handoff_concerns_is_optional(self):
+        self.assertNotIn("Concerns", ticket.HANDOFF_FIELDS)
+        self.assertEqual(ticket.lint_handoff(HANDOFF.replace("**Questions:**", "**Concerns:** Retry path untested.\n**Questions:**")), [])
+        self.assertIn("**Concerns:**", (TPL / "docs/agents/templates/handoff.md").read_text())
+
     def test_ticket_problems(self):
         self.assertIn("Type line", ticket.lint_ticket("no header")[0])
         p = ticket.lint_ticket(SLICE.replace("Stage 4 prose.", "TBD"))
