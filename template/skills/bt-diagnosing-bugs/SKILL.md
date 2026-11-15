@@ -2,7 +2,7 @@
 name: bt-diagnosing-bugs
 description: Diagnosis loop for hard bugs and performance regressions; finds the root cause, says whether the fix is a patch or a root fix, and whether the spec or rule itself is wrong. Use when asked to "diagnose" or "debug this"; when something is broken, throwing, failing or slow; at step 3 of the failure ladder (docs/agents/steps/failure-ladder.md), usually as a subagent; and at step 1 of a bug ticket (docs/agents/steps/bugs.md).
 ---
-<!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (compare with working code, condition polling). Regenerate when upstream changes. -->
 
 # Diagnosing Bugs
 
@@ -97,6 +97,10 @@ Done when **every remaining element is load-bearing**: removing any one of them 
 
 Do not proceed until you have reproduced **and** minimised.
 
+## Compare
+
+Before hypothesising, find similar code that works (another caller, a sibling module, the previous version) and list every difference from the failing path, however small. Check recent changes (`git log`, `git diff`) in that area.
+
 ## Phase 3: Hypothesise
 
 Generate **3–5 ranked hypotheses** before testing any of them. Single-hypothesis generation anchors on the first plausible idea.
@@ -135,7 +139,7 @@ A correct seam is one where the test exercises the **real bug pattern** as it oc
 
 If a correct seam exists:
 
-1. Turn the minimised repro into a failing test at that seam.
+1. Turn the minimised repro into a failing test at that seam. Wait on a condition (poll until it holds, with a timeout), never on an arbitrary sleep, in the test and in the fix.
 2. Watch it fail. If you forced the red by mutating code or a fixture, `diff` against a pristine copy to prove the mutation landed before you trust it.
 3. Apply the fix.
 4. Watch it pass.
