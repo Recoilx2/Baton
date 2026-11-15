@@ -87,6 +87,8 @@ MUTATIONS = [
     ("next ignores the instance tag", T, "        me = ctx.identity() if role_of(ctx.sig) == \"implementer\" and IDENTITY.match(identity_of(ctx.sig)) else \"implementer\"\n",
      "        me = \"implementer\"\n"),
     ("a tag makes a different role", T, "    return ident.split(\"#\", 1)[0] if ident else None", "    return ident"),
+    ("handoff template drops Concerns", T, "HANDOFF_FIELDS = [\"Status\", \"Effect\", \"Did\", \"State\", \"Proof\", \"Decisions\",\n                  \"Left\", \"Next\", \"Questions\"]",
+     "HANDOFF_FIELDS = [\"Status\", \"Effect\", \"Did\", \"State\", \"Proof\", \"Decisions\",\n                  \"Left\", \"Next\", \"Questions\", \"Concerns\"]"),
     ("any text accepted as a tag", T, "(#[A-Za-z0-9_-]+)?$", "(#.*)?$"),
 ]
 

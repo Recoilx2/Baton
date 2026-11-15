@@ -10,7 +10,7 @@ branch, records it on each ticket, and prints it.
 
 1. Follow `bt-implement-spec`: one ticket per worktree, frontier first
    (tickets with no open blockers).
-2. For each ticket: `steps/build.md` steps 1–8, with the batch branch as
+2. For each ticket: `steps/build.md` steps 1–9, with the batch branch as
    Base and as the PR's base.
 3. When a ticket's PR has a green `Probes:` line: merge the batch branch into
    it (`git merge origin/<batch>`), re-verify, then
