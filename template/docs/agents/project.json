@@ -4,8 +4,10 @@
   "evidence_dir": "evidence",
   "paid_run_switch": "PAID_RUN",
   "stale_claim_hours": 24,
+  "survey_every_merged_tickets": 10,
   "review_rounds": 2,
   "ladders_per_ticket": 2,
+  "max_parallel_implementers": 3,
   "notify_command": "",
   "small_fixes_spec": null
 }

@@ -238,6 +238,11 @@ class MainLoop(Sim):
             self.cc("merge", str(ship))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
             self.oc("merge", str(ship), "--owner-go-ahead", "ship it")
+        with self.assertRaisesRegex(ticket.ContractError, "no Cleanup note"):
+            self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
+        with self.assertRaisesRegex(ticket.ContractError, "orchestrator"):
+            self.oc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
         self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
         self.assertEqual(self.g.items[2]["state"], "CLOSED")
         self.assertEqual(self.g.items[3]["state"], "CLOSED")
@@ -616,6 +621,14 @@ class ParallelImplementers(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "already claimed by implementer#1"):
             self.run_as(self.I2, "claim", "2")
 
+    def test_next_skips_tickets_claimed_by_another_implementer(self):
+        self.two_ready()
+        self.run_as(self.I1, "claim", "2")
+        self.assertIn("Build #4", self.next_for(self.I2, "implementer"))   # not the one #1 holds
+        self.run_as(self.I2, "claim", "4")
+        self.assertIn("Resume #2", self.next_for(self.I1, "implementer"))
+        self.assertNotIn("Build", self.next_for(SIG_OC, "implementer"), "both tickets are claimed; nothing to build")
+
     def test_one_tagged_implementer_cannot_hand_off_anothers_claim(self):
         self.two_ready()
         pr = self.build(self.I1, 2)
@@ -712,6 +725,38 @@ class RulesHold(Sim):
         self.g.items[pr]["body"] = self.g.items[pr]["body"].replace("green 41/41", "red: 2 failing")
         with self.assertRaisesRegex(ticket.ContractError, "green Probes"):
             self.oc("merge", str(pr), "--batch")
+
+    def touching(self, title, touches, blocked=""):
+        body = SLICE.replace("#10", "#1").replace("## Verify", f"## Touches\n{touches}\n\n## Verify")
+        if blocked:
+            body = body.replace("Blocked by: none", f"Blocked by: #{blocked}")
+        self.cc("new", "--title", title, "--file", self.file(body), "--parent", "1",
+                *(["--blocked-by", blocked] if blocked else []))
+
+    def test_batch_start_refuses_unblocked_tickets_that_share_a_touch(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.cc("integration", "--spec", "1")
+        self.touching("One", "- `planner`\n- Shared Config")
+        self.touching("Two", "shared config, cache")
+        with self.assertRaisesRegex(ticket.ContractError, "#2 and #3 .*shared config.*blocking edge"):
+            self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.assertFalse([b for b in self.g.branches if b.startswith("batch/")])
+
+    def test_batch_start_allows_blocked_or_disjoint_touches_and_reports_the_cap(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.cc("integration", "--spec", "1")
+        self.touching("One", "planner")
+        self.touching("Two", "planner", blocked="2")       # blocked: serial, so fine
+        self.touching("Three", "cache")                    # disjoint
+        self.touching("Four", "planner", blocked="3")      # blocked by #3 which is blocked by #2: transitive
+        for n in (2, 3, 4, 5):
+            self.cc("check", str(n), "--promote")
+        self.cc("batch", "start", "--tickets", "2,3,4,5", "--spec", "1")
+        self.assertTrue(self.last_output.strip().startswith("batch/1-"))
+
+    def test_tickets_without_touches_are_not_checked(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
 
     def test_stale_skips_tickets_in_a_batch(self):
         self.plan()
@@ -824,6 +869,42 @@ class QuickAndWait(Sim):
     def test_next_wait_rejects_bad_duration(self):
         with self.assertRaises(ticket.ContractError):
             self.run_as(SIG_OC, "next", "--role", "implementer", "--wait", "soon")
+
+
+class Survey(Sim):
+    def land(self, n: int):
+        pr = self.claim_and_pr(n)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+
+    def test_survey_due_by_merged_tickets_not_time(self):
+        project = dict(PROJECT, survey_every_merged_tickets=2)
+        self.plan()
+        self.land(2)
+        self.g.tick(60 * 24 * 30)                       # a month passing changes nothing
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("survey", self.last_output.lower())
+        self.land(3)
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertIn("Architecture survey due: 2 ticket PRs", self.last_output)
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("Surveyed the cut-chapters area."))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("survey", self.last_output.lower())
+
+    def test_survey_default_is_ten_and_zero_turns_it_off(self):
+        self.plan()
+        self.land(2)
+        self.run_as(SIG_CC, "next", "--role", "orchestrator")
+        self.assertNotIn("survey", self.last_output.lower())
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, survey_every_merged_tickets=1))
+        self.assertIn("Architecture survey due", self.last_output)
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, survey_every_merged_tickets=0))
+        self.assertNotIn("survey", self.last_output.lower())
+
+    def test_only_the_orchestrator_signs_a_survey(self):
+        self.plan()
+        with self.assertRaises(ticket.ContractError):
+            self.oc("note", "1", "--keyword", "Survey", "--file", self.file("x"))
 
 
 class ActionAndCli(Sim):

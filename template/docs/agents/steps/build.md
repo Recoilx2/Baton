@@ -19,18 +19,25 @@
 5. Bring the base in (`git merge origin/<Base>`; never rebase or force-push a
    pushed branch), then **verify**. Print the output. "Done" needs fresh
    evidence: run the check now and read it; never claim from memory or a
-   subagent's report. For a bug fix, also prove the test catches the bug:
+   subagent's report. Verify runs the whole suite, and new warnings count as
+   failures. For a bug fix, also prove the test catches the bug:
    revert the fix, watch the test fail, restore it. Put both runs in the PR's
    Evidence and the handoff's Proof.
    - Passes → step 6.
    - Unexpected failure → `steps/failure-ladder.md`.
 6. Commit (messages include `#<n>`), then `bt-code-review` as a self-check.
    Act only on findings that cite a rule or spec line; smells are advisory.
-   This doesn't replace the review in `steps/review.md`.
+   Build only what the ticket's Behaviour asks and nothing from Out of scope;
+   don't restructure outside the task. This doesn't replace the review in
+   `steps/review.md`.
 7. Push. If the ticket already has an open PR, pushing updates it; otherwise
    open one with `bt-pr` (body from `templates/pr.md`; `ticket.py lint pr
    <file>` first), based on Base.
-8. `ticket.py handoff <n> --file <handoff>` with Status `done`.
+8. **Prove the acceptance criteria.** Run each criterion's named proof (see
+   the ticket's Acceptance criteria) now, and put every result in the
+   handoff's Proof. Passing tests alone aren't enough. Anything you're unsure
+   of goes in **Concerns**.
+9. `ticket.py handoff <n> --file <handoff>` with Status `done`.
 
 Temp files: `.work/tickets/<n>/`. Name anything written elsewhere in the
 handoff.
