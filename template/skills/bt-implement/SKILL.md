@@ -16,12 +16,12 @@ Before changing anything (`docs/agents/steps/build.md` steps 1–3):
 
 Call the Skill tool with "bt-tdd" where possible, at the agreed seams: the spec's testing decisions and the ticket's Behaviour and Verify sections. A seam that isn't agreed is an owner question: move the ticket to `needs-info`.
 
-Run typechecking regularly and single test files regularly. At the end, bring the base in (`git merge origin/<base>`; never rebase a pushed branch) and run the verify command once, printing its output. An unexpected failure goes to `docs/agents/steps/failure-ladder.md`.
+Run typechecking regularly and single test files regularly. At the end, bring the base in (`git merge origin/<base>`; never rebase a pushed branch) and verify as `docs/agents/steps/build.md` step 5 says: whole suite, fresh output, new warnings are failures, and for a bug fix, revert the fix and watch the test fail. An unexpected failure goes to `docs/agents/steps/failure-ladder.md`.
 
 Commit your work to the ticket branch; every commit message includes `#<n>`.
 
 Then call the Skill tool with "bt-code-review" as a self-check of the work. Act only on findings that cite a rule or spec line; smells are advisory. This self-check doesn't replace the review by the other role (a separate harness or a separate sub-agent).
 
-Open the PR from `docs/agents/templates/pr.md`, based on the ticket's base branch, after `ticket.py lint pr <file>` passes. Then post a handoff from `docs/agents/templates/handoff.md` with `python3 tools/agents/ticket.py handoff <n> --file <file>`, Status `done`.
+Push and open the PR with the `bt-pr` skill (`docs/agents/steps/build.md` step 7). Then run each acceptance criterion's named proof and post a handoff from `docs/agents/templates/handoff.md` with `python3 tools/agents/ticket.py handoff <n> --file <file>`, Status `done`, the results in Proof (step 8).
 
-Leave closing tickets and ticking acceptance criteria to the orchestrator. Keep temp files in `.work/tickets/<n>/`, and name anything written elsewhere in the handoff.
+Closing tickets and ticking acceptance criteria stay with the orchestrator, who verifies again at review. Keep temp files in `.work/tickets/<n>/`, and name anything written elsewhere in the handoff.

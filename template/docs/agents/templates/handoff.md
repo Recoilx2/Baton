@@ -6,5 +6,6 @@
 **Decisions:** <decided within the agent's authority, and why>
 **Left:** <remaining acceptance criteria, or "none">
 **Next:** <the exact first step for whoever picks this up>
+**Concerns:** <doubts about the work, or "none"; optional>
 **Questions:** <for the owner, in decision format, or "none">
 **Suggested skills:** <for the next step, or "none">
