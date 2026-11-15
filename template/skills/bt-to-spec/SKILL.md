@@ -14,7 +14,7 @@ The issue tracker is described in `docs/agents/issue-tracker.md` and the label v
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
-   The owner's answers in the grill are their confirmation of the seams: write them into Testing Decisions and carry on.
+   Before filing, check with the owner that these seams match their expectations: one question in the grill format (`bt-grilling`), with your recommended seams. Write their answer into Testing Decisions.
 
 3. Write the spec from `docs/agents/templates/spec.md`, following the guidance below, into a file in `.work/`. Check it with `python3 tools/agents/ticket.py lint ticket <file>`, then file it with `python3 tools/agents/ticket.py new --title "<title>" --file <file>`, which labels it `spec`. A spec carries `spec` only: it never gets a status label, and is never promoted.
 
@@ -41,6 +41,18 @@ A LONG, numbered list of user stories. Each user story should be in the format o
 </user-story-example>
 
 This list of user stories should be extremely extensive and cover all aspects of the feature.
+
+## Owner decided
+
+What the owner said in the grill, in their words where you can. Only their answers belong here.
+
+## Agent's calls
+
+Every choice you made that the owner didn't, each marked as your call and why. Never list one as something they agreed to.
+
+## Approaches considered
+
+The two or three approaches weighed, each with a line on why it was chosen or set aside.
 
 ## Implementation Decisions
 

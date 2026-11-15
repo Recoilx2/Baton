@@ -871,6 +871,42 @@ class QuickAndWait(Sim):
             self.run_as(SIG_OC, "next", "--role", "implementer", "--wait", "soon")
 
 
+class Survey(Sim):
+    def land(self, n: int):
+        pr = self.claim_and_pr(n)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+
+    def test_survey_due_by_merged_tickets_not_time(self):
+        project = dict(PROJECT, survey_every_merged_tickets=2)
+        self.plan()
+        self.land(2)
+        self.g.tick(60 * 24 * 30)                       # a month passing changes nothing
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("survey", self.last_output.lower())
+        self.land(3)
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertIn("Architecture survey due: 2 ticket PRs", self.last_output)
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("Surveyed the cut-chapters area."))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("survey", self.last_output.lower())
+
+    def test_survey_default_is_ten_and_zero_turns_it_off(self):
+        self.plan()
+        self.land(2)
+        self.run_as(SIG_CC, "next", "--role", "orchestrator")
+        self.assertNotIn("survey", self.last_output.lower())
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, survey_every_merged_tickets=1))
+        self.assertIn("Architecture survey due", self.last_output)
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, survey_every_merged_tickets=0))
+        self.assertNotIn("survey", self.last_output.lower())
+
+    def test_only_the_orchestrator_signs_a_survey(self):
+        self.plan()
+        with self.assertRaises(ticket.ContractError):
+            self.oc("note", "1", "--keyword", "Survey", "--file", self.file("x"))
+
+
 class ActionAndCli(Sim):
     def event(self, name: str, payload: dict) -> int:
         path = self.tmp / "event.json"

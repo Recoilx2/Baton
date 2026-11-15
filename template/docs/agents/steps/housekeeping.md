@@ -1,4 +1,4 @@
-# Housekeeping (orchestrator; session start or weekly)
+# Housekeeping (orchestrator; session start, and after each ship or batch)
 
 1. `python3 tools/agents/setup.py check --fix`: folders, labels, skills,
    hooks, guard, secrets, contract version. A newer master contract →
@@ -19,7 +19,8 @@
    - `prototype/*` and `research/*` branches whose ticket has closed.
 5. Re-ask: everything still waiting on the owner (`ticket.py next --role
    owner`) goes in the next report, oldest first.
-6. Propose deleting rules that haven't fired in a long time.
+6. Propose deleting rules that haven't fired across the last several merged
+   tickets or batches.
 7. `setup.py check` warns that Matt's upstream changed → regenerate that
    `bt-` skill in the master copy from his new version (README, "Our
    skills"), run the master's tests, bump the contract MINOR, then

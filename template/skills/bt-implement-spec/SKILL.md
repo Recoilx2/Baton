@@ -27,7 +27,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Create ticket worktrees only with `ticket.py worktree`; don't also turn on the harness's own worktree isolation for implementers. Each implementer subagent:
    - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
    - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it contains the target's latest commit before starting, and if not merges it in (`git merge origin/<target>`; never reset a branch that has pushed commits);
-   - builds it by `docs/agents/steps/build.md` steps 2–8, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review` (run inline, since the implementer can't start subagents), then one PR into the target written with `bt-pr`, then a `done` handoff;
+   - builds it by `docs/agents/steps/build.md` steps 2–9, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review` (all three sections run inline, since the implementer can't start subagents), then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
@@ -37,6 +37,6 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 6. Once every ticket is merged or stuck, stop building. Leave the review to the orchestrator, which reviews the whole batch diff (`docs/agents/steps/review.md`).
 
-7. Resolve each ticket with a handoff (`python3 tools/agents/ticket.py handoff <n> --file .work/tickets/<n>/handoff.md`, from `docs/agents/templates/handoff.md`): merged tickets carry the `done` handoff from build step 8, and a ticket that hit the failure ladder already has its `stuck` one; post a handoff only on tickets still `in-progress`. Tickets stay open; the close rules belong to the orchestrator. Then tell the orchestrator with `python3 tools/agents/ticket.py note <spec> --keyword "Batch report" --file .work/batch-report.md`: what landed, what's stuck, and the target branch.
+7. Resolve each ticket with a handoff (`python3 tools/agents/ticket.py handoff <n> --file .work/tickets/<n>/handoff.md`, from `docs/agents/templates/handoff.md`): merged tickets carry the `done` handoff from build step 9, and a ticket that hit the failure ladder already has its `stuck` one; post a handoff only on tickets still `in-progress`. Tickets stay open; the close rules belong to the orchestrator. Then tell the orchestrator with `python3 tools/agents/ticket.py note <spec> --keyword "Batch report" --file .work/batch-report.md`: what landed, what's stuck, the target branch, and every ticket's handoff **Decisions** entry, each with what it costs if wrong. That list is the only place the decisions you took on the owner's behalf reach them.
 
 8. Clean up the worktrees of merged tickets: `git worktree remove <path>` (no force), then `git worktree prune`. Keep stuck tickets' worktrees, and name them in their handoffs.

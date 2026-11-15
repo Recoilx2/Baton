@@ -15,7 +15,10 @@ opening the code or the tickets?
    exact count doesn't matter. Never a made-up precise number, and never a
    time or effort estimate: measure it or write "unmeasured".
 6. **Dated history:** "as of 2026-11-13, X", not the present tense.
-7. **One screen.** Detail goes in links. No code.
+7. **One screen.** Detail goes in links. No code dumps; links to code and
+   plain words are fine.
+8. **The owner understands the code.** A ship report has a **How it works**
+   section (`steps/ship.md`). Explain the change; never just hand it over.
 
 Formats: `docs/agents/templates/report.md` (report, stuck report, status,
 decision request, paid-run request) and `docs/agents/templates/handoff.md`.
