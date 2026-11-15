@@ -86,6 +86,8 @@ Decisions made while building (2026-11-13):
   deleting main/spec/batch; keys in commits are refused; commit messages get
   `Refs #<n>` on ticket branches. A handoff must name a commit that is on
   GitHub (the PR head for `done`). Tags are skipped: nothing reads them.
+  The hooks took over the branch rules; the Claude PreToolUse guard still refuses
+  `--no-verify` and `commit -n`, because a hook can't catch a flag that skips hooks.
 - **Quick tickets, waiting, setup** (2026-11-14). `ticket.py quick` files a
   `fix` ticket and makes it ready in one step; `small_fixes_spec` in
   `project.json` is an opt-in standing spec that batches small fixes under one

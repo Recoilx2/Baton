@@ -38,7 +38,9 @@ Two rules follow from these:
 
 **New or existing project:** tell the orchestrator one sentence:
 
-> Read /workspace/baton/README.md and set this project up.
+> Read <path-to-baton>/README.md and set this project up.
+
+`<path-to-baton>` is wherever you cloned this repo.
 
 It asks you a short round of questions, installs everything, and reports back.
 In an existing repo it never overwrites the rules already there. It shows you
@@ -78,7 +80,7 @@ format (`template/docs/agents/templates/report.md`).
    - the project's verify command (how to prove the code works).
 2. **Install:**
    ```
-   python3 /workspace/baton/template/tools/agents/setup.py install \
+   python3 <path-to-baton>/template/tools/agents/setup.py install \
      --project . --verify "<command>"
    ```
    This does the following:
@@ -156,7 +158,7 @@ the suite when it goes stale:
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 438 |
 | `contract.md` | Looking up a GitHub rule | 1,664 |
-| `DESIGN.md` | Never | 8,608 |
+| `DESIGN.md` | Never | 8,635 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -177,7 +179,9 @@ records the upstream path and hash it came from.
 - His originals of the merged skills can stay installed. Setup warns when
   they're there, and agents are told to use the `bt-` ones.
 - **When Matt updates a skill,** `setup.py check` warns that upstream changed
-  (it compares `skills-lock.json` with the recorded hash). Regenerate that
+  (it compares `skills-lock.json` with the recorded hash). The lock file is in
+  the project root, written by the skills installer; the check is skipped when
+  it's absent, as it is in this master copy. Regenerate that
   `bt-` skill here from his new version, run the tests, and release it as a
   MINOR update.
 
