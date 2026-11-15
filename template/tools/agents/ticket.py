@@ -129,6 +129,36 @@ def blocked_by_line(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
 
 
+def touches_of(text: str) -> set[str]:
+    """Entries in a ticket's optional `## Touches` section (modules or shared files)."""
+    body = parse_body(text)["sections"].get("touches", "")
+    items = (re.sub(r"^[-*]\s*", "", p.strip()).strip("` ").lower()
+             for line in body.splitlines() for p in line.split(","))
+    return {i for i in items if i and i != "none"}
+
+
+def touch_clashes(tickets: dict[int, str]) -> list[tuple[int, int, set[str]]]:
+    """Pairs of tickets sharing a Touches entry with no blocking path (by their
+    `Blocked by` lines) between them; those could run in parallel and collide."""
+    edges = {n: set(blocked_by_line(b)) for n, b in tickets.items()}
+
+    def gated(a: int, b: int) -> bool:          # does a wait on b, directly or not?
+        seen, todo = set(), [a]
+        while todo:
+            for x in edges.get(todo.pop(), ()):
+                if x == b:
+                    return True
+                if x not in seen:
+                    seen.add(x)
+                    todo.append(x)
+        return False
+
+    touches = {n: touches_of(b) for n, b in tickets.items()}
+    ns = sorted(tickets)
+    return [(a, b, touches[a] & touches[b]) for i, a in enumerate(ns) for b in ns[i + 1:]
+            if touches[a] & touches[b] and not gated(a, b) and not gated(b, a)]
+
+
 def lint_ticket(text: str) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template."""
     parsed = parse_body(text)
@@ -1103,13 +1133,20 @@ def cmd_batch(ctx, a):
                 raise ContractError(f"#{i['number']} isn't part of spec #{a.spec}")
             if active_batch(i["comments"], ctx.orch):
                 raise ContractError(f"#{i['number']} is already in batch {active_batch(i['comments'], ctx.orch)}")
+        clashes = touch_clashes({i["number"]: i["body"] for i in issues})
+        if clashes:
+            a1, b1, shared = clashes[0]
+            raise ContractError(f"#{a1} and #{b1} are both unblocked and both touch {', '.join(sorted(shared))}; "
+                                f"add a blocking edge (`ticket.py block`) so one waits for the other")
         target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
         ctx.create_branch(target, integ)
         listing = ", ".join(f"#{n}" for n in nums)
         for n in nums:
             ctx.comment("issue", n, KW_BATCH, f"Target: {target}\nTickets: {listing}")
         ctx.comment("issue", a.spec, "Report", f"Batch started on {target}: {listing}.")
+        cap = ctx.project.get("max_parallel_implementers", 3)
         print(target)
+        print(f"Run at most {cap} implementers at once (max_parallel_implementers).", file=sys.stderr)
         return 0
     targets = {active_batch(i["comments"], ctx.orch) for i in issues} - {None}
     if len(targets) != 1:

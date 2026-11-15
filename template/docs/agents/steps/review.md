@@ -4,6 +4,10 @@
    reviewing, or if you opened the PR (except an integration or batch PR,
    which the orchestrator reviews itself).
 2. `bt-code-review`: the Standards and Spec axes.
+   **One session in both roles:** don't review work you briefed in your own
+   context. Dispatch a fresh reviewer sub-agent, give it only the PR diff
+   (as a file) and the ticket, and have it run `bt-code-review` inline. You
+   rule on its findings, then post the review with `ticket.py`.
 3. **Run the product code on your own inputs.** The implementer's probes alone
    aren't evidence.
 4. Every round reviews the latest commit in full, not just earlier findings.

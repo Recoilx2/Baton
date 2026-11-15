@@ -11,6 +11,14 @@ Blocked by: none or #<n>, #<n>
 ## Approach constraints
 <!-- ADRs or rules it must follow. -->
 
+## Touches
+<!-- Optional. Modules or shared files this ticket changes, one per line. Two
+unblocked tickets in one batch can't share an entry. -->
+
+## Interfaces
+<!-- Optional. What it consumes and produces: types, endpoints, schemas that
+other tickets rely on. -->
+
 ## Verify
 <!-- The exact command or probe that proves it. -->
 
