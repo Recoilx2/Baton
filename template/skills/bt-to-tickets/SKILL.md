@@ -84,10 +84,11 @@ Do NOT close or modify any parent issue.
 The template's sections, filled in like this:
 
 - **What to build:** the end-to-end behaviour this ticket makes work, from the owner's perspective, not a layer-by-layer implementation list.
+- **Touches** (optional): the modules or shared files it changes, named at architect level, one per line. **Interfaces** (optional): what it consumes and produces that other tickets rely on. Fill both when tickets may run in parallel. `batch start` refuses two unblocked tickets that share a Touches entry, so add a blocking edge between them or split the work differently.
 - **Behaviour**, **Approach constraints**, **Verify:** inputs and expected outputs, the ADRs it must follow, and the exact command or probe that proves it.
 - **Acceptance criteria:** checkboxes, each naming its proof (command, probe or test).
 - **Out of scope:** what this ticket must not touch.
 
 </ticket-guidance>
 
-Avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+Avoid specific file paths or code snippets: they go stale fast. Exceptions: **Touches** names modules or shared files, not paths into them; and if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
