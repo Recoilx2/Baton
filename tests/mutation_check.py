@@ -80,6 +80,10 @@ MUTATIONS = [
     ("next ignores the instance tag", T, "        me = ctx.identity() if role_of(ctx.sig) == \"implementer\" and IDENTITY.match(identity_of(ctx.sig)) else \"implementer\"\n",
      "        me = \"implementer\"\n"),
     ("a tag makes a different role", T, "    return ident.split(\"#\", 1)[0] if ident else None", "    return ident"),
+    ("survey ignores the last Survey note", T, "p.get(\"mergedAt\", \"\") > last and", "True and"),
+    ("survey due without reaching the count", T, "    if len(merged) >= every:", "    if len(merged) >= 0:"),
+    ("survey zero doesn't turn it off", T, "    if every < 1:\n        return None\n", "    if False:\n        return None\n"),
+    ("any role signs a survey", T, "                 KW_SURVEY: \"orchestrator\"}", "                 KW_SURVEY: \"any\"}"),
     ("any text accepted as a tag", T, "(#[A-Za-z0-9_-]+)?$", "(#.*)?$"),
 ]
 

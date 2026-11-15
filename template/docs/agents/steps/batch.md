@@ -28,7 +28,9 @@ branch, records it on each ticket, and prints it.
    integration branch).
 2. Review the whole batch diff on that PR (`steps/review.md`), then
    `ticket.py merge <batch PR>`.
-3. Report to the owner: batch landed, or what's stuck.
+3. Report to the owner: batch landed, or what's stuck. List every
+   handoff's **Decisions** entry, each with what it costs if wrong; that
+   list is the only place the agents' decisions reach the owner.
 
 The owner hears from a batch three times: the proposal, a stuck halt
 (dependants only), and the end report.

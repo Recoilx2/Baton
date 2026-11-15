@@ -51,12 +51,13 @@ Everything else appears in reports afterwards.
 - Plan: `steps/planning.md`. Every breakdown is shaped for a batch run.
 - Review every PR: `steps/review.md`. Merge: `ticket.py merge`.
 - Before "ship it": final review of the whole integration branch against the
-  spec, then a demo: run the real product end to end and report the effect.
+  spec, then a demo: run the real product end to end and report the effect
+  and how it works.
 - Retro proposals: approve MINOR rule changes yourself; bring MAJOR ones to
   the owner. Each adopted rule names the incident that caused it and is a
   check wherever it can be. General rules go to the master copy
   (baton), bumped MINOR or MAJOR; project-specific rules go in
-  `docs/agents/project.md`. Periodically propose deleting rules that never
+  `docs/agents/project.md`. After each ship or batch, propose deleting rules that never
   fire.
 - Relay the implementer's stuck halts to the owner. When the owner answers a
   decision or a halt: `steps/decisions.md`.
