@@ -12,11 +12,11 @@ The goal is every ticket in the run merged into the target branch through its ow
 
 The tickets are not a list of steps. They are a **task graph** with blocking relationships between them (GitHub's native dependencies). This means there is always a **frontier** of tickets which are ready to be grabbed: those with no open blockers.
 
-Start every subagent with a fresh context window.
+Start every subagent with a fresh context window. A subagent never starts subagents: only you dispatch them.
 
 Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
 
-**Implementer subagents** should be run in the background where possible for maximum concurrency.
+**Implementer subagents** should be run in the background where possible, at most `max_parallel_implementers` at once (`docs/agents/project.json`, default 3). Tag each one (`implementer#1`, `implementer#2`, …) in its signature.
 
 ## Steps
 
@@ -24,10 +24,10 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. It saves its markdown notes in `.work/`, where all future subagents can read them. This lets **implementer subagents** focus on implementation rather than exploration.
 
-3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Each implementer subagent:
+3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Create ticket worktrees only with `ticket.py worktree`; don't also turn on the harness's own worktree isolation for implementers. Each implementer subagent:
    - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
    - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it contains the target's latest commit before starting, and if not merges it in (`git merge origin/<target>`; never reset a branch that has pushed commits);
-   - builds it by `docs/agents/steps/build.md` steps 2–8, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review`, then one PR into the target written with `bt-pr`, then a `done` handoff;
+   - builds it by `docs/agents/steps/build.md` steps 2–8, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review` (run inline, since the implementer can't start subagents), then one PR into the target written with `bt-pr`, then a `done` handoff;
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
