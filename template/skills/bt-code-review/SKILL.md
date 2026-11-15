@@ -36,7 +36,7 @@ If there is no `Closes #<n>`, the **Spec** sub-agent skips and reports "no spec 
 
 The standards file is `CODING_STANDARDS.md` at the repo root.
 
-On top of it, the Standards axis carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory**: only findings that cite a rule, a spec line or a reproduced failure count. A reproduced failure is the exact command and its output, quoted in the finding. Two rules bind the baseline:
+On top of it, the Standards axis carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory** (except Speculative Generality, below): only findings that cite a rule, a spec line or a reproduced failure count. A reproduced failure is the exact command and its output, quoted in the finding. Two rules bind the baseline:
 
 - **The repo overrides.** A rule in `CODING_STANDARDS.md` always wins; where it endorses something the baseline would flag, suppress the smell.
 - **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
@@ -51,7 +51,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Repeated Switches**: the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
 - **Shotgun Surgery**: one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
 - **Divergent Change**: one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
-- **Speculative Generality**: abstraction, parameters, or hooks added for needs the spec doesn't have. Overbuilding beyond the ticket is a finding, not advisory: cite its Behaviour or Out of scope. → delete it; inline back until a real need shows.
+- **Speculative Generality**: abstraction, parameters, or hooks added for needs the spec doesn't have. Overbuilding beyond the ticket is a finding, not advisory: cite its Behaviour or Out of scope (Important; the Fit section reports it under Leftovers, the Standards section doesn't repeat it). → delete it; inline back until a real need shows.
 - **Message Chains**: long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
@@ -64,7 +64,7 @@ Normally, issue all three sub-agent calls together (Standards, Spec, Fit), in th
 
 - The full diff command and commit list.
 - The path to `CODING_STANDARDS.md`, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report, per file/hunk where relevant, (a) every place the diff violates `CODING_STANDARDS.md`: cite the rule (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk, marked advisory. Only (a) counts as a finding; a `CODING_STANDARDS.md` rule overrides the baseline. Rank (a) by severity, worst first. Skip anything tooling enforces. Under 400 words."
+- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report, per file/hunk where relevant, (a) every place the diff violates `CODING_STANDARDS.md`: cite the rule (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk, marked advisory. Only (a) counts as a finding (skip Speculative Generality: Fit covers it); a `CODING_STANDARDS.md` rule overrides the baseline. Rank (a) by severity, worst first. Skip anything tooling enforces. Under 400 words."
 
 **Spec sub-agent prompt** should include:
 
