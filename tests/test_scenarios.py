@@ -238,6 +238,11 @@ class MainLoop(Sim):
             self.cc("merge", str(ship))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
             self.oc("merge", str(ship), "--owner-go-ahead", "ship it")
+        with self.assertRaisesRegex(ticket.ContractError, "no Cleanup note"):
+            self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
+        with self.assertRaisesRegex(ticket.ContractError, "orchestrator"):
+            self.oc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
         self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
         self.assertEqual(self.g.items[2]["state"], "CLOSED")
         self.assertEqual(self.g.items[3]["state"], "CLOSED")
