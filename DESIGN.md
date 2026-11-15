@@ -104,6 +104,34 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Method update from source audit (2026-11-15, contract 3.0)**. MAJOR: the
+  merge rules (the `Cleanup` gate) and the review rules changed; the owner
+  approved on 2026-11-15.
+  - Parallel safety (Superpowers): slices carry Touches/Interfaces; `batch
+    start` refuses unblocked tickets sharing a Touches entry; a sub-agent
+    never starts sub-agents; one session never reviews work it briefed (the
+    fresh reviewer gets only the diff and ticket); worktrees only from
+    `ticket.py`; `max_parallel_implementers` (default 3).
+  - Review and fixing (Superpowers, Matt): a reproduced failure counts as a
+    citation; Critical/Important/Minor, with Minor carried to ship; every
+    review has a Fit section (reuse, drift, leftovers); "a spec's silence is
+    not permission" means reasonable expectations are requirements; the ship
+    final review runs on the most capable model and its findings become
+    cleanup tickets; merging an integration PR into `main` needs a signed
+    `Cleanup` note; one fix ticket per batch review; clarify all review
+    findings before fixing; diagnosis compares with working code; the owner
+    hears why a bug happened.
+  - Writing code (Superpowers): refactor-while-green restored; red must fail
+    for the right reason; green means the whole suite with clean output; five
+    test-quality anti-patterns; the implementer proves each acceptance
+    criterion; overbuilding is a cited finding; the handoff gains Concerns.
+  - Owner and planning (Anthropic study, Superpowers, Matt): the ship report
+    explains how it works and offers a walkthrough; agents' decisions, with
+    cost-if-wrong, reach the owner; the first grill round has an open
+    question; specs separate Owner decided from Agent's calls; seam check and
+    `wait-what` restored; the architecture survey is triggered by activity
+    (after ship, and every N merged tickets via a `Survey` note), never by
+    time.
 
 ## Goal
 

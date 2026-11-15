@@ -72,13 +72,14 @@ KW_BATCH, KW_BATCH_END = "Batch", "Batch ended"
 KW_LANDED = "Landed"
 KW_CLEANUP = "Cleanup"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
+KW_SURVEY = "Survey"
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
             KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
-                 KW_CLEANUP: "orchestrator"}
+                 KW_CLEANUP: "orchestrator", KW_SURVEY: "orchestrator"}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
 
@@ -1240,6 +1241,25 @@ def next_job(ctx, role: str) -> str | None:
         if not st(i) and "spec" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
                 and not lint_ticket(i["body"]):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
+    return survey_due(ctx)
+
+
+def survey_due(ctx) -> str | None:
+    """Architecture survey due once survey_every_merged_tickets ticket PRs (not
+    spec/batch merges) have merged since the last signed Survey note. 0 turns it off."""
+    every = int(ctx.project.get("survey_every_merged_tickets", 10))
+    if every < 1:
+        return None
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300", "--json",
+                         "number,comments"]) or []
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
+                      "number,headRefName,mergedAt"]) or []
+    last = max((c["createdAt"] for i in issues for c in keyword_comments(i["comments"], KW_SURVEY, by=ctx.orch)),
+               default="")
+    merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
+    if len(merged) >= every:
+        return (f"Architecture survey due: {len(merged)} ticket PRs merged since the last Survey note "
+                f"(every {every}). Propose it to the owner: steps/architecture.md.")
     return None
 
 

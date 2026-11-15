@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 2.3
+Contract-Version: 3.0
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -88,7 +88,7 @@ Allowed moves (anything else is refused):
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
-| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup --file f` |
+| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; `--wait` keeps checking every `--every` seconds, default 120) |
@@ -142,7 +142,7 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   (a question for the owner). Every other `set` is the orchestrator's.
 - Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
   words.
-- Notes: `Decided`, `Report` and `Cleanup` are the orchestrator's; `Ladder` and
+- Notes: `Decided`, `Report`, `Cleanup` and `Survey` are the orchestrator's; `Ladder` and
   `Batch report` the implementer's. Contract keywords (`Claimed`, `Batch`,
   `Approved`, …) are written only by their own commands.
 - Specs and decision tickets are never claimed.

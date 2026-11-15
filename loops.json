@@ -38,6 +38,7 @@
       "doc": "skills/bt-work/SKILL.md",
       "skills": [
         "bt-wizard",
+        "wait-what",
         "writing-for-agents"
       ],
       "commands": [

@@ -1,6 +1,6 @@
 ---
 name: bt-improve-codebase-architecture
-description: Scan a codebase for deepening opportunities (shallow modules worth turning into deep ones), present them as a visual HTML report, then grill the owner through whichever one they pick. Use once the owner has said go: when they ask to "look at the architecture" or say the code is getting hard to change, or after the orchestrator proposed it because a large spec is about to be planned, bt-diagnosing-bugs found no sensible place to test, bt-retro found agents repeatedly struggling in one area, or an area keeps hitting its failure-ladder ceiling or the review-round limit.
+description: Scan a codebase for deepening opportunities (shallow modules worth turning into deep ones), present them as a visual HTML report, then grill the owner through whichever one they pick. Use once the owner has said go: when they ask to "look at the architecture" or say the code is getting hard to change, or after the orchestrator proposed it (after a ship to `main`, after enough merged tickets, a large spec about to be planned, bt-diagnosing-bugs found no sensible place to test, bt-retro found agents repeatedly struggling in one area, or an area keeps hitting its failure-ladder ceiling or the review-round limit).
 ---
 <!-- Derived from mattpocock/skills skills/engineering/improve-codebase-architecture/SKILL.md (computedHash f0820b18426a), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 
@@ -8,7 +8,7 @@ description: Scan a codebase for deepening opportunities (shallow modules worth 
 
 Surface architectural friction and propose **deepening opportunities**: refactors that turn shallow modules into deep ones. The aim is testability and AI-navigability.
 
-This command ends by grilling the owner, so run it only once the owner has said go (`docs/agents/steps/architecture.md`): the orchestrator proposes it, or the owner asks.
+This command ends by grilling the owner, so run it only once the owner has said go (`docs/agents/steps/architecture.md`): the orchestrator proposes it after a ship or enough merged tickets, or when friction shows, or the owner asks.
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 
@@ -69,7 +69,7 @@ Side effects happen inline as decisions crystallise; call the Skill tool with "b
 
 - **Naming a deepened module after a concept not in `GLOSSARY.md`?** Add the term to `GLOSSARY.md`. Create the file lazily if it doesn't exist.
 - **Sharpening a fuzzy term during the conversation?** Update `GLOSSARY.md` right there.
-- **Owner rejects a candidate?** Record it as an ADR with the owner's reason, so future architecture reviews don't re-suggest it. A deferral ("not worth it right now") isn't a rejection: leave it out.
+- **Owner rejects a candidate with a load-bearing reason?** Offer an ADR with that reason ("Want me to record this as an ADR so future architecture reviews don't re-suggest it?"). Only when a future survey would need the reason to avoid re-suggesting it; skip ephemeral reasons ("not worth it right now") and self-evident ones.
 - **Want to explore alternative interfaces for the deepened module?** Call the Skill tool with "codebase-design" and use its design-it-twice parallel sub-agent pattern.
 
 When the grilling lands a decision, carry it on: "bt-to-spec", then "bt-to-tickets".

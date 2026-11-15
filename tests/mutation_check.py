@@ -63,7 +63,7 @@ MUTATIONS = [
     ("next misses the owner's reply", T, "        if st(i) in OWNER_STATES and owner_answered(i[\"comments\"]):", "        if False:"),
     ("integration PR merges without a Cleanup note", T, "        if head.startswith(\"spec/\") and spec and not keyword_comments(",
      "        if False and head.startswith(\"spec/\") and spec and not keyword_comments("),
-    ("anyone posts a Cleanup note", T, "                 KW_CLEANUP: \"orchestrator\"}", "                 KW_CLEANUP: \"any\"}"),
+    ("anyone posts a Cleanup note", T, "KW_CLEANUP: \"orchestrator\", KW_SURVEY", "KW_CLEANUP: \"any\", KW_SURVEY"),
     ("guard allows keyword comments", G, "        if first in KEYWORDS:", "        if False:"),
     ("pre-push allows force-push", H + "pre-push", "        if git(\"merge-base\", \"--is-ancestor\", remote, local).returncode != 0:",
      "        if False:"),
@@ -89,6 +89,10 @@ MUTATIONS = [
     ("a tag makes a different role", T, "    return ident.split(\"#\", 1)[0] if ident else None", "    return ident"),
     ("handoff template drops Concerns", T, "HANDOFF_FIELDS = [\"Status\", \"Effect\", \"Did\", \"State\", \"Proof\", \"Decisions\",\n                  \"Left\", \"Next\", \"Questions\"]",
      "HANDOFF_FIELDS = [\"Status\", \"Effect\", \"Did\", \"State\", \"Proof\", \"Decisions\",\n                  \"Left\", \"Next\", \"Questions\", \"Concerns\"]"),
+    ("survey ignores the last Survey note", T, "p.get(\"mergedAt\", \"\") > last and", "True and"),
+    ("survey due without reaching the count", T, "    if len(merged) >= every:", "    if len(merged) >= 0:"),
+    ("survey zero doesn't turn it off", T, "    if every < 1:\n        return None\n", "    if False:\n        return None\n"),
+    ("any role signs a survey", T, "KW_SURVEY: \"orchestrator\"}", "KW_SURVEY: \"any\"}"),
     ("any text accepted as a tag", T, "(#[A-Za-z0-9_-]+)?$", "(#.*)?$"),
 ]
 

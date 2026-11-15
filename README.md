@@ -153,12 +153,12 @@ the suite when it goes stale:
 | Layer | Loaded when | Words |
 |---|---|---|
 | AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 280 |
-| `bt-work` (the router skill) | Starting any work | 501 |
-| One step file | At that step | 93–332 each (12 files) |
+| `bt-work` (the router skill) | Starting any work | 495 |
+| One step file | At that step | 122–464 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 438 |
-| `contract.md` | Looking up a GitHub rule | 1,801 |
-| `DESIGN.md` | Never | 8,738 |
+| `orchestrator.md` | Orchestrator only | 446 |
+| `contract.md` | Looking up a GitHub rule | 1,822 |
+| `DESIGN.md` | Never | 9,004 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -174,8 +174,9 @@ records the upstream path and hash it came from.
 - `bt-diagnosing-bugs`, `bt-tdd` and `bt-code-review` also carry a few rules
   adapted from obra/superpowers (MIT), noted in their headers.
 - `bt-work` is our own: the router every session starts from.
-- Matt's `codebase-design` and `writing-for-agents` are still
-  used as they are.
+- Matt's `codebase-design`, `wait-what` and `writing-for-agents` are still
+  used as they are. `wait-what` is now a required Matt skill, alongside the
+  other two.
 - His originals of the merged skills can stay installed. Setup warns when
   they're there, and agents are told to use the `bt-` ones.
 - **When Matt updates a skill,** `setup.py check` warns that upstream changed
@@ -210,7 +211,7 @@ Five layers, each catching what the one before can't.
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
 | Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 53 of 53 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
-| 5. Ongoing | Is it still working? | Housekeeping runs the audit weekly | Starts with the first project |
+| 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
 - **Layer 1** checks that every loop's doc exists and names its skills and
   commands. It also checks that every exit leads to a loop, the owner or an
