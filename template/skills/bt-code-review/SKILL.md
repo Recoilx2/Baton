@@ -1,6 +1,6 @@
 ---
 name: bt-code-review
-description: "Two-axis review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?), Spec (does it do what the issue in `Closes #<n>` asked?) and Fit (does it fit the existing codebase?). Runs the sections in parallel subagents (inline, one after the other, when already inside a subagent) and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
+description: "Three-section review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?), Spec (does it do what the issue in `Closes #<n>` asked?) and Fit (does it fit the existing codebase?). Runs the sections in parallel subagents (inline, one after the other, when already inside a subagent) and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (severity scale, reasonable-user requirements, bounded outside-the-diff checks, whole-branch final review), and from mattpocock/skills triage (search by domain concept, record where you looked). Regenerate when upstream changes. -->
 
@@ -86,7 +86,7 @@ Every finding gets one level:
 
 ### 5. Aggregate
 
-Present the three reports under `## Standards`, `## Spec` and `## Fit` headings, verbatim or lightly cleaned, each ranked by severity within its axis, with advisory smells listed after the cited findings. Do **not** merge findings or rank across sections, because the sections are deliberately separate (see _Why two axes_).
+Present the three reports under `## Standards`, `## Spec` and `## Fit` headings, verbatim or lightly cleaned, each ranked by severity within its axis, with advisory smells listed after the cited findings. Do **not** merge findings or rank across sections, because the sections are deliberately separate (see _Why separate sections_).
 
 End with a one-line summary: cited findings per section, and the worst issue _within each section_ (if any). Don't pick a single winner across sections: that's the reranking the separation exists to prevent.
 
@@ -100,11 +100,13 @@ Write the report to `.work/tickets/<n>/findings.md`.
 - **Self-check** (`docs/agents/steps/build.md`): act only on the cited findings; smells stay advisory.
 - **Bugs outside the PR**, on either path → `python3 tools/agents/ticket.py new --title T --file <body> --from <pr>` on the bug template, never a comment.
 
-## Why two axes
+## Why separate sections
 
-A change can pass one axis and fail the other:
+A change can pass one section and fail another:
 
 - Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.**
 - Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
 
-Reporting them separately stops one axis from masking the other.
+- Code that does what was asked, in the project's style, but re-implements what exists or leaves dead code → **Standards and Spec pass, Fit fail.**
+
+Reporting them separately stops one section from masking another.
