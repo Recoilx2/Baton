@@ -13,9 +13,12 @@ repeat a fix that failed.
 
 - **Roles.** Each session is the orchestrator or the implementer; the owner
   (or the orchestrator) says which. Sign as `<role> · <harness> · <model>`.
+  One session may play both roles by running implementers as sub-agents: give
+  each its own signature, `implementer#<n> · <harness> · <model>`, as its
+  `AGENT_SIGNATURE` (or `--as`); it must not inherit the orchestrator's.
   The orchestrator also reads `docs/agents/orchestrator.md`. The owner is the
   architect.
-- **GitHub** is the only channel between harnesses. Its rules:
+- **GitHub** is the only channel between roles (separate harnesses or sub-agents). Its rules:
   `docs/agents/contract.md`. Use `python3 tools/agents/ticket.py` for every
   label, claim, handoff, review, merge and close.
 - **All work** starts with the `bt-work` skill (the router); load only the

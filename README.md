@@ -152,13 +152,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 244 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 280 |
 | `bt-work` (the router skill) | Starting any work | 501 |
 | One step file | At that step | 93–332 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 438 |
-| `contract.md` | Looking up a GitHub rule | 1,664 |
-| `DESIGN.md` | Never | 8,635 |
+| `contract.md` | Looking up a GitHub rule | 1,801 |
+| `DESIGN.md` | Never | 8,738 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -208,7 +208,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 47 of 47 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 53 of 53 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit weekly | Starts with the first project |
 
@@ -217,7 +217,7 @@ Five layers, each catching what the one before can't.
   end; that every loop is reachable from a session start; that every owner
   interruption is on the agreed list; and that every cycle not passing through
   the owner has a limit.
-- **Layer 2** plays both harnesses through whole loops with the real
+- **Layer 2** plays both roles through whole loops with the real
   `ticket.py` against an in-memory GitHub:
   - plan → build → review (changes, then the round limit) → the owner
     answers → resume → merge → ship;

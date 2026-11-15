@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 2.2
+Contract-Version: 2.3
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -12,7 +12,16 @@ signature always happen together, the same way in every harness.
 - One shared GitHub account. Sign every comment and PR body with a last line
   `— <role> · <harness> · <model>`, where the role is `orchestrator` or
   `implementer` (`ticket.py` adds it; pass `--as` or set `AGENT_SIGNATURE`).
-  Roles aren't tied to harnesses: any harness and model can play either.
+  Roles aren't tied to harnesses: any harness and model can play either, and
+  one session can play both by running the implementer as sub-agents.
+- Instance tag: a role may carry a tag, `implementer#2` (letters, digits, `_`,
+  `-`), so implementers working tickets in parallel stay apart. Every role
+  rule (who reviews, merges, releases) uses the role alone; `implementer#1`
+  cannot review `implementer#2`'s PR. A claim records the full identity, and
+  `next`, `handoff` and `set needs-info` need an exact match: an untagged
+  implementer does not take over a tagged claim, or the reverse. Only the
+  orchestrator's `release` ends a claim held by another identity. No tag
+  behaves as before.
 - Keywords are the first line of a signed comment: `Claimed`,
   `Claim released`, `Handoff`, `Reviewing`, `Approved`, `Changes requested`,
   `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Integration`,
@@ -20,7 +29,11 @@ signature always happen together, the same way in every harness.
   note keywords below. The gh guard refuses a raw comment that starts with
   one.
 - Each harness sets `AGENT_SIGNATURE` in its own environment; `ticket.py`
-  refuses an `--as` that differs from it.
+  refuses an `--as` that differs from it. An orchestrator that spawns
+  implementer sub-agents gives each its own signature
+  (`implementer#<n> · <harness> · <model>`), set as that sub-agent's
+  `AGENT_SIGNATURE` (or `--as`, with the variable unset or equal); a
+  sub-agent never inherits the orchestrator's.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
   rejects self-approval on one account (HTTP 422).
 - Repos are private by default. Still never post secrets, tokens, `.env`
@@ -158,8 +171,9 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
     PR's current head commit (`approved` records it; a later push needs a new
     approval).
 - Who approves:
-  - Ticket PRs: the other role than the author's. The same harness and model
-    may play both roles; the approval then says so.
+  - Ticket PRs: the other role than the author's (a tag doesn't make a
+    different role). The same harness and model may play both roles; the
+    approval then says so.
   - Integration and batch PRs (`spec/*`, `batch/*` heads): the orchestrator's
     own review, since they only carry already-handled tickets.
   - Into `main`: also the owner's go-ahead in that session.

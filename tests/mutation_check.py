@@ -31,7 +31,7 @@ MUTATIONS = [
     ("merge skips fast-forward", T, "\n    if not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\"",
      "\n    if False and not ctx.r.ok([\"git\", \"merge-base\", \"--is-ancestor\", f\"origin/{base}\""),
     ("merge into main without go-ahead", T, "        if not a.owner_go_ahead:", "        if False:"),
-    ("anyone hands off", T, "    if role_of(parse_signature(claim[\"body\"])) != ctx.harness():", "    if False:"),
+    ("anyone hands off", T, "    if identity_of(parse_signature(claim[\"body\"])) != ctx.identity():", "    if False:"),
     ("leave needs-info without owner", T, "    if src in (\"needs-info\", \"ready-for-human\") and not a.owner:", "    if False:"),
     ("reserved note keywords allowed", T, "    if a.keyword in RESERVED:", "    if False:"),
     ("no ladder ceiling", T, "        if used >= limit:", "        if False:"),
@@ -71,6 +71,16 @@ MUTATIONS = [
     ("quick never promotes", T, "    ctx.transition(issue, \"ready-for-agent\", \"Ready\", \"Quick fix;", "    ctx.comment(\"issue\", num, \"Ready\", \"Quick fix;"),
     ("quick ignores small_fixes_spec", T, "ctx.project.get(\"small_fixes_spec\")", "None"),
     ("next --wait never waits", T, "        if deadline is None:\n", "        if True:\n"),
+    ("handoff checks role, not instance", T, "    if identity_of(parse_signature(claim[\"body\"])) != ctx.identity():",
+     "    if role_of(parse_signature(claim[\"body\"])) != ctx.role():"),
+    ("needs-info checks role, not instance", T, "and identity_of(parse_signature(claim[\"body\"])) == ctx.identity()):",
+     "and role_of(parse_signature(claim[\"body\"])) == ctx.role()):"),
+    ("next resumes any implementer's claim", T, "if c and identity_of(parse_signature(c[\"body\"])) == me:",
+     "if c and role_of(parse_signature(c[\"body\"])) == role_of(me):"),
+    ("next ignores the instance tag", T, "        me = ctx.identity() if role_of(ctx.sig) == \"implementer\" and IDENTITY.match(identity_of(ctx.sig)) else \"implementer\"\n",
+     "        me = \"implementer\"\n"),
+    ("a tag makes a different role", T, "    return ident.split(\"#\", 1)[0] if ident else None", "    return ident"),
+    ("any text accepted as a tag", T, "(#[A-Za-z0-9_-]+)?$", "(#.*)?$"),
 ]
 
 

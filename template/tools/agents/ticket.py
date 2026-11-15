@@ -5,7 +5,8 @@ Every label change, claim, handoff, review, merge and close goes through this
 script, so every harness does them the same way. Standard library only; it
 shells out to `gh` and `git`. Run `ticket.py -h` for the commands.
 
-Signature: pass --as "<role> · <harness> · <model>" or set AGENT_SIGNATURE.
+Signature: pass --as "<role> · <harness> · <model>" or set AGENT_SIGNATURE
+(role may carry an instance tag, implementer#2, for parallel sub-agents).
 Role: orchestrator or implementer, the first part of the signature. Roles
 aren't tied to harnesses: whichever harness and model plays a role signs as it.
 Every command checks everything first and writes only when all checks pass.
@@ -226,11 +227,19 @@ def parse_signature(body: str) -> str | None:
 
 
 ROLES = ("orchestrator", "implementer")
+IDENTITY = re.compile(r"^(orchestrator|implementer)(#[A-Za-z0-9_-]+)?$")
+
+
+def identity_of(sig: str | None) -> str | None:
+    """Who signed, exactly: the first part, with any instance tag ('implementer#2')."""
+    return sig.split(" · ")[0].strip() if sig and " · " in sig else None
 
 
 def role_of(sig: str | None) -> str | None:
-    """The actor a signature speaks for: its first part (a role, for agents)."""
-    return sig.split(" · ")[0].strip() if sig and " · " in sig else None
+    """The actor a signature speaks for: its role, without any instance tag.
+    Every role check (review independence, who may merge) uses this."""
+    ident = identity_of(sig)
+    return ident.split("#", 1)[0] if ident else None
 
 
 def model_of(sig: str | None) -> str | None:
@@ -441,9 +450,10 @@ class Ctx:
 
     # identity -------------------------------------------------------------
     def need_sig(self) -> str:
-        if not self.sig or role_of(self.sig) not in ROLES or " · " not in (model_of(self.sig) or ""):
+        if (not self.sig or role_of(self.sig) not in ROLES or " · " not in (model_of(self.sig) or "")
+                or not IDENTITY.match(identity_of(self.sig))):
             raise ContractError('Signature needed: --as "<role> · <harness> · <model>" (role: orchestrator '
-                                'or implementer) or AGENT_SIGNATURE')
+                                'or implementer, optionally tagged: implementer#2) or AGENT_SIGNATURE')
         return self.sig
 
     def harness(self) -> str:
@@ -452,6 +462,10 @@ class Ctx:
 
     def role(self) -> str:
         return role_of(self.need_sig())
+
+    def identity(self) -> str:
+        """Role plus instance tag: who holds a claim (parallel implementers differ by tag)."""
+        return identity_of(self.need_sig())
 
     def need_role(self, role: str, what: str):
         if self.role() != role:
@@ -722,7 +736,7 @@ def cmd_handoff(ctx, a):
     claim = active_claim(issue["comments"])
     if not claim:
         raise ContractError(f"#{a.number} has no active claim; claim it before handing off")
-    if role_of(parse_signature(claim["body"])) != ctx.harness():
+    if identity_of(parse_signature(claim["body"])) != ctx.identity():
         raise ContractError(f"#{a.number} is claimed by {parse_signature(claim['body'])}; only the claimant hands off")
     if is_wayfinder(issue["labels"]):
         ctx.comment("issue", a.number, KW_HANDOFF, text)
@@ -797,7 +811,7 @@ def cmd_set(ctx, a):
     if role == "implementer":
         claim = active_claim(issue["comments"])
         if not (src == "in-progress" and dst == "needs-info" and claim
-                and role_of(parse_signature(claim["body"])) == ctx.harness()):
+                and identity_of(parse_signature(claim["body"])) == ctx.identity()):
             raise ContractError("The implementer may only move its own in-progress ticket to needs-info "
                                 "(a question for the owner); other moves are the orchestrator's")
     if src in ("needs-info", "ready-for-human") and not a.owner:
@@ -908,7 +922,7 @@ def cmd_merge(ctx, a):
         if not valid_approval(pr, author_may_approve=author_may):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
-                                + ("" if author_may else ", from a different harness than the author"))
+                                + ("" if author_may else ", from a different role than the author"))
     if not is_aggregate(head) and not refs:
         raise ContractError("A ticket PR must say 'Closes #<n>'")
     for issue in issues:
@@ -1150,10 +1164,10 @@ def next_job(ctx, role: str) -> str | None:
         return bool(refs) and all(st(by_n.get(r, {})) == "needs-review" for r in refs)
 
     if role == "implementer":
-        me = "implementer"
+        me = ctx.identity() if role_of(ctx.sig) == "implementer" and IDENTITY.match(identity_of(ctx.sig)) else "implementer"
         for i in issues:
             c = active_claim(i["comments"]) if st(i) == "in-progress" else None
-            if c and role_of(parse_signature(c["body"])) == me:
+            if c and identity_of(parse_signature(c["body"])) == me:
                 return f"Resume #{i['number']} ({i['title']}): you hold its claim. bt-work → steps/build.md."
         for p in prs:                                   # batch run: the implementer merges into batch/*
             if p["baseRefName"].startswith("batch/") and ready_for_review(p) and probes_green(p["body"]):

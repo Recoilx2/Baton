@@ -93,6 +93,17 @@ Decisions made while building (2026-11-13):
   `project.json` is an opt-in standing spec that batches small fixes under one
   owner go-ahead; `next --wait` lets an agent wait for its turn; the owner
   merges the setup PR; the pre-push hook allows creating `main` in a new repo.
+- **Single-session mode and instance tags** (2026-11-15). One LLM session can
+  play both roles: the orchestrator spawns implementer sub-agents, several on
+  different tickets in parallel. Identity was role-only, so parallel
+  implementers collided: `next` told any implementer to resume any
+  implementer claim, and one could hand off another's. A role may now carry a
+  tag (`implementer#2`). Claims and claimant-only actions (resume, handoff,
+  `set needs-info`) match the full identity; every role check (review
+  independence, merge, release) still uses the role alone, so review
+  independence stays by role. The `AGENT_SIGNATURE` check stays; the
+  orchestrator gives each sub-agent its own signature; none inherits the
+  orchestrator's. Contract 2.3.
 
 ## Goal
 
