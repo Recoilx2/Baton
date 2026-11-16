@@ -61,6 +61,14 @@ right steps:
 | "Look at the architecture" | A codebase survey, then a grill on the candidate you pick |
 | "I don't follow" | The last point, re-explained |
 
+Small changes ("fix this") don't each ask for a merge: they land on the
+standing Small fixes spec's branch and ship to `main` together, with one go-ahead
+from you. A PR that falls behind its base is brought up to date by `ticket.py
+merge` itself when the merge is clean, the reviewed change is unchanged and
+verify passes; the review stays valid. Evidence (test runs, revert proofs)
+goes in the PR, not committed to the repo, unless the project sets
+`evidence_dir`.
+
 You're interrupted only to:
 
 - approve a breakdown or batch;
@@ -77,7 +85,8 @@ Run these from the project's root. Report to the owner with the setup report
 format (`template/docs/agents/templates/report.md`).
 
 1. **Ask the owner, in one round:**
-   - the project's verify command (how to prove the code works).
+   - the project's verify command (how to prove the code works);
+   - how they want to be notified (a command, or none); step 5 records it.
 2. **Install:**
    ```
    python3 <path-to-baton>/template/tools/agents/setup.py install \
@@ -93,16 +102,29 @@ format (`template/docs/agents/templates/report.md`).
    Read `.work/migration.md`, map each file onto the contract, show the owner
    what changes, and carry out the move as a cleanup ticket breakdown.
 4. **Apply the labels:** `python3 tools/agents/setup.py check --fix`. It
-   creates or fixes the GitHub labels from `docs/agents/labels.json`.
+   creates or fixes the GitHub labels from `docs/agents/labels.json`. Then
+   `python3 tools/agents/ticket.py small-fixes` (as the orchestrator): it files
+   the standing "Small fixes" spec with its integration branch and records the
+   number as `small_fixes_spec` in `docs/agents/project.json`, to be committed
+   with the setup files. It needs `main` on GitHub: in a brand-new repo run it
+   after the first push and commit `project.json` through a `setup/small-fixes`
+   PR the owner merges.
 5. **Look up the harness locations and record them** in
    `docs/agents/project.md`:
    - where each harness keeps its rules, hooks and session logs;
    - how `tools/agents/guard` is put first on each
      harness's PATH;
-   - how each harness sets `AGENT_SIGNATURE` (`<role> · <harness> · <model>`) in its
-     own environment.
+   - how each harness sets `AGENT_SIGNATURE` (`<role> · <harness> · <model>`).
+     It's per session and per sub-agent, set at launch or passed as `--as`,
+     not a fixed project setting. `<model>` is a short display name ("Opus
+     5.5", "Sonnet 5.5"). Shell state doesn't persist between tool calls, so
+     sub-agents export it in every shell command.
 
-   Ask the owner how they want to be notified and set `notify_command` in
+   Put one `- <Harness>: …` line per harness under Harness locations
+   (`- OpenCode: not used` if so); setup check's OpenCode warnings clear once
+   it's there.
+
+   Record the owner's notification answer (step 1) as `notify_command` in
    `docs/agents/project.json` (for example `curl -d {message}
    ntfy.sh/<topic>`). Empty means no notifications.
 
@@ -114,16 +136,27 @@ format (`template/docs/agents/templates/report.md`).
      and push (the pre-push hook allows creating `main`).
    - Existing repo: commit on a branch `setup/baton` and open a PR. The owner
      merges that one PR on GitHub themselves; the contract applies only once
-     it's merged.
-7. **Every session after that:** the hook runs `setup.py check --quick`, and
+     it's merged. Write its body from
+     `docs/agents/templates/setup-pr.md`.
+7. **Syncing a newer contract** lands the same way: commit on
+   `setup/sync-<version>`, open a PR from the setup-PR template, and the
+   owner merges it on GitHub (audit exempts `setup/*`). Then merge `main` into
+   every open `spec/*` and `batch/*` branch, so worktrees cut from them read
+   the new rules; worktrees cut before a sync keep the old rules until their
+   branch merges the base in.
+8. **Every session after that:** the hook runs `setup.py check --quick`, and
    `docs/agents/orchestrator.md` takes over.
+
+`CODING_STANDARDS.md` is empty at install, so the Standards review can give
+only advisory smells until the owner adds rules or accepts the smell baseline;
+the setup report asks.
 
 ## What's in a project after install
 
 ```
 AGENTS.md                      always loaded: roles and pointers
 CLAUDE.md                      @AGENTS.md
-CODING_STANDARDS.md            the reviewer's rules (project-owned)
+CODING_STANDARDS.md            the reviewer's rules (project-owned; empty at install)
 .claude/settings.json          session-start hook (Claude Code)
 .github/workflows/agents-contract.yml   flags issues and PRs that break the contract
 docs/agents/
@@ -152,13 +185,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 289 |
-| `bt-work` (the router skill) | Starting any work | 496 |
-| One step file | At that step | 122–464 each (12 files) |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 364 |
+| `bt-work` (the router skill) | Starting any work | 534 |
+| One step file | At that step | 144–559 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 446 |
-| `contract.md` | Looking up a GitHub rule | 1,836 |
-| `DESIGN.md` | Never | 9,182 |
+| `orchestrator.md` | Orchestrator only | 470 |
+| `contract.md` | Looking up a GitHub rule | 2,076 |
+| `DESIGN.md` | Never | 9,702 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -191,7 +224,8 @@ records the upstream path and hash it came from.
 1. Edit `template/`.
 2. Bump `Contract-Version` in `template/docs/agents/contract.md`:
    - **MINOR** for checks, template fixes and wording. Projects pick these
-     up on their next `setup.py sync`, with one line in the next report.
+     up on their next `setup.py sync` (landed as a `setup/sync-<version>` PR
+     the owner merges), with one line in the next report.
    - **MAJOR** for roles, merging, spending or who decides what. Each
      project asks the owner before applying it.
 3. Run the tests, then commit here. Each project records the commit it came
@@ -204,12 +238,12 @@ Project-specific rules never go in the template. They go in that project's
 
 Five layers, each catching what the one before can't.
 
-| Layer | What it answers | Where | Status (2026-11-16) |
+| Layer | What it answers | Where | Status (2026-11-15) |
 |---|---|---|---|
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 85 of 85 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 118 of 118 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
@@ -254,15 +288,17 @@ Pilot it on a small throwaway repo, running through every lane once:
 
 Then migrate existing repos one at a time.
 
-## Known limits (as of 2026-11-13)
+## Known limits (as of 2026-11-15)
 
 - **The `bt-` skills were merged by three agents working in parallel and
-  checked by the tests** (frontmatter, references, paths, commands). Nobody has
-  run them in a session yet; the pilot is their first real use.
-
-- **Not yet run against GitHub.** `ticket.py` has only been tested against a
-  fake `gh`. The pilot is its first real run, and `ticket.py --dry-run <command>` prints
-  every write without making it.
+  checked by the tests** (frontmatter, references, paths, commands). The two
+  real runs below are their first use in sessions.
+- **Sandbox run on real GitHub (2026-11-15):** a spec with parallel
+  implementers, a batch, the final review, the Cleanup gate and the ship.
+- **Blind setup run on real GitHub (2026-11-15):** a fresh orchestrator given
+  only "Read the README and set this project up", then a quick feature and the
+  bug lane. Both runs' findings are fixed in contract 3.1 and 4.0.
+  `ticket.py --dry-run <command>` prints every write without making it.
 - **OpenCode is unverified:** its session-start hook, how to put the guard on
   its PATH, and where its session logs live. Setup records what it finds in
   `project.md`.
@@ -276,9 +312,9 @@ Then migrate existing repos one at a time.
 - **Waking up is pull, not push.** `ticket.py next --role …` names each role's
   next job, but something still has to start a session: the owner, a
   harness's own loop, or a shell loop around its command-line mode.
-- **Global rule files can contradict the contract.** `setup.py check` warns and prints
-  the one line to add. On this machine, `~/.claude/CLAUDE.md` does (it says the
-  human merges); whether to edit it is the owner's call.
+- **Global rule files can contradict the contract.** If one does,
+  `setup.py check` warns and prints the one line to add; whether to edit it is
+  the owner's call.
 - **The guard and hooks catch accidents, not deliberate bypass.** On private repos
   without GitHub Pro there's no branch protection, so the workflow can only
   flag and repair after the fact.

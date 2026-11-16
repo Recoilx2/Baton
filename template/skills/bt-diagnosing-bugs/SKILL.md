@@ -24,9 +24,9 @@ If the redacted output is not enough to diagnose the bug, say so in a stuck hand
 - **Fix where it starts.** Trace the bad value or state back to its origin; never fix only where the error shows.
 - **Never repeat a failed fix.** Keep a tried-fixes list in `.work/tickets/<n>/tried.md`: what you changed, what you predicted, what happened. Check it before every attempt, and copy it into each `Ladder` note. After **3 failed fixes**, stop: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`).
 
-## Phase 0: Commit the evidence
+## Phase 0: Keep the evidence
 
-Before anything else, commit the failing logs and outputs to the ticket branch (the `evidence_dir` from `docs/agents/project.json`), redacted. Uncommitted evidence gets lost.
+Before anything else, keep the failing logs and outputs, redacted: in the ticket's `.work/tickets/<n>/` while you work, then in the PR body's Evidence section, or a signed comment for long output (`ticket.py note <n> --file f`). If `docs/agents/project.json` sets `evidence_dir`, commit them to the ticket branch there instead. Evidence kept only in your head gets lost.
 
 ## Phase 1: Build a feedback loop
 

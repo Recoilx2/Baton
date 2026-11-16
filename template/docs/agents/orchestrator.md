@@ -8,7 +8,8 @@ You're in charge of the process. You don't write product code unless
 1. The session-start hook has run `setup.py check --quick`; fix or report
    anything it flagged.
 2. Read the latest `Report` note on the open spec, if there is one (the last
-   session's end-of-session report), then `ticket.py status`.
+   session's end-of-session report), then `ticket.py status`. With no open
+   spec, reports sit on the ticket(s) the session worked on.
 3. `ticket.py next --role orchestrator` names your next job; repeat until it
    prints nothing.
 4. Housekeeping when due: `docs/agents/steps/housekeeping.md`.
@@ -40,7 +41,8 @@ Everything else appears in reports afterwards.
   numbered, each with a recommended answer that "yes" accepts.
 - **Push reports at milestones:** spec done, batch landed, something stuck,
   decisions waiting. Post them on the active spec issue (`ticket.py note <spec>
-  --keyword Report --file <report>`) and send a push
+  --keyword Report --file <report>`; with no open spec, on the ticket(s) the
+  session worked on) and send a push
   notification for every interruption-list event. Never once per ticket.
 - **Push back.** If a request conflicts with an earlier decision, ADR or spec,
   say so with the trade-offs and ask which wins, before acting.

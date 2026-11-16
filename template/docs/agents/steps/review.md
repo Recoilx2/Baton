@@ -5,12 +5,17 @@
    which the orchestrator reviews itself).
 2. `bt-code-review`: Standards, Spec and Fit (does it fit the codebase), on every ticket.
    **One session in both roles:** don't review work you briefed in your own
-   context. Dispatch a fresh reviewer sub-agent, give it only the PR diff
-   (as a file) and the ticket, and have it run `bt-code-review` inline (all
-   three sections, one after the other). You rule on its findings, then post
-   the review with `ticket.py`.
+   context. Dispatch a fresh reviewer sub-agent and have it run
+   `bt-code-review` inline (all three sections, one after the other). Its brief:
+   - the diff file, the ticket(s) or spec, and the base ref by name;
+   - a scratch worktree of the PR head, for step 3;
+   - a scratch path to write its findings (`.work/tickets/<n>/findings.md`;
+     `.work/reviews/<pr>/` for a batch or spec review with no single ticket).
+
+   It runs no `gh` or `ticket.py` writes and posts nothing: it returns its
+   findings. You rule on them, then post the review with `ticket.py`.
 3. **Run the product code on your own inputs.** The implementer's probes alone
-   aren't evidence.
+   aren't evidence. (A reviewer sub-agent does this in the scratch worktree.)
 4. Every round reviews the latest commit in full, not just earlier findings.
 5. Count only findings that cite a rule, a spec line or a reproduced failure
    (the exact command and its output, in the review); smells are advisory.
@@ -27,9 +32,13 @@
      (counted since the owner last decided) it goes to `needs-info`.
    - **Bugs outside the PR** → `ticket.py new --from <pr>` on the bug
      template.
-   - **`review start` says the branch is behind its base** (another ticket landed
-     first) → `ticket.py set <n> ready-for-agent --note "Behind <base>: merge
-     it in, re-verify, hand off done"`. The new head needs a new approval.
+   - **The branch is behind its base** (another ticket landed first): review
+     it as it is; the approval survives. `ticket.py merge` brings the base in
+     itself and checks the diff is unchanged and verify passes. If it refuses
+     (conflict, changed diff, failing verify) → `ticket.py set <n>
+     ready-for-agent --note "<what merge said>"`; the implementer merges the
+     base in, re-verifies and updates the PR body's `Probes:` line, and the
+     new head needs a new approval.
    - **Findings on an integration or batch PR** (it closes no tickets, so
      nobody would hear about changes) → file one fix ticket for the whole review, listing every finding
      (`ticket.py new --from <pr> --parent <spec>`). Merge once it lands.

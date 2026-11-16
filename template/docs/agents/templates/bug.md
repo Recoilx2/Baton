@@ -12,13 +12,14 @@ Blocked by: none or #<n>, #<n>
 <!-- What should happen; what happens. -->
 
 ## Evidence
-<!-- Link to committed output. -->
+<!-- The failing output, redacted, or a link to it (a comment on this ticket). -->
 
 ## Where found
 <!-- Ticket, review or run. -->
 
 ## Root cause
-<!-- Filled in by diagnosis; until then write exactly: Pending diagnosis. State patch or root fix. -->
+<!-- Filled in by diagnosis; until then write exactly: Pending diagnosis. State patch or root fix.
+If you found the cause while reproducing, write it with "(to confirm in diagnosis)"; diagnosis still confirms it. -->
 
 ## Acceptance criteria
 <!-- Checkboxes. Each names its proof: a command, probe or test. -->

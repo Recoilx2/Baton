@@ -13,9 +13,11 @@ branch, records it on each ticket, and prints it.
 2. For each ticket: `steps/build.md` steps 1–9, with the batch branch as
    Base and as the PR's base.
 3. When a ticket's PR has a green `Probes:` line, merge your own ticket's PR
-   (never another implementer's): `git fetch`, then `git merge origin/<batch>`,
-   re-verify, then `ticket.py merge <pr> --batch`. If `merge` says the branch
-   is behind (a sibling merged first), repeat: fetch, merge, re-verify, push.
+   (never another implementer's) with `ticket.py merge <pr> --batch`. If a
+   sibling merged first, `merge` brings the batch branch in itself (clean
+   merge, same diff, verify green). If it refuses (conflict, changed diff or
+   failing verify): `git fetch`, `git merge origin/<batch>`, resolve,
+   re-verify, push, update the PR body's `Probes:` line, and run `merge` again.
    If `merge` stops after GitHub merged the PR, run it again; it finishes the
    bookkeeping.
 4. A stuck ticket stops only its dependants; carry on with the rest. A

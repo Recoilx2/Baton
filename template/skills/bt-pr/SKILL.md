@@ -171,7 +171,7 @@ You may use one of these, you may use several, it is unlikely you will use all o
 
 ### Evidence
 
-Concrete evidence that the change works. Show a before and after.
+Concrete evidence that the change works. Show a before and after. It lives here, in the PR body (a signed comment for long output), not committed to the repo, unless `docs/agents/project.json` sets `evidence_dir`.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 
