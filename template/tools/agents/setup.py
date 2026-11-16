@@ -159,6 +159,8 @@ def cmd_install(a) -> int:
 
     ensure_folders(proj, Report())
     ensure_hooks(proj, Report(), True)
+    rep = Report()
+    ensure_claude_path(proj, rep, True)
     manifest = {
         "contract_version": vstr(contract_version(master / "template" / CONTRACT)),
         "master": str(master),
@@ -170,6 +172,8 @@ def cmd_install(a) -> int:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
+    for _, msg in rep.lines:
+        print(f"  {msg}")
     print(f"Installed contract {manifest['contract_version']} from {master} ({manifest['master_commit']})")
     print(f"  copied {len(copied)} files, {len(owned)} project-owned, {len(same)} already identical")
     if conflicts:
@@ -283,6 +287,85 @@ def ensure_hooks(root: Path, rep: Report, fix: bool):
         rep.fail("git hooks not enabled; run setup.py check --fix")
 
 
+GUARD_DIR = "tools/agents/guard"
+LOCAL_SETTINGS = ".claude/settings.local.json"
+
+
+def is_guard_shim(path: str | None) -> bool:
+    """Is this resolved `gh` Baton's guard shim (tools/agents/guard/gh in any checkout)?"""
+    return bool(path) and Path(path).resolve().parts[-4:] == tuple(GUARD_DIR.split("/")) + ("gh",)
+
+
+def guard_seen(root: Path, route: str) -> bool:
+    """Did the guard run by `route` ("hook" or "path") in this repo? The marker is an empty file in
+    the git common dir, written by guard/gh (keep the name in sync: a test checks)."""
+    code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root)
+    return code == 0 and (Path(common) / f"baton-guard-seen-{route}").exists()
+
+
+def local_path_set(root: Path) -> bool:
+    """Does .claude/settings.local.json already start env.PATH with the guard folder?"""
+    try:
+        env = json.loads((root / LOCAL_SETTINGS).read_text()).get("env", {})
+        return str(env.get("PATH", "")).split(os.pathsep)[0] == str(root / GUARD_DIR)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def ensure_claude_path(root: Path, rep: Report, fix: bool):
+    """Put tools/agents/guard first on PATH for Claude Code's Bash tool with no hooks: `env.PATH` in
+    .claude/settings.local.json (read by the CLI and the VS Code extension alike, kept out of git).
+    The value is literal, so re-run `check --fix` if PATH changes."""
+    guard_dir = str(root / GUARD_DIR)
+    f = root / LOCAL_SETTINGS
+    try:
+        cfg = json.loads(f.read_text()) if f.exists() else {}
+        env = cfg.setdefault("env", {})
+    except (ValueError, AttributeError):
+        rep.warn(f"{LOCAL_SETTINGS} isn't a JSON object; add env.PATH starting with {guard_dir} by hand")
+        return
+    if local_path_set(root):
+        rep.ok(f"Claude Code: {LOCAL_SETTINGS} puts the gh guard first on PATH")
+    elif fix:
+        rest = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+                if d and not is_guard_shim(str(Path(d) / "gh"))]
+        env["PATH"] = os.pathsep.join([guard_dir] + rest)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(cfg, indent=2) + "\n")
+        gi = root / ".gitignore"
+        lines = gi.read_text().splitlines() if gi.exists() else []
+        if LOCAL_SETTINGS not in lines:
+            with gi.open("a") as g:
+                g.write(("\n" if lines and lines[-1].strip() else "") + f"# Machine-local Claude Code settings (baton)\n{LOCAL_SETTINGS}\n")
+        rep.fixed(f"{LOCAL_SETTINGS}: env.PATH starts with the gh guard (restart Claude Code to apply)")
+
+
+def check_guard(root: Path, rep: Report, harness: str | None, fix: bool):
+    """The gh guard is detected, not assumed: OK if `gh` on this PATH is the shim (any harness), else OK if
+    Claude Code's PreToolUse hook has left its marker, else WARN with the way to put the shim on PATH."""
+    which = shutil.which("gh")
+    guard = (root / GUARD_DIR / "gh").resolve()
+    if fix:
+        ensure_claude_path(root, rep, fix=True)
+    if is_guard_shim(which):
+        rep.ok(f"gh guard is first on PATH in this shell (gh is {which})")
+    elif harness and harness != "Claude Code":
+        rep.fail(f"{harness}: gh guard not first on PATH (gh is {which}); put {guard.parent} first "
+                 "and record how in docs/agents/project.md")
+    elif guard_seen(root, "hook"):
+        rep.ok("gh guard: the Claude Code PreToolUse hook has run in this repo")
+    elif local_path_set(root):
+        rep.warn(f"gh guard not active in this session yet: {LOCAL_SETTINGS} puts it first on PATH, but gh is "
+                 f"{which} here. Restart Claude Code from this project (the setting is read at launch)")
+    else:
+        rep.warn(f"gh guard not seen (gh is {which}; no PreToolUse hook run recorded), possibly because hooks "
+                 f"are blocked by policy. Put the shim first on PATH: for Claude Code (CLI and VS Code "
+                 f"extension) run `python3 tools/agents/setup.py check --fix`, which sets env.PATH in "
+                 f"{LOCAL_SETTINGS}, then restart it; or start the CLI with "
+                 f"`PATH=\"{guard.parent}:$PATH\" claude`. Other harnesses: put {guard.parent} first on "
+                 "their PATH and record how in docs/agents/project.md")
+
+
 def find_project_root() -> Path:
     here = Path.cwd().resolve()
     code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here)
@@ -383,20 +466,9 @@ def cmd_check(a, root: Path | None = None) -> int:
     else:
         rep.warn("Claude Code session-start hook missing (.claude/settings.json)")
 
-    # 8. guard: Claude Code through its PreToolUse hook, others through PATH
-    st_text = st.read_text() if st.exists() else ""
-    if "PreToolUse" in st_text and "claude_pretooluse.py" in st_text:
-        rep.ok("Claude Code: gh guard active through the PreToolUse hook")
-    else:
-        rep.fail("Claude Code: gh guard hook missing from .claude/settings.json")
-    which = shutil.which("gh")
-    guard = (root / "tools/agents/guard/gh").resolve()
-    if which and Path(which).resolve() == guard:
-        rep.ok("gh guard is first on PATH in this shell")
-    elif a.harness and a.harness != "Claude Code":
-        rep.fail(f"{a.harness}: gh guard not first on PATH (gh is {which}); put tools/agents/guard first "
-                 "and record how in docs/agents/project.md")
-    elif not a.quick and not recorded:
+    # 8. guard: detected, not assumed
+    check_guard(root, rep, a.harness, a.fix)
+    if not a.quick and not recorded and not is_guard_shim(shutil.which("gh")):
         rep.warn("OpenCode: put tools/agents/guard first on its PATH and record how in docs/agents/project.md "
                  "(not checkable from this shell)")
 

@@ -10,6 +10,11 @@ It also holds the git rule used by the Claude hook: no `--no-verify` or
 commit `-n`, which would skip the git hooks (tools/agents/hooks) that enforce
 the branch rules.
 
+Whenever it runs (this shim, or the Claude hook), it records which route ran
+as an empty marker file in the repo's git common dir (never committed, shared
+by every worktree); `setup.py check` reads the markers to tell whether the
+guard is really active. Writing the marker can never fail a command.
+
 This catches accidents, such as a skill's own "merge the branch" step. It
 doesn't stop a deliberate bypass.
 """
@@ -149,6 +154,37 @@ def git_refusal(argv: list[str]) -> str | None:
     return None
 
 
+def common_git_dir(start: str | None = None) -> Path | None:
+    """The git common dir for `start` (default: cwd), found without running git:
+    walk up to `.git`; a worktree's `.git` file points at its own dir, whose
+    `commondir` file points at the shared one."""
+    d = Path(start or os.getcwd()).resolve()
+    for p in (d, *d.parents):
+        g = p / ".git"
+        if g.is_dir():
+            return g
+        if g.is_file():
+            own = Path(g.read_text().split(":", 1)[1].strip())
+            own = own if own.is_absolute() else (p / own)
+            cd = own / "commondir"
+            return (own / cd.read_text().strip()).resolve() if cd.is_file() else own.resolve()
+    return None
+
+
+def record_seen(route: str, start: str | None = None) -> None:
+    """Note that the guard ran by `route` ("path" or "hook"): an empty file
+    `baton-guard-seen-<route>` in the git common dir. Best effort: any failure
+    is swallowed, because a guard must never fail a command over its marker."""
+    try:
+        common = common_git_dir(start)
+        if common:
+            marker = common / f"baton-guard-seen-{route}"
+            if not marker.exists():
+                marker.touch()
+    except Exception:
+        pass
+
+
 def real_gh() -> str:
     here = Path(__file__).resolve().parent
     for d in os.environ.get("PATH", "").split(os.pathsep):
@@ -162,6 +198,7 @@ def real_gh() -> str:
 
 def main() -> None:
     argv = sys.argv[1:]
+    record_seen("path")
     if os.environ.get("TICKET_CONTRACT_CALL") != "1":
         why = refusal(argv)
         if why:

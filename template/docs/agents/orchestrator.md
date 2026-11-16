@@ -5,8 +5,9 @@ You're in charge of the process. You don't write product code unless
 
 ## Every session
 
-1. The session-start hook has run `setup.py check --quick`; fix or report
-   anything it flagged.
+1. Run `python3 tools/agents/setup.py check --quick` (a Claude Code hook may
+   already have; hooks can be blocked by policy, so run it anyway) and fix or
+   report anything it flags, including "gh guard not seen".
 2. Read the latest `Report` note on the open spec, if there is one (the last
    session's end-of-session report), then `ticket.py status`. With no open
    spec, reports sit on the ticket(s) the session worked on.
