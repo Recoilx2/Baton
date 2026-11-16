@@ -6,7 +6,8 @@
    resumed `stuck`, or changes requested), it also prints that handoff's
    **Next**: start there, on the same branch.
 2. `ticket.py worktree <branch> --create --base <Base>`; work there. It reuses
-   the branch if it already exists locally or on origin.
+   the branch if it already exists locally or on origin. `.work/tickets/<n>/`
+   lives in this worktree (gitignored).
 3. **Clean baseline:** run the verify command before changing anything.
    - Already failing, and this ticket is the bug for that failure → expected:
      it's your failing test. Carry on.
@@ -16,7 +17,7 @@
 4. `bt-implement`, which uses `bt-tdd`. The spec's testing decisions and the
    ticket's Behaviour and Verify sections are the agreed seams. A new seam →
    `ticket.py set <n> needs-info --note "<the question>"`.
-5. Bring the base in (`git merge origin/<Base>`; never rebase or force-push a
+5. Bring the base in (`git fetch`, then `git merge origin/<Base>`; never rebase or force-push a
    pushed branch), then **verify**. Print the output. "Done" needs fresh
    evidence: run the check now and read it; never claim from memory or a
    subagent's report. Verify runs the whole suite, and new warnings count as

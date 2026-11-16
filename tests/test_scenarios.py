@@ -304,7 +304,7 @@ class AuditFindingsFixed(Sim):
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.g.commit(SPEC_BRANCH)                                # the base moved on
-        with self.assertRaisesRegex(ticket.ContractError, "Merge '.*' into it"):
+        with self.assertRaisesRegex(ticket.ContractError, "git fetch, then merge origin/.* into it"):
             self.cc("merge", str(pr))
         self.g.merge_in(self.branch_of(2), SPEC_BRANCH)
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
@@ -981,6 +981,208 @@ class ActionAndCli(Sim):
             self.assertEqual(len(self.g.items[3]["comments"]), before, "dry run wrote nothing")
         finally:
             os.chdir(cwd)
+
+
+class RealRunFindings(Sim):
+    """Bugs found by the first real-GitHub run (contract 3.1)."""
+    I1 = "implementer#1 · Claude Code · Sonnet 5.5"
+    I2 = "implementer#2 · Claude Code · Sonnet 5.5"
+
+    def ready_pr(self, n: int = 2) -> int:
+        pr = self.claim_and_pr(n)
+        self.approve(pr)
+        return pr
+
+    # P1 ----------------------------------------------------------------
+    def test_P1_merge_leaves_local_branches_and_deletes_the_remote_head(self):
+        self.plan()
+        pr = self.ready_pr()
+        branch = self.branch_of(2)
+        self.g.local_branches.add(branch)                    # the ticket's worktree has it checked out
+        self.cc("merge", str(pr))                            # the fake refuses --delete-branch
+        self.assertEqual(self.g.deleted_remote, [branch])
+        self.assertIn(branch, self.g.local_branches)
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def test_P1_remote_delete_failure_is_a_note_not_an_error(self):
+        self.plan()
+        pr = self.ready_pr()
+        self.g.delete_fails = True
+        self.cc("merge", str(pr))
+        self.assertIn("note: couldn't delete the remote branch", self.last_output)
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        self.assertEqual(self.g.items[3]["blocked_by"], set())
+
+    def half_land(self, pr: int):
+        """GitHub merged the PR; ticket.py stopped before the bookkeeping."""
+        FakeGitHubRunner(self.g).run(["gh", "pr", "merge", str(pr), "--merge"], write=True)
+
+    def test_P1_merge_finishes_bookkeeping_for_an_already_merged_pr(self):
+        self.plan()
+        pr = self.claim_and_pr(2)                            # never approved: that check no longer applies
+        self.g.checks[pr] = [{"name": "ci", "bucket": "fail"}]
+        self.half_land(pr)
+        sha = self.g.items[pr]["mergeCommit"]["oid"]
+        with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
+            self.oc("merge", str(pr))
+        self.cc("merge", str(pr))
+        self.assertIn(f"finishing bookkeeping for already-merged PR #{pr}", self.last_output)
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        landed = ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)
+        self.assertIn(f"as {sha}", landed[-1]["body"])
+        self.assertEqual(self.g.items[3]["blocked_by"], set())
+        with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
+            self.cc("merge", str(pr))
+
+    def test_P1_a_pr_closed_without_merging_is_still_refused(self):
+        self.plan()
+        pr = self.ready_pr()
+        self.g.items[pr]["state"] = "CLOSED"
+        with self.assertRaisesRegex(ticket.ContractError, "closed without merging"):
+            self.cc("merge", str(pr))
+
+    def test_P1_batch_merge_recovers_for_the_batch_implementer(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        pr = self.claim_and_pr(2)
+        self.half_land(pr)
+        self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def test_P1_head_modified_says_to_reverify_and_retry(self):
+        self.plan()
+        pr = self.ready_pr()
+        real = FakeGitHubRunner._pr
+        def push_during_merge(runner, verb, rest, input):
+            if verb == "merge":
+                self.g.commit(self.g.items[pr]["headRefName"])
+            return real(runner, verb, rest, input)
+        FakeGitHubRunner._pr = push_during_merge
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "(?s)Re-verify.*retry"):
+                self.cc("merge", str(pr))
+        finally:
+            FakeGitHubRunner._pr = real
+
+    # P2 ----------------------------------------------------------------
+    def test_P2_double_claim_first_wins_and_the_loser_retracts(self):
+        self.plan()
+        stale = self.g.issue_view(2)                         # what the second claimant read before the first claimed
+        self.run_as(self.I1, "claim", "2")
+        real, seen = ticket.Ctx.issue, []
+        def stale_first(ctx, n):
+            if not seen:
+                seen.append(n)
+                return stale
+            return real(ctx, n)
+        ticket.Ctx.issue = stale_first
+        try:
+            with self.assertRaisesRegex(ticket.ContractError,
+                                        r"#2 was claimed first by implementer#1 · .*; run `ticket.py next` for another job"):
+                self.run_as(self.I2, "claim", "2")
+        finally:
+            ticket.Ctx.issue = real
+        comments = self.g.items[2]["comments"]
+        self.assertEqual(len(ticket.keyword_comments(comments, ticket.KW_CLAIMED)), 2)
+        self.assertEqual(len(ticket.keyword_comments(comments, ticket.KW_RETRACTED)), 1)
+        holder = ticket.active_claim(comments)
+        self.assertEqual(ticket.identity_of(ticket.parse_signature(holder["body"])), "implementer#1")
+        self.assertIn("Resume #2", self.next_for(self.I1, "implementer"))
+        self.assertNotIn("Resume", self.next_for(self.I2, "implementer"))
+        self.assert_clean()
+
+    def test_P2_the_earlier_claim_proceeds_when_a_later_one_lands_before_its_re_read(self):
+        self.plan()
+        real = FakeGitHubRunner._issue
+        def rival_posts(runner, verb, rest, input):
+            out = real(runner, verb, rest, input)
+            if verb == "comment" and (input or "").startswith("Claimed") and self.I1 in input:
+                self.g.tick()
+                self.g.items[2]["comments"].append(
+                    {"body": ticket.format_comment("Claimed", "Branch: x", self.I2), "createdAt": self.g.iso()})
+            return out
+        FakeGitHubRunner._issue = rival_posts
+        try:
+            self.run_as(self.I1, "claim", "2")               # no refusal: its claim is first
+        finally:
+            FakeGitHubRunner._issue = real
+        self.assertIn("Branch:", self.last_output)
+
+    # P3 ----------------------------------------------------------------
+    def touching(self, title, touches):
+        body = SLICE.replace("#10", "#1").replace("## Verify", f"## Touches\n{touches}\n\n## Verify")
+        self.cc("new", "--title", title, "--file", self.file(body), "--parent", "1")
+
+    def test_P3_block_updates_the_body_so_the_touches_check_passes(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.cc("integration", "--spec", "1")
+        self.touching("One", "planner")
+        self.touching("Two", "planner")
+        for n in (2, 3):
+            self.cc("check", str(n), "--promote")
+        with self.assertRaisesRegex(ticket.ContractError, "blocking edge"):
+            self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.cc("block", "3", "--by", "2")
+        self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
+        self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.cc("block", "3", "--by", "2")                   # again: body unchanged
+        self.assertEqual(self.g.items[3]["body"].count("#2"), 1)
+
+    def test_P3_block_keeps_existing_entries_and_ignores_comments_and_sections(self):
+        body = "<!-- Blocked by: none -->\nType: slice\nBlocked by: #4\n\n## What\nBlocked by: none\n"
+        self.assertEqual(ticket.add_blocker_line(body, 7),
+                         "<!-- Blocked by: none -->\nType: slice\nBlocked by: #4, #7\n\n## What\nBlocked by: none\n")
+        self.assertEqual(ticket.add_blocker_line("Blocked by: none\n", 7), "Blocked by: #7\n")
+        self.assertEqual(ticket.add_blocker_line("Type: slice\n", 7), "Type: slice\n")
+
+    def test_P3_check_flags_body_and_native_edges_that_disagree(self):
+        self.plan()
+        self.cc("check", "3")
+        self.assertIn("OK", self.last_output)
+        self.g.items[2]["blocked_by"].add(3)                 # an edge the body never names
+        self.assertEqual(self.cc("check", "2"), 1)
+        self.assertIn("GitHub says blocked by #3", self.last_output)
+        self.g.items[2]["blocked_by"].clear()
+        self.g.items[3]["blocked_by"].clear()                # the body names open #2 but there's no edge
+        self.assertEqual(self.cc("check", "3"), 1)
+        self.assertIn("no blocking edge", self.last_output)
+        self.g.items[2]["labels"].add("landed-on-integration")   # a landed blocker lost its edge on purpose
+        self.assertEqual(self.cc("check", "3"), 0)
+
+    def test_P3_status_shows_what_blocks_a_ticket(self):
+        self.plan()
+        self.cc("status")
+        self.assertIn("#3 Delete phase-size rules (blocked by #2)", self.last_output)
+        self.assertNotIn("#2 Cut chapters (blocked", self.last_output)
+        self.cc("merge", str(self.ready_pr()))
+        self.cc("status")
+        self.assertNotIn("blocked by", self.last_output)
+
+    # P4 ----------------------------------------------------------------
+    def test_P4_next_offers_a_batch_merge_only_for_the_callers_own_ticket(self):
+        self.plan()
+        self.cc("new", "--title", "Trim titles", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        target = self.last_output.strip()
+        prs = {}
+        for sig, n in ((self.I1, 2), (self.I2, 4)):
+            self.run_as(sig, "claim", str(n))
+            branch = self.branch_of(n)
+            self.g.commit(branch, target)
+            prs[n] = self.g.open_pr(f"{branch}: change", pr_body(n, 1, sig), branch, target)
+            self.run_as(sig, "handoff", str(n), "--file", self.file(self.done(prs[n])))
+        self.assertIn(f"Merge PR #{prs[2]} ", self.next_for(self.I1, "implementer"))
+        self.assertIn(f"Merge PR #{prs[4]} ", self.next_for(self.I2, "implementer"))
+        self.assertNotIn("Merge PR", self.next_for(SIG_OC, "implementer"), "an untagged implementer holds neither")
+
+    # P6 ----------------------------------------------------------------
+    def test_P6_audit_exempts_the_owner_merged_setup_pr(self):
+        for head, expect_clean in (("setup/baton", True), ("feature/x", False)):
+            g = self.g = FakeGitHub()
+            n = g.open_pr("Set up baton", "Installs the files.", head, "main")
+            g.items[n].update(state="MERGED", mergedAt=g.iso())
+            self.assertEqual(self.audit() == [], expect_clean, head)
 
 
 class AuditCatchesBreaks(Sim):
