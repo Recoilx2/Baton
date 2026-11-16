@@ -4,7 +4,9 @@ The owner approved a batch proposal, so they can leave until the end.
 
 **Orchestrator:** `ticket.py batch start --tickets N,M,… --spec <spec>`. It
 creates the batch branch (`batch/<spec>-<time>`) from the spec's integration
-branch, records it on each ticket, and prints it.
+branch, records it on each ticket, and prints it. Then keep following
+`orchestrator.md` step 3: wait while implementers run. When the implementer's
+`Batch report` arrives, `next` names the end step below.
 
 **Implementer:**
 

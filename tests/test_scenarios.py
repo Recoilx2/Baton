@@ -939,6 +939,183 @@ class QuickAndWait(Sim):
             self.run_as(SIG_OC, "next", "--role", "implementer", "--wait", "soon")
 
 
+class NextLoops(Sim):
+    """`next` for the orchestrator: batch end, in-flight work, the list limit, cheap idle checks."""
+
+    def next_err(self, sig, role, *extra):
+        err = StringIO()
+        with redirect_stderr(err):
+            self.run_as(sig, "next", "--role", role, *extra)
+        return self.last_output.strip(), err.getvalue()
+
+    def start_batch(self, tickets="2,3"):
+        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+        return self.last_output.strip()
+
+    def test_batch_report_prompts_batch_end_once(self):
+        self.plan()
+        self.start_batch()
+        self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed #2; #3 stuck."))
+        job = self.next_for(SIG_CC, "orchestrator")
+        self.assertEqual(job, 'End batch on spec #1: `ticket.py batch end --tickets 2,3 --spec 1 '
+                              '--probes "<command> green N/N"`, then steps/batch.md (Orchestrator, at the end).')
+        self.oc("claim", "2")                           # #2 is claimed and #3 blocked: the implementer has no job
+        self.assertEqual(self.next_for("implementer#2 · Claude Code · Sonnet 5.5", "implementer"), "")
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_batch_end_waits_for_a_report_after_the_start(self):
+        self.plan()
+        self.start_batch()
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("First run."))
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/1")
+        self.start_batch("2")                           # a second run: the old report doesn't count
+        self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Second run."))
+        self.assertIn("--tickets 2 --spec 1", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_batch_end_lists_the_tickets_the_start_note_recorded(self):
+        self.plan()
+        self.start_batch()
+        self.g.items[3]["state"] = "CLOSED"             # no longer in the open list, still in the batch
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
+        self.assertIn("--tickets 2,3 --spec 1", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_batch_end_comes_before_other_orchestrator_jobs(self):
+        self.plan()
+        self.start_batch()
+        self.cc("new", "--title", "Loose", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
+        self.g.raw_label(4, "needs-triage")
+        self.assertIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_idle_orchestrator_says_whether_to_keep_going(self):
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertEqual((out, "Nothing is left." in err), ("", True))
+        self.plan()
+        self.oc("claim", "2")
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertEqual(out, "")
+        self.assertIn("still in flight (#2 in-progress)", err)
+        self.assertIn("--wait", err)
+        self.oc("set", "2", "needs-info", "--note", "Which API do we stub?")
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertIn("Only the owner can unblock what is left: #2", err)
+        self.assertNotIn("in flight", err)
+
+    def test_needs_review_with_no_reviewable_pr_yet_is_in_flight(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.items[2]["labels"] -= {"in-progress"}
+        self.g.items[2]["labels"] |= {"needs-review"}
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertEqual(out, "")
+        self.assertIn("still in flight (#2 needs-review)", err)
+
+    def test_pr_into_main_waits_on_the_owner_not_in_flight(self):
+        self.plan()
+        self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        _, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertIn("Only the owner can unblock what is left: PR #4 (into main)", err)
+
+    def test_orchestrator_wait_stops_when_nothing_is_in_flight(self):
+        sleeps, real = [], ticket.time.sleep
+
+        def bounded_sleep(seconds):                     # a broken exit fails here instead of spinning
+            sleeps.append(seconds)
+            self.g.tick(seconds / 60)
+            if len(sleeps) > 5:
+                raise AssertionError("next --wait kept waiting with nothing in flight")
+
+        ticket.time.sleep = bounded_sleep
+        try:
+            _, err = self.next_err(SIG_CC, "orchestrator", "--wait", "1h", "--every", "30")
+        finally:
+            ticket.time.sleep = real
+        self.assertEqual(sleeps, [])
+        self.assertIn("Nothing is left.", err)
+
+    def test_pr_and_issue_lists_are_not_cut_at_30(self):
+        self.plan()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.items[ship]["baseRefName"] = "spec/other"      # an integration PR to review, the oldest open PR
+        self.g.branches["spec/other"] = {"c0"}
+        for k in range(31):
+            self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
+        self.assertIn(f"Review PR #{ship}", self.next_for(SIG_CC, "orchestrator"))
+
+    # idle checks: one cheap call per poll, a full check only when the repo changed
+    def waiting(self, on_sleep=None, wait="90s", role="implementer"):
+        calls, sleeps = [], []
+        real_job, real_sleep = ticket.next_job, ticket.time.sleep
+
+        def counting(ctx, r, info=None):
+            calls.append(1)
+            return real_job(ctx, r, info)
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            self.g.tick(seconds / 60)
+            if on_sleep and len(sleeps) == 1:
+                on_sleep()
+
+        ticket.next_job, ticket.time.sleep = counting, fake_sleep
+        try:
+            self.g.probes = 0
+            self.next_err(SIG_OC, role, "--wait", wait, "--every", "30")
+        finally:
+            ticket.next_job, ticket.time.sleep = real_job, real_sleep
+        return len(calls), len(sleeps)
+
+    def spec_only(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+
+    def test_idle_polls_skip_the_full_check_while_nothing_changes(self):
+        self.spec_only()
+        full, slept = self.waiting()
+        self.assertEqual((full, slept, self.g.probes), (1, 3, 4))
+
+    def test_a_change_triggers_one_more_full_check(self):
+        self.spec_only()
+        full, slept = self.waiting(on_sleep=lambda: self.g.raw_comment(1, "A note from the owner."),
+                                   wait="3m")                   # the comment itself takes a minute of fake time
+        self.assertEqual((full, slept), (2, 4))
+
+    def test_a_job_found_after_a_change_is_printed(self):
+        self.spec_only()                                    # nothing for the implementer yet
+        sleeps = []
+        real = ticket.time.sleep
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            self.g.tick(seconds / 60)
+            if len(sleeps) == 1:
+                self.quick(SIG_CC)
+
+        ticket.time.sleep = fake_sleep
+        try:
+            out, _ = self.next_err(SIG_OC, "implementer", "--wait", "1h", "--every", "30")
+        finally:
+            ticket.time.sleep = real
+        self.assertEqual(sleeps, [30])
+        self.assertIn("Build #2", out)
+
+    def quick(self, who):
+        self.run_as(who, "quick", "--title", "Fix typo", "--what", "The README says 'teh'.",
+                    "--verify", "grep -c teh README.md")
+
+    def test_an_unreadable_probe_falls_back_to_full_checks(self):
+        self.spec_only()
+        real = ticket.latest_update
+        ticket.latest_update = lambda ctx: None
+        try:
+            full, slept = self.waiting()
+        finally:
+            ticket.latest_update = real
+        self.assertEqual((full, slept), (4, 3))
+
+
 class Survey(Sim):
     def land(self, n: int):
         pr = self.claim_and_pr(n)
