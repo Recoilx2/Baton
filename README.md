@@ -133,8 +133,12 @@ format (`template/docs/agents/templates/report.md`).
 5. **Look up the harness locations and record them** in
    `docs/agents/project.md`:
    - where each harness keeps its rules, hooks and session logs;
-   - how `tools/agents/guard` is put first on each
-     harness's PATH;
+   - how `tools/agents/guard` is put first on each harness's PATH (the
+     harness-agnostic protection; needs no hooks). For Claude Code, install
+     and `setup.py check --fix` already set `env.PATH` in the gitignored
+     `.claude/settings.local.json`, which the CLI and the VS Code extension
+     both read; or launch the CLI as `PATH="$PWD/tools/agents/guard:$PATH"
+     claude`;
    - how each harness sets `AGENT_SIGNATURE` (`<role> · <harness> · <model>`).
      It's per session and per sub-agent, set at launch or passed as `--as`,
      not a fixed project setting. `<model>` is a short display name ("Opus
@@ -149,9 +153,10 @@ format (`template/docs/agents/templates/report.md`).
    `docs/agents/project.json` (for example `curl -d {message}
    ntfy.sh/<topic>`). Empty means no notifications.
 
-   For Claude Code, the template's `.claude/settings.json` adds the
-   session-start hook. For OpenCode, look the locations up; they're
-   unverified.
+   For Claude Code, the template's `.claude/settings.json` also adds a
+   session-start hook and a PreToolUse hook; both are optional extras, since
+   an enterprise managed-hooks-only policy never runs project hooks. For
+   OpenCode, look the locations up; they're unverified.
 6. **Commit the installed files:**
    - Brand-new repo (no `main` yet): commit them as the first commit on `main`
      and push (the pre-push hook allows creating `main`).
@@ -165,8 +170,9 @@ format (`template/docs/agents/templates/report.md`).
    every open `spec/*` and `batch/*` branch, so worktrees cut from them read
    the new rules; worktrees cut before a sync keep the old rules until their
    branch merges the base in.
-8. **Every session after that:** the hook runs `setup.py check --quick`, and
-   `docs/agents/orchestrator.md` takes over.
+8. **Every session after that:** the first step is `python3 tools/agents/setup.py
+   check --quick` (`AGENTS.md` and `bt-work` say so; the Claude hook also runs
+   it where hooks work), and `docs/agents/orchestrator.md` takes over.
 
 `CODING_STANDARDS.md` is empty at install, so the Standards review can give
 only advisory smells until the owner adds rules or accepts the smell baseline;
@@ -178,7 +184,7 @@ the setup report asks.
 AGENTS.md                      always loaded: roles and pointers
 CLAUDE.md                      @AGENTS.md
 CODING_STANDARDS.md            the reviewer's rules (project-owned; empty at install)
-.claude/settings.json          session-start hook (Claude Code)
+.claude/settings.json          optional session-start and PreToolUse hooks (Claude Code)
 .github/workflows/agents-contract.yml   flags issues and PRs that break the contract
 docs/agents/
   contract.md                  the GitHub contract (versioned)
@@ -239,8 +245,13 @@ records the upstream path and hash it came from.
   `project.md`.
 - **One API call is best effort:** listing the issues a landed ticket blocks.
   If it fails, `merge` prints a note to remove those edges by hand.
-- **The guard is active in Claude Code** through a PreToolUse hook. For OpenCode, setup
-  reports it until `tools/agents/guard` is on its PATH (recorded in `project.md`).
+- **The guard works through PATH, in any harness, with no hooks.** `tools/agents/guard`
+  first on PATH is the primary route; for Claude Code, `setup.py check --fix` writes it
+  to `.claude/settings.local.json` (empirically checked with the VS Code extension's
+  binary; see DESIGN.md). Claude's PreToolUse hook is an optional second route and
+  never runs under a managed-hooks-only policy. Both leave a marker in the git common
+  dir, and `setup.py check` reports OK only when it sees the shim on PATH or the hook
+  having run; otherwise it warns and prints how to fix it. Nothing is assumed.
 - **Owner approvals are typed text.** `--owner` and `--owner-go-ahead` record
   the owner's words as the agent typed them. On one shared account nothing can
   check that the owner said them.

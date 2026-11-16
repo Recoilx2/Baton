@@ -3,7 +3,8 @@
 
 Claude Code passes the tool call as JSON on stdin. Exit code 2 blocks the call
 and shows stderr to the agent. ticket.py's own gh calls run in its own
-process, not through the Bash tool, so they are never blocked here.
+process, not through the Bash tool, so they are never blocked here. Where policy blocks project hooks this never runs; the
+PATH shim (guard/gh) is the route that works in every harness.
 """
 import importlib.machinery
 import importlib.util
@@ -43,7 +44,12 @@ def main() -> int:
     try:
         call = json.load(sys.stdin)
     except json.JSONDecodeError:
+        guard.record_seen("hook")
         return 0
+    if not isinstance(call, dict):
+        guard.record_seen("hook")
+        return 0
+    guard.record_seen("hook", call.get("cwd") or None)       # setup.py check reads this marker
     if call.get("tool_name") != "Bash":
         return 0
     command = (call.get("tool_input") or {}).get("command", "")

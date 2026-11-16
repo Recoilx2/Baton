@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 4.4
+Contract-Version: 4.5
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -234,10 +234,13 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 - The gh guard refuses raw `gh pr merge`, `gh issue close`, `gh pr review
   --approve`, status labels (on edit or create), keyword comments, label definitions and raw
   `gh api` or GraphQL writes to merges, labels, issue state and branches, and says which
-  `ticket.py` command to use. Claude Code runs it as a PreToolUse hook
-  (`.claude/settings.json`) for both gh and git; other harnesses put
-  `tools/agents/guard` first on their PATH (recorded in
-  `project.md`).
+  `ticket.py` command to use. The route that works in every harness, with no
+  hooks, is `tools/agents/guard` first on the harness's PATH (recorded in
+  `project.md`; for Claude Code, `setup.py check --fix` sets it in
+  `.claude/settings.local.json`). Claude Code's PreToolUse hook
+  (`.claude/settings.json`, gh and git) is optional: managed-hooks-only
+  policies never run it. Either route leaves a marker in the git common dir,
+  and `setup.py check` warns when the guard has not been seen.
 - `.github/workflows/agents-contract.yml` checks every issue and PR on open
   and edit, comments when one breaks the contract, and reopens a slice, bug
   or cleanup closed without its commit on `main`.

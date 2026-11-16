@@ -2,13 +2,17 @@
 
 Copies the master folder to a temp directory, makes one deliberate break at a
 time in the copy, runs the full suite there, and reports every break the
-suite failed to catch. Run: python3 tests/mutation_check.py (exit 1 if any survive).
+suite failed to catch. Run: python3 tests/mutation_check.py [-j N] (exit 1 if any survive;
+mutants run N at a time, default CPU count minus one).
 Nothing in the real master copy is changed.
 """
+import argparse
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[1]
@@ -17,6 +21,7 @@ G = "template/tools/agents/guard/gh"
 S = "template/tools/agents/setup.py"
 P = "template/docs/agents/project.json"
 H = "template/tools/agents/hooks/"
+HK = "template/tools/agents/guard/claude_pretooluse.py"
 TIMEOUT = 300   # seconds per mutant; the suite takes about 20
 
 MUTATIONS = [
@@ -164,6 +169,29 @@ MUTATIONS = [
     ("setup doesn't ask for the Small fixes spec", S, 'rep.warn("small_fixes_spec not set', 'rep.ok("small_fixes_spec not set'),
     ("evidence committed by default", P, '"evidence_dir": null', '"evidence_dir": "evidence"'),
     ("small fixes spec preset", P, '"small_fixes_spec": null', '"small_fixes_spec": 1'),
+    ("shim never records the PATH route", G, '    record_seen("path")\n', ""),
+    ("hook never records the hook route", HK, '    guard.record_seen("hook", call.get("cwd") or None)', "    pass"),
+    ("hook records the wrong route", HK, 'guard.record_seen("hook", call.get("cwd") or None)', 'guard.record_seen("path", call.get("cwd") or None)'),
+    ("a failed marker write breaks the command", G, "    except Exception:\n        pass\n\n\ndef real_gh", "    except ZeroDivisionError:\n        pass\n\n\ndef real_gh"),
+    ("marker lands in the worktree's own git dir", G, "return (own / cd.read_text().strip()).resolve() if cd.is_file() else own.resolve()", "return own.resolve()"),
+    ("check misses the shim on PATH", S, '    if is_guard_shim(which):\n        rep.ok(f"gh guard is first', '    if False:\n        rep.ok(f"gh guard is first'),
+    ("any gh counts as the shim", S, 'return bool(path) and Path(path).resolve().parts[-4:] == tuple(GUARD_DIR.split("/")) + ("gh",)', "return bool(path)"),
+    ("check ignores the hook marker", S, '    elif guard_seen(root, "hook"):', "    elif False:"),
+    ("check takes the PATH marker for the hook", S, '    elif guard_seen(root, "hook"):', '    elif guard_seen(root, "path"):'),
+    ("unseen guard is only OK", S, '        rep.warn(f"gh guard not seen', '        rep.ok(f"gh guard not seen'),
+    ("other harnesses accept the hook marker", S, '    elif harness and harness != "Claude Code":', "    elif False:"),
+    ("warning omits the check --fix route", S, "extension) run `python3 tools/agents/setup.py check --fix`", "extension) run `python3 tools/agents/setup.py check`"),
+    ("written-but-unloaded PATH setting not noticed", S, "    elif local_path_set(root):\n        rep.warn(f\"gh guard not active", "    elif False:\n        rep.warn(f\"gh guard not active"),
+    ("fix puts the guard last on PATH", S, 'env["PATH"] = os.pathsep.join([guard_dir] + rest)', 'env["PATH"] = os.pathsep.join(rest + [guard_dir])'),
+    ("fix discards the other local settings", S, "cfg = json.loads(f.read_text()) if f.exists() else {}", "cfg = {}"),
+    ("fix doesn't gitignore the local settings", S, "        if LOCAL_SETTINGS not in lines:", "        if False:"),
+    ("install doesn't set the Claude PATH", S, "    ensure_claude_path(proj, rep, True)\n", "    pass\n"),
+    ("check writes settings without --fix", S, "    if fix:\n        ensure_claude_path(root, rep, fix=True)", "    if True:\n        ensure_claude_path(root, rep, fix=True)"),
+    ("AGENTS.md drops the session-start check", "template/AGENTS.md", "- **All work** starts with `python3 tools/agents/setup.py check --quick`\n  (hooks may not run it), then the `bt-work`", "- **All work** starts with the `bt-work`"),
+    ("bt-work drops the session-start row", "template/skills/bt-work/SKILL.md", "| Run `python3 tools/agents/setup.py check --quick` and act on every", "| Run `python3 tools/agents/ticket.py status` and act on every"),
+    ("orchestrator relies on the hook alone", "template/docs/agents/orchestrator.md", "1. Run `python3 tools/agents/setup.py check --quick` (a Claude Code hook may", "1. Run `setup.py check` (a Claude Code hook may"),
+    ("README claims the hook alone guards Claude Code", "README.md", "- **The guard works through PATH, in any harness, with no hooks.**", "- **The guard is active in Claude Code** through a PreToolUse hook."),
+    ("project.md omits the Claude PATH route", "template/docs/agents/project.md", "in `.claude/settings.local.json` (machine-local", "in `.claude/settings.json` (machine-local"),
     ("next never prompts batch end", T, "    if job:                                             # ends the batch", "    if False:                                           # ends the batch"),
     ("batch end prompted by an older report", T, 'if spec is None or not any(c["createdAt"] > started for c in reports):', "if spec is None or not reports:"),
     ("batch end prompted without a Batch report", T, 'if spec is None or not any(c["createdAt"] > started for c in reports):', "if spec is None:"),
@@ -180,19 +208,18 @@ MUTATIONS = [
 ]
 
 
-def main() -> int:
-    survivors = []
-    for name, rel, old, new in MUTATIONS:
-        work = Path(tempfile.mkdtemp())
+def run_mutant(mutation) -> tuple[str, bool]:
+    """Apply one break in its own temp copy and run the suite there; returns (line to print, caught).
+    Every mutant has its own copy and the tests use their own temp dirs, so these can run concurrently."""
+    name, rel, old, new = mutation
+    work = Path(tempfile.mkdtemp())
+    try:
         copy = work / "baton"
         shutil.copytree(MASTER, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         f = copy / rel
         text = f.read_text()
         if text.count(old) != 1:
-            print(f"SETUP  {name}: target text found {text.count(old)} times; fix the mutation")
-            survivors.append(name)
-            shutil.rmtree(work)
-            continue
+            return f"SETUP  {name}: target text found {text.count(old)} times; fix the mutation", False
         f.write_text(text.replace(old, new))
         try:
             r = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
@@ -200,11 +227,26 @@ def main() -> int:
             caught, how = r.returncode != 0, ""
         except subprocess.TimeoutExpired:           # a mutant that makes the suite spin is caught too
             caught, how = True, " (timeout)"
-        print(f"{'caught' + how if caught else 'MISSED'} {name}")
-        if not caught:
-            survivors.append(name)
-        shutil.rmtree(work)
+        return f"{'caught' + how if caught else 'MISSED'} {name}", caught
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
+                    help="mutants to run at once (default: CPU count minus one)")
+    jobs = max(1, ap.parse_args(argv).jobs)
+    survivors = []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        # map yields in MUTATIONS order, so output and the summary are deterministic whatever finishes first
+        for (line, caught), m in zip(pool.map(run_mutant, MUTATIONS), MUTATIONS):
+            print(line, flush=True)
+            if not caught:
+                survivors.append(m[0])
     print(f"\n{len(MUTATIONS) - len(survivors)} of {len(MUTATIONS)} breaks caught")
+    for name in survivors:
+        print(f"MISSED: {name}")
     return 1 if survivors else 0
 
 

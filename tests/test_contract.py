@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[1]
@@ -283,6 +284,68 @@ class Fixes(unittest.TestCase):
         payload = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": "x"}})
         self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True).returncode, 0)
 
+    def make_repo(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        repo = tmp / "repo"
+        repo.mkdir()
+        git("init", "-q", cwd=repo)
+        return tmp, repo
+
+    def run_shim(self, repo, *argv):
+        """Run the real shim with a stand-in `gh` after it on PATH; returns the process."""
+        real = repo.parent / "bin"
+        real.mkdir(exist_ok=True)
+        (real / "gh").write_text("#!/bin/sh\necho real-gh \"$@\"\n")
+        (real / "gh").chmod(0o755)
+        env = dict(os.environ, PATH=f"{TPL / 'tools/agents/guard'}{os.pathsep}{real}{os.pathsep}{os.environ['PATH']}")
+        env.pop("TICKET_CONTRACT_CALL", None)
+        return subprocess.run([sys.executable, str(TPL / "tools/agents/guard/gh"), *argv], cwd=repo, env=env,
+                              capture_output=True, text=True)
+
+    def test_shim_records_the_path_route_for_every_worktree(self):
+        tmp, repo = self.make_repo()
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x", cwd=repo)
+        git("worktree", "add", "-q", str(tmp / "wt"), cwd=repo)
+        marker = repo / ".git/baton-guard-seen-path"
+        self.assertFalse(marker.exists())
+        r = self.run_shim(tmp / "wt", "issue", "view", "5")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5"))
+        self.assertTrue(marker.exists(), "marker lands in the shared git common dir, not the worktree's")
+        self.assertFalse((repo / ".git/baton-guard-seen-hook").exists())
+
+    def test_shim_records_even_when_it_refuses(self):
+        _, repo = self.make_repo()
+        r = self.run_shim(repo, "pr", "merge", "5")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("gh guard: refused", r.stderr)
+        self.assertTrue((repo / ".git/baton-guard-seen-path").exists())
+
+    def test_hook_records_the_hook_route_from_the_payload_cwd(self):
+        _, repo = self.make_repo()
+        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        for payload in (json.dumps({"tool_name": "Edit", "cwd": str(repo), "tool_input": {}}), "not json"):
+            (repo / ".git/baton-guard-seen-hook").unlink(missing_ok=True)
+            r = subprocess.run([sys.executable, str(hook)], input=payload, cwd=repo, text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0)
+            self.assertTrue((repo / ".git/baton-guard-seen-hook").exists(), payload)
+        self.assertFalse((repo / ".git/baton-guard-seen-path").exists())
+
+    def test_marker_failures_never_fail_a_command(self):
+        tmp, repo = self.make_repo()
+        with mock.patch.object(Path, "touch", side_effect=PermissionError("read-only")):
+            guard.record_seen("path", str(repo))                    # swallowed
+        (tmp / "odd").mkdir()
+        (tmp / "odd/.git").write_text("garbage, not a gitdir pointer\n")
+        guard.record_seen("path", str(tmp / "odd"))                 # unreadable .git file: swallowed
+        r = self.run_shim(tmp / "odd", "issue", "view", "5")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5"))
+        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        for cmd, rc in (("gh issue view 5", 0), ("gh pr merge 5", 2)):
+            payload = json.dumps({"tool_name": "Bash", "cwd": str(tmp / "odd"), "tool_input": {"command": cmd}})
+            self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True,
+                                            capture_output=True).returncode, rc, cmd)
+
     def test_global_rule_conflicts_detected(self):
         tmp = Path(tempfile.mkdtemp())
         (tmp / "ws/.claude").mkdir(parents=True)
@@ -293,6 +356,27 @@ class Fixes(unittest.TestCase):
         (tmp / "ws/.claude/CLAUDE.md").write_text(setup.GOVERNS_LINE + "\nApprove → comment; the human merges.\n")
         self.assertFalse([f for f in setup.global_rule_conflicts(repo) if str(tmp) in f])
         shutil.rmtree(tmp)
+
+
+class SessionStart(unittest.TestCase):
+    """Hooks may be blocked by policy, so the check is an explicit first step in harness-agnostic files."""
+    CMD = "python3 tools/agents/setup.py check --quick"
+
+    def test_every_session_starts_with_the_quick_check_without_hooks(self):
+        for p in (TPL / "AGENTS.md", TPL / "skills/bt-work/SKILL.md", TPL / "docs/agents/orchestrator.md"):
+            with self.subTest(file=p.name):
+                self.assertIn(self.CMD, p.read_text())
+        row = next(l for l in (TPL / "skills/bt-work/SKILL.md").read_text().splitlines()
+                   if l.startswith("| Starting any session"))
+        self.assertIn(self.CMD, row)
+
+    def test_docs_do_not_claim_the_hook_alone_protects_claude_code(self):
+        readme = (MASTER / "README.md").read_text()
+        self.assertNotIn("The guard is active in Claude Code", readme)
+        self.assertIn("settings.local.json", readme)
+        project_md = (TPL / "docs/agents/project.md").read_text()
+        self.assertIn("settings.local.json", project_md)
+        self.assertIn("PATH", project_md)
 
 
 class MaintainingNumbers(unittest.TestCase):
@@ -889,7 +973,89 @@ class Setup(unittest.TestCase):
         setup.check_small_fixes(self.proj, rep)
         self.assertEqual([l for l, _ in rep.lines], ["OK"])
 
+    def guard_report(self, path_dirs=(), harness=None, fix=False):
+        """Run check_guard with PATH reset to the system's plus `path_dirs` in front; returns the report lines."""
+        base = [d for d in os.environ["PATH"].split(os.pathsep) if "tools/agents/guard" not in d]
+        rep = setup.Report()
+        with mock.patch.dict(os.environ, PATH=os.pathsep.join([*map(str, path_dirs), *base])):
+            setup.check_guard(self.proj, rep, harness, fix)
+        return rep.lines
+
+    def installed(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        return self.proj / ".claude/settings.local.json"
+
+    def test_check_guard_ok_when_the_shim_is_first_on_path(self):
+        self.installed()
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        shutil.copy2(self.proj / "tools/agents/guard/gh", bindir / "gh")
+        guard_dir = self.proj / "tools/agents/guard"
+        lines = self.guard_report([guard_dir, bindir])
+        self.assertEqual([l for l, _ in lines], ["OK"])
+        self.assertIn("gh guard is first on PATH", lines[0][1])
+        self.assertTrue(setup.is_guard_shim(str(guard_dir / "gh")))
+        self.assertFalse(setup.is_guard_shim(str(bindir / "gh")), "a copy outside tools/agents/guard isn't the shim")
+        self.assertFalse(setup.is_guard_shim(None))
+        self.assertEqual([l for l, _ in self.guard_report([guard_dir], harness="OpenCode")], ["OK"])
+
+    def test_check_guard_ok_when_the_hook_has_run(self):
+        self.installed().unlink()                                   # as if the PATH setting weren't there
+        self.assertEqual([l for l, _ in self.guard_report()], ["WARN"])
+        (self.proj / ".git/baton-guard-seen-hook").touch()
+        lines = self.guard_report()
+        self.assertEqual([l for l, _ in lines], ["OK"])
+        self.assertIn("PreToolUse hook has run", lines[0][1])
+        self.assertEqual([l for l, _ in self.guard_report(harness="OpenCode")], ["FAIL"], "the hook is Claude's only")
+        (self.proj / ".git/baton-guard-seen-hook").unlink()
+        (self.proj / ".git/baton-guard-seen-path").touch()
+        self.assertEqual([l for l, _ in self.guard_report()], ["WARN"], "the PATH marker doesn't prove the hook ran")
+
+    def test_check_guard_warns_with_the_exact_fix_when_neither_route_is_seen(self):
+        self.installed().unlink()
+        (level, msg), = self.guard_report(harness="Claude Code")
+        self.assertEqual(level, "WARN")
+        self.assertIn("gh guard not seen", msg)
+        self.assertIn("blocked by policy", msg)
+        self.assertIn("setup.py check --fix", msg)
+        self.assertIn(f'PATH="{(self.proj / "tools/agents/guard").resolve()}:$PATH" claude', msg)
+
+    def test_check_guard_says_restart_when_the_setting_is_written_but_not_loaded(self):
+        self.installed()
+        (level, msg), = self.guard_report()
+        self.assertEqual(level, "WARN")
+        self.assertIn("not active in this session yet", msg)
+
+    def test_install_and_fix_write_the_claude_path_setting_and_it_is_not_committed(self):
+        f = self.installed()
+        guard_dir = str(self.proj / "tools/agents/guard")
+        self.assertEqual(json.loads(f.read_text())["env"]["PATH"].split(os.pathsep)[0], guard_dir, "install writes it")
+        self.assertIn(".claude/settings.local.json", (self.proj / ".gitignore").read_text().splitlines())
+        f.write_text(json.dumps({"env": {"FOO": "1"}, "permissions": {"allow": ["Bash(ls)"]}}))
+        self.guard_report([guard_dir], fix=True)
+        cfg = json.loads(f.read_text())
+        self.assertEqual((cfg["env"]["FOO"], cfg["permissions"]["allow"]), ("1", ["Bash(ls)"]), "other keys kept")
+        path = cfg["env"]["PATH"].split(os.pathsep)
+        self.assertEqual((path[0], path.count(guard_dir)), (guard_dir, 1), "no duplicate guard entries")
+        f.write_text("not json")
+        rep = setup.Report()
+        setup.ensure_claude_path(self.proj, rep, True)
+        self.assertEqual(f.read_text(), "not json", "a file we can't parse is left alone")
+        self.assertEqual([l for l, _ in rep.lines], ["WARN"])
+
+    def test_check_without_fix_never_writes_the_setting(self):
+        self.installed().unlink()
+        self.guard_report()
+        self.assertFalse((self.proj / ".claude/settings.local.json").exists())
+
+    def test_marker_names_match_between_the_shim_and_setup(self):
+        for route in ("hook", "path"):
+            self.assertFalse(setup.guard_seen(self.proj, route))
+            guard.record_seen(route, str(self.proj))
+            self.assertTrue(setup.guard_seen(self.proj, route), route)
+
     def test_skills_resolved_by_path(self):
+
         skills = self.ws / ".agents/skills"
         cfg = json.loads((TPL / "docs/agents/skills.json").read_text())
         for name in cfg["required"]:

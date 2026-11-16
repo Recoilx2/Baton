@@ -120,7 +120,7 @@
       "skills": [
         "bt-diagnosing-bugs"
       ],
-      "limit": "ticket.py note --keyword Ladder refuses past ladders_per_ticket; one second opinion per ladder",
+      "limit": "ticket.py note --keyword Ladder refuses past ladders_per_ticket",
       "exits": {
         "fixed": "build",
         "still-failing": "owner:stuck",

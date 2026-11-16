@@ -20,7 +20,8 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   `python3 tools/agents/ticket.py` (labels, claims, handoffs, reviews,
   merges, closes). The one exception is `gh pr create` (`bt-pr`); the
   guard allows it.
-- **All work** starts with the `bt-work` skill (the router); load only the
+- **All work** starts with `python3 tools/agents/setup.py check --quick`
+  (hooks may not run it), then the `bt-work` skill (the router); load only the
   step file it points to. Use the `bt-` skills, not Matt Pocock's originals.
   If a skill can't be invoked, read `.claude/skills/<name>/SKILL.md` (or
   `.agents/skills/<name>/SKILL.md`) and follow it.

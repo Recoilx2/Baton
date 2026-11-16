@@ -10,3 +10,4 @@
 **Questions:** <for the owner, in decision format, or "none">
 **Suggested skills:** <for the next step, or "none">
 <!-- `ticket.py` signs it: no signature line here. -->
+<!-- Redact every secret as `<REDACTED>` in Proof and anywhere output is pasted. -->

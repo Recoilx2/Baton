@@ -104,6 +104,48 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Hook-free guard and session start, detected not assumed (2026-11-16,
+  contract 4.5).** MINOR. The owner's enterprise Claude Code runs a
+  managed-hooks-only policy, so project and user hooks never run: the
+  PreToolUse gh guard and the SessionStart `setup.py check --quick` silently
+  did not exist, while the docs said the guard was active in Claude Code.
+  Changes:
+  - Running `setup.py check --quick` is now the explicit first step of every
+    session (`AGENTS.md`, `bt-work`, `orchestrator.md`); the hook is a bonus.
+  - The `gh` shim on PATH is the primary, harness-agnostic guard. The shim
+    and the hook each drop an empty marker file, `baton-guard-seen-path` or
+    `-hook`, in `git rev-parse --git-common-dir`: never committed, shared by
+    every worktree, present in any repo, and writable without a gitignore
+    edit. It is written best effort (any error swallowed) and found without
+    running git; activity, not clocks. `setup.py check` is OK if `gh`
+    resolves to the shim, else OK if the hook marker exists, else WARN that
+    the guard has not been seen (possibly hooks blocked by policy) with the
+    exact fix.
+  - Claude Code PATH, tried with the VS Code extension's bundled binary
+    (2.1.325, headless `-p`, `--allowedTools "Bash(which gh)"`, a clone of the
+    sandbox repo, no GitHub writes). Launching with
+    `PATH="$PWD/tools/agents/guard:$PATH"` resolved `which gh` to the shim, and
+    so did `env.PATH` in `.claude/settings.local.json`, despite the login-shell
+    snapshot. Chosen: the settings file, because it needs no discipline at
+    launch and covers the CLI and the extension; `setup.py install` and
+    `check --fix` write it (gitignored; the value is a literal PATH, so rerun
+    after PATH changes). Not chosen: `CLAUDE_ENV_FILE`, which only hooks can
+    write, so it fails under this policy (from the docs, unverified here); the
+    extension's `claudeCode.environmentVariables` setting works per user but
+    is untested and per machine. Unverified: `$PATH` expansion inside `env`
+    values, and a profile that re-orders PATH after the snapshot.
+  - Two owner-approved template changes ride along (2026-11-16). The failure
+    ladder's step 5, a second opinion from a different model (OpenCode's
+    `moa`), is removed and the ladder is now diagnose, fix, still failing,
+    stuck: not every harness can ask another model, it takes a lot of
+    configuring, and an implementer sub-agent can't start sub-agents anyway
+    (the ladder loop's limit in `loops.json` loses "one second opinion per
+    ladder"). Older entries above that mention it are history. The handoff
+    template gains a comment to redact secrets as `<REDACTED>` in Proof and
+    anywhere output is pasted: decision 7 borrowed Matt's redaction rule, but
+    it never reached the template.
+  - Master test tooling only: the mutation check runs mutants in parallel
+    (`-j/--jobs`).
 - **Orchestrator keeps going; batch end is prompted; `next` limits and idle
   checks (2026-11-16, contract 4.4).** MINOR: four fixes found by reading
   the code.

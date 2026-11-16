@@ -25,7 +25,12 @@ are in `project.json`.
 <!-- Filled in by the orchestrator at setup, one `- <Harness>: ...` line each
 (`- OpenCode: not used` if so; setup check stops warning once it's there):
 where the harness keeps its rules, hooks and session logs, and how the gh
-guard is put first on its PATH.
+guard is put first on its PATH. Claude Code (CLI and VS Code extension), with
+no hooks needed: `python3 tools/agents/setup.py check --fix` sets `env.PATH`
+in `.claude/settings.local.json` (machine-local, gitignored; verified to put
+the shim first for the Bash tool); alternatively launch the CLI as
+`PATH="$PWD/tools/agents/guard:$PATH" claude`. `CLAUDE_ENV_FILE` is for
+hooks only, so it fails under a managed-hooks-only policy.
 AGENT_SIGNATURE (`<role> · <harness> · <model>`, `<model>` a short display
 name such as "Opus 5.5") is per session and per sub-agent, set at launch or
 passed as `--as`: record how this harness sets it for a sub-agent. Shell state
