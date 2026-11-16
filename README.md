@@ -185,13 +185,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 364 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 284 |
 | `bt-work` (the router skill) | Starting any work | 534 |
 | One step file | At that step | 144–559 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 470 |
+| `orchestrator.md` | Orchestrator only | 530 |
 | `contract.md` | Looking up a GitHub rule | 2,076 |
-| `DESIGN.md` | Never | 9,702 |
+| `DESIGN.md` | Never | 9,791 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
