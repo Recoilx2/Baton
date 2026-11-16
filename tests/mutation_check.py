@@ -17,6 +17,7 @@ G = "template/tools/agents/guard/gh"
 S = "template/tools/agents/setup.py"
 P = "template/docs/agents/project.json"
 H = "template/tools/agents/hooks/"
+TIMEOUT = 300   # seconds per mutant; the suite takes about 20
 
 MUTATIONS = [
     ("lint-event always passes", T, "    return 1 if problems else 0\n\n\n# ----", "    return 0\n\n\n# ----"),
@@ -163,6 +164,19 @@ MUTATIONS = [
     ("setup doesn't ask for the Small fixes spec", S, 'rep.warn("small_fixes_spec not set', 'rep.ok("small_fixes_spec not set'),
     ("evidence committed by default", P, '"evidence_dir": null', '"evidence_dir": "evidence"'),
     ("small fixes spec preset", P, '"small_fixes_spec": null', '"small_fixes_spec": 1'),
+    ("next never prompts batch end", T, "    if job:                                             # ends the batch", "    if False:                                           # ends the batch"),
+    ("batch end prompted by an older report", T, 'if spec is None or not any(c["createdAt"] > started for c in reports):', "if spec is None or not reports:"),
+    ("batch end prompted without a Batch report", T, 'if spec is None or not any(c["createdAt"] > started for c in reports):', "if spec is None:"),
+    ("batch end ignores the start note's ticket list", T, 'if m else ",".join(str(i["number"]) for i in members)', 'if False else ",".join(str(i["number"]) for i in members)'),
+    ("batch end offered to implementers", T, "                return f\"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md.\"\n        return None\n", "                return f\"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md.\"\n        return batch_end_job(ctx, issues, by_n)\n"),
+    ("pr list without --limit", T, '"gh", "pr", "list", "--state", "open", "--limit", "300", "--json",', '"gh", "pr", "list", "--state", "open", "--json",'),
+    ("idle checks always run the full check", T, '        if not checked or stamp is None or stamp != seen:', "        if True:"),
+    ("idle checks never re-check after a change", T, '        if not checked or stamp is None or stamp != seen:', "        if not checked or stamp is None:"),
+    ("idle checks skip the full check when the probe fails", T, '        if not checked or stamp is None or stamp != seen:', "        if not checked or stamp != seen:"),
+    ("orchestrator ends its turn with work in flight", T, '    if info["flight"]:\n        return (f" Work is still', '    if False:\n        return (f" Work is still'),
+    ("orchestrator wait outlasts the work in flight", T, '        if a.role == "orchestrator" and not info["flight"]:', "        if False:"),
+    ("PRs into main count as in flight", T, "    owner += [f\"PR #{p['number']} (into {ctx.main})\" for p in prs if p[\"baseRefName\"] == ctx.main]\n", "    pass\n"),
+    ("in-flight ignores needs-review", T, 'elif s in ("in-progress", "needs-review") or active_batch', 'elif s in ("in-progress",) or active_batch'),
 ]
 
 
@@ -180,10 +194,13 @@ def main() -> int:
             shutil.rmtree(work)
             continue
         f.write_text(text.replace(old, new))
-        r = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
-                           cwd=copy, capture_output=True, text=True)
-        caught = r.returncode != 0
-        print(f"{'caught ' if caught else 'MISSED '} {name}")
+        try:
+            r = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
+                               cwd=copy, capture_output=True, text=True, timeout=TIMEOUT)
+            caught, how = r.returncode != 0, ""
+        except subprocess.TimeoutExpired:           # a mutant that makes the suite spin is caught too
+            caught, how = True, " (timeout)"
+        print(f"{'caught' + how if caught else 'MISSED'} {name}")
         if not caught:
             survivors.append(name)
         shutil.rmtree(work)

@@ -10,12 +10,12 @@ the suite when it goes stale:
 | Layer | Loaded when | Words |
 |---|---|---|
 | AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 284 |
-| `bt-work` (the router skill) | Starting any work | 534 |
+| `bt-work` (the router skill) | Starting any work | 544 |
 | One step file | At that step | 144–559 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 530 |
-| `contract.md` | Looking up a GitHub rule | 2,101 |
-| `DESIGN.md` | Never | 10,099 |
+| `orchestrator.md` | Orchestrator only | 611 |
+| `contract.md` | Looking up a GitHub rule | 2,134 |
+| `DESIGN.md` | Never | 10,427 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -44,7 +44,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 130 of 130 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 143 of 143 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 

@@ -20,7 +20,8 @@
         "next"
       ],
       "exits": {
-        "routed": "router"
+        "routed": "router",
+        "owner-only": "end"
       }
     },
     "implementer-start": {

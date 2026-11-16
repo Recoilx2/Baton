@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 4.3
+Contract-Version: 4.4
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -97,7 +97,7 @@ Allowed moves (anything else is refused):
 | Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
-| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; `--wait` keeps checking every `--every` seconds, default 120; run it in the background, because tool calls time out) |
+| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; for the orchestrator a stderr line says whether work is in flight or only the owner can unblock; `--wait` keeps checking every `--every` seconds, default 120, with one cheap call per check and a full check only when the repo changed; run it in the background, because tool calls time out) |
 | Stale claims | `ticket.py stale [--release]` |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 

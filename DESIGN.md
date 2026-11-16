@@ -104,6 +104,37 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Orchestrator keeps going; batch end is prompted; `next` limits and idle
+  checks (2026-11-16, contract 4.4).** MINOR: four fixes found by reading
+  the code.
+  1. `orchestrator.md` step 3 said to repeat `next` "until it prints nothing",
+     but `next` prints nothing while implementers work, so the orchestrator
+     ended its turn mid-batch and the owner could not just talk to it. Now,
+     when `next` prints nothing, the orchestrator reads a stderr line:
+     work in flight (a ticket in progress or needs-review, or a batch
+     running) means wait with `next --wait`; only the owner can unblock what
+     is left, or nothing left, means stop. The line is the smallest read-only
+     answer: `status` lists the groups but doesn't say which wait on the
+     owner, and `next --role owner` lists only owner-state tickets, not
+     in-flight work or PRs into `main`. With `--wait`, the orchestrator's
+     wait also ends early when nothing is in flight. `batch.md`,
+     `bt-implement-spec` and `bt-work` no longer assume "nothing printed"
+     means done for the orchestrator.
+  2. Nothing prompted `batch end` in two-harness mode: PRs into `batch/*`
+     are skipped and nothing read the implementer's `Batch report`. `next`
+     now prints the `batch end` command (tickets from the `Batch` note) when
+     a batch has a report after its start and no `Batch ended`. It comes
+     first, since ending the batch opens the PR the orchestrator reviews.
+  3. `next` listed open PRs without `--limit`, so `gh` cut the list at 30
+     and hid PRs. It now passes `--limit 300`; every other `gh issue list`
+     and `gh pr list` already had one.
+  4. `next --wait` re-ran the full check every `--every` seconds (several
+     list calls with comments, plus the survey). It now makes one call for
+     the newest-updated issue or PR and runs the full check only when its
+     number or `updated_at` changed (always once first; also when that call
+     fails). No ETags, and the exit code stays 0.
+  The relay loop (starting other harnesses) is deliberately deferred to a
+  separate change, which the owner decides.
 - **Sync PR template; master dirty check limited to `template/` (2026-11-16,
   contract 4.3).** MINOR: a template fix and a check fix. Found syncing two
   projects to 4.2. `setup-pr.md` claimed to cover syncs but only described an

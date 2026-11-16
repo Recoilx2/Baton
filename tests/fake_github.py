@@ -35,6 +35,7 @@ class FakeGitHub:
         self.merge_alters_patch = False           # ... or changes the PR's own diff
         self.verify_fails = False                 # the verify command fails on the merged result
         self.scratch: dict[str, dict] = {}        # scratch worktrees made by `merge`
+        self.probes = 0                           # cheap `issues?sort=updated` calls answered
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
 
     # clock -----------------------------------------------------------------
@@ -65,7 +66,7 @@ class FakeGitHub:
         n = self.next; self.next += 1
         self.items[n] = {"kind": "pr", "number": n, "title": title, "body": body, "state": "OPEN",
                          "headRefName": head, "baseRefName": base, "comments": [],
-                         "mergeCommit": None, "mergedAt": None}
+                         "mergeCommit": None, "mergedAt": None, "createdAt": self.iso()}
         return n
 
     def raw_label(self, n: int, name: str):
@@ -92,6 +93,12 @@ class FakeGitHub:
                 "headRefName": p["headRefName"], "headRefOid": self.heads.get(p["headRefName"]),
                 "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
                 "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"]}
+
+    def updated_at(self, item: dict) -> str:
+        """What GitHub's `updated_at` would say: the latest thing that happened to the item."""
+        times = [item.get("createdAt", ""), item.get("touched", ""), item.get("mergedAt") or ""]
+        times += [c["createdAt"] for c in item["comments"]] + [e["created_at"] for e in item.get("events", [])]
+        return max(times)
 
     def open_blockers(self, n: int) -> int:
         return sum(1 for b in self.items[n]["blocked_by"] if self.items[b]["state"] == "OPEN")
@@ -232,17 +239,19 @@ class FakeGitHubRunner(ticket.Runner):
                     item["blocked_by"].add(int(rest[i + 1]))
                 if a == "--body-file":
                     item["body"] = input
+            item["touched"] = g.iso()
             return ""
         if verb == "comment":
             n = int(rest[0]); g.tick()
             g.items[n]["comments"].append({"body": input, "createdAt": g.iso()})
             return ""
         if verb == "close":
-            n = int(rest[0]); g.tick()
+            n = int(rest[0]); g.tick(); g.items[n]["touched"] = g.iso()
             g.items[n]["state"] = "CLOSED"
             g.items[n]["stateReason"] = "COMPLETED" if _opt(rest, "--reason") == "completed" else "NOT_PLANNED"
             return ""
         if verb == "reopen":
+            g.tick(); g.items[int(rest[0])]["touched"] = g.iso()
             g.items[int(rest[0])]["state"] = "OPEN"
             return ""
         if verb == "list":
@@ -256,7 +265,7 @@ class FakeGitHubRunner(ticket.Runner):
                 if label and label not in i["labels"]:
                     continue
                 out.append(g.issue_view(i["number"]))
-            return json.dumps(out)
+            return json.dumps(out[::-1][:int(_opt(rest, "--limit", 30))])   # gh lists 30, newest first, unless told
         raise AssertionError(f"unexpected gh issue {verb}")
 
     # -- gh pr ------------------------------------------------------------
@@ -278,7 +287,7 @@ class FakeGitHubRunner(ticket.Runner):
             n = g.next; g.next += 1
             g.items[n] = {"kind": "pr", "number": n, "title": _opt(rest, "--title"), "body": input,
                           "state": "OPEN", "headRefName": _opt(rest, "--head"), "baseRefName": _opt(rest, "--base"),
-                          "comments": [], "mergeCommit": None, "mergedAt": None}
+                          "comments": [], "mergeCommit": None, "mergedAt": None, "createdAt": g.iso()}
             return f"https://github.com/o/demo/pull/{n}\n"
         if verb == "checks":
             return json.dumps(g.checks.get(int(rest[0]), []))
@@ -303,13 +312,18 @@ class FakeGitHubRunner(ticket.Runner):
             return ""
         if verb == "list":
             state = _opt(rest, "--state", "open").upper()
-            return json.dumps([g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"
-                               and (state == "ALL" or i["state"] == state)])
+            rows = [g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"
+                    and (state == "ALL" or i["state"] == state)]
+            return json.dumps(rows[::-1][:int(_opt(rest, "--limit", 30))])   # gh lists 30, newest first, unless told
         raise AssertionError(f"unexpected gh pr {verb}")
 
     # -- gh api -----------------------------------------------------------
     def _api(self, rest):
         g = self.gh
+        if rest[0].split("?")[0].endswith("/issues") and "sort=updated" in rest[0]:
+            g.probes += 1                              # the cheap idle check `next --wait` makes
+            newest = sorted(g.items.values(), key=lambda i: (g.updated_at(i), i["number"]), reverse=True)[:1]
+            return json.dumps([{"number": i["number"], "updated_at": g.updated_at(i)} for i in newest])
         if rest[0] == "--method" and rest[1] == "POST" and rest[2].endswith("/git/refs"):
             ref = _opt(rest, "-f", "").removeprefix("ref=refs/heads/")
             sha = [x for x in rest if x.startswith("sha=")][0].removeprefix("sha=")

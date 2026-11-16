@@ -39,7 +39,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 5. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency. A stuck ticket stops only the tickets that depend on it; carry on with the rest.
 
-6. Once every ticket is merged or stuck, stop building. Leave the review to the orchestrator, which reviews the whole batch diff (`docs/agents/steps/review.md`).
+6. Once every ticket is merged or stuck, stop building. Leave the batch end and review to the orchestrator (`ticket.py next --role orchestrator` names them once the Batch report of step 7 is posted), which reviews the whole batch diff (`docs/agents/steps/review.md`).
 
 7. Resolve each ticket with a handoff (`python3 tools/agents/ticket.py handoff <n> --file .work/tickets/<n>/handoff.md`, from `docs/agents/templates/handoff.md`): merged tickets carry the `done` handoff from build step 9, and a ticket that hit the failure ladder already has its `stuck` one; post a handoff only on tickets still `in-progress`. Tickets stay open; the close rules belong to the orchestrator. Then tell the orchestrator with `python3 tools/agents/ticket.py note <spec> --keyword "Batch report" --file .work/batch-report.md`: what landed, what's stuck, the target branch, and every ticket's handoff **Decisions** entry, each with what it costs if wrong. That list is the only place the decisions you took on the owner's behalf reach them.
 

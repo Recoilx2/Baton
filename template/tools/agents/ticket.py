@@ -1453,8 +1453,10 @@ def owner_answered(comments: list[dict]) -> bool:
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
 
 
-def next_job(ctx, role: str) -> str | None:
-    """The one job that is `role`'s turn, as an instruction any agent can follow."""
+def next_job(ctx, role: str, info: dict | None = None) -> str | None:
+    """The one job that is `role`'s turn, as an instruction any agent can follow.
+    `info`, if given, is filled in for the orchestrator with what is still in
+    flight and what waits on the owner (see `idle_note`)."""
     issues = sorted(ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
                                 "number,title,body,labels,comments,state,createdAt"]) or [],
                     key=lambda i: i["number"])
@@ -1467,7 +1469,7 @@ def next_job(ctx, role: str) -> str | None:
     if role == "owner":
         waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
         return "\n".join(waiting) or None
-    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--json",
+    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
                              "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]) or [],
                  key=lambda p: p["number"])
 
@@ -1496,6 +1498,11 @@ def next_job(ctx, role: str) -> str | None:
             if not ctx.open_blockers(i):
                 return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md."
         return None
+    if info is not None:
+        info.update(in_flight_and_owner(ctx, issues, prs))
+    job = batch_end_job(ctx, issues, by_n)
+    if job:                                             # ends the batch, which opens the PR to review
+        return job
     for p in prs:                                       # orchestrator
         if p["baseRefName"] == ctx.main or p["baseRefName"].startswith("batch/"):
             continue                                    # main waits for "ship it"; batch/* is the implementer's
@@ -1515,6 +1522,62 @@ def next_job(ctx, role: str) -> str | None:
                 and not lint_ticket(i["body"]):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
     return survey_due(ctx)
+
+
+def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
+    """A batch whose implementer has posted the `Batch report` and which the
+    orchestrator hasn't ended: `batch end` is the orchestrator's turn."""
+    batches: dict[str, list[dict]] = {}
+    for i in issues:
+        target = active_batch(i["comments"], ctx.orch)
+        if target:
+            batches.setdefault(target, []).append(i)
+    for target, members in sorted(batches.items()):
+        spec = parent_of(members[0]["body"])
+        started = max(c["createdAt"] for i in members
+                      for c in keyword_comments(i["comments"], KW_BATCH, by=ctx.orch) if field(c["body"], "Target") == target)
+        reports = keyword_comments(by_n.get(spec, {}).get("comments", []), "Batch report", by="implementer")
+        if spec is None or not any(c["createdAt"] > started for c in reports):
+            continue
+        listed = [c for c in keyword_comments(members[0]["comments"], KW_BATCH, by=ctx.orch)
+                  if field(c["body"], "Target") == target]
+        m = re.search(r"^Tickets:\s*(.+)$", listed[-1]["body"], re.M)
+        nums = ",".join(re.findall(r"\d+", m.group(1))) if m else ",".join(str(i["number"]) for i in members)
+        return (f"End batch on spec #{spec}: `ticket.py batch end --tickets {nums} --spec {spec} "
+                f"--probes \"<command> green N/N\"`, then steps/batch.md (Orchestrator, at the end).")
+    return None
+
+
+def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
+    """What keeps the orchestrator working (in-progress or needs-review tickets,
+    a running batch) and what only the owner can move (owner states; PRs into main)."""
+    into_main: set[int] = set()
+    for p in prs:
+        if p["baseRefName"] == ctx.main:
+            into_main |= set(closing_refs(p["body"]))
+    flight, owner = [], []
+    for i in issues:
+        names = label_names(i["labels"])
+        s = status_of(names, ctx.labels)
+        s = s[0] if len(s) == 1 else ""
+        if "spec" in names:
+            continue
+        if s in OWNER_STATES or (s == "needs-review" and i["number"] in into_main):
+            owner.append(f"#{i['number']}")
+        elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
+            flight.append(f"#{i['number']} {s or 'in a batch'}")
+    owner += [f"PR #{p['number']} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
+    return {"flight": flight, "owner": sorted(set(owner))}
+
+
+def idle_note(info: dict) -> str:
+    """The sentence after "Nothing for the orchestrator": keep going, or stop."""
+    if info["flight"]:
+        return (f" Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
+                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can.")
+    if info["owner"]:
+        return f" Only the owner can unblock what is left: {', '.join(info['owner'])}. Report and stop."
+    return " Nothing is left."
 
 
 def survey_due(ctx) -> str | None:
@@ -1543,20 +1606,41 @@ def parse_duration(text: str) -> float:
     return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
 
 
+def latest_update(ctx):
+    """(number, updated_at) of the repo's most recently updated issue or PR: one
+    cheap call that changes whenever anything `next` reads changes. None if
+    that can't be told."""
+    try:
+        rows = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues?state=all&sort=updated&direction=desc&per_page=1"])
+    except ContractError:
+        return None
+    return (rows[0]["number"], rows[0]["updated_at"]) if rows else ()
+
+
 def cmd_next(ctx, a):
     """Print the job that is this role's turn; print nothing if none. Read-only.
-    With --wait, poll until one appears or the time is up."""
+    With --wait, poll until one appears or the time is up. A poll is one cheap
+    call; the full check runs again only when something in the repo changed."""
     deadline = now() + dt.timedelta(seconds=parse_duration(a.wait)) if a.wait else None
+    seen, checked, info = None, False, {}
     while True:
-        job = next_job(ctx, a.role)
-        if job:
-            print(job)
-            return 0
+        stamp = latest_update(ctx) if deadline else None
+        if not checked or stamp is None or stamp != seen:
+            info = {}
+            job = next_job(ctx, a.role, info)
+            seen, checked = stamp, True
+            if job:
+                print(job)
+                return 0
+        note = idle_note(info) if a.role == "orchestrator" else ""
         if deadline is None:
-            print(f"Nothing for the {a.role} right now.", file=sys.stderr)
+            print(f"Nothing for the {a.role} right now.{note}", file=sys.stderr)
             return 0
         if now() >= deadline:
-            print(f"Nothing for the {a.role} after {a.wait}.", file=sys.stderr)
+            print(f"Nothing for the {a.role} after {a.wait}.{note}", file=sys.stderr)
+            return 0
+        if a.role == "orchestrator" and not info["flight"]:
+            print(f"Nothing for the orchestrator.{note}", file=sys.stderr)
             return 0
         time.sleep(max(1.0, a.every))
 
