@@ -4,6 +4,8 @@ Used for the setup PR (`setup/baton`) and for contract syncs
 (`setup/sync-<version>`). No `Closes` or Probes line: lint
 exempts `setup/*` heads.
 
+Install:
+
 ```markdown
 ## Summary
 
@@ -12,6 +14,27 @@ Installs the agent contract (baton): `AGENTS.md`, `docs/agents/`,
 
 - **Contract version:** <n.n> (master commit <hash>)
 - **Verify command:** `<command>`
+- **Merge:** the owner merges this PR on GitHub. The contract applies only
+  once it's merged; agents don't merge it.
+
+— <role> · <harness> · <model>
+```
+
+Sync:
+
+```markdown
+## Summary
+
+Syncs the agent contract (baton) from <from> to <to> (master commit <hash>).
+
+- **Bump:** MINOR | MAJOR. For MAJOR: the owner approved applying it
+  (<where, when>).
+- **What changed:** one line per DESIGN.md entry between the two versions.
+- **Verify command:** `<command>` → <result>
+- **Untouched:** `docs/agents/project.md`, `project.json` and
+  `CODING_STANDARDS.md` (project-owned).
+- **After it lands:** `main` gets merged into every open `spec/*` and
+  `batch/*` branch.
 - **Merge:** the owner merges this PR on GitHub. The contract applies only
   once it's merged; agents don't merge it.
 

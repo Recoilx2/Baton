@@ -104,6 +104,19 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Sync PR template; master dirty check limited to `template/` (2026-11-16,
+  contract 4.3).** MINOR: a template fix and a check fix. Found syncing two
+  projects to 4.2. `setup-pr.md` claimed to cover syncs but only described an
+  install, so the sync agent improvised the body; it now has a second block
+  (from and to versions with the master commit, MINOR or MAJOR with the
+  owner's approval line, one line per DESIGN.md entry in between, the verify
+  result, project-owned files untouched, `main` merged into open `spec/*` and
+  `batch/*` after it lands, the merge line, the signature). `master_commit()`
+  appended `+local-changes` for any dirty file in the master copy, so an
+  unrelated tool cache like `.serena/` marked a clean sync as modified in
+  `.contract-manifest.json`. It now checks `git status --porcelain
+  --untracked-files=all -- template`: only tracked or untracked changes under
+  `template/` count, since that is what gets copied.
 - **Audit checks every `Base merged` note (2026-11-16, contract 4.2).** MINOR:
   a check. An approval stretches to cover the head a `Base merged` note names
   when its `From` is already covered, and nothing proved the note was

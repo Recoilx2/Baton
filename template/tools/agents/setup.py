@@ -86,7 +86,8 @@ def master_commit(master: Path) -> str:
     code, out = run(["git", "rev-parse", "--short", "HEAD"], cwd=master)
     if code != 0:
         return "uncommitted"
-    code2, dirty = run(["git", "status", "--porcelain"], cwd=master)
+    # Only template/ is copied, so only its changes (tracked or untracked) count.
+    code2, dirty = run(["git", "status", "--porcelain", "--untracked-files=all", "--", "template"], cwd=master)
     return out + ("+local-changes" if dirty else "")
 
 

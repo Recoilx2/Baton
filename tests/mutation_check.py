@@ -131,6 +131,8 @@ MUTATIONS = [
     ("OpenCode entry counts anywhere in project.md", S, 'm = re.search(r"^##\\s+Harness locations\\s*$(.*?)(?=^##\\s|\\Z)", text, re.M | re.S)', 'm = re.search(r"(?s)(.*)", text)'),
     ("master repo not recorded", S, '        "master_repo": master_repo(master),\n        "installed"', '        "installed"'),
     ("sync drops the master repo", S, "master_commit=master_commit(master), master_repo=master_repo(master),", "master_commit=master_commit(master),"),
+    ("master_commit ignores the template path", S, '"--untracked-files=all", "--", "template"]', '"--untracked-files=all"]'),
+    ("master_commit ignores untracked template files", S, '"--untracked-files=all", "--", "template"]', '"--untracked-files=no", "--", "template"]'),
     ("install skips the standards prompt", S, 'if not standards_rules(proj / "CODING_STANDARDS.md"):', "if False:"),
     ("approval ignores Base merged notes", T, 'if pr.get("headRefOid") not in approved_heads(last, pr.get("comments")):', 'if field(last["body"], "Head") != pr.get("headRefOid"):'),
     ("Base merged chain ignores its From", T, 'and field(c["body"], "From") in heads:', "and True:"),
