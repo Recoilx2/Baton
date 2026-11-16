@@ -4,8 +4,10 @@ ticket.py commands run against a fake gh (FakeRunner), so nothing reaches
 GitHub. setup.py runs against throwaway git repos in a temp directory.
 """
 import argparse
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import re
 import os
@@ -604,6 +606,100 @@ class BaseMergeWithRealGit(unittest.TestCase):
         with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
             self.merge(verify="false")
         self.assertEqual(self.remote_head(), head)
+
+    # -- the audit's base-merged-unverified check ---------------------------
+    def rev(self, ref):
+        return subprocess.run(["git", "rev-parse", ref], cwd=self.clone, capture_output=True, text=True).stdout.strip()
+
+    def genuine(self):
+        """A real base merge by merge_base_in, and the note ticket.py would write for it."""
+        self.base_moves("b.txt", "b\n", "bb\n")
+        (new, pid), old = self.merge()
+        return old, new, pid
+
+    def audit_notes(self, *notes):
+        comments = [{"body": n, "createdAt": f"2026-01-01T00:00:0{i}Z"} for i, n in enumerate(notes)]
+        pr = {"number": 7, "state": "OPEN", "headRefName": "ticket/2-x", "baseRefName": "main", "comments": comments}
+        return ticket.audit_base_merged(pr, ticket.Runner(self.clone))
+
+    @staticmethod
+    def note(frm, head, pid, signed=True):
+        return (f"Base merged\n\nFrom: {frm}\nHead: {head}\nBase: main\nPatch-id: {pid}\nVerify: green"
+                + ("\n\n— orchestrator · Claude Code · Opus 5.5" if signed else ""))
+
+    def test_audit_passes_a_genuine_base_merged_note(self):
+        old, new, pid = self.genuine()
+        self.assertEqual(self.audit_notes(self.note(old, new, pid)), [])
+
+    def test_audit_flags_an_unsigned_note_without_running_git(self):
+        old, new, pid = self.genuine()
+        found = self.audit_notes(self.note(old, new, pid, signed=False))
+        self.assertEqual([c for c, _ in found], ["base-merged-unverified"])
+        self.assertIn("PR #7", found[0][1])
+        self.assertIn("not signed", found[0][1])
+        found = self.audit_notes("Base merged\n\nFrom: x\n\n— orchestrator · Claude Code · Opus 5.5")
+        self.assertIn("lacks From, Head or Base", found[0][1])
+
+    def test_audit_flags_a_head_that_is_not_a_merge_of_from(self):
+        old, new, pid = self.genuine()
+        for frm, head in ((old, old), (self.rev("origin/main"), new)):     # not a merge; wrong first parent
+            with self.subTest(frm=frm[:7], head=head[:7]):
+                found = self.audit_notes(self.note(frm, head, pid))
+                self.assertEqual([c for c, _ in found], ["base-merged-unverified"])
+                self.assertIn("isn't a merge commit whose first parent is From", found[0][1])
+
+    def test_audit_flags_an_extra_commit_slipped_into_the_merge(self):
+        old, new, pid = self.genuine()
+        git("checkout", "-q", "-b", "evil", old, cwd=self.clone)
+        git("merge", "-q", "--no-commit", "--no-ff", "origin/main", cwd=self.clone)
+        f = self.clone / "a.txt"
+        f.write_text(f.read_text().replace("line 8\n", "line EIGHT\n"))           # unreviewed change rides along
+        self.commit("evil", "merge main")
+        found = self.audit_notes(self.note(old, self.rev("HEAD"), pid))
+        self.assertEqual([c for c, _ in found], ["base-merged-unverified"])
+        self.assertIn("changes the PR's own diff", found[0][1])
+
+    def test_audit_flags_a_wrong_recorded_patch_id(self):
+        old, new, pid = self.genuine()
+        found = self.audit_notes(self.note(old, new, "0" * 40))
+        self.assertIn("records patch-id", found[0][1])
+
+    def test_audit_reports_unfetchable_commits_as_unverifiable(self):
+        old, new, pid = self.genuine()
+        found = self.audit_notes(self.note(old, "ab" * 20, pid))
+        self.assertEqual([c for c, _ in found], ["base-merged-unverified"])
+        self.assertIn("unverifiable", found[0][1])
+        self.assertIn("can't be fetched", found[0][1])
+
+    def test_the_audit_command_runs_the_check_with_git(self):
+        old, new, pid = self.genuine()
+        prs = [{"number": 7, "body": "", "state": "OPEN", "baseRefName": "main", "headRefName": "ticket/2-x",
+                "mergedAt": None, "comments": [{"body": self.note(old, new, "0" * 40), "createdAt": "2026-01-01T00:00:00Z"}]}]
+
+        class Gh(ticket.Runner):
+            def json(self, args):
+                return prs if args[:3] == ["gh", "pr", "list"] else []
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {}, LABELS
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = ticket.cmd_audit(ctx, argparse.Namespace(limit=50, timeline=False))
+        self.assertEqual(rc, 1)
+        self.assertIn("[base-merged-unverified]", out.getvalue())
+
+    def test_audit_fetches_commits_it_doesnt_have(self):
+        old, new, pid = self.genuine()
+        git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.tmp / "origin.git")   # as GitHub serves PR commits
+        fresh = self.tmp / "fresh"
+        fresh.mkdir()
+        git("init", "-q", cwd=fresh)
+        git("remote", "add", "origin", str(self.tmp / "origin.git"), cwd=fresh)
+        pr = {"number": 7, "comments": [{"body": self.note(old, new, pid), "createdAt": "2026-01-01T00:00:00Z"}]}
+        self.assertEqual(ticket.audit_base_merged(pr, ticket.Runner(fresh)), [])
+
+    def test_audit_runs_no_git_for_a_pr_without_the_note(self):
+        pr = {"number": 7, "state": "OPEN", "headRefName": "ticket/2-x", "comments": [{"body": "Note\n\nhi"}]}
+        self.assertEqual(ticket.audit_base_merged(pr, None), [])
 
 
 class Setup(unittest.TestCase):

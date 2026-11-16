@@ -1043,6 +1043,15 @@ def patch_id(r, wt: Path, a: str, b: str) -> str:
     return out[0]
 
 
+def own_change_ids(r, wt: Path, old: str, new: str, base_tip: str) -> tuple[str, str]:
+    """The PR's own change before and after a base merge: the patch-id of merge-base(old, base_tip)..old
+    and of base_tip..new. Equal means the merge left the reviewed diff alone. `base_tip` is the base
+    commit merged in: origin/<base> when merging, the merge commit's second parent when auditing.
+    The one comparison both merge_base_in and the audit make."""
+    old_base = r.run(["git", "-C", str(wt), "merge-base", old, base_tip]).strip()
+    return patch_id(r, wt, old_base, old), patch_id(r, wt, base_tip, new)
+
+
 def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
     """Merge the PR's base into its branch in a scratch worktree (never the implementer's),
     and push the merge commit. Refuses on any conflict, if the PR's own change differs
@@ -1064,8 +1073,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
             raise ContractError(f"Merging '{base}' into '{head}' conflicts; send the ticket back so its "
                                 f"implementer merges it in: `ticket.py set <n> ready-for-agent --note ...`")
         new = r.run(["git", "-C", str(wt), "rev-parse", "HEAD"]).strip()
-        old_base = r.run(["git", "-C", str(wt), "merge-base", old, f"origin/{base}"]).strip()
-        before, after = patch_id(r, wt, old_base, old), patch_id(r, wt, f"origin/{base}", new)
+        before, after = own_change_ids(r, wt, old, new, f"origin/{base}")
         if before != after:
             raise ContractError(f"After merging '{base}', PR #{n}'s own change is no longer the approved diff "
                                 f"(patch-id {before} → {after}); it needs a new review")
@@ -1780,8 +1788,61 @@ def audit_issue(issue: dict, cfg: dict, stale_hours: float, at: dt.datetime,
     return out
 
 
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def audit_base_merged(pr: dict, r) -> list[tuple[str, str]]:
+    """Check every `Base merged` note on a PR is one `merge` wrote: signed, with From/Head/Base,
+    Head a two-parent merge whose first parent is From, and the recorded patch-id equal to a
+    recomputation, with the PR's own change the same before and after. Without it, anyone could
+    post the note and stretch an approval to unreviewed commits. Git runs only for PRs with a note;
+    commits that can't be fetched are reported as unverifiable. With r=None, only the checks that
+    need no git run."""
+    out, n = [], pr["number"]
+    for c in pr.get("comments") or []:
+        if first_line(c.get("body", "")) != KW_BASE_MERGED:
+            continue
+        body, label = c.get("body", ""), f"PR #{n}: '{KW_BASE_MERGED}' note of {c.get('createdAt', '?')}"
+
+        def bad(reason, unverifiable=False):
+            out.append(("base-merged-unverified",
+                        f"{label} is unverifiable: {reason}" if unverifiable else f"{label} {reason}"))
+        if not parse_signature(body):
+            bad("is not signed")
+            continue
+        frm, head, base = field(body, "From"), field(body, "Head"), field(body, "Base")
+        if not (frm and head and base):
+            bad("lacks From, Head or Base")
+            continue
+        if r is None:
+            continue
+        if not (FULL_SHA.fullmatch(frm) and FULL_SHA.fullmatch(head)):
+            bad("has a From or Head that isn't a full commit SHA")
+            continue
+        try:
+            for sha in (head, frm):                 # Head first: fetching it brings From with it
+                if not r.ok(["git", "cat-file", "-e", f"{sha}^{{commit}}"]):
+                    r.ok(["git", "fetch", "--quiet", "origin", sha])
+                    if not r.ok(["git", "cat-file", "-e", f"{sha}^{{commit}}"]):
+                        raise ContractError(f"commit {sha[:12]} can't be fetched from origin")
+            parents = r.run(["git", "rev-list", "--parents", "-n", "1", head]).split()[1:]
+            if len(parents) != 2 or parents[0] != frm:
+                bad(f"Head {head[:12]} isn't a merge commit whose first parent is From {frm[:12]}")
+                continue
+            before, after = own_change_ids(r, r.cwd, frm, head, parents[1])
+        except (ContractError, OSError) as e:
+            bad(str(e)[:200], unverifiable=True)
+            continue
+        recorded = field(body, "Patch-id")
+        if before != after:
+            bad(f"changes the PR's own diff (patch-id {before} before the merge, {after} after)")
+        elif recorded != after:
+            bad(f"records patch-id {recorded}, but recomputing gives {after}")
+    return out
+
+
 def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
-             orchestrator: str | None = None) -> list[tuple[str, str]]:
+             orchestrator: str | None = None, runner=None) -> list[tuple[str, str]]:
     out, n = [], pr["number"]
     merged = bool(pr.get("mergedAt"))
     head = pr.get("headRefName")
@@ -1810,7 +1871,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
         if not good and not batch:
             out.append(("merged-without-approval", f"PR #{n} merged without a valid signed Approved "
                         "and not in an orchestrator's batch run"))
-    return out
+    return out + audit_base_merged(pr, runner)
 
 
 def summarise(violations: list[tuple[str, str]]) -> dict[str, int]:
@@ -1836,7 +1897,7 @@ def cmd_audit(ctx, a):
                                  "--paginate"]) or []
         found += audit_issue(i, ctx.labels, hours, at, events, ctx.orch)
     for p in prs:
-        found += audit_pr(p, by_number, ctx.main, ctx.orch)
+        found += audit_pr(p, by_number, ctx.main, ctx.orch, ctx.r)
     counts = summarise(found)
     print(f"Audit of {len(issues)} issues and {len(prs)} PRs: {len(found)} violation(s)")
     for check, count in sorted(counts.items()):

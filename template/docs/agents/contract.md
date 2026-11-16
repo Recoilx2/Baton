@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 4.1
+Contract-Version: 4.2
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -190,6 +190,9 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   "Base merged by ticket.py; approved diff unchanged (patch-id …); verify
   green". Any other push, including an agent's own base merge, needs a new
   approval. `main` still needs the owner's go-ahead.
+  `ticket.py audit` re-checks every `Base merged` note (check
+  `base-merged-unverified`): signed; Head a merge of From; patch-id
+  recomputed and the PR's own change unchanged; commits fetchable.
 - Who approves:
   - Ticket PRs: the other role than the author's (a tag doesn't make a
     different role). The same harness and model may play both roles; the
