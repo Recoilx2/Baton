@@ -846,6 +846,31 @@ class Setup(unittest.TestCase):
         shutil.rmtree(self.master / ".git")
         self.assertIsNone(setup.master_repo(self.master))
 
+    def master_commit_in_fresh_repo(self):
+        git("init", "-q", cwd=self.master)
+        git("add", "-A", cwd=self.master)
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x", cwd=self.master)
+        return setup.master_commit(self.master)
+
+    def test_master_commit_ignores_changes_outside_template(self):
+        self.master_commit_in_fresh_repo()
+        (self.master / ".serena").mkdir()
+        (self.master / ".serena/cache").write_text("x")
+        (self.master / "README.md").write_text("changed")
+        self.assertNotIn("+local-changes", setup.master_commit(self.master))
+
+    def test_master_commit_flags_a_modified_template_file(self):
+        self.master_commit_in_fresh_repo()
+        with (self.master / "template/AGENTS.md").open("a") as f:
+            f.write("\nedit\n")
+        self.assertTrue(setup.master_commit(self.master).endswith("+local-changes"))
+
+    def test_master_commit_flags_an_untracked_template_file(self):
+        self.master_commit_in_fresh_repo()
+        (self.master / "template/docs/agents/newdir").mkdir()
+        (self.master / "template/docs/agents/newdir/new.md").write_text("x")
+        self.assertTrue(setup.master_commit(self.master).endswith("+local-changes"))
+
     def test_install_without_a_readable_master_remote_records_null(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
