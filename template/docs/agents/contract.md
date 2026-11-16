@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 3.0
+Contract-Version: 3.1
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -91,11 +91,12 @@ Allowed moves (anything else is refused):
 | Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
-| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; `--wait` keeps checking every `--every` seconds, default 120) |
+| Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; `--wait` keeps checking every `--every` seconds, default 120; run it in the background, because tool calls time out) |
 | Stale claims | `ticket.py stale [--release]` |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
-Add `--dry-run` to any command to print the `gh` calls instead of making them.
+Put `--dry-run` before the subcommand to print the `gh` calls instead of making
+them: `ticket.py --dry-run merge <pr>`.
 
 ## Tickets
 

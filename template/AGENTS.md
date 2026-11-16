@@ -25,7 +25,8 @@ repeat a fix that failed.
   step file it points to. Use the `bt-` skills, not Matt Pocock's originals
   of the same name.
 - **Writing to the owner:** `docs/agents/reporting.md`.
-- **Temp files** go in `.work/`; worktrees go where `ticket.py worktree`
+- **Temp files** go in `.work/` (gitignored); a ticket's `.work/tickets/<n>/`
+  lives in that ticket's worktree. Worktrees go where `ticket.py worktree`
   says. Name anything written elsewhere in your handoff.
 - **Numbers** are computed by code or read from tool output you just ran
   (name the command). Otherwise write "unmeasured".

@@ -1,7 +1,7 @@
 **Status:** done | partial | stuck
 **Effect:** <what now works or doesn't, in product terms>
 **Did:** <summary of the change>; PR #<n>
-**State:** branch <name> @ <commit>; worktree <path or none>; .work/tickets/<n>/ <kept or cleaned>; written outside the project: <paths or none>
+**State:** branch <name> @ <commit hash from `git rev-parse --short HEAD`, never the word HEAD>; worktree <path or none>; .work/tickets/<n>/ <kept or cleaned>; written outside the project: <paths or none>
 **Proof:** <command> → <result it printed>
 **Decisions:** <each call made within the agent's authority, why, and what it costs if wrong; "none">
 **Left:** <remaining acceptance criteria, or "none">
