@@ -104,7 +104,58 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
-- **Fixes from the first real-GitHub run (2026-11-16, contract 3.1).** MINOR.
+- **Fixes from the sandbox and blind test runs; approvals survive clean base
+  merges (contract 4.0, owner approved 2026-11-15).** MAJOR: merging rules
+  changed. Two real-GitHub runs: a sandbox run scripted by the orchestrator with
+  parallel sub-agents (spec, batch, final review, Cleanup gate, ship), and a
+  blind run where a fresh orchestrator got only "Read the README and set this
+  project up" plus plain owner requests. Fixed:
+  - Setup: one question round (verify command and notifications); the setup-PR
+    template; OpenCode warnings clear once `project.md` has an `OpenCode:`
+    entry; the manifest records the master repo for Baton-level retro findings
+    (null means tell the owner); the setup report prompts about the empty
+    `CODING_STANDARDS.md`. Syncs land like setup, as a `setup/sync-<version>`
+    PR the owner merges; `main` is then merged into open `spec/*` and
+    `batch/*` branches, since older worktrees keep the old rules. `lint pr`
+    exempts `setup/*` heads, like the audit.
+  - `AGENT_SIGNATURE` is per session and per sub-agent (short model name,
+    exported in every shell command); `gh pr create` is the one allowed raw
+    write; a skill that can't be invoked is read from its `SKILL.md`.
+  - `ticket.py`: `new` says to promote; `quick` takes `--acceptance`,
+    `--out-of-scope` and `--touches`; `note`, `review` and `set` confirm in one
+    line; `merge` labels the copied line "Probes (from PR body)". Handoffs were
+    already signed by `ticket.py`; the template says so.
+  - Lanes: a verbal bug report is reproduced and filed by the orchestrator,
+    not triaged; `bt-work` routes "do this" with no ticket and mid-batch
+    tickets; parallel quick tickets are checked for shared files.
+  - One session with sub-agents: the reviewer's brief (diff, ticket, base ref,
+    scratch worktree, scratch findings path; it posts nothing); the
+    self-check runs `bt-code-review` inline; the implementer's report; fresh
+    sub-agents per job; reports with no spec go on the worked tickets.
+  - Ship: Important findings that change behaviour become bug tickets for the
+    owner and only Critical findings block shipping; the glossary is
+    `docs/agents/domain.md`'s `GLOSSARY.md`, created lazily, not an installed
+    file.
+  - Three owner decisions (2026-11-15):
+    - **Approval survives a clean base merge.** An approval was tied to the
+      head commit, so every base merge meant re-review. `merge`, when the
+      branch is behind, now merges the base itself in a scratch worktree,
+      refuses on any conflict, requires the stable patch-id of
+      `merge-base..head` to be unchanged (a clean merge that shifts the
+      change's context counts as changed, the conservative side), requires
+      `verify_command` to pass on the result, pushes, and records a `Base
+      merged` note. The approval covers exactly the heads such notes chain to
+      from the approved one; any other push still needs a new approval.
+      `review start` no longer refuses a PR behind its base. `main` still needs
+      the owner's go-ahead.
+    - **Small fixes on by default.** Setup runs `ticket.py small-fixes`: a
+      standing spec, its integration branch, and `small_fixes_spec` recorded.
+      `quick` tickets land there and ship together under one go-ahead. `merge`
+      keeps that spec's branch after a ship, since the spec is standing.
+    - **Evidence in the PR, not the repo.** `evidence_dir` defaults to null;
+      evidence goes in the PR's Evidence section or a signed comment. A project
+      that sets the folder still gets committed evidence.
+- **Fixes from the first real-GitHub run (2026-11-15, contract 3.1).** MINOR.
   The first run on real GitHub found:
   - `merge` half-landed a PR: `gh pr merge --delete-branch` also deletes the
     local branch, which fails while the ticket's worktree has it. GitHub

@@ -15,6 +15,8 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
 |---|---|
 | The owner has an idea or wants to plan ("let's think about X", "plan it") | `planning.md` |
 | You hold a ready ticket ("do this", "build it") | `build.md` |
+| "Do this" / "Build it" with no ticket | Small → `planning.md` step 6 (`quick`); otherwise `planning.md` |
+| A ticket `next` handed you mid-batch (implementer) | `build.md`, then `batch.md` step 3 (merge your own PR) |
 | Something failed unexpectedly during a ticket | `failure-ladder.md` |
 | An approved batch run | `batch.md` |
 | A PR is `needs-review` (orchestrator), or "review it" | `review.md` |

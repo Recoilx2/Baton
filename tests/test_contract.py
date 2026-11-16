@@ -517,6 +517,95 @@ class Hooks(unittest.TestCase):
         self.assertEqual(self.stage("ghp_ is a prefix").returncode, 0)
 
 
+class Defaults(unittest.TestCase):
+    def test_evidence_stays_in_the_pr_unless_a_folder_is_set(self):
+        cfg = json.loads((TPL / "docs/agents/project.json").read_text())
+        self.assertIsNone(cfg["evidence_dir"])
+        self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
+        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/bugs.md", "docs/agents/steps/failure-ladder.md",
+                    "skills/bt-diagnosing-bugs/SKILL.md", "skills/bt-pr/SKILL.md", "docs/agents/contract.md"):
+            with self.subTest(rel=rel):
+                self.assertIn("evidence_dir", (TPL / rel).read_text())
+
+
+class BaseMergeWithRealGit(unittest.TestCase):
+    """merge_base_in against real git: a bare origin, a clone, a ticket branch behind its base."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        origin, self.clone = self.tmp / "origin.git", self.tmp / "clone"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=self.tmp)
+        git("clone", "-q", str(origin), str(self.clone), cwd=self.tmp)
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):
+            git("config", k, v, cwd=self.clone)
+        (self.clone / "a.txt").write_text("".join(f"line {i}\n" for i in range(1, 11)))
+        (self.clone / "b.txt").write_text("b\n")
+        self.commit("main", "init")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+        git("checkout", "-q", "-b", "ticket/2-x", cwd=self.clone)
+        (self.clone / "a.txt").write_text((self.clone / "a.txt").read_text().replace("line 5\n", "line five\n"))
+        self.commit("ticket", "change")
+        git("push", "-q", "origin", "ticket/2-x", cwd=self.clone)
+        git("checkout", "-q", "main", cwd=self.clone)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def commit(self, name, msg):
+        git("add", "-A", cwd=self.clone)
+        git("commit", "-q", "-m", msg, cwd=self.clone)
+
+    def base_moves(self, filename, old, new):
+        f = self.clone / filename
+        f.write_text(f.read_text().replace(old, new))
+        self.commit("main", "base moves")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+
+    def merge(self, verify="true"):
+        git("fetch", "-q", "origin", cwd=self.clone)
+        head = subprocess.run(["git", "rev-parse", "origin/ticket/2-x"], cwd=self.clone, capture_output=True,
+                              text=True).stdout.strip()
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.root, ctx.r, ctx.sig = self.clone, ticket.Runner(self.clone), SIG_CC
+        ctx.project = {"verify_command": verify}
+        pr = {"number": 7, "baseRefName": "main", "headRefName": "ticket/2-x", "headRefOid": head}
+        return ticket.merge_base_in(ctx, pr), head
+
+    def remote_head(self):
+        git("fetch", "-q", "origin", cwd=self.clone)
+        return subprocess.run(["git", "rev-parse", "origin/ticket/2-x"], cwd=self.clone, capture_output=True,
+                              text=True).stdout.strip()
+
+    def test_clean_merge_with_the_same_patch_is_pushed(self):
+        self.base_moves("b.txt", "b\n", "bb\n")
+        (new, pid), old = self.merge()
+        self.assertNotEqual(new, old)
+        self.assertEqual(self.remote_head(), new)
+        self.assertTrue(pid)
+        self.assertFalse((self.clone / ".work/tmp/merge-pr7").exists(), "scratch worktree removed")
+
+    def test_conflict_is_refused_and_nothing_pushed(self):
+        self.base_moves("a.txt", "line 5\n", "line FIVE\n")
+        head = self.remote_head()
+        with self.assertRaisesRegex(ticket.ContractError, "conflicts"):
+            self.merge()
+        self.assertEqual(self.remote_head(), head)
+
+    def test_a_changed_diff_is_refused_and_nothing_pushed(self):
+        self.base_moves("a.txt", "line 2\n", "line two\n")      # clean merge, but the hunk's context moves
+        head = self.remote_head()
+        with self.assertRaisesRegex(ticket.ContractError, "no longer the approved diff"):
+            self.merge()
+        self.assertEqual(self.remote_head(), head)
+
+    def test_failing_verify_is_refused_and_nothing_pushed(self):
+        self.base_moves("b.txt", "b\n", "bb\n")
+        head = self.remote_head()
+        with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
+            self.merge(verify="false")
+        self.assertEqual(self.remote_head(), head)
+
+
 class Setup(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -569,11 +658,14 @@ class Setup(unittest.TestCase):
         (self.master / "template/docs/agents/steps/after.md").write_text("# After (v1.1)\n")
         (self.proj / "docs/agents/steps/review.md").write_text("hand edit\n")
         (self.master / "template/docs/agents/steps/review.md").write_text("# Review (v1.1)\n")
+        mp = self.proj / "docs/agents/.contract-manifest.json"
+        mp.write_text(json.dumps(dict(json.loads(mp.read_text()), master_repo="stale/repo")))
         s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         self.assertIn(f"Contract {cur} → {nxt}", s.stdout)
         self.assertEqual((self.proj / "docs/agents/steps/after.md").read_text(), "# After (v1.1)\n")
         self.assertEqual((self.proj / "docs/agents/steps/review.md").read_text(), "hand edit\n")
         self.assertIn("CONFLICT docs/agents/steps/review.md", s.stdout)
+        self.assertIsNone(json.loads(mp.read_text())["master_repo"], "sync refreshes the master repo")
 
         # A file retired from the master copy is removed from the project.
         (self.master / "template/docs/agents/steps/paid-run.md").unlink()
@@ -626,6 +718,55 @@ class Setup(unittest.TestCase):
         q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
         self.assertIn("[agents] Fixed: git hooks enabled", q.stdout)
         self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks")
+
+    def quick_check(self):
+        env = dict(os.environ, HOME=str(self.tmp / "home"))
+        r = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup.py"), "check", "--quick"],
+                           cwd=self.proj, capture_output=True, text=True, env=env)
+        return r.stdout
+
+    def test_opencode_warnings_clear_when_recorded(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        self.assertIn("no OpenCode config found", self.quick_check())
+        md = self.proj / "docs/agents/project.md"
+        text = md.read_text()
+        self.assertFalse(setup.opencode_recorded(self.proj), "the template's comment doesn't count")
+        for entry in ("- OpenCode: rules in ~/.config/opencode; guard first on PATH via its shell profile",
+                      "OpenCode: not used"):
+            md.write_text(text.replace("## Harness locations\n", f"## Harness locations\n\n{entry}\n"))
+            self.assertTrue(setup.opencode_recorded(self.proj), entry)
+            self.assertNotIn("no OpenCode config found", self.quick_check())
+        md.write_text(text + "\n- OpenCode: elsewhere in the file\n")
+        self.assertFalse(setup.opencode_recorded(self.proj), "only the Harness locations section counts")
+
+    def test_manifest_records_the_master_repo_and_install_prompts_for_standards(self):
+        git("init", "-q", cwd=self.master)
+        git("remote", "add", "origin", "git@github.com:owner/baton.git", cwd=self.master)
+        r = self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
+        self.assertEqual(man["master_repo"], "owner/baton")
+        self.assertIn("CODING_STANDARDS.md has no rules yet", r.stdout)
+        self.assertIn("accept the smell baseline", r.stdout)
+        shutil.rmtree(self.master / ".git")
+        self.assertIsNone(setup.master_repo(self.master))
+
+    def test_install_without_a_readable_master_remote_records_null(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
+        self.assertIn("master_repo", man)
+        self.assertIsNone(man["master_repo"])
+
+    def test_check_asks_for_the_small_fixes_spec_until_it_is_set(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        rep = setup.Report()
+        setup.check_small_fixes(self.proj, rep)
+        self.assertEqual([l for l, _ in rep.lines], ["WARN"])
+        self.assertIn("ticket.py small-fixes", rep.lines[0][1])
+        pj = self.proj / "docs/agents/project.json"
+        pj.write_text(json.dumps(dict(json.loads(pj.read_text()), small_fixes_spec=4)))
+        rep = setup.Report()
+        setup.check_small_fixes(self.proj, rep)
+        self.assertEqual([l for l, _ in rep.lines], ["OK"])
 
     def test_skills_resolved_by_path(self):
         skills = self.ws / ".agents/skills"
