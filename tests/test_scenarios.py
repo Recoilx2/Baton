@@ -21,7 +21,7 @@ from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, ticket  # noqa
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
 PROJECT = {"main_branch": "main",
-           "review_rounds": 2, "stale_claim_hours": 24, "ladders_per_ticket": 2,
+           "review_rounds": 2, "job_limit": "2h", "ladders_per_ticket": 2,
            "verify_command": "pytest -q"}
 
 SPEC = """Type: spec
@@ -129,12 +129,12 @@ class Sim(unittest.TestCase):
     def status(self, n: int) -> list:
         return ticket.status_of(self.g.items[n]["labels"], LABELS)
 
-    def audit(self, stale_hours: float = 24) -> list:
+    def audit(self) -> list:
         g, found = self.g, []
         issues = [g.issue_view(i) for i, x in g.items.items() if x["kind"] == "issue"]
         by_number = {i["number"]: i for i in issues}
         for i in issues:
-            found += ticket.audit_issue(i, LABELS, stale_hours, g.now, g.items[i["number"]]["events"], "orchestrator")
+            found += ticket.audit_issue(i, LABELS, g.now, g.items[i["number"]]["events"], "orchestrator")
         for n, x in g.items.items():
             if x["kind"] == "pr":
                 found += ticket.audit_pr(g.pr_view(n), by_number, "main", "orchestrator")
@@ -470,15 +470,14 @@ class AuditFindingsFixed(Sim):
         self.assertEqual(self.status(2), ["needs-info"])
         self.assert_clean()
 
-    def test_stale_claims_released_without_aborting(self):
+    def test_stale_skips_unclaimed_and_ignores_elapsed_time(self):
         self.plan()
         self.oc("claim", "2")
         self.g.raw_label(3, "in-progress")                        # broken: in-progress, no claim
-        self.g.tick(25 * 60)
+        self.g.tick(25 * 60)                                      # time alone never makes a claim stale
         self.cc("stale", "--release")
         self.assertIn("no active claim (skipped", self.last_output)
-        self.assertEqual(self.status(2), ["ready-for-agent"])
-        self.oc("claim", "2")
+        self.assertEqual(self.status(2), ["in-progress"])
 
     def test_stuck_then_owner_answers(self):
         self.plan()

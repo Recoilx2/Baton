@@ -31,13 +31,17 @@ only the big questions.
    > Read <path-to-baton>/README.md and set this project up.
 
    `<path-to-baton>` is wherever you cloned this repo.
-4. The orchestrator asks a short round of questions, installs everything, and
-   reports back. In an existing repo it never overwrites the rules already
-   there: it shows you what would change and does the move as cleanup tickets.
+4. That session is the **setup session**, a throwaway: it asks a short round of
+   questions, installs everything, smoke-tests each harness you chose, looks up
+   what it needs, and reports back. It ends with "open a fresh session as
+   orchestrator: <launch line>"; its setup instructions are never loaded again.
+   Run another setup session only when your harness lineup changes. In an
+   existing repo it never overwrites the rules already there: it shows you what would change and does the move as cleanup tickets.
    In an existing repo the install lands as a setup PR you merge on GitHub;
    the contract applies once it's merged. A brand-new repo gets it as its
    first commit.
-5. Start each session with its role in its signature,
+5. Open a fresh session as orchestrator, using the launch line the setup report
+   gave. Start each session with its role in its signature,
    `<role> · <harness> · <model>`:
 
    ```
@@ -96,18 +100,28 @@ you first. The steps are in step 7 of "For the orchestrator" below.
   agents never load it.
 - **[MAINTAINING.md](MAINTAINING.md):** changing Baton itself.
 - **[template/](template/):** what gets copied into each project.
+- **[harnesses/](harnesses/):** one profile per harness (headless command, permission
+  allowlist, guard on PATH, logs, extras). Knowledge only; the setup session reads it.
 - **[loops.json](loops.json):** every loop as data (trigger doc, skills,
   commands, exits, limits), checked against `template/` by the tests.
 - **[tests/](tests/):** run `python3 -m unittest discover -s tests`.
 
 ## For the orchestrator: setting up a project
 
-Run these from the project's root. Report to the owner with the setup report
-format (`template/docs/agents/templates/report.md`).
+This is the setup session: a throwaway session of its own. It asks, installs,
+smoke-tests and reports, then ends; the owner opens a fresh session as
+orchestrator. Run these from the project's root. Report to the owner with the
+setup report format (`template/docs/agents/templates/report.md`).
 
 1. **Ask the owner, in one round:**
    - the project's verify command (how to prove the code works);
-   - how they want to be notified (a command, or none); step 5 records it.
+   - how they want to be notified (a command, or none); step 5 records it;
+   - one session with sub-agents, or a separate implementer harness? If
+     separate, which one (OpenCode, Codex, Mistral Vibe, ...)? The answer
+     drives the Harness locations in `project.md` and `harness_commands` in
+     `project.json`;
+   - which optional extras they want, if any (RTK, Serena, Context7, DeepWiki,
+     Playwright), from the list in `harnesses/<harness>.md`, for which roles.
 2. **Install:**
    ```
    python3 <path-to-baton>/template/tools/agents/setup.py install \
@@ -149,6 +163,37 @@ format (`template/docs/agents/templates/report.md`).
    (`- OpenCode: not used` if so); setup check's OpenCode warnings clear once
    it's there.
 
+   Read `harnesses/<harness>.md` in the master copy for each harness in use:
+   its headless command, permission allowlist, guard-on-PATH recipe, logs and
+   extras. A harness with no profile: research it, smoke-test it, and write
+   `harnesses/<name>.md` back to the master copy (`harnesses/README.md`).
+   Record the headless command as `harness_commands[<Harness>]` in
+   `docs/agents/project.json` (a list or string with `{prompt}` or
+   `{prompt_file}`; narrow allowlist, never blanket auto-approve). Then
+   smoke-test it:
+
+   ```
+   python3 tools/agents/setup.py smoke --harness "<Harness>"
+   ```
+
+   This launches the harness headless with a trivial job and checks, from
+   inside its shell, that `gh` resolves to the guard, a `gh` read reaches the
+   repo, a guarded write is refused, `AGENT_SIGNATURE` is set, the allowlist
+   allows `ticket.py` and refuses something outside it, what the exit codes
+   mean and where the logs go. It records the result as verified in
+   `project.md`. Fix and re-run until it passes.
+
+   Enable each extra the owner chose, in project-scope config only (Claude Code
+   `.mcp.json`; OpenCode `opencode.json` or `.opencode/`), with
+   `python3 tools/agents/setup.py extras enable <Extra> [--roles a,b]`, which
+   lists it and its session-start lines under Extras in `project.md`. Never
+   install an extra globally (for example `rtk init -g`) without the owner's
+   explicit OK, and say so in the setup report. The smoke test checks every
+   enabled extra again, even if it was already installed. The Context7 key
+   stays outside the repo (a user-level environment variable; setup only
+   checks that it is set, never its value). The method never depends on an
+   extra.
+
    Record the owner's notification answer (step 1) as `notify_command` in
    `docs/agents/project.json` (for example `curl -d {message}
    ntfy.sh/<topic>`). Empty means no notifications.
@@ -164,6 +209,10 @@ format (`template/docs/agents/templates/report.md`).
      merges that one PR on GitHub themselves; the contract applies only once
      it's merged. Write its body from
      `docs/agents/templates/setup-pr.md`.
+
+   Then write the setup report, and end the session with its last line, "open a
+   fresh session as orchestrator: <launch line>". Don't carry on as
+   orchestrator here.
 7. **Syncing a newer contract** lands the same way: commit on
    `setup/sync-<version>`, open a PR from the sync block of the setup-PR template, and the
    owner merges it on GitHub (audit exempts `setup/*`). Then merge `main` into
@@ -200,6 +249,8 @@ docs/agents/
 tools/agents/
   ticket.py                    every GitHub action, done the contract's way
   setup.py                     install, check, sync
+  job.py                       run a long command detached, wait for it in Python (capped output)
+  relay.py                     starts headless implementer sessions for the jobs `next` names
   guard/gh                     refuses raw merges, closes, approvals and status edits
   hooks/                       git hooks: no pushes to main or force-pushes, Refs #n, key scan
 .work/                         scratch (gitignored); skills.json resolved by setup
@@ -255,9 +306,35 @@ records the upstream path and hash it came from.
 - **Owner approvals are typed text.** `--owner` and `--owner-go-ahead` record
   the owner's words as the agent typed them. On one shared account nothing can
   check that the owner said them.
-- **Waking up is pull, not push.** `ticket.py next --role …` names each role's
-  next job, but something still has to start a session: the owner, a
-  harness's own loop, or a shell loop around its command-line mode.
+- **How the relay works, and where it stops.** `ticket.py next --role …` names
+  each role's next job; in two-harness mode `tools/agents/relay.py` starts the
+  implementer's session for it. It is plain Python, not an agent: it waits for a
+  job, claims a "Build #n" ticket (a refused claim is skipped), writes a prompt,
+  runs the headless command from `project.json` `harness_commands`, and checks
+  that the session left a signed comment or a commit. For an approved batch it
+  runs one session for the whole batch ("Run the batch on spec #n"); the
+  implementer's own sub-agents build the tickets. Each relay is one identity
+  (`implementer#1 · <Harness> · <Model>`), the orchestrator starts it after you
+  approve a batch (`relay.py start --detach`), and that approval is the
+  go-ahead for the spend. The method is the loop: the session follows `bt-work`,
+  and a failure goes up the failure ladder and ends in a stuck handoff.
+  - **Limits.** It halts and tells you (exit 3, `notify_command`) when a session
+    ends with no progress or two sessions in a row fail; it never releases a
+    claim itself. A halted relay leaves a signed `Relay halted` note, which makes
+    its claim stale for `ticket.py stale --release`. It stops when the spec
+    ships or you say stop (`relay.py stop`). A session that outlasts `--limit`
+    (default 8h) is killed, logged and counted as failed, so a hung harness
+    can't stall it. The session's output goes to
+    `.work/relay/<identity>/<n>.log` only; the orchestrator never reads it,
+    and after a halt a fresh sub-agent summarises it.
+  - **Permissions are an allowlist, not `--auto`.** `harness_commands` names the
+    tools a session may run (`ticket.py`, `git`, the verify command, the language
+    tooling). The relay refuses a harness without a passing smoke test
+    (`setup.py smoke`; see Smoke test results in `project.md`). Whether an
+    enterprise policy restricts the CLI flags is unverified until that test runs.
+    The orchestrator is interactive only: nothing starts it.
+  - **Long commands.** `job.py run` starts a command detached and `job.py wait`
+    waits for it in Python (one line out, capped tails), so no agent polls.
 - **Global rule files can contradict the contract.** If one does,
   `setup.py check` warns and prints the one line to add; whether to edit it is
   the owner's call.

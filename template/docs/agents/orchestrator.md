@@ -31,6 +31,28 @@ One session may play both roles by running implementers as sub-agents.
   `AGENT_SIGNATURE` in every shell command.
 - Sub-agents never start sub-agents.
 - Reviewers are fresh sub-agents: `steps/review.md`.
+- Put the sub-agent's role lines from Extras in `docs/agents/project.md`
+  into its brief.
+
+## Two-harness mode: relays
+
+The implementer is another harness, so nothing starts its session until you do.
+Never run a relay for the orchestrator: you are interactive only.
+
+- After the owner approves a batch (`steps/batch.md`), start one relay for it:
+  `python3 tools/agents/relay.py start --detach --as "implementer#1 · <Harness> · <Model>"`.
+  For single "Build #n" jobs, start up to `max_parallel_implementers` relays
+  (`implementer#1`, `#2`, …). Then follow step 3's wait rule.
+- `relay.py start --detach` prints one line. A session's output goes only to
+  `.work/relay/<identity>/<n>.log`. Learn outcomes from GitHub (`ticket.py
+  next` and `status`: handoffs, PRs, the `Batch report`) and
+  `relay.py status` (one line per relay). **Never read relay logs in normal
+  running.**
+- A relay halt (exit 3, one notification line with the log path) is a stuck
+  halt: hand a fresh diagnosis sub-agent the log path (`relay.py log --tail
+  100`) and report its short summary to the owner.
+- `relay.py stop --all` when the spec ships or the owner says stop.
+- Single-session mode has no relay: use sub-agents.
 
 ## When the owner is interrupted
 

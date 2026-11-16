@@ -23,7 +23,11 @@
    Then **verify**. Print the output. "Done" needs fresh
    evidence: run the check now and read it; never claim from memory or a
    subagent's report. Verify runs the whole suite, and new warnings count as
-   failures. For a bug fix, also prove the test catches the bug:
+   failures. A command that may outlast the harness's tool-call cap (a long
+   suite) runs as `python3 tools/agents/job.py run --name verify -- <command>`,
+   then `job.py wait verify --max 9m` (one line; repeat while it says
+   "running"), then `job.py tail verify -n 40` for the output. No sleep or
+   `pgrep` loops. For a bug fix, also prove the test catches the bug:
    revert the fix, watch the test fail, restore it. Put both runs in the PR body's
    Evidence (a signed comment if long; committed only if `evidence_dir` is
    set) and the handoff's Proof. After merging the base in and

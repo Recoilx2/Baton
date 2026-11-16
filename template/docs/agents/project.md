@@ -8,6 +8,16 @@ are in `project.json`.
 - `max_parallel_implementers` (default 3): the most implementer sub-agents
   running at once. `ticket.py batch start` prints it; `bt-implement-spec`
   keeps to it.
+- `job_limit` (default `2h`): the safety timeout `tools/agents/job.py` gives a
+  long command (`--limit` overrides it per job). It kills a hung job; it is
+  plumbing, not a process rule.
+- `harness_commands` (two-harness mode): per harness name, the headless command
+  for one implementer session: a list or a string with a `{prompt}` or
+  `{prompt_file}` placeholder, and a narrow tool allowlist, never a blanket
+  auto-approve. The setup session writes it from the harness profile
+  (`harnesses/<harness>.md` in the Baton master copy), `setup.py smoke` proves
+  it, and `relay.py` and `setup.py smoke` both run it; the relay refuses a
+  harness with no verified line under Smoke test results.
 - `small_fixes_spec` (set by `ticket.py small-fixes` at setup): the standing
   "Small fixes" spec. `ticket.py quick` files under it by default, so quick
   tickets land on its integration branch and ship to `main` together, with one
@@ -36,6 +46,20 @@ name such as "Opus 5.5") is per session and per sub-agent, set at launch or
 passed as `--as`: record how this harness sets it for a sub-agent. Shell state
 doesn't persist between tool calls, so a sub-agent exports it in every shell
 command. -->
+
+## Extras
+
+<!-- Optional extras the owner chose at setup, each enabled only in this project's own config (never
+globally), one `- <Extra> [role, role]: <session-start line>` per extra and role set, written by
+`python3 tools/agents/setup.py extras enable <Extra>`. Read your role's lines at session start
+(bt-work "Starting any session"). The method never depends on an extra: with none enabled, nothing
+changes. Rules: Playwright is for exploring, tests are the proof; RTK must never filter the verify
+command's evidence. -->
+
+## Smoke test results
+
+<!-- Written by `python3 tools/agents/setup.py smoke --harness <name>`: one `- <Harness> verified <date>: ...`
+line per harness, what the setup session checked from inside the harness's shell. -->
 
 ## Project-specific rules
 

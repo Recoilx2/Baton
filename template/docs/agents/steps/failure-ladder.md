@@ -16,8 +16,9 @@ same ticket, is the same failure, not a new ladder.
    - the root cause;
    - whether the fix is a patch or a root fix;
    - whether the spec or rule itself is wrong.
-4. **Fix**, then re-run the exact check that failed. Fixed means that check
-   passes, with its output shown. Then back to verify.
+4. **Fix**, then re-run the exact check that failed (a long one through
+   `tools/agents/job.py`, as in `steps/build.md` step 5). Fixed means that
+   check passes, with its output shown. Then back to verify.
 5. **Still failing** → stuck handoff (`needs-info`). Stop.
 
 Stop and hand off stuck at once if:

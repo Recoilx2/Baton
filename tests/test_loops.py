@@ -45,6 +45,13 @@ class Inventory(unittest.TestCase):
                     self.assertRegex(text, r"ticket\.py\s+(\S+\s+)?" + re.escape(cmd) + r"\b",
                                      f"{loop['doc']} doesn't use ticket.py {cmd}")
 
+    def test_tools_exist_and_are_named_by_their_doc(self):
+        for name, loop in LOOPS.items():
+            for tool in loop.get("tools", []):
+                with self.subTest(loop=name, tool=tool):
+                    self.assertTrue((TPL / "tools/agents" / tool).exists(), f"{tool} missing")
+                    self.assertIn(tool, (TPL / loop["doc"]).read_text(), f"{loop['doc']} doesn't name {tool}")
+
     def test_exits_lead_somewhere(self):
         for name, loop in LOOPS.items():
             for label, target in loop["exits"].items():

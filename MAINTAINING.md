@@ -10,12 +10,12 @@ the suite when it goes stale:
 | Layer | Loaded when | Words |
 |---|---|---|
 | AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 294 |
-| `bt-work` (the router skill) | Starting any work | 589 |
+| `bt-work` (the router skill) | Starting any work | 614 |
 | One step file | At that step | 144–559 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 631 |
-| `contract.md` | Looking up a GitHub rule | 2,175 |
-| `DESIGN.md` | Never | 10,848 |
+| `orchestrator.md` | Orchestrator only | 813 |
+| `contract.md` | Looking up a GitHub rule | 2,400 |
+| `DESIGN.md` | Never | 12,162 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -39,12 +39,12 @@ Project-specific rules never go in the template. They go in that project's
 
 Five layers, each catching what the one before can't.
 
-| Layer | What it answers | Where | Status (2026-11-15) |
+| Layer | What it answers | Where | Status (2026-11-16) |
 |---|---|---|---|
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 166 of 166 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 285 of 285 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
@@ -62,7 +62,8 @@ from about 45.
   - plan → build → review (changes, then the round limit) → the owner
     answers → resume → merge → ship;
   - stuck and resumed;
-  - a stale claim released;
+  - a stale claim released (by activity: batch ended, relay halted, claimant moved on);
+  - the relay run against a fake harness command, and `job.py` against real processes;
   - a batch run;
   - a merge that doesn't fast-forward;
   - wayfinder;

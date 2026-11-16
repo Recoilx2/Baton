@@ -917,7 +917,7 @@ def cmd_release(ctx, a):
     issue = ctx.issue(a.number)
     if not active_claim(issue["comments"]):
         raise ContractError(f"#{a.number} has no active claim")
-    body = (a.reason or "No activity within the stale-claim period.") + \
+    body = (a.reason or "Released by the orchestrator.") + \
         " Branch and work are kept; resume from the last handoff."
     if is_wayfinder(issue["labels"]):
         ctx.comment("issue", a.number, KW_RELEASED, body)
@@ -1453,10 +1453,14 @@ def owner_answered(comments: list[dict]) -> bool:
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
 
 
-def next_job(ctx, role: str, info: dict | None = None) -> str | None:
+def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> str | None:
     """The one job that is `role`'s turn, as an instruction any agent can follow.
     `info`, if given, is filled in for the orchestrator with what is still in
-    flight and what waits on the owner (see `idle_note`)."""
+    flight and what waits on the owner (see `idle_note`). `relay` is set only by
+    relay.py: its session runs a whole batch itself, so a batch's tickets are
+    never offered to it as separate jobs. Interactive implementers keep being
+    offered each ready batch ticket, and the batch job only while nobody holds
+    a claim in it."""
     issues = sorted(ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
                                 "number,title,body,labels,comments,state,createdAt"]) or [],
                     key=lambda i: i["number"])
@@ -1479,7 +1483,20 @@ def next_job(ctx, role: str, info: dict | None = None) -> str | None:
 
     if role == "implementer":
         me = ctx.identity() if role_of(ctx.sig) == "implementer" and IDENTITY.match(identity_of(ctx.sig)) else "implementer"
+        runs = batch_runs(ctx, issues, by_n)
+        in_batch = {i["number"] for r in runs for i in r["members"]} if relay else set()
+        batch_job = None                                # one session runs the whole batch
+        for r in runs:
+            held = [i for i in r["members"] if st(i) == "in-progress" and active_claim(i["comments"])]
+            if r["open"] and (relay or not held):       # interactive: only while nobody is running it
+                batch_job = (f"Run the batch on spec #{r['spec']} (target {r['target']}): "
+                             f"bt-work → bt-implement-spec (steps/batch.md).")
+                break
+        if batch_job and relay:                         # a relay session does it all, so this comes first
+            return batch_job
         for i in issues:
+            if i["number"] in in_batch:
+                continue
             c = active_claim(i["comments"]) if st(i) == "in-progress" else None
             if c and identity_of(parse_signature(c["body"])) == me:
                 return f"Resume #{i['number']} ({i['title']}): you hold its claim. bt-work → steps/build.md."
@@ -1492,7 +1509,11 @@ def next_job(ctx, role: str, info: dict | None = None) -> str | None:
             if p["baseRefName"].startswith("batch/") and ready_for_review(p) and mine(p) \
                     and probes_green(p["body"]):
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: steps/batch.md step 3."
+        if batch_job:                                   # interactive: after your own resume and merge
+            return batch_job
         for i in issues:
+            if i["number"] in in_batch:                 # the batch session builds these
+                continue
             if st(i) != "ready-for-agent" or is_wayfinder(i["labels"]) or ticket_type(i["body"]) in UNCLAIMABLE:
                 continue
             if not ctx.open_blockers(i):
@@ -1524,20 +1545,36 @@ def next_job(ctx, role: str, info: dict | None = None) -> str | None:
     return survey_due(ctx)
 
 
-def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
-    """A batch whose implementer has posted the `Batch report` and which the
-    orchestrator hasn't ended: `batch end` is the orchestrator's turn."""
+def batch_runs(ctx, issues: list[dict], by_n: dict) -> list[dict]:
+    """Active batches (an orchestrator `Batch` start with no `Batch ended` after it), by target:
+    {target, spec, members (open tickets), reported (an implementer `Batch report` on the spec
+    after the start), open (not reported, and some member is neither landed nor waiting on
+    the owner: there is still work for a batch session)}."""
     batches: dict[str, list[dict]] = {}
     for i in issues:
         target = active_batch(i["comments"], ctx.orch)
         if target:
             batches.setdefault(target, []).append(i)
+    out = []
     for target, members in sorted(batches.items()):
         spec = parent_of(members[0]["body"])
         started = max(c["createdAt"] for i in members
                       for c in keyword_comments(i["comments"], KW_BATCH, by=ctx.orch) if field(c["body"], "Target") == target)
         reports = keyword_comments(by_n.get(spec, {}).get("comments", []), "Batch report", by="implementer")
-        if spec is None or not any(c["createdAt"] > started for c in reports):
+        reported = any(c["createdAt"] > started for c in reports)
+        todo = [i for i in members if (status_of(i["labels"], ctx.labels) or [""])[0]
+                not in ({"landed-on-integration"} | OWNER_STATES)]
+        out.append({"target": target, "spec": spec, "members": members, "reported": reported,
+                    "open": spec is not None and not reported and bool(todo)})
+    return out
+
+
+def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
+    """A batch whose implementer has posted the `Batch report` and which the
+    orchestrator hasn't ended: `batch end` is the orchestrator's turn."""
+    for run in batch_runs(ctx, issues, by_n):
+        target, spec, members = run["target"], run["spec"], run["members"]
+        if spec is None or not run["reported"]:
             continue
         listed = [c for c in keyword_comments(members[0]["comments"], KW_BATCH, by=ctx.orch)
                   if field(c["body"], "Target") == target]
@@ -1674,38 +1711,87 @@ def cmd_status(ctx, a):
     return 0
 
 
+RELAY_NOTES = ("Relay session ended without progress", "Relay halted")   # relay.py's signed Notes
+
+
+def is_relay_note(c: dict) -> bool:
+    """A signed Note whose text starts with one of RELAY_NOTES: the relay ended its work here."""
+    if first_line(c.get("body", "")) != "Note" or not parse_signature(c.get("body")):
+        return False
+    lines = [l.strip() for l in c["body"].splitlines() if l.strip()]
+    return len(lines) > 1 and lines[1].startswith(RELAY_NOTES)
+
+
+def stale_reason(issue: dict, claim: dict, others: list[dict], last_commit: dt.datetime | None,
+                 orchestrator: str | None) -> str | None:
+    """Why `claim` on an in-progress ticket is stale, or None. Activity, never elapsed time:
+    (a) its batch ended and the ticket is still in progress with no handoff;
+    (b) the relay that held it halted, or its session ended without progress (a signed relay
+        Note after the claim), and nothing by the claimant or on the branch since;
+    (c) the claimant moved on (a done or stuck handoff, or a claim, on another ticket) and has
+        made no signed comment or commit here since. Not applied inside an active batch."""
+    comments, at = issue["comments"], claim["createdAt"]
+    who = identity_of(parse_signature(claim["body"]))
+    batch_active = bool(active_batch(comments, orchestrator))
+    if not batch_active and any(e["createdAt"] > at for e in keyword_comments(comments, KW_BATCH_END, by=orchestrator)):
+        return "(a) its batch ended and it is still in progress with no handoff"
+    mine = [c["createdAt"] for c in comments if parse_signature(c.get("body"))
+            and identity_of(parse_signature(c["body"])) == who and c["createdAt"] > at]
+    halts = [c for c in comments if is_relay_note(c) and c["createdAt"] > at]
+    if halts:
+        halted = to_time(halts[-1]["createdAt"])
+        if not any(to_time(t) > halted for t in mine) and not (last_commit and last_commit > halted):
+            return "(b) the relay that held it halted or ended its session without progress"
+    if batch_active:
+        return None
+    moved = []
+    for j in others:
+        if j["number"] == issue["number"]:
+            continue
+        for c in keyword_comments(j["comments"], KW_CLAIMED) + keyword_comments(j["comments"], KW_HANDOFF):
+            if identity_of(parse_signature(c["body"])) != who or c["createdAt"] <= at:
+                continue
+            if first_line(c["body"]) == KW_HANDOFF and (handoff_fields(c["body"]).get("Status") or "").lower() not in ("done", "stuck"):
+                continue
+            moved.append(to_time(c["createdAt"]))
+    if moved:
+        since = min(moved)
+        if not any(to_time(t) > since for t in mine) and not (last_commit and last_commit > since):
+            return "(c) the claimant moved on to other work and has been silent here since"
+    return None
+
+
 def cmd_stale(ctx, a):
-    limit = float(a.hours or ctx.project.get("stale_claim_hours", 24))
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label", "in-progress",
-                         "--limit", "200", "--json", "number,title,comments"]) or []
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300", "--json",
+                         "number,title,labels,comments,state"]) or []
     heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
              ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
     stale = []
     for i in issues:
-        if active_batch(i["comments"], ctx.orch):
+        if i.get("state", "OPEN") != "OPEN" or "in-progress" not in label_names(i["labels"]):
             continue
-        if not active_claim(i["comments"]):
+        claim = active_claim(i["comments"])
+        if not claim:
             print(f"#{i['number']} {i['title']} · in-progress with no active claim (skipped; audit flags it)")
             continue
-        times = [to_time(c["createdAt"]) for c in i["comments"] if parse_signature(c.get("body"))]
+        times = []
         for branch in [h for h in heads if h.startswith(f"ticket/{i['number']}-")]:
             ctx.r.run(["git", "fetch", "--quiet", "origin", branch], check=False)
             ct = ctx.r.run(["git", "log", "-1", "--format=%cI", "FETCH_HEAD"], check=False).strip()
             if ct:
                 times.append(to_time(ct))
-        age = (now() - max(times)).total_seconds() / 3600 if times else float("inf")
-        if age >= limit:
-            stale.append((i, age))
-    for i, age in stale:
-        print(f"#{i['number']} {i['title']} · no signed activity or commits for {age:.0f} h")
+        why = stale_reason(i, claim, issues, max(times, default=None), ctx.orch)
+        if why:
+            stale.append((i, why))
+    for i, why in stale:
+        print(f"#{i['number']} {i['title']} · stale {why}")
         if a.release:
             try:
-                cmd_release(ctx, argparse.Namespace(number=i["number"],
-                            reason=f"No commits or signed comments for {age:.0f} h (limit {limit:.0f} h)."))
+                cmd_release(ctx, argparse.Namespace(number=i["number"], reason=f"Stale claim: {why}."))
             except ContractError as e:
                 print(f"  not released: {e}")
     if not stale:
-        print(f"No stale claims (limit {limit:.0f} h).")
+        print("No stale claims.")
     return 0
 
 
@@ -1825,7 +1911,7 @@ def cmd_lint_event(ctx, a):
 LABEL_COMMENT_WINDOW_MIN = 5  # a status change and its signed comment land together
 
 
-def audit_issue(issue: dict, cfg: dict, stale_hours: float, at: dt.datetime,
+def audit_issue(issue: dict, cfg: dict, at: dt.datetime,
                 events: list[dict] | None = None, orchestrator: str | None = None) -> list[tuple[str, str]]:
     """Contract violations on one issue, as (check, detail) pairs."""
     out, n = [], issue["number"]
@@ -1843,8 +1929,8 @@ def audit_issue(issue: dict, cfg: dict, stale_hours: float, at: dt.datetime,
         if not exempt and "spec" not in names and not statuses:
             if lint_ticket(body):
                 out.append(("no-status", f"#{n} has no status and doesn't pass its template"))
-            elif issue.get("createdAt") and hours_since(issue["createdAt"], at) >= stale_hours:
-                out.append(("unpromoted", f"#{n} passes its template but was never promoted"))
+            else:
+                out.append(("unpromoted", f"#{n} passes its template but has no status (not promoted yet)"))
         if not exempt and ticket_type(body) and lint_ticket(body):
             out.append(("template", f"#{n}: " + "; ".join(lint_ticket(body)[:2])))
         if "in-progress" in statuses and not active_claim(comments):
@@ -1972,14 +2058,13 @@ def cmd_audit(ctx, a):
                       "number,body,comments,state,baseRefName,headRefName,mergedAt"]) or []
     by_number = {i["number"]: i for i in issues}
     at = now()
-    hours = float(ctx.project.get("stale_claim_hours", 24))
     found = []
     for i in issues:
         events = None
         if a.timeline:
             events = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{i['number']}/timeline",
                                  "--paginate"]) or []
-        found += audit_issue(i, ctx.labels, hours, at, events, ctx.orch)
+        found += audit_issue(i, ctx.labels, at, events, ctx.orch)
     for p in prs:
         found += audit_pr(p, by_number, ctx.main, ctx.orch, ctx.r)
     counts = summarise(found)
@@ -2094,8 +2179,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--every", type=float, default=120, help="seconds between checks with --wait (default 120)")
     s.set_defaults(fn=cmd_next)
 
-    s = sub.add_parser("stale", help="list (and optionally release) stale claims")
-    s.add_argument("--hours", type=float); s.add_argument("--release", action="store_true")
+    s = sub.add_parser("stale", help="list (and optionally release) stale claims: activity, not time")
+    s.add_argument("--release", action="store_true")
     s.set_defaults(fn=cmd_stale)
 
     s = sub.add_parser("labels", help="compare repo labels with labels.json")
