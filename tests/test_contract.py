@@ -295,10 +295,10 @@ class Fixes(unittest.TestCase):
         shutil.rmtree(tmp)
 
 
-class ReadmeNumbers(unittest.TestCase):
+class MaintainingNumbers(unittest.TestCase):
     def test_word_counts_are_current(self):
         w = lambda p: len(Path(p).read_text().split())
-        readme = (MASTER / "README.md").read_text()
+        table = (MASTER / "MAINTAINING.md").read_text()
         steps = [w(p) for p in (TPL / "docs/agents/steps").glob("*.md")]
         skills = sorted((w(p / "SKILL.md"), p.name) for p in (TPL / "skills").iterdir()
                         if p.is_dir() and p.name != "bt-work")
@@ -313,7 +313,7 @@ class ReadmeNumbers(unittest.TestCase):
         ]
         for e in expected:
             with self.subTest(expected=e):
-                self.assertIn(e, readme, "README word counts are stale; recompute them")
+                self.assertIn(e, table, "MAINTAINING.md word counts are stale; recompute them")
 
 
 # ---------------------------------------------------------------- skills

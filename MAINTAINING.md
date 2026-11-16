@@ -1,0 +1,90 @@
+# Maintaining baton
+
+For people changing Baton itself: what an agent loads, how to change the rules, and how we know it works.
+
+## How much an agent loads
+
+Word counts of the template files. A test recomputes them, so the table fails
+the suite when it goes stale:
+
+| Layer | Loaded when | Words |
+|---|---|---|
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 284 |
+| `bt-work` (the router skill) | Starting any work | 534 |
+| One step file | At that step | 144–559 each (12 files) |
+| One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
+| `orchestrator.md` | Orchestrator only | 530 |
+| `contract.md` | Looking up a GitHub rule | 2,101 |
+| `DESIGN.md` | Never | 10,099 |
+
+Most rules are enforced by `ticket.py` and the guard, so agents don't have to
+read them; the scripts refuse the wrong move and say what to do instead.
+
+## Changing the rules
+
+1. Edit `template/`.
+2. Bump `Contract-Version` in `template/docs/agents/contract.md`:
+   - **MINOR** for checks, template fixes and wording. Projects pick these
+     up on their next `setup.py sync` (landed as a `setup/sync-<version>` PR
+     the owner merges), with one line in the next report.
+   - **MAJOR** for roles, merging, spending or who decides what. Each
+     project asks the owner before applying it.
+3. Run the tests, then commit here. Each project records the commit it came
+   from.
+
+Project-specific rules never go in the template. They go in that project's
+`docs/agents/project.md`.
+
+## How we know it works
+
+Five layers, each catching what the one before can't.
+
+| Layer | What it answers | Where | Status (2026-11-15) |
+|---|---|---|---|
+| 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
+| 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
+| 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 130 of 130 deliberate breaks caught |
+| 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
+| 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
+
+- **Layer 1** checks that every loop's doc exists and names its skills and
+  commands. It also checks that every exit leads to a loop, the owner or an
+  end; that every loop is reachable from a session start; that every owner
+  interruption is on the agreed list; and that every cycle not passing through
+  the owner has a limit.
+- **Layer 2** plays both roles through whole loops with the real
+  `ticket.py` against an in-memory GitHub:
+  - plan → build → review (changes, then the round limit) → the owner
+    answers → resume → merge → ship;
+  - stuck and resumed;
+  - a stale claim released;
+  - a batch run;
+  - a merge that doesn't fast-forward;
+  - wayfinder;
+  - the close rules.
+
+  Each scenario ends with a clean audit. A final scenario breaks each rule on
+  purpose and checks the audit catches it.
+- **Layer 3** reads a real repo's history and counts violations:
+  - two statuses, or a spec with a status;
+  - a status change with no signed comment;
+  - an unsigned keyword comment;
+  - `in-progress` with no claim, and stale claims;
+  - template failures;
+  - a slice closed without its commit on `main`;
+  - a PR body failing the contract, or a merge without an `Approved`.
+
+## Before using it on a real repo
+
+Pilot it on a small throwaway repo, running through every lane once:
+
+- plan
+- batch
+- a deliberate failure
+- review
+- a bug
+- a paid-run request using a stub
+- ship
+
+Then migrate existing repos one at a time.
