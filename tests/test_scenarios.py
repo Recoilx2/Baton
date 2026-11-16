@@ -299,19 +299,87 @@ class AuditFindingsFixed(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
             self.cc("merge", str(pr))
 
-    def test_not_fast_forward_then_merge_base_in(self):
+    def test_a_clean_base_merge_keeps_the_approval(self):
         self.plan()
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.g.commit(SPEC_BRANCH)                                # the base moved on
-        with self.assertRaisesRegex(ticket.ContractError, "git fetch, then merge origin/.* into it"):
+        old, moved = self.g.heads[self.branch_of(2)], set(self.g.branches[SPEC_BRANCH])
+        self.cc("merge", str(pr))
+        self.assertIn("Base merged by ticket.py; approved diff unchanged (patch-id ", self.last_output)
+        self.assertIn("verify green", self.last_output)
+        self.assertNotEqual(self.g.heads[self.branch_of(2)], old, "ticket.py pushed the merge commit")
+        self.assertTrue(moved <= self.g.branches[self.branch_of(2)])
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        note = ticket.keyword_comments(self.g.items[pr]["comments"], "Base merged")[-1]["body"]
+        self.assertIn(f"From: {old}", note)
+        self.assert_clean()
+
+    def test_base_merge_conflict_is_refused(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.commit(SPEC_BRANCH)
+        self.g.merge_conflict = True
+        with self.assertRaisesRegex(ticket.ContractError, "conflicts"):
             self.cc("merge", str(pr))
-        self.g.merge_in(self.branch_of(2), SPEC_BRANCH)
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_base_merge_that_changes_the_diff_needs_a_new_review(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.commit(SPEC_BRANCH)
+        self.g.merge_alters_patch = True
+        old = self.g.heads[self.branch_of(2)]
+        with self.assertRaisesRegex(ticket.ContractError, "no longer the approved diff"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.g.heads[self.branch_of(2)], old, "nothing was pushed")
+
+    def test_base_merge_with_failing_verify_is_refused(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.commit(SPEC_BRANCH)
+        self.g.verify_fails = True
+        old = self.g.heads[self.branch_of(2)]
+        with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.g.heads[self.branch_of(2)], old)
+        self.g.verify_fails = False
+        with self.assertRaisesRegex(ticket.ContractError, "set verify_command"):
+            self.run_as(SIG_CC, "merge", str(pr), project=dict(PROJECT, verify_command=""))
+
+    def test_a_base_merge_not_made_by_ticket_py_voids_the_approval(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.commit(SPEC_BRANCH)
+        self.g.merge_in(self.branch_of(2), SPEC_BRANCH)           # the implementer's own merge: a new head
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
-            self.cc("merge", str(pr))                             # new head needs a new approval
+            self.cc("merge", str(pr))
         self.approve(pr)
         self.cc("merge", str(pr))
         self.assert_clean()
+
+    def test_approval_covers_only_heads_from_notes_chained_to_it(self):
+        pr = {"headRefOid": "h2", "body": "— implementer · OpenCode · X", "comments": [
+            {"body": "Approved\n\nHead: h0\n\n— orchestrator · Claude Code · Y", "createdAt": "2026-01-01T00:00:01Z"},
+            {"body": "Base merged\n\nFrom: h0\nHead: h1\n\n— orchestrator · Claude Code · Y", "createdAt": "2026-01-01T00:00:02Z"},
+            {"body": "Base merged\n\nFrom: h1\nHead: h2\n\n— orchestrator · Claude Code · Y", "createdAt": "2026-01-01T00:00:03Z"}]}
+        self.assertTrue(ticket.valid_approval(pr, False))
+        pr["comments"][1]["body"] = pr["comments"][1]["body"].replace("From: h0", "From: hX")
+        self.assertIsNone(ticket.valid_approval(pr, False))
+
+    def test_batch_merge_brings_the_base_in_itself(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = [b for b in self.g.branches if b.startswith("batch/")][0]
+        pr = self.claim_and_pr(2)
+        self.g.commit(target)                                     # a sibling landed first
+        self.oc("merge", str(pr), "--batch")
+        self.assertIn("Base merged by ticket.py", self.last_output)
+        self.assertEqual(self.status(2), ["landed-on-integration"])
 
     def test_M1_forged_moves_are_refused(self):
         self.plan()
@@ -498,14 +566,11 @@ class ReviewFindingsFixed(Sim):
         self.assertIn("isn't on origin/ticket/2-x", self.last_output)
         self.assertEqual(self.status(2), ["needs-info"])
 
-    def test_review_start_refuses_a_pr_behind_its_base(self):
+    def test_review_start_accepts_a_pr_behind_its_base(self):
         self.plan()
         pr = self.claim_and_pr(2)
         self.g.commit(SPEC_BRANCH)                                # another ticket landed
-        with self.assertRaisesRegex(ticket.ContractError, "is behind"):
-            self.cc("review", str(pr), "start")
-        self.g.merge_in(self.branch_of(2), SPEC_BRANCH)
-        self.cc("review", str(pr), "start")
+        self.cc("review", str(pr), "start")                       # merge brings the base in itself
 
     def test_merge_checks_base_ci_and_head(self):
         self.plan()
@@ -957,6 +1022,8 @@ class ActionAndCli(Sim):
         self.assertEqual(self.event("pull_request", {"pull_request": bad}), 1)
         good = {"number": 9, "body": pr_body(2, 1), "head": {"ref": "ticket/2-x"}}
         self.assertEqual(self.event("pull_request", {"pull_request": good}), 0)
+        setup_pr = {"number": 9, "body": "Installs the contract.", "head": {"ref": "setup/sync-3.2"}}
+        self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 0, "setup and sync PRs carry no ticket")
 
     def test_main_cli_status_audit_dry_run(self):
         proj = self.tmp / "proj"
@@ -1183,6 +1250,105 @@ class RealRunFindings(Sim):
             n = g.open_pr("Set up baton", "Installs the files.", head, "main")
             g.items[n].update(state="MERGED", mergedAt=g.iso())
             self.assertEqual(self.audit() == [], expect_clean, head)
+
+
+class TestRunFindings(Sim):
+    """Findings from the sandbox and blind runs (contract 3.2)."""
+
+    def quick(self, who, *extra):
+        self.run_as(who, "quick", "--title", "Fix typo", "--what", "The README says 'teh'.",
+                    "--verify", "grep -c teh README.md", *extra)
+
+    def test_new_says_how_to_make_the_ticket_ready_except_specs_and_maps(self):
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.assertNotIn("check 1 --promote", self.last_output)
+        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.assertIn("Next: `ticket.py check 2 --promote` to make it ready", self.last_output)
+        self.cc("new", "--title", "Map", "--file", self.file("A map."), "--label", "wayfinder:map")
+        self.assertNotIn("--promote", self.last_output)
+
+    def test_quick_takes_acceptance_out_of_scope_and_touches(self):
+        self.quick(SIG_CC, "--acceptance", "`grep -c teh README.md` prints 0",
+                   "--acceptance", "a test covers the typo", "--out-of-scope", "Other docs",
+                   "--touches", "README.md", "--touches", "docs/a.md, docs/b.md")
+        body = self.g.items[1]["body"]
+        self.assertEqual(ticket.lint_ticket(body), [])
+        self.assertIn("- [ ] `grep -c teh README.md` passes\n- [ ] `grep -c teh README.md` prints 0\n"
+                      "- [ ] a test covers the typo", body)
+        self.assertIn("- Other docs", body)
+        self.assertEqual(ticket.touches_of(body), {"readme.md", "docs/a.md", "docs/b.md"})
+        with self.assertRaises(ticket.ContractError):
+            self.quick(SIG_CC, "--acceptance", "it looks right")      # names no proof
+        self.assertEqual(len(self.g.items), 1)
+
+    def test_commands_confirm_success_in_one_line(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.oc("set", "2", "needs-info", "--note", "Which seam?")
+        self.assertEqual(self.last_output.strip(), "#2 → needs-info")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.assertEqual(self.last_output.strip(), "Posted Cleanup note on #1")
+        self.cc("set", "2", "ready-for-agent", "--note", "Answered", "--owner", "use the seam")
+        pr = self.claim_and_pr(2)
+        self.cc("review", str(pr), "start")
+        self.assertIn(f"Started review of PR #{pr}", self.last_output)
+        self.cc("review", str(pr), "changes", "--file", self.file("- Breaks ADR 0009 (spec line 4)."))
+        self.assertIn(f"Requested changes on PR #{pr} (round 1)", self.last_output)
+        self.oc("claim", "2")
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.cc("review", str(pr), "start")
+        self.cc("review", str(pr), "approved", "--file", self.file("Ran it."))
+        self.assertIn(f"Approved PR #{pr} at ", self.last_output)
+
+    def test_merge_note_labels_the_probes_line_as_copied(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertIn("Probes (from PR body): pytest tests/ green 41/41", self.last_output)
+        landed = [c["body"] for c in self.g.items[2]["comments"] if c["body"].startswith("Landed")][-1]
+        self.assertIn("Probes (from PR body):", landed)
+
+
+class SmallFixesAndEvidence(Sim):
+    """Contract 4.0: the standing Small fixes spec, and evidence in the PR."""
+
+    def test_small_fixes_creates_the_spec_and_branch_and_records_the_number(self):
+        root = self.tmp / "workspace" / "demo"
+        (root / "docs/agents").mkdir(parents=True)
+        pj = root / "docs/agents/project.json"
+        pj.write_text(json.dumps(dict(PROJECT, small_fixes_spec=None)))
+        with self.assertRaises(ticket.ContractError):
+            self.oc("small-fixes")
+        self.cc("small-fixes")
+        spec = self.g.items[1]
+        self.assertEqual(spec["labels"], {"spec"})
+        self.assertEqual(ticket.lint_ticket(spec["body"]), [])
+        self.assertIn("spec/1-small-fixes", self.g.branches)
+        self.assertEqual(json.loads(pj.read_text())["small_fixes_spec"], 1)
+        # quick then lands on that branch, and a second run changes nothing
+        self.run_as(SIG_CC, "quick", "--title", "Fix typo", "--what", "teh", "--verify", "grep -c teh README.md",
+                    project=dict(PROJECT, small_fixes_spec=1))
+        self.assertIn("Part of: #1", self.g.items[2]["body"])
+        self.assertEqual(self.g.items[2]["labels"] - {"fix"}, {"ready-for-agent"})
+        self.run_as(SIG_CC, "small-fixes", project=dict(PROJECT, small_fixes_spec=1))
+        self.assertIn("nothing to do", self.last_output)
+        self.assertEqual(len([i for i in self.g.items.values() if i["title"] == "Small fixes"]), 1)
+
+    def ship(self, project):
+        self.plan()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.run_as(SIG_CC, "merge", str(ship), "--owner-go-ahead", "ship it", project=project)
+
+    def test_shipping_the_standing_spec_keeps_its_branch(self):
+        self.ship(dict(PROJECT, small_fixes_spec=1))
+        self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
+
+    def test_shipping_another_spec_deletes_its_branch(self):
+        self.ship(dict(PROJECT, small_fixes_spec=None))
+        self.assertIn(SPEC_BRANCH, self.g.deleted_remote)
 
 
 class AuditCatchesBreaks(Sim):

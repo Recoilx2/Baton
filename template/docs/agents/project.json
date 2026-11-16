@@ -1,7 +1,7 @@
 {
   "main_branch": "main",
   "verify_command": "",
-  "evidence_dir": "evidence",
+  "evidence_dir": null,
   "paid_run_switch": "PAID_RUN",
   "stale_claim_hours": 24,
   "survey_every_merged_tickets": 10,

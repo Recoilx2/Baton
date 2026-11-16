@@ -12,11 +12,15 @@ The goal is every ticket in the run merged into the target branch through its ow
 
 The tickets are not a list of steps. They are a **task graph** with blocking relationships between them (GitHub's native dependencies). This means there is always a **frontier** of tickets which are ready to be grabbed: those with no open blockers.
 
-Start every subagent with a fresh context window. A subagent never starts subagents: only you dispatch them.
+Start every subagent with a fresh context window. A subagent never starts subagents: only you dispatch them. Start a fresh implementer for each job `ticket.py next` names; resume an existing one only to finish its own ticket.
 
 Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
 
-**Implementer subagents** should be run in the background where possible, at most `max_parallel_implementers` at once (`docs/agents/project.json`, default 3). Tag each one (`implementer#1`, `implementer#2`, …) in its signature.
+**Implementer subagents** should be run in the background where possible, at most `max_parallel_implementers` at once (`docs/agents/project.json`, default 3). Tag each one (`implementer#1`, `implementer#2`, …) in its signature, and have it export `AGENT_SIGNATURE` in every shell command (shell state doesn't persist between tool calls).
+
+**Before running quick or fix tickets in parallel,** check they don't touch the same files (`--touches`). If they do, run them one after the other, or block one on the other (`ticket.py block`).
+
+**What an implementer subagent returns to you:** the ticket, the PR, the head commit, the verify output, proof of each acceptance criterion, and **Concerns** (doubts about the work, or "none").
 
 ## Steps
 
@@ -27,11 +31,11 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Create ticket worktrees only with `ticket.py worktree`; don't also turn on the harness's own worktree isolation for implementers. Each implementer subagent:
    - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
    - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it contains the target's latest commit before starting, and if not merges it in (`git merge origin/<target>`; never reset a branch that has pushed commits);
-   - builds it by `docs/agents/steps/build.md` steps 2–9, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check with `bt-code-review` (all three sections run inline, since the implementer can't start subagents), then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
+   - builds it by `docs/agents/steps/build.md` steps 2–9, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check by running `bt-code-review`'s three sections inline, following its SKILL.md (the implementer can't start subagents), then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
-4. Once a ticket's PR has a green `Probes:` line, merge it with a **merger subagent**: merge the target's latest commit into the ticket branch (`git merge origin/<target>`, never a rebase), re-verify, push, then `python3 tools/agents/ticket.py merge <pr> --batch`.
+4. Once a ticket's PR has a green `Probes:` line, merge it with a **merger subagent**: run `python3 tools/agents/ticket.py merge <pr> --batch`. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
 
 5. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency. A stuck ticket stops only the tickets that depend on it; carry on with the rest.
 

@@ -73,6 +73,15 @@ def destinations(rel: str) -> list[str]:
     return [d + rel for d in SKILL_DESTS] if rel.startswith("skills/") else [rel]
 
 
+def master_repo(master: Path) -> str | None:
+    """The master copy's GitHub repo (`owner/name`) from its origin remote, or None if unreadable."""
+    code, url = run(["git", "remote", "get-url", "origin"], cwd=master)
+    if code != 0 or not url:
+        return None
+    m = re.search(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else url
+
+
 def master_commit(master: Path) -> str:
     code, out = run(["git", "rev-parse", "--short", "HEAD"], cwd=master)
     if code != 0:
@@ -153,6 +162,7 @@ def cmd_install(a) -> int:
         "contract_version": vstr(contract_version(master / "template" / CONTRACT)),
         "master": str(master),
         "master_commit": master_commit(master),
+        "master_repo": master_repo(master),
         "installed": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "files": files,
     }
@@ -170,6 +180,9 @@ def cmd_install(a) -> int:
         print(f"  MIGRATION: {len(conflicts)} existing files differ and were left alone; list in {mig}")
         for c in conflicts:
             print(f"    - {c}")
+    if not standards_rules(proj / "CODING_STANDARDS.md"):
+        print("  NOTE: CODING_STANDARDS.md has no rules yet, so the Standards review gives only advisory smells. "
+              "Ask the owner to add rules or accept the smell baseline.")
     print()
     return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None), root=proj)
 
@@ -219,6 +232,33 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
             rep.warn(f"worktree folder missing: {wt}")
     else:
         rep.ok(f"worktree folder: {wt}")
+
+
+def standards_rules(path: Path) -> list[str]:
+    """Rule lines in CODING_STANDARDS.md: bullets outside comments."""
+    text = re.sub(r"<!--.*?-->", "", path.read_text(), flags=re.S) if path.exists() else ""
+    return [l for l in text.splitlines() if re.match(r"^\s*[-*]\s+\S", l)]
+
+
+def check_small_fixes(root: Path, rep: Report):
+    """Quick tickets land on the standing Small fixes spec's branch; setup files it with `ticket.py small-fixes`."""
+    pj = root / "docs/agents/project.json"
+    cfg = json.loads(pj.read_text()) if pj.exists() else {}
+    if isinstance(cfg.get("small_fixes_spec"), int):
+        rep.ok(f"Small fixes spec is #{cfg['small_fixes_spec']}")
+    else:
+        rep.warn("small_fixes_spec not set: run `python3 tools/agents/ticket.py small-fixes` (as the orchestrator) "
+                 "to file the standing Small fixes spec and its branch, then commit project.json")
+
+
+def opencode_recorded(root: Path) -> bool:
+    """Has the Harness locations section of project.md got an `OpenCode:` entry (or "OpenCode: not used")?"""
+    f = root / "docs/agents/project.md"
+    if not f.exists():
+        return False
+    text = re.sub(r"<!--.*?-->", "", f.read_text(), flags=re.S)
+    m = re.search(r"^##\s+Harness locations\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return bool(m and re.search(r"^\s*(?:[-*]\s*)?OpenCode\s*:\s*\S", m.group(1), re.M | re.I))
 
 
 HOOKS = "tools/agents/hooks"
@@ -313,6 +353,8 @@ def cmd_check(a, root: Path | None = None) -> int:
                 rep.ok("labels match labels.json")
         else:
             rep.fail("labels differ from labels.json (run with --fix): " + out.replace("\n", "; "))
+    if not a.quick:
+        check_small_fixes(root, rep)
     wf = root / ".github/workflows/agents-contract.yml"
     rep.ok("contract workflow present") if wf.exists() else rep.fail("contract workflow missing")
 
@@ -322,11 +364,15 @@ def cmd_check(a, root: Path | None = None) -> int:
     # 6. other harness
     oc = [p for p in (root / "opencode.json", root / ".opencode", Path.home() / ".config/opencode",
                       root.parent / ".config/opencode", root.parent / ".opencode") if p.exists()]
-    if oc:
+    recorded = opencode_recorded(root)
+    if recorded:
+        rep.ok("OpenCode recorded in docs/agents/project.md (Harness locations)")
+    elif oc:
         rep.ok("OpenCode config found: " + ", ".join(str(p) for p in oc))
     else:
-        rep.warn("no OpenCode config found in the usual places")
-    if not a.quick:
+        rep.warn("no OpenCode config found in the usual places (if it isn't used, record "
+                 "'- OpenCode: not used' under Harness locations in docs/agents/project.md)")
+    if not a.quick and not recorded:
         rep.warn("OpenCode session-start hook and guard PATH: unverified; look them up and record in docs/agents/project.md")
 
     # 7. hooks (Claude Code)
@@ -349,7 +395,7 @@ def cmd_check(a, root: Path | None = None) -> int:
     elif a.harness and a.harness != "Claude Code":
         rep.fail(f"{a.harness}: gh guard not first on PATH (gh is {which}); put tools/agents/guard first "
                  "and record how in docs/agents/project.md")
-    elif not a.quick:
+    elif not a.quick and not recorded:
         rep.warn("OpenCode: put tools/agents/guard first on its PATH and record how in docs/agents/project.md "
                  "(not checkable from this shell)")
 
@@ -530,7 +576,7 @@ def cmd_sync(a) -> int:
             else:
                 conflicts.append(rel)
     man.update(files=files, contract_version=vstr(contract_version(root / CONTRACT)), master=str(master),
-               master_commit=master_commit(master),
+               master_commit=master_commit(master), master_repo=master_repo(master),
                synced=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
     mpath.write_text(json.dumps(man, indent=2) + "\n")
     print(f"Contract {vstr(local_v)} → {vstr(contract_version(root / CONTRACT))}: {len(updated)} updated, "

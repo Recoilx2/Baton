@@ -4,6 +4,8 @@
 
 1. Bring `main` into the integration branch (`git merge origin/main`; never
    rebase it, so landed tickets' commits stay findable), then verify.
+   (`merge` also does this itself for a clean merge, but the final review
+   should see the merged result.)
 2. Final review, for problems that only appear when tickets interact:
    - run `bt-code-review` over the whole integration branch against the spec,
      on the most capable model the harness offers;
@@ -11,13 +13,16 @@
      superseded and left behind;
    - feed it every Minor and advisory finding carried forward in the spec's
      ticket reviews (their `Approved` and `Changes requested` comments);
-   - file the findings as `cleanup` tickets (one per theme), then post a
-     `Cleanup` note on the spec: `ticket.py note <spec> --keyword Cleanup
+   - file the findings as `cleanup` tickets (one per theme). An Important
+     finding that changes behaviour can't be a cleanup: file it as a bug
+     ticket (`steps/bugs.md`) for the owner to rule on. Only Critical findings
+     block shipping. Then post a `Cleanup` note on the spec: `ticket.py note <spec> --keyword Cleanup
      --file f`, listing them or saying "none found". `merge` into `main`
      refuses without it.
 3. Demo: run the real product end to end; report the effect.
    The ship report adds **How it works**: the key modules and seams that
-   changed, each linked and named in `GLOSSARY.md` terms, in a few lines.
+   changed, each linked and named in the project's glossary terms
+   (`docs/agents/domain.md` says where; `GLOSSARY.md` if it exists), in a few lines.
    It ends: "Want me to walk you through the code?"
 4. Open the PR to `main` with `Part of #<spec>` (never `Closes` a spec) and
    Merge Danger filled in: can it be undone, and how far does it reach.

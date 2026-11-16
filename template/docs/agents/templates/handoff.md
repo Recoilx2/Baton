@@ -9,3 +9,4 @@
 **Concerns:** <doubts about the work, or "none"; optional>
 **Questions:** <for the owner, in decision format, or "none">
 **Suggested skills:** <for the next step, or "none">
+<!-- `ticket.py` signs it: no signature line here. -->

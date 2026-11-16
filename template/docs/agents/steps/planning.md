@@ -21,8 +21,14 @@
    tickets, onto a batch branch, nothing needs you until the end."
 5. **After approval:** `ticket.py integration --spec <n>` (once per spec; it
    creates `spec/<n>-<slug>`), publish the tickets (blockers first), run
-   `ticket.py check <n> --promote` on each, then `ticket.py batch start
+   `ticket.py check <n> --promote` on each (`new` leaves no status), then `ticket.py batch start
    --tickets … --spec <n>` (`steps/batch.md`).
 6. **Small change that fits one session:** skip the spec: `ticket.py quick --title … --what … --verify "<command>"`
-   files one `fix` ticket and makes it ready (use a slice if it needs more
-   than a What and a Verify).
+   files one `fix` ticket and makes it ready. It lands on the Small fixes
+   spec's branch (`small_fixes_spec`), shipping with the other small fixes
+   under one owner go-ahead. Options: `--acceptance` (a
+   criterion naming its proof), `--out-of-scope` and `--touches`, each
+   repeatable. A feature needing more than that uses the slice template.
+   **Quick or fix tickets in parallel:** first check they don't touch the same
+   files (`--touches`). If they do, run them one after the other, or block one
+   on the other (`ticket.py block`).

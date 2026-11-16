@@ -16,7 +16,7 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 **Stopped:** <what can't proceed, in product terms>
 **Broke:** <the failure: effect, then mechanism>
 **Tried:** <each ladder step and what it showed>
-**Evidence:** <link to the committed logs and outputs>
+**Evidence:** <link to the logs and outputs (the Ladder note or the PR)>
 **Decision needed:** <options, trade-offs, recommendation>
 
 ## Status ("Where are we?")
@@ -38,3 +38,11 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 **Ready:** <proof: stub runs passing, with the command>
 **Expected cost:** <computed from earlier run logs, or "unmeasured">
 **Success means:** <the result that counts as success>
+
+## Setup report (after install)
+
+**Installed:** <contract version, master commit, setup PR or first commit>
+**Checked:** <what `setup.py check` found; each warning with what you did about it>
+**Verify command:** <the command, and whether it passes now>
+**Notifications:** <how the owner is notified, or "none">
+**Needs you:** <the owner merges the setup PR on GitHub; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
