@@ -30,7 +30,7 @@ Probes: <command> <green|red + reason>
 
 <optional: potential ramifications of merge>
 
-— <harness> · <model>
+— <role> · <harness> · <model>
 ```
 
 Then check it and open the PR, based on the branch the ticket was cut from:
@@ -185,4 +185,4 @@ The blast radius is the potential impact or scope of the changes introduced by t
 
 ### Signature
 
-End with the signature line `— <harness> · <model>`, as its last line.
+End with the signature line `— <role> · <harness> · <model>`, as its last line.

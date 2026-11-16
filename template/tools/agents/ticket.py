@@ -66,6 +66,7 @@ INLINE_PLACEHOLDER = re.compile(r"<[^>\n]+>")
 SIG_LINE = re.compile(r"^\s*—\s*(?P<sig>[^\n·]+?\s·\s[^\n]+?)\s*$", re.M)
 
 KW_CLAIMED, KW_RELEASED = "Claimed", "Claim released"
+KW_RETRACTED = "Claim retracted"   # a claimant that lost a claim race withdraws its own claim
 KW_HANDOFF, KW_REVIEWING = "Handoff", "Reviewing"
 KW_APPROVED, KW_CHANGES = "Approved", "Changes requested"
 KW_BATCH, KW_BATCH_END = "Batch", "Batch ended"
@@ -74,13 +75,14 @@ KW_CLEANUP = "Cleanup"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 KW_SURVEY = "Survey"
 # Keywords only ticket.py writes, and who may write the free-form notes.
-RESERVED = {KW_CLAIMED, KW_RELEASED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
+RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
             KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
                  KW_CLEANUP: "orchestrator", KW_SURVEY: "orchestrator"}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
+SETUP_PREFIX = "setup/"                     # the owner merges the setup PR on GitHub themselves
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
 
 
@@ -126,6 +128,22 @@ def ticket_type(text: str) -> str | None:
 def parent_of(text: str) -> int | None:
     m = re.fullmatch(r"#(\d+)", (parse_body(text)["header"].get("part of") or "").strip())
     return int(m.group(1)) if m else None
+
+
+def add_blocker_line(body: str, by: int) -> str:
+    """The body with `#<by>` on its header `Blocked by:` line: `none` is replaced,
+    existing entries kept. Unchanged if there's no such line or it already names it."""
+    cut = re.search(r"^##\s", body or "", re.M)
+    limit = cut.start() if cut else len(body or "")
+    comments = [m.span() for m in re.finditer(r"<!--.*?-->", body or "", re.S)]
+    for m in re.finditer(r"^([ \t]*Blocked by[ \t]*:[ \t]*)(.*?)[ \t]*$", body or "", re.I | re.M):
+        if m.start() >= limit or any(a <= m.start() < b for a, b in comments):
+            continue
+        if f"#{by}" in re.findall(r"#\d+\b", m.group(2)):
+            return body
+        value = f"#{by}" if re.fullmatch(r"none", m.group(2), re.I) or not m.group(2) else f"{m.group(2)}, #{by}"
+        return body[:m.start()] + m.group(1) + value + body[m.end():]
+    return body
 
 
 def blocked_by_line(text: str) -> list[int]:
@@ -303,13 +321,36 @@ def field(body: str, name: str) -> str | None:
     return m.group(1) if m else None
 
 
+def live_claims(comments: list[dict]) -> list[dict]:
+    """Claimed comments, oldest first, minus those their own claimant retracted."""
+    gone = {(identity_of(parse_signature(c["body"])), field(c["body"], "Claim"))
+            for c in keyword_comments(comments, KW_RETRACTED)}
+    return [c for c in keyword_comments(comments, KW_CLAIMED)
+            if (identity_of(parse_signature(c["body"])), c["createdAt"]) not in gone]
+
+
+def claim_race_loser(comments: list[dict], me: str) -> tuple[dict, dict] | None:
+    """(my claim, the earlier claim by someone else) when two claimants raced:
+    both claims sit after the last release, handoff or status change, and
+    theirs came first. None when mine is first or there is no claim of mine."""
+    ends = [c["createdAt"] for kw in (KW_RELEASED, KW_HANDOFF, "Status") for c in keyword_comments(comments, kw)]
+    window = [c for c in live_claims(comments) if not ends or c["createdAt"] > max(ends)]
+    mine = [c for c in window if identity_of(parse_signature(c["body"])) == me]
+    if not mine:
+        return None
+    for c in window[:window.index(mine[-1])]:
+        if identity_of(parse_signature(c["body"])) != me:
+            return mine[-1], c
+    return None
+
+
 def active_claim(comments: list[dict]) -> dict | None:
     """The latest Claimed comment not ended by a later handoff or Claim released.
 
     A handoff means the claimant stopped, so after changes are requested or a
     stuck ticket is resumed, the ticket can be claimed again.
     """
-    claims = keyword_comments(comments, KW_CLAIMED)
+    claims = live_claims(comments)
     if not claims:
         return None
     last = claims[-1]
@@ -696,6 +737,32 @@ def cmd_quick(ctx, a):
     return 0
 
 
+def blocked_mismatch(ctx, issue: dict) -> list[str]:
+    """Native blocked-by edges the body's `Blocked by:` line doesn't name, and
+    open blockers the body names that have no edge. Empty if the API can't say.
+    (An edge is removed when its blocker lands, so a landed blocker isn't a mismatch.)"""
+    n = issue["number"]
+    try:
+        edges = {int(d["number"]) for d in
+                 ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{n}/dependencies/blocked_by"]) or []}
+    except (ContractError, TypeError, KeyError, ValueError):
+        return []
+    body = set(blocked_by_line(issue["body"]))
+    out = []
+    if edges - body:
+        out.append("GitHub says blocked by " + ", ".join(f"#{b}" for b in sorted(edges - body)) +
+                   ", but the body's 'Blocked by:' line doesn't name it; `ticket.py block` updates both")
+    stale = []
+    for b in sorted(body - edges):
+        other = ctx.issue(b)
+        if other["state"] == "OPEN" and "landed-on-integration" not in label_names(other["labels"]):
+            stale.append(b)
+    if stale:
+        out.append("the body's 'Blocked by:' names " + ", ".join(f"#{b}" for b in stale) +
+                   ", but GitHub has no blocking edge for it; `ticket.py block` adds it")
+    return out
+
+
 def cmd_check(ctx, a):
     issue = ctx.issue(a.number)
     names = label_names(issue["labels"])
@@ -703,7 +770,7 @@ def cmd_check(ctx, a):
     problems = label_problems(names, ctx.labels, issue["state"], require_status=False)
     exempt = "needs-triage" in names or is_wayfinder(names)
     if not exempt:
-        problems = lint_ticket(issue["body"]) + problems
+        problems = lint_ticket(issue["body"]) + blocked_mismatch(ctx, issue) + problems
     report(problems, f"#{a.number}")
     if problems or not a.promote:
         return 1 if problems else 0
@@ -754,6 +821,13 @@ def cmd_claim(ctx, a):
         ctx.comment("issue", a.number, KW_CLAIMED, note)  # wayfinder tickets never get a status label
     else:
         ctx.transition(issue, "in-progress", KW_CLAIMED, note)
+    # Two claimants can pass the checks above together; the earlier claim comment wins.
+    lost = claim_race_loser(ctx.issue(a.number)["comments"], ctx.identity())
+    if lost:
+        mine, first = lost
+        winner = parse_signature(first["body"])
+        ctx.comment("issue", a.number, KW_RETRACTED, f"Claim: {mine['createdAt']}\nClaimed first by {winner}.")
+        raise ContractError(f"#{a.number} was claimed first by {winner}; run `ticket.py next` for another job")
     print(note)
     return 0
 
@@ -922,15 +996,33 @@ def cmd_review(ctx, a):
     return 0
 
 
+def landing_recorded(issue: dict, n: int) -> bool:
+    """Does the ticket already carry the Landed/Completed note for PR #n?"""
+    return any(re.search(rf"PR #{n} merged", c.get("body", ""))
+               for kw in (KW_LANDED, "Completed") for c in keyword_comments(issue["comments"], kw))
+
+
+def delete_remote_head(ctx, head: str):
+    """Delete the merged PR's branch on GitHub. Best effort: local branches and
+    worktrees are left to steps/after.md, and a failure here is only a note."""
+    try:
+        ctx.r.run(["gh", "api", "--method", "DELETE", f"repos/{ctx.repo()}/git/refs/heads/{head}"], write=True)
+    except (ContractError, OSError) as e:
+        print(f"note: couldn't delete the remote branch '{head}' ({e}); delete it on GitHub if it's still there")
+
+
 def cmd_merge(ctx, a):
     pr = ctx.pr(a.number)
-    if pr["state"] != "OPEN":
-        raise ContractError(f"PR #{a.number} isn't open")
+    if pr["state"] not in ("OPEN", "MERGED"):
+        raise ContractError(f"PR #{a.number} isn't open: it was closed without merging")
+    # MERGED: an earlier run merged on GitHub but stopped before the bookkeeping.
+    done = pr["state"] == "MERGED"
     base, head = pr["baseRefName"], pr["headRefName"]
-    problems = lint_pr(pr["body"], head)
-    if problems:
-        report(problems, f"PR #{a.number}")
-        raise ContractError("PR body doesn't match the contract")
+    if not done:
+        problems = lint_pr(pr["body"], head)
+        if problems:
+            report(problems, f"PR #{a.number}")
+            raise ContractError("PR body doesn't match the contract")
     refs = closing_refs(pr["body"])
     issues = [ctx.issue(n) for n in refs]
     for issue in issues:
@@ -941,7 +1033,7 @@ def cmd_merge(ctx, a):
         if not a.owner_go_ahead:
             raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>'")
         spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
-        if head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
+        if not done and head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
                                 "tickets filed, or 'none found'")
@@ -952,41 +1044,62 @@ def cmd_merge(ctx, a):
         if not issues or targets != {base}:
             raise ContractError(f"Batch merge only into the batch's target; PR base is '{base}', "
                                 f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
-        if not probes_green(pr["body"]):
+        if not done and not probes_green(pr["body"]):
             raise ContractError("Batch merge needs a green Probes line")
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
         author_may = is_aggregate(head)
-        if not valid_approval(pr, author_may_approve=author_may):
+        if not done and not valid_approval(pr, author_may_approve=author_may):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
                                 + ("" if author_may else ", from a different role than the author"))
     if not is_aggregate(head) and not refs:
         raise ContractError("A ticket PR must say 'Closes #<n>'")
-    for issue in issues:
-        if ctx.status(issue) != "needs-review":
-            raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
-                                "finish the handoff (or review round) first")
-        expected = ctx.spec_branch(issue)
-        if not is_aggregate(head) and base != expected:
-            raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
-                                "(the Base line `claim` printed); retarget the PR")
-        if base != ctx.main:
-            ctx.check_move(issue, "landed-on-integration")
-    failing = failing_checks(ctx, a.number)
-    if failing:
-        raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
-    ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
-    if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
-        raise ContractError(f"Branch '{head}' doesn't contain the latest '{base}'. Merge '{base}' into it "
-                            "(never rebase a pushed branch), re-verify, push, then merge.")
-    # Every check has passed: now write.
-    probes = re.search(r"^\s*Probes:.*$", pr["body"], re.M | re.I).group(0).strip()
-    # --match-head-commit: a push after these checks makes GitHub refuse the merge.
-    ctx.r.run(["gh", "pr", "merge", str(a.number), "--merge", "--subject", pr["title"],
-               "--body", probes, "--delete-branch", "--match-head-commit", pr["headRefOid"]], write=True)
-    merged = {"mergeCommit": {"oid": "<merge-commit>"}} if ctx.r.dry_run else ctx.pr(a.number)
-    sha = (merged.get("mergeCommit") or {}).get("oid", "<merge-commit>")
+    if done:
+        issues = [i for i in issues if not landing_recorded(i, a.number)]
+        if not issues and base != ctx.main:
+            raise ContractError(f"PR #{a.number} is already merged and its tickets are recorded; nothing to do")
+        print(f"finishing bookkeeping for already-merged PR #{a.number}")
+    else:
+        for issue in issues:
+            if ctx.status(issue) != "needs-review":
+                raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
+                                    "finish the handoff (or review round) first")
+            expected = ctx.spec_branch(issue)
+            if not is_aggregate(head) and base != expected:
+                raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
+                                    "(the Base line `claim` printed); retarget the PR")
+            if base != ctx.main:
+                ctx.check_move(issue, "landed-on-integration")
+        failing = failing_checks(ctx, a.number)
+        if failing:
+            raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
+        ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
+        if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
+            raise ContractError(f"Branch '{head}' doesn't contain the latest '{base}'. git fetch, then merge "
+                                f"origin/{base} into it (never rebase a pushed branch), re-verify, push, then merge.")
+    m = re.search(r"^\s*Probes:.*$", pr["body"] or "", re.M | re.I)
+    probes = m.group(0).strip() if m else ""
+    if not done:
+        # Every check has passed: now write. --match-head-commit: a push after these
+        # checks makes GitHub refuse the merge. No --delete-branch: gh would also delete
+        # the local branch, which fails while the ticket's worktree has it checked out.
+        try:
+            ctx.r.run(["gh", "pr", "merge", str(a.number), "--merge", "--subject", pr["title"],
+                       "--body", probes, "--match-head-commit", pr["headRefOid"]], write=True)
+        except ContractError as e:
+            if "head branch was modified" in str(e).lower():
+                raise ContractError(f"PR #{a.number}: its head changed after the checks, so GitHub refused the "
+                                    "merge. Re-verify (`git fetch`, merge origin/" + base + ", verify, push), "
+                                    f"then retry. ({e})")
+            raise
+        merged = {"mergeCommit": {"oid": "<merge-commit>"}} if ctx.r.dry_run else ctx.pr(a.number)
+        delete_remote_head(ctx, head)
+    else:
+        merged = pr
+    sha = (merged.get("mergeCommit") or {}).get("oid")
+    if not sha:
+        raise ContractError(f"PR #{a.number} is merged but GitHub gave no merge commit; can't record it")
     note = f"PR #{a.number} merged into {base} as {sha}. {probes}"
     if a.owner_go_ahead:
         note += f"\nOwner go-ahead: \"{a.owner_go_ahead}\""
@@ -1080,6 +1193,11 @@ def cmd_block(ctx, a):
     """Add a native blocking edge after both issues exist: <n> is blocked by --by."""
     ctx.need_sig()
     ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
+    # The Blocked by line is what the Touches clash check reads, so keep it in step.
+    body = ctx.issue(a.number)["body"]
+    new = add_blocker_line(body, a.by)
+    if new != body:
+        ctx.r.run(["gh", "issue", "edit", str(a.number), "--body-file", "-"], write=True, input=new)
     ctx.comment("issue", a.number, "Blocked", f"Blocked by #{a.by}.")
     return 0
 
@@ -1214,8 +1332,14 @@ def next_job(ctx, role: str) -> str | None:
             c = active_claim(i["comments"]) if st(i) == "in-progress" else None
             if c and identity_of(parse_signature(c["body"])) == me:
                 return f"Resume #{i['number']} ({i['title']}): you hold its claim. bt-work → steps/build.md."
+        def mine(p):                                    # merge your own ticket's PR, never another implementer's
+            refs = closing_refs(p["body"])
+            held = [live_claims(by_n.get(r, {}).get("comments")) for r in refs]
+            return bool(refs) and all(c and identity_of(parse_signature(c[-1]["body"])) == me for c in held)
+
         for p in prs:                                   # batch run: the implementer merges into batch/*
-            if p["baseRefName"].startswith("batch/") and ready_for_review(p) and probes_green(p["body"]):
+            if p["baseRefName"].startswith("batch/") and ready_for_review(p) and mine(p) \
+                    and probes_green(p["body"]):
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: steps/batch.md step 3."
         for i in issues:
             if st(i) != "ready-for-agent" or is_wayfinder(i["labels"]) or ticket_type(i["body"]) in UNCLAIMABLE:
@@ -1290,7 +1414,8 @@ def cmd_next(ctx, a):
 
 def cmd_status(ctx, a):
     issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,labels,comments,updatedAt"]) or []
+                         "--json", "number,title,body,labels,comments,updatedAt"]) or []
+    holding = {i["number"] for i in issues if "landed-on-integration" not in label_names(i["labels"])}
     groups: dict[str, list] = {}
     for i in issues:
         names = label_names(i["labels"])
@@ -1309,6 +1434,9 @@ def cmd_status(ctx, a):
                 extra = f" · claimed by {parse_signature(c['body'])}" if c else " · no signed claim"
             if key in ("needs-info", "ready-for-human"):
                 extra = f" · last update {hours_since(i['updatedAt']):.0f} h ago"
+            waiting = [b for b in blocked_by_line(i.get("body", "")) if b in holding]
+            if waiting:
+                extra += " (blocked by " + ", ".join(f"#{b}" for b in waiting) + ")"
             print(f"  #{i['number']} {i['title']}{extra}")
     return 0
 
@@ -1516,6 +1644,8 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     out, n = [], pr["number"]
     merged = bool(pr.get("mergedAt"))
     head = pr.get("headRefName")
+    if (head or "").startswith(SETUP_PREFIX):       # the owner merges the setup PR on GitHub themselves
+        return out
     if pr.get("state", "").upper() == "OPEN" or merged:
         problems = lint_pr(pr.get("body", ""), head)
         if problems:

@@ -99,7 +99,7 @@ format (`template/docs/agents/templates/report.md`).
    - where each harness keeps its rules, hooks and session logs;
    - how `tools/agents/guard` is put first on each
      harness's PATH;
-   - how each harness sets `AGENT_SIGNATURE` (`<harness> · <model>`) in its
+   - how each harness sets `AGENT_SIGNATURE` (`<role> · <harness> · <model>`) in its
      own environment.
 
    Ask the owner how they want to be notified and set `notify_command` in
@@ -152,13 +152,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 280 |
-| `bt-work` (the router skill) | Starting any work | 495 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 289 |
+| `bt-work` (the router skill) | Starting any work | 496 |
 | One step file | At that step | 122–464 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 446 |
-| `contract.md` | Looking up a GitHub rule | 1,822 |
-| `DESIGN.md` | Never | 9,004 |
+| `contract.md` | Looking up a GitHub rule | 1,836 |
+| `DESIGN.md` | Never | 9,182 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -204,12 +204,12 @@ Project-specific rules never go in the template. They go in that project's
 
 Five layers, each catching what the one before can't.
 
-| Layer | What it answers | Where | Status (2026-11-13) |
+| Layer | What it answers | Where | Status (2026-11-16) |
 |---|---|---|---|
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 64 of 64 deliberate breaks caught |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 85 of 85 deliberate breaks caught |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
@@ -261,8 +261,8 @@ Then migrate existing repos one at a time.
   run them in a session yet; the pilot is their first real use.
 
 - **Not yet run against GitHub.** `ticket.py` has only been tested against a
-  fake `gh`. The pilot is its first real run, and `--dry-run` prints every
-  write without making it.
+  fake `gh`. The pilot is its first real run, and `ticket.py --dry-run <command>` prints
+  every write without making it.
 - **OpenCode is unverified:** its session-start hook, how to put the guard on
   its PATH, and where its session logs live. Setup records what it finds in
   `project.md`.

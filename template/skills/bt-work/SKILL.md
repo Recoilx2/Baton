@@ -25,7 +25,7 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
 | A paid run is wanted | `paid-run.md` |
 | Code getting hard to change, or "look at the architecture" | `architecture.md` |
 | Session start, or after a ship or batch (orchestrator) | `housekeeping.md` |
-| Starting a session with no task given | Run `python3 tools/agents/ticket.py next --role <your role>` and do what it prints; nothing printed means nothing to do. To wait for your turn: `ticket.py next --role <role> --wait 4h` (run it in the background if your harness allows; it wakes when a job appears) |
+| Starting a session with no task given | Run `python3 tools/agents/ticket.py next --role <your role>` and do what it prints; nothing printed means nothing to do. To wait for your turn: `ticket.py next --role <role> --wait 4h` (run it in the background, because tool calls time out; it wakes when a job appears) |
 | A small change that needs no spec ("fix this", "change that") | `python3 tools/agents/ticket.py quick --title … --what … --verify "<command>"`, then the normal build and review |
 | "Where are we?" | Run `python3 tools/agents/ticket.py status`, then answer in the status format in `docs/agents/templates/report.md` |
 | "I don't follow" | `wait-what` |

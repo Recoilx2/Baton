@@ -104,6 +104,24 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Fixes from the first real-GitHub run (2026-11-16, contract 3.1).** MINOR.
+  The first run on real GitHub found:
+  - `merge` half-landed a PR: `gh pr merge --delete-branch` also deletes the
+    local branch, which fails while the ticket's worktree has it. GitHub
+    merged, but the label, `Landed` comment and unblocking never happened, and
+    re-running refused. Now gh never touches local branches (the remote head is
+    deleted afterwards, best effort), and `merge` on an already-merged PR
+    finishes the missing bookkeeping from its real merge commit, by the role
+    that may merge it.
+  - Two implementers claimed one ticket seconds apart. `claim` now re-reads
+    after posting; the later claim retracts (`Claim retracted`) and refuses.
+  - `block` now updates the body's `Blocked by:` line, which the Touches check
+    reads; `check` flags body and native edges that disagree; `status` shows
+    "(blocked by #n)".
+  - `next` offers a batch merge only to the implementer holding that
+    ticket; `audit` exempts the owner-merged `setup/*` PR; docs fixed (full PR
+    signature, handoff commit hash, `.work/` location, `--dry-run` position,
+    background waits, fetch before merging the base).
 - **Method update from source audit (2026-11-15, contract 3.0)**. MAJOR: the
   merge rules (the `Cleanup` gate) and the review rules changed; the owner
   approved on 2026-11-15.
@@ -616,7 +634,7 @@ Decided (2026-11-13):
 What the document covers:
 
 - **Identity.** One shared account. Every comment and PR is signed
-  `<harness> · <model>`. Agents look for the keywords "Claimed", "Reviewing"
+  `<role> · <harness> · <model>`. Agents look for the keywords "Claimed", "Reviewing"
   and "Approved".
 - **Labels as a state machine.** For each label: name, colour, description and
   meaning, plus who may move an issue from which state to which.
