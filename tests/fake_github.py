@@ -29,6 +29,8 @@ class FakeGitHub:
         self.worktrees: list[tuple[str, str]] = []
         self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
         self.notifications: list[str] = []
+        self.deleted_remote: list[str] = []       # remote branches deleted through the API
+        self.delete_fails = False                 # make deleting a remote branch fail
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
 
     # clock -----------------------------------------------------------------
@@ -187,6 +189,8 @@ class FakeGitHubRunner(ticket.Runner):
                     item["events"].append({"event": "unlabeled", "label": {"name": rest[i + 1]}, "created_at": g.iso()})
                 if a == "--add-blocked-by":
                     item["blocked_by"].add(int(rest[i + 1]))
+                if a == "--body-file":
+                    item["body"] = input
             return ""
         if verb == "comment":
             n = int(rest[0]); g.tick()
@@ -241,6 +245,8 @@ class FakeGitHubRunner(ticket.Runner):
             n = int(rest[0]); p = g.items[n]; g.tick()
             if p["state"] != "OPEN":
                 raise AssertionError(f"gh pr merge on a {p['state']} PR")
+            if "--delete-branch" in rest:               # gh would delete the local branch too, which a worktree can block
+                raise AssertionError("gh pr merge --delete-branch: local branches are left to steps/after.md")
             match = _opt(rest, "--match-head-commit")
             if match is not None and match != g.heads.get(p["headRefName"]):
                 raise ticket.ContractError("gh pr merge: head branch was modified")
@@ -271,6 +277,12 @@ class FakeGitHubRunner(ticket.Runner):
             return ""
         if "/git/ref/heads/" in rest[0]:
             return g.heads[rest[0].split("/git/ref/heads/", 1)[1]] + "\n"
+        if rest[0] == "--method" and rest[1] == "DELETE" and "/git/refs/heads/" in rest[2]:
+            if g.delete_fails:
+                raise ticket.ContractError("gh api: HTTP 422 Reference does not exist")
+            branch = rest[2].split("/git/refs/heads/", 1)[1]
+            g.deleted_remote.append(branch)
+            return ""
         if rest[0] == "--method" and rest[1] == "DELETE":
             parts = rest[2].split("/")  # repos/o/demo/issues/<child>/dependencies/blocked_by/<id>
             child, blocker = int(parts[4]), int(parts[7]) - 1000
@@ -280,6 +292,8 @@ class FakeGitHubRunner(ticket.Runner):
         n = int(path[4])
         if path[5:] == ["timeline"]:
             return json.dumps(g.items[n].get("events", []))
+        if path[5:] == ["dependencies", "blocked_by"]:
+            return json.dumps([{"number": b} for b in sorted(g.items[n]["blocked_by"])])
         if path[5:] == ["dependencies", "blocking"]:
             return json.dumps([{"number": i["number"]} for i in g.items.values()
                                if i["kind"] == "issue" and n in i["blocked_by"]])

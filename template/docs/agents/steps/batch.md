@@ -12,10 +12,17 @@ branch, records it on each ticket, and prints it.
    (tickets with no open blockers).
 2. For each ticket: `steps/build.md` steps 1–9, with the batch branch as
    Base and as the PR's base.
-3. When a ticket's PR has a green `Probes:` line: merge the batch branch into
-   it (`git merge origin/<batch>`), re-verify, then
-   `ticket.py merge <pr> --batch`.
-4. A stuck ticket stops only its dependants; carry on with the rest.
+3. When a ticket's PR has a green `Probes:` line, merge your own ticket's PR
+   (never another implementer's): `git fetch`, then `git merge origin/<batch>`,
+   re-verify, then `ticket.py merge <pr> --batch`. If `merge` says the branch
+   is behind (a sibling merged first), repeat: fetch, merge, re-verify, push.
+   If `merge` stops after GitHub merged the PR, run it again; it finishes the
+   bookkeeping.
+4. A stuck ticket stops only its dependants; carry on with the rest. A
+   dependant of a ticket still in review unblocks when that blocker lands on
+   the batch branch (`merge --batch` removes the edge). Until then `status`
+   may list it as ready-for-agent, with "(blocked by #n)" beside it; don't
+   start it.
 5. At the end: merged tickets already have their `done` handoff, and a
    ticket that hit the failure ladder already has its `stuck` one. Post a
    handoff only on tickets still `in-progress`. Then tell the orchestrator with
