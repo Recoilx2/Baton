@@ -390,6 +390,9 @@ class AuditFindingsFixed(Sim):
             self.cc("set", "3", "in-progress", "--note", "x")
         with self.assertRaisesRegex(ticket.ContractError, "written only by its own"):
             self.oc("note", "2", "--keyword", "Batch", "--file", self.file("Target: spec/1-x"))
+        for who in (self.cc, self.oc):                            # a hand-written Base merged note is refused too
+            with self.assertRaisesRegex(ticket.ContractError, "written only by its own"):
+                who("note", "2", "--keyword", "Base merged", "--file", self.file("From: a\nHead: b\nBase: main"))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
             self.oc("note", "2", "--keyword", "Decided", "--file", self.file("I decided."))
         with self.assertRaisesRegex(ticket.ContractError, "batch/\\* branch only"):

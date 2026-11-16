@@ -104,6 +104,20 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Audit checks every `Base merged` note (2026-11-16, contract 4.2).** MINOR:
+  a check. An approval stretches to cover the head a `Base merged` note names
+  when its `From` is already covered, and nothing proved the note was
+  genuine: one posted by hand through `gh api` could have covered unreviewed
+  commits. `ticket.py audit` now runs `base-merged-unverified` on every PR
+  that carries such a note, open or merged, and reports it when the note is
+  unsigned or lacks From, Head or Base; when Head isn't a two-parent merge
+  whose first parent is From; or when the recorded patch-id differs from a
+  recomputation, or the PR's own change differs before (merge-base..From) and
+  after (base parent..Head). Commits that can't be fetched (`git fetch origin
+  <Head>`) are reported as unverifiable under the same check, not skipped.
+  Git runs only for PRs with a note. `merge` and the audit share
+  `own_change_ids`, so the two comparisons can't drift apart. `Base merged`
+  was already a reserved keyword, so `ticket.py note` refuses it (now tested).
 - **Trim AGENTS.md; single-session detail moves to the orchestrator file
   (2026-11-16, contract 4.1).** MINOR: wording. `AGENTS.md` is loaded by every
   session, and the single-session rules matter only to the orchestrator. They
