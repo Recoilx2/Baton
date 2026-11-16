@@ -42,8 +42,8 @@ Decisions made while building (2026-11-13):
   router became the `bt-work` skill. `ticket.py` gained `--label wayfinder:*`,
   wayfinder claims and closes, `block` (add an edge later) and `note` (signed
   reports).
-- **Testing method** (owner, 2026-11-13): five layers. These are in the
-  README: loop inventory, simulations, contract audit, pilot and ongoing.
+- **Testing method** (owner, 2026-11-13): five layers. These are in
+  MAINTAINING.md: loop inventory, simulations, contract audit, pilot and ongoing.
   Building the first three found and fixed:
   - three missing return paths: after an owner decision, resuming another
     agent's work, and Matt's upstream changes;

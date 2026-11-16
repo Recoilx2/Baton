@@ -1,53 +1,58 @@
 # baton
 
-The master copy of the owner's agent system. The owner stays the architect:
-they say *what*, the agents work out *how*, and only architect-level decisions
-come back to them.
+Baton is an agent contract that installs into a project. GitHub is the shared
+record, so any agent in any harness can pick up where the last one stopped.
+Agents work as orchestrator or implementer; you stay the architect and decide
+only the big questions.
 
-## What it's for
+## What it does
 
-1. **Everyone on the same page, anywhere.** GitHub is the one central place.
-   Every ticket, decision, handoff and review lives there, so any LLM in any
-   harness, pointed at the repo, can pick up where the last one stopped. With
-   baton installed it understands the setup from `AGENTS.md` alone, and
-   everything it writes to GitHub follows one contract that `ticket.py`
-   enforces.
-2. **It works like a good engineer, not a guesser.** It diagnoses a bug
-   before fixing it, researches what it doesn't know, plans before building,
-   writes the failing test first, proves "done" with fresh evidence, and stops
-   and asks instead of repeating a fix that didn't work.
+- **One record on GitHub:** tickets, decisions, handoffs and reviews.
+  `AGENTS.md` alone tells an agent the setup.
+- **Engineer-like method:** diagnose first, test first, prove "done" with fresh
+  evidence, and stop and ask instead of repeating a failed fix.
+- **Enforced rules:** `ticket.py` makes every write follow one contract.
+- **Review by the other role,** running the code.
+- **Few interruptions:** you're asked only for architect-level decisions.
 
-Two rules follow from these:
+## What you need
 
-- **Roles, not harnesses.** An agent takes on a role (orchestrator or
-  implementer) for a session. Which harness or model plays it changes from
-  project to project.
-- **Skills are ours.** We take the best method from any source, change it
-  freely, and drop what we don't use. Where a skill came from is recorded in
-  its header and nowhere else.
+- `git`, with a GitHub remote named `origin`.
+- Python 3, standard library only (tested on 3.14).
+- `gh` (GitHub CLI), logged in (`gh auth status`); setup check fails without it.
+- Claude Code. OpenCode is also supported, but unverified (see Known limits).
 
-- **[DESIGN.md](DESIGN.md):** every decision and the reasoning behind it. For
-  people. Agents never load it.
-- **[template/](template/):** what gets copied into each project.
-- **[loops.json](loops.json):** every loop in the system as data: trigger
-  doc, skills, commands, exits and limits. The tests check it against
-  `template/`.
-- **[tests/](tests/):** run `python3 -m unittest discover -s tests`.
+## Turn it on
 
-## For the owner
+1. Clone this repo anywhere.
+2. Open your project in Claude Code.
+3. Say:
 
-**New or existing project:** tell the orchestrator one sentence:
+   > Read <path-to-baton>/README.md and set this project up.
 
-> Read <path-to-baton>/README.md and set this project up.
+   `<path-to-baton>` is wherever you cloned this repo.
+4. The orchestrator asks a short round of questions, installs everything, and
+   reports back. In an existing repo it never overwrites the rules already
+   there: it shows you what would change and does the move as cleanup tickets.
+   In an existing repo the install lands as a setup PR you merge on GitHub;
+   the contract applies once it's merged. A brand-new repo gets it as its
+   first commit.
+5. Start each session with its role in its signature,
+   `<role> · <harness> · <model>`:
 
-`<path-to-baton>` is wherever you cloned this repo.
+   ```
+   AGENT_SIGNATURE="orchestrator · Claude Code · Opus 5.5" claude
+   ```
 
-It asks you a short round of questions, installs everything, and reports back.
-In an existing repo it never overwrites the rules already there. It shows you
-what would change and carries out the move as cleanup tickets.
+   (or pass `--as` to `ticket.py`). Roles, not harnesses: which harness or
+   model plays a role changes from project to project.
+   - **Single-session mode:** one Claude Code session orchestrates and runs
+     implementers and reviewers as sub-agents, each with its own signature.
+   - **Two harnesses:** one session per role.
 
-**After that,** use plain requests. The orchestrator maps each one to the
-right steps:
+## Using it day to day
+
+Use plain requests. The orchestrator maps each one to the right steps:
 
 | You say | What happens |
 |---|---|
@@ -78,6 +83,22 @@ You're interrupted only to:
 - deal with stuck halts.
 
 Everything else shows up in reports.
+
+## Keeping it up to date
+
+A newer contract arrives as a `setup/sync-<version>` PR you merge on GitHub. A MINOR update (checks, template fixes, wording) gets one
+line in the next report; a MAJOR one (roles, merging, spending, who decides what) is put to
+you first. The steps are in step 7 of "For the orchestrator" below.
+
+## Learn more
+
+- **[DESIGN.md](DESIGN.md):** every decision and its reasoning. For people;
+  agents never load it.
+- **[MAINTAINING.md](MAINTAINING.md):** changing Baton itself.
+- **[template/](template/):** what gets copied into each project.
+- **[loops.json](loops.json):** every loop as data (trigger doc, skills,
+  commands, exits, limits), checked against `template/` by the tests.
+- **[tests/](tests/):** run `python3 -m unittest discover -s tests`.
 
 ## For the orchestrator: setting up a project
 
@@ -178,25 +199,11 @@ tools/agents/
 .work/                         scratch (gitignored); skills.json resolved by setup
 ```
 
-## How much an agent loads
-
-Word counts of the template files. A test recomputes them, so the table fails
-the suite when it goes stale:
-
-| Layer | Loaded when | Words |
-|---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 284 |
-| `bt-work` (the router skill) | Starting any work | 534 |
-| One step file | At that step | 144–559 each (12 files) |
-| One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 530 |
-| `contract.md` | Looking up a GitHub rule | 2,101 |
-| `DESIGN.md` | Never | 10,100 |
-
-Most rules are enforced by `ticket.py` and the guard, so agents don't have to
-read them; the scripts refuse the wrong move and say what to do instead.
-
 ## Our skills
+
+**Skills are ours.** We take the best method from any source, change it
+freely, and drop what we don't use. Where a skill came from is recorded in
+its header and nowhere else.
 
 The `bt-` skills in `template/skills/` are Matt Pocock's skills merged with
 this system's rules, so an agent reads one coherent set of instructions instead
@@ -219,85 +226,13 @@ records the upstream path and hash it came from.
   `bt-` skill here from his new version, run the tests, and release it as a
   MINOR update.
 
-## Changing the rules
-
-1. Edit `template/`.
-2. Bump `Contract-Version` in `template/docs/agents/contract.md`:
-   - **MINOR** for checks, template fixes and wording. Projects pick these
-     up on their next `setup.py sync` (landed as a `setup/sync-<version>` PR
-     the owner merges), with one line in the next report.
-   - **MAJOR** for roles, merging, spending or who decides what. Each
-     project asks the owner before applying it.
-3. Run the tests, then commit here. Each project records the commit it came
-   from.
-
-Project-specific rules never go in the template. They go in that project's
-`docs/agents/project.md`.
-
-## How we know it works
-
-Five layers, each catching what the one before can't.
-
-| Layer | What it answers | Where | Status (2026-11-15) |
-|---|---|---|---|
-| 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
-| 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
-| 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | 130 of 130 deliberate breaks caught |
-| 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
-| 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
-
-- **Layer 1** checks that every loop's doc exists and names its skills and
-  commands. It also checks that every exit leads to a loop, the owner or an
-  end; that every loop is reachable from a session start; that every owner
-  interruption is on the agreed list; and that every cycle not passing through
-  the owner has a limit.
-- **Layer 2** plays both roles through whole loops with the real
-  `ticket.py` against an in-memory GitHub:
-  - plan → build → review (changes, then the round limit) → the owner
-    answers → resume → merge → ship;
-  - stuck and resumed;
-  - a stale claim released;
-  - a batch run;
-  - a merge that doesn't fast-forward;
-  - wayfinder;
-  - the close rules.
-
-  Each scenario ends with a clean audit. A final scenario breaks each rule on
-  purpose and checks the audit catches it.
-- **Layer 3** reads a real repo's history and counts violations:
-  - two statuses, or a spec with a status;
-  - a status change with no signed comment;
-  - an unsigned keyword comment;
-  - `in-progress` with no claim, and stale claims;
-  - template failures;
-  - a slice closed without its commit on `main`;
-  - a PR body failing the contract, or a merge without an `Approved`.
-
-## Before using it on a real repo
-
-Pilot it on a small throwaway repo, running through every lane once:
-
-- plan
-- batch
-- a deliberate failure
-- review
-- a bug
-- a paid-run request using a stub
-- ship
-
-Then migrate existing repos one at a time.
-
 ## Known limits (as of 2026-11-15)
 
-- **The `bt-` skills were merged by three agents working in parallel and
-  checked by the tests** (frontmatter, references, paths, commands). The two
-  real runs below are their first use in sessions.
-- **Sandbox run on real GitHub (2026-11-15):** a spec with parallel
-  implementers, a batch, the final review, the Cleanup gate and the ship.
-- **Blind setup run on real GitHub (2026-11-15):** a fresh orchestrator given
-  only "Read the README and set this project up", then a quick feature and the
-  bug lane. Both runs' findings are fixed in contract 3.1 and 4.0.
+- **Tested on real GitHub:** the `bt-` skills were merged by three agents
+  working in parallel and checked by the tests (frontmatter, references, paths,
+  commands), then used in a sandbox run and a blind setup run (2026-11-15). Both
+  runs' findings are fixed in contract 3.1 and 4.0; see [DESIGN.md](DESIGN.md).
+  `ticket.py --dry-run <command>` prints every write without making it.
   `ticket.py --dry-run <command>` prints every write without making it.
 - **OpenCode is unverified:** its session-start hook, how to put the guard on
   its PATH, and where its session logs live. Setup records what it finds in
