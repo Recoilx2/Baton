@@ -74,9 +74,10 @@ KW_LANDED = "Landed"
 KW_CLEANUP = "Cleanup"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 KW_SURVEY = "Survey"
+KW_BASE_MERGED = "Base merged"      # ticket.py merged the base into a PR branch; the approval carries over
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
-            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, "Completed",
+            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, KW_BASE_MERGED, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
@@ -228,6 +229,8 @@ def is_aggregate(head: str | None) -> bool:
 def lint_pr(text: str, head: str | None = None) -> list[str]:
     """PR body problems. A PR of one ticket must close it; an aggregate
     (spec/* or batch/* head) names its spec with 'Part of'."""
+    if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket
+        return []
     text = strip_comments(text or "")
     problems = []
     if is_aggregate(head):
@@ -462,6 +465,17 @@ def pr_author_role(pr: dict) -> str | None:
     return role_of(parse_signature(pr.get("body", "")))
 
 
+def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:
+    """The commits an approval covers: the head it names, plus each head `merge` made
+    afterwards by merging the base into an approved head (a `Base merged` note whose
+    From is already covered). Only ticket.py writes that note."""
+    heads = {field(approval["body"], "Head")}
+    for c in keyword_comments(comments, KW_BASE_MERGED):
+        if c["createdAt"] >= approval["createdAt"] and field(c["body"], "From") in heads:
+            heads.add(field(c["body"], "Head"))
+    return heads
+
+
 def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     """The approval a merge relies on: the latest Approved, after any later
     Changes requested, for the PR's current head commit, and (unless the
@@ -473,7 +487,7 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     last = approvals[-1]
     if changes and changes[-1]["createdAt"] > last["createdAt"]:
         return None
-    if field(last["body"], "Head") != pr.get("headRefOid"):
+    if pr.get("headRefOid") not in approved_heads(last, pr.get("comments")):
         return None
     if not author_may_approve and role_of(parse_signature(last["body"])) == pr_author_role(pr):
         return None
@@ -703,7 +717,9 @@ def cmd_new(ctx, a):
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
-    file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
+    url = file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
+    if url and not a.label and ticket_type(body) != "spec":
+        print(f"Next: `ticket.py check {url.rstrip('/').split('/')[-1]} --promote` to make it ready")
     return 0
 
 
@@ -716,10 +732,17 @@ def cmd_quick(ctx, a):
     verify = a.verify.strip()
     if not verify or "`" in verify or "\n" in verify:
         raise ContractError("--verify must be one command, without backticks or newlines")
+    extras = [x.strip() for x in (a.acceptance or []) + (a.out_of_scope or []) + (a.touches or [])]
+    if any(not x or "\n" in x for x in extras):
+        raise ContractError("--acceptance, --out-of-scope and --touches take one non-empty line each")
+    criteria = "".join(f"- [ ] {x.strip()}\n" for x in a.acceptance or [])
+    scope = "".join(f"- {x.strip()}\n" for x in a.out_of_scope or []) or \
+        "Anything beyond What and why; file a new ticket.\n"
+    touches = f"\n## Touches\n{', '.join(x.strip() for x in a.touches)}\n" if a.touches else ""
     body = (f"Type: fix\nPart of: {'#' + str(parent) if parent else 'none'}\nBlocked by: none\n\n"
             f"## What and why\n{a.what.strip()}\n\n## Verify\n`{verify}`\n\n"
-            f"## Acceptance criteria\n- [ ] `{verify}` passes\n\n"
-            "## Out of scope\nAnything beyond What and why; file a new ticket.\n")
+            f"## Acceptance criteria\n- [ ] `{verify}` passes\n{criteria}\n"
+            f"## Out of scope\n{scope}{touches}")
     problems = lint_ticket(body)
     if problems:
         report(problems, "quick ticket")
@@ -928,6 +951,7 @@ def cmd_set(ctx, a):
                             "owner accepts work as it is (from needs-info)")
     note = f"→ {dst}: {a.note}" + (f"\nOwner: \"{a.owner}\"" if a.owner else "")
     ctx.transition(issue, dst, "Status", note)
+    print(f"#{a.number} → {dst}")
     return 0
 
 
@@ -965,12 +989,8 @@ def cmd_review(ctx, a):
         others = [c for c in reviewing if role_of(parse_signature(c["body"])) != me]
         if others:
             raise ContractError(f"Already being reviewed by {parse_signature(others[-1]['body'])}; back off")
-        base, head = pr["baseRefName"], pr["headRefName"]
-        ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
-        if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
-            raise ContractError(f"PR #{a.number} is behind '{base}'; send it back first: "
-                                "`ticket.py set <ticket> ready-for-agent --note ...`")
         ctx.comment("pr", a.number, KW_REVIEWING, f"Round {review_rounds(pr, since) + 1}.")
+        print(f"Started review of PR #{a.number} (round {review_rounds(pr, since) + 1})")
         return 0
     if not [c for c in reviewing if role_of(parse_signature(c["body"])) == me]:
         raise ContractError("Post `review <pr> start` first")
@@ -978,6 +998,7 @@ def cmd_review(ctx, a):
         same = model_of(ctx.sig) == model_of(parse_signature(pr.get("body", "")))
         note = "\nSame harness and model as the author: review independence is by role only." if same else ""
         ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}{note}\n\n{read_file(a.file)}")
+        print(f"Approved PR #{a.number} at {pr['headRefOid'][:7]}")
         return 0
     body = read_file(a.file)
     if not body.strip():
@@ -993,6 +1014,8 @@ def cmd_review(ctx, a):
         why = (f"→ needs-info: review hit {rounds} rounds on PR #{a.number}; owner decides." if dst == "needs-info"
                else f"→ ready-for-agent: changes requested on PR #{a.number} (round {rounds}).")
         ctx.transition(issue, dst, "Status", why)
+    print(f"Requested changes on PR #{a.number} (round {rounds}); "
+          + ", ".join(f"#{i['number']} → {dst}" for i in issues))
     return 0
 
 
@@ -1011,12 +1034,58 @@ def delete_remote_head(ctx, head: str):
         print(f"note: couldn't delete the remote branch '{head}' ({e}); delete it on GitHub if it's still there")
 
 
+def patch_id(r, wt: Path, a: str, b: str) -> str:
+    """The stable patch-id of `git diff a..b`: the same change, wherever it sits on the base."""
+    diff = r.run(["git", "-C", str(wt), "diff", f"{a}..{b}"])
+    out = r.run(["git", "patch-id", "--stable"], input=diff).split()
+    if not out:
+        raise ContractError(f"The diff {a}..{b} is empty; nothing to compare")
+    return out[0]
+
+
+def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
+    """Merge the PR's base into its branch in a scratch worktree (never the implementer's),
+    and push the merge commit. Refuses on any conflict, if the PR's own change differs
+    after the merge (patch-id of merge-base..head before and after), or if the project's
+    verify command fails on the merged result. Returns (new head, patch-id)."""
+    n, base, head, old = pr["number"], pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
+    verify = (ctx.project.get("verify_command") or "").strip()
+    if not verify:
+        raise ContractError(f"PR #{n} is behind '{base}', and merge can't check the merged result: "
+                            "set verify_command in docs/agents/project.json")
+    r = ctx.r
+    wt = ctx.root / ".work" / "tmp" / f"merge-pr{n}"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+    r.run(["git", "worktree", "add", "--detach", str(wt), f"origin/{head}"])
+    try:
+        if not r.ok(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{base}"]):
+            r.run(["git", "-C", str(wt), "merge", "--abort"], check=False)
+            raise ContractError(f"Merging '{base}' into '{head}' conflicts; send the ticket back so its "
+                                f"implementer merges it in: `ticket.py set <n> ready-for-agent --note ...`")
+        new = r.run(["git", "-C", str(wt), "rev-parse", "HEAD"]).strip()
+        old_base = r.run(["git", "-C", str(wt), "merge-base", old, f"origin/{base}"]).strip()
+        before, after = patch_id(r, wt, old_base, old), patch_id(r, wt, f"origin/{base}", new)
+        if before != after:
+            raise ContractError(f"After merging '{base}', PR #{n}'s own change is no longer the approved diff "
+                                f"(patch-id {before} → {after}); it needs a new review")
+        try:
+            r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])
+        except ContractError as e:
+            raise ContractError(f"Verify fails on '{head}' with '{base}' merged in; not merged: {str(e)[-500:]}")
+        r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{head}"], write=True)
+        return new, after
+    finally:
+        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+
+
 def cmd_merge(ctx, a):
     pr = ctx.pr(a.number)
     if pr["state"] not in ("OPEN", "MERGED"):
         raise ContractError(f"PR #{a.number} isn't open: it was closed without merging")
     # MERGED: an earlier run merged on GitHub but stopped before the bookkeeping.
     done = pr["state"] == "MERGED"
+    base_merged = ""
     base, head = pr["baseRefName"], pr["headRefName"]
     if not done:
         problems = lint_pr(pr["body"], head)
@@ -1076,10 +1145,21 @@ def cmd_merge(ctx, a):
             raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
         ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
         if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
-            raise ContractError(f"Branch '{head}' doesn't contain the latest '{base}'. git fetch, then merge "
-                                f"origin/{base} into it (never rebase a pushed branch), re-verify, push, then merge.")
+            if ctx.r.dry_run:
+                print(f"DRY-RUN: would merge origin/{base} into {head}, compare patch-ids, verify, push")
+            else:
+                old = pr["headRefOid"]
+                new, pid = merge_base_in(ctx, pr)
+                ctx.comment("pr", a.number, KW_BASE_MERGED,
+                            f"From: {old}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
+                pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
+                if not is_aggregate(head) and not a.batch and not valid_approval(pr, False):
+                    raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
+                base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
+                               "verify green.")
     m = re.search(r"^\s*Probes:.*$", pr["body"] or "", re.M | re.I)
     probes = m.group(0).strip() if m else ""
+    probes_note = re.sub(r"^Probes:", "Probes (from PR body):", probes, flags=re.I)
     if not done:
         # Every check has passed: now write. --match-head-commit: a push after these
         # checks makes GitHub refuse the merge. No --delete-branch: gh would also delete
@@ -1094,13 +1174,14 @@ def cmd_merge(ctx, a):
                                     f"then retry. ({e})")
             raise
         merged = {"mergeCommit": {"oid": "<merge-commit>"}} if ctx.r.dry_run else ctx.pr(a.number)
-        delete_remote_head(ctx, head)
+        if head != standing_branch(ctx):
+            delete_remote_head(ctx, head)
     else:
         merged = pr
     sha = (merged.get("mergeCommit") or {}).get("oid")
     if not sha:
         raise ContractError(f"PR #{a.number} is merged but GitHub gave no merge commit; can't record it")
-    note = f"PR #{a.number} merged into {base} as {sha}. {probes}"
+    note = f"PR #{a.number} merged into {base} as {sha}. {probes_note}{base_merged}"
     if a.owner_go_ahead:
         note += f"\nOwner go-ahead: \"{a.owner_go_ahead}\""
     for issue in issues:
@@ -1222,6 +1303,7 @@ def cmd_note(ctx, a):
             raise ContractError(f"#{a.number} has used its {limit} failure ladders; hand off stuck")
         body = f"Ladder {used + 1} of {limit}.\n\n{body}"
     ctx.comment("issue", a.number, a.keyword, body)
+    print(f"Posted {a.keyword} note on #{a.number}")
     return 0
 
 
@@ -1239,6 +1321,65 @@ def cmd_integration(ctx, a):
     ctx.comment("issue", a.spec, KW_INTEGRATION, f"Branch: {branch}\nTickets in this spec are cut from it.")
     print(branch)
     return 0
+
+
+SMALL_FIXES_SPEC = """Type: spec
+Part of: none
+Blocked by: none
+
+## Problem Statement
+Small fixes (`ticket.py quick`) need somewhere to land other than `main` one at a time.
+
+## Solution
+This standing spec's integration branch collects them. They ship to `main` together, with one owner go-ahead, through the normal ship flow.
+
+## User Stories
+1. As the owner, I approve small fixes together, not one merge each.
+
+## Implementation Decisions
+`small_fixes_spec` in `docs/agents/project.json` names this spec; `quick` files under it by default.
+
+## Testing Decisions
+Each ticket's own Verify command.
+
+## Children
+Pending to-tickets.
+
+## Acceptance criteria
+- [ ] `ticket.py status` shows no unshipped small fixes after a ship
+
+## Out of scope
+Anything that needs its own spec.
+"""
+
+
+def cmd_small_fixes(ctx, a):
+    """Set up the standing "Small fixes" spec and its integration branch; record it in project.json."""
+    ctx.need_role("orchestrator", "set up the Small fixes spec")
+    existing = ctx.project.get("small_fixes_spec")
+    if isinstance(existing, int):
+        branch = integration_branch(ctx.issue(existing)["comments"])
+        if branch:
+            print(f"The Small fixes spec is #{existing} ({branch}); nothing to do.")
+            return 0
+        return cmd_integration(ctx, argparse.Namespace(spec=existing))
+    url = file_ticket(ctx, "Small fixes", SMALL_FIXES_SPEC)
+    if not url:
+        return 0                                        # dry run
+    n = int(url.rstrip("/").split("/")[-1])
+    cmd_integration(ctx, argparse.Namespace(spec=n))
+    pj = ctx.root / "docs/agents/project.json"
+    cfg = json.loads(pj.read_text()) if pj.exists() else {}
+    cfg["small_fixes_spec"] = n
+    pj.write_text(json.dumps(cfg, indent=2) + "\n")
+    print(f"Recorded small_fixes_spec = {n} in docs/agents/project.json; commit it with the setup files.")
+    return 0
+
+
+def standing_branch(ctx) -> str | None:
+    """The Small fixes spec's integration branch: it outlives each ship, so merge keeps it."""
+    n = ctx.project.get("small_fixes_spec")
+    return integration_branch(ctx.issue(n)["comments"]) if isinstance(n, int) else None
 
 
 def cmd_batch(ctx, a):
@@ -1741,7 +1882,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("quick", help="file a small fix and make it ready (claimed too, if you are the implementer)")
     s.add_argument("--title", required=True); s.add_argument("--what", required=True)
     s.add_argument("--verify", required=True, help="the command that proves it")
-    s.add_argument("--parent", type=int, help="default: project.json small_fixes_spec, else none")
+    s.add_argument("--parent", type=int, help="default: project.json small_fixes_spec (the Small fixes spec), else none")
+    s.add_argument("--acceptance", action="append", help="an extra criterion naming its proof (repeatable)")
+    s.add_argument("--out-of-scope", action="append", help="something this must not touch (repeatable)")
+    s.add_argument("--touches", action="append", help="a file or module it touches (repeatable, or comma-separated)")
     s.set_defaults(fn=cmd_quick)
 
     s = sub.add_parser("check", help="check a ticket against its template and labels")
@@ -1788,6 +1932,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("integration", help="create a spec's integration branch (orchestrator)")
     s.add_argument("--spec", type=int, required=True); s.set_defaults(fn=cmd_integration)
+
+    s = sub.add_parser("small-fixes", help="create the standing Small fixes spec and its branch (orchestrator)")
+    s.set_defaults(fn=cmd_small_fixes)
 
     s = sub.add_parser("batch", help="start a batch (creates its branch) or end it (opens its PR)")
     s.add_argument("action", choices=["start", "end"]); s.add_argument("--tickets", required=True)

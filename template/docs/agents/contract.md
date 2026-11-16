@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 3.1
+Contract-Version: 4.0
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -28,17 +28,23 @@ signature always happen together, the same way in every harness.
   `Ready`, `Status`, `Filed`, `Blocked`, `Resolved`, and the
   note keywords below. The gh guard refuses a raw comment that starts with
   one.
-- Each harness sets `AGENT_SIGNATURE` in its own environment; `ticket.py`
-  refuses an `--as` that differs from it. An orchestrator that spawns
-  implementer sub-agents gives each its own signature
-  (`implementer#<n> · <harness> · <model>`), set as that sub-agent's
-  `AGENT_SIGNATURE` (or `--as`, with the variable unset or equal); a
-  sub-agent never inherits the orchestrator's.
+- `AGENT_SIGNATURE` is per session and per sub-agent, set at launch or
+  passed as `--as`; it isn't a fixed project setting. `<model>` is a short
+  display name ("Opus 5.5", "Sonnet 5.5"). `ticket.py` refuses an `--as` that
+  differs from it. An orchestrator that spawns implementer sub-agents gives
+  each its own signature (`implementer#<n> · <harness> · <model>`), set as
+  that sub-agent's `AGENT_SIGNATURE` (or `--as`, with the variable unset or
+  equal); a sub-agent never inherits the orchestrator's. Shell state doesn't
+  persist between tool calls, so a sub-agent exports it in every shell command.
+- Opening a PR with `gh pr create` is the one allowed raw `gh` write (the
+  guard permits it). Status, merge, close and labels go through `ticket.py`.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
   rejects self-approval on one account (HTTP 422).
 - Repos are private by default. Still never post secrets, tokens, `.env`
-  contents or raw logs in issues, PRs or comments. Evidence files committed to
-  a branch have secrets redacted first.
+  contents or raw logs in issues, PRs or comments. Evidence (test runs, revert
+  proofs) goes in the PR body's Evidence section, or a signed comment for long
+  output, with secrets redacted; it's committed to a branch only if
+  `project.json` sets `evidence_dir`.
 
 ## Labels
 
@@ -107,10 +113,11 @@ them: `ticket.py --dry-run merge <pr>`.
   command, probe or test) and `## Out of scope`. No `TBD`, `TODO` or `<...>`.
 - Sub-issues for parents (`--parent`); native dependencies for blocking
   (`--blocked-by`), also written in the `Blocked by:` line.
-- To ship small fixes together instead of one owner go-ahead each, file a
-  standing spec "Small fixes" (`ticket.py new`, then `ticket.py integration
-  --spec <n>`), set `small_fixes_spec` in `project.json`, and ship it like any
-  spec; `quick` then files under it by default.
+- Small fixes ship together under one owner go-ahead: setup files a standing
+  spec "Small fixes" with its integration branch and records its number as
+  `small_fixes_spec` in `project.json`; `quick` files under it by default
+  (`--parent` overrides), and it ships like any spec. Set it to null to make
+  `quick` tickets land on `main` one by one.
 - Bugs found anywhere are filed on the bug template (`new --from <n>`), never
   left as a comment.
 
@@ -138,7 +145,6 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
 - The handoff's State commit must be on GitHub (on `origin/<branch>`, with a
   clean worktree), and for `done` it must be the PR's head. `stuck` only
   gets a note.
-- `review start` refuses a PR whose branch is behind its base.
 - The implementer's only `set` is its own in-progress ticket to `needs-info`
   (a question for the owner). Every other `set` is the orchestrator's.
 - Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
@@ -166,11 +172,24 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   to the open PR's branch; one PR per ticket.
 - The orchestrator merges, with a merge commit, the PR title as subject and
   the `Probes:` line as body. `merge` checks everything before it writes:
-  - the branch contains the base's latest commit;
+  - the branch contains the base's latest commit. If it doesn't, `merge`
+    brings the base in itself (below) instead of refusing;
   - every `Closes` ticket is `needs-review`, and none is a spec;
   - the latest review is `Approved`, after any `Changes requested`, for the
     PR's current head commit (`approved` records it; a later push needs a new
     approval).
+- **Approval survives a clean base merge.** When the PR's branch is behind its
+  base, `merge` (any PR: into an integration branch, a batch branch or
+  `main`) merges the base into the branch in a scratch worktree, never the
+  implementer's. It refuses on any conflict; refuses unless the PR's own
+  change is unchanged (`git patch-id --stable` of `merge-base..head` equal
+  before and after); refuses if `verify_command` from `project.json` fails on
+  the merged result; then pushes the merge commit, posts a `Base merged` note
+  (`From:` the approved head, `Head:` the new one), and merges. The approval
+  stays valid for exactly the heads such notes chain to. The merge note says
+  "Base merged by ticket.py; approved diff unchanged (patch-id …); verify
+  green". Any other push, including an agent's own base merge, needs a new
+  approval. `main` still needs the owner's go-ahead.
 - Who approves:
   - Ticket PRs: the other role than the author's (a tag doesn't make a
     different role). The same harness and model may play both roles; the

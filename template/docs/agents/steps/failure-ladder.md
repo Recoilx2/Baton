@@ -8,8 +8,9 @@ same ticket, is the same failure, not a new ladder.
    failed, and the fixes already tried>`. Read earlier `Ladder` notes first;
    never retry a fix they list. It refuses once the ticket has used `ladders_per_ticket` (default
    2): hand off `stuck` instead.
-2. **Evidence:** commit the outputs to the ticket branch (`<evidence_dir>/`
-   from `project.json`), secrets redacted, before diagnosing.
+2. **Evidence:** keep the outputs, secrets redacted, before diagnosing: in
+   the Ladder note from step 1 (a signed comment) and later the PR's Evidence.
+   If `project.json` sets `evidence_dir`, commit them there instead.
 3. **Diagnose:** a subagent follows `bt-diagnosing-bugs`.
    The diagnosis says:
    - the root cause;

@@ -29,6 +29,8 @@ You are running a **retrospective**. You are suggesting improvements to the codi
    - Name the incident that prompted it (the session, ticket or PR, and what went wrong), so the rule can carry it once adopted.
    - Draft the body in `.work/tickets/<n>/` for the ticket the session worked on (otherwise `.work/`), check it with `python3 tools/agents/ticket.py lint ticket <file>`, then file it with `ticket.py new --title "..." --file <file> --from <n>`.
 
+   A candidate about Baton itself (the rules, templates, skills or scripts, not this project) goes to the master copy's issue tracker, not this repo's: `master_repo` in `.contract-manifest.json` (`gh issue create -R <master_repo>`). If it's null, tell the owner.
+
    Nothing found → post a signed comment `retro: no candidates` on the ticket or spec issue the session worked on.
 
 ## Reference

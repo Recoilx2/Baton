@@ -31,6 +31,10 @@ class FakeGitHub:
         self.notifications: list[str] = []
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
         self.delete_fails = False                 # make deleting a remote branch fail
+        self.merge_conflict = False               # merging the base into a PR branch conflicts
+        self.merge_alters_patch = False           # ... or changes the PR's own diff
+        self.verify_fails = False                 # the verify command fails on the merged result
+        self.scratch: dict[str, dict] = {}        # scratch worktrees made by `merge`
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
 
     # clock -----------------------------------------------------------------
@@ -108,6 +112,14 @@ class FakeGitHubRunner(ticket.Runner):
             if ref.startswith("refs/remotes/origin/"):
                 return ref.removeprefix("refs/remotes/origin/") in self.gh.branches
             return ref.removeprefix("refs/heads/") in self.gh.local_branches
+        if args[:2] == ["git", "-C"] and args[3:5] == ["merge", "--no-edit"]:
+            g, w = self.gh, self.gh.scratch[args[2]]
+            if g.merge_conflict:
+                return False
+            base = args[5].removeprefix("origin/")
+            w["set"] = w["set"] | g.branches[base]
+            w["new"] = w["head"] = hashlib.sha1(f"merge{w['branch']}{g.now}".encode()).hexdigest()[:12]
+            return True
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             a, b = args[3], args[4]
             def commits(ref):
@@ -124,11 +136,40 @@ class FakeGitHubRunner(ticket.Runner):
         if args[0] == "notify-test":                  # a project's notify_command, in tests
             g.notifications.append(" ".join(args[1:]))
             return ""
+        if args[0] == "sh":                           # the verify command in a scratch worktree
+            if g.verify_fails:
+                raise ticket.ContractError("`sh -c …` failed: 1 test failed")
+            return ""
         if args[0] == "git":
             if args[1] == "fetch":
                 return ""
             if args[1] == "-C" and args[3:] == ["status", "--porcelain"]:
                 return self.gh.dirty
+            if args[1] == "worktree" and (args[2] == "remove" or "--detach" in args):
+                if args[2] == "remove":
+                    g.scratch.pop(args[-1], None)
+                else:
+                    b = args[-1].removeprefix("origin/")
+                    g.scratch[args[-2]] = {"branch": b, "head": g.heads[b], "set": set(g.branches[b]), "new": None}
+                return ""
+            if args[1] == "-C" and args[3:5] == ["merge", "--abort"]:
+                return ""
+            if args[1] == "-C" and args[3] == "merge-base":
+                return "mergebase0"
+            if args[1] == "-C" and args[3:] == ["rev-parse", "HEAD"]:
+                return g.scratch[args[2]]["head"] + "\n"
+            if args[1] == "-C" and args[3] == "diff":
+                w = g.scratch[args[2]]
+                return "altered" if g.merge_alters_patch and args[4].endswith(w["new"] or "-") else "the diff"
+            if args[1] == "patch-id":
+                return f"{hashlib.sha1(input.encode()).hexdigest()[:12]} 0\n" if input else ""
+            if args[1] == "-C" and args[3] == "push":
+                w = g.scratch[args[2]]
+                g.branches[w["branch"]] = w["set"]
+                g.heads[w["branch"]] = w["new"]
+                g.commit_time[w["new"]] = g.iso()
+                g.tick()
+                return ""
             if args[1] == "worktree":
                 g.worktrees.append((args[-2] if "-b" not in args else args[args.index("-b") + 1], " ".join(args)))
                 return ""

@@ -16,11 +16,13 @@ The sections run as **parallel sub-agents** so they don't pollute each other's c
 
 The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If the setup looks missing, run `python3 tools/agents/setup.py check`.
 
+**Inside a reviewer sub-agent** (`docs/agents/steps/review.md`), the orchestrator's brief gives you the inputs: the diff file, the ticket(s) or spec, the base ref by name, a scratch worktree of the PR head (run the product there), and a scratch path for your findings. Use those instead of `gh pr view`, `gh issue view` and `ticket.py`; run no `gh` or `ticket.py` writes and post nothing. Return your findings; the orchestrator posts them.
+
 ## Process
 
 ### 1. Pin the fixed point
 
-The fixed point is the PR's base branch: `gh pr view <pr> --json baseRefName`. Before the PR exists (the self-check in `docs/agents/steps/build.md`), it is the branch the ticket was cut from. For a whole batch, it is the target's branch point.
+The fixed point is the PR's base branch: `gh pr view <pr> --json baseRefName` (in a reviewer sub-agent: the base ref you were given). Before the PR exists (the self-check in `docs/agents/steps/build.md`), it is the branch the ticket was cut from. For a whole batch, it is the target's branch point.
 
 Fetch it, then capture the diff command once: `git diff origin/<base>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log origin/<base>..HEAD --oneline`.
 
@@ -28,7 +30,7 @@ Before going further, confirm the fixed point resolves (`git rev-parse origin/<b
 
 ### 2. Identify the spec source
 
-The spec is the issue in the PR body's `Closes #<n>` line (`gh pr view <pr> --json body`, then `gh issue view <n>`). Before the PR exists, it is the ticket you are building. For a whole batch, it is each ticket in the batch.
+The spec is the issue in the PR body's `Closes #<n>` line (`gh pr view <pr> --json body`, then `gh issue view <n>`; in a reviewer sub-agent: the ticket(s) or spec you were given). Before the PR exists, it is the ticket you are building. For a whole batch, it is each ticket in the batch.
 
 If there is no `Closes #<n>`, the **Spec** sub-agent skips and reports "no spec available".
 
@@ -92,9 +94,11 @@ End with a one-line summary: cited findings per section, and the worst issue _wi
 
 Mark each finding Critical, Important or Minor. List the Minor and advisory ones under `## Carried forward`: they go in the review comment and on to the ship review (`docs/agents/steps/ship.md`), never dropped.
 
-Write the report to `.work/tickets/<n>/findings.md`.
+Write the report to `.work/tickets/<n>/findings.md`. In a reviewer sub-agent, write it to the scratch path you were given (for a batch or spec review with no single ticket, `.work/reviews/<pr>/`) and return it.
 
 ### 6. File the outcome
+
+(In a reviewer sub-agent, stop at step 5: the orchestrator files the outcome.)
 
 - **Reviewing a PR** (`docs/agents/steps/review.md`): cited findings → `python3 tools/agents/ticket.py review <pr> changes --file .work/tickets/<n>/findings.md`. A clean result follows that step file's approve and merge.
 - **Self-check** (`docs/agents/steps/build.md`): act only on the cited findings; smells stay advisory.
