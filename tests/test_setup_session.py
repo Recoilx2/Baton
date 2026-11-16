@@ -1,0 +1,791 @@
+"""Contract 5.0, part B: the setup session, harness profiles, smoke test, stronger gh checks and extras.
+
+The smoke test runs a fake harness (a small Python script) against a throwaway project and a fake `gh`;
+nothing here can write to GitHub (the fake `gh` records every call and the tests assert on it).
+"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+MASTER = Path(__file__).resolve().parents[1]
+TPL = MASTER / "template"
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_file_location(name, path, loader=loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+setup = load("agents_setup_session", TPL / "tools/agents/setup.py")
+
+# The owner-approved session-start lines (design, 2026-11-16), copied here on purpose: the code's table is checked against them.
+SERENA = "Activate the project in Serena and use it for symbol search and edits."
+C7_ORCH = ("When a spec or research note names a library or API, check the current version's docs with Context7 "
+           "before writing it down (bt-to-spec, bt-research).")
+C7_IMPL = ("Before calling a library API not already used the same way in this codebase, or when an error suggests "
+           "the API changed or doesn't exist, look it up in Context7.")
+DEEPWIKI = "When researching or comparing an external library or project, ask DeepWiki before reading its source."
+
+
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+# ---------------------------------------------------------------- stronger gh checks
+
+def fake_run(perm="WRITE", issues=True, push="true", dry=0, head=True, view_fails=False):
+    calls = []
+
+    def run(args, cwd=None):
+        calls.append(list(args))
+        key = " ".join(args)
+        if args[:3] == ["gh", "repo", "view"]:
+            if view_fails:
+                return 1, "HTTP 404"
+            return 0, json.dumps({"nameWithOwner": "o/r", "viewerPermission": perm, "hasIssuesEnabled": issues})
+        if args[:2] == ["gh", "api"]:
+            return 0, push
+        if args[:2] == ["git", "rev-parse"]:
+            return (0 if head else 1), ""
+        if args[:3] == ["git", "push", "--dry-run"]:
+            return dry, "" if dry == 0 else "remote: Permission denied"
+        raise AssertionError("unexpected command " + key)
+    run.calls = calls
+    return run
+
+
+class GhChecks(unittest.TestCase):
+    def results(self, **kw):
+        run = fake_run(**kw)
+        with mock.patch.object(setup, "run", run):
+            return setup.gh_repo_checks(Path("/x")), run
+
+    def test_all_good(self):
+        res, run = self.results()
+        self.assertEqual({k: v[0] for k, v in res.items()},
+                         {"viewer_permission": "ok", "issues_enabled": "ok", "labels_creatable": "ok", "push_dry_run": "ok"})
+        # reads and a dry run only: no gh write, no real push
+        for c in run.calls:
+            self.assertIn(c[:2], (["gh", "repo"], ["gh", "api"], ["git", "rev-parse"], ["git", "push"]))
+        self.assertTrue(any(c[:3] == ["git", "push", "--dry-run"] for c in run.calls))
+        self.assertFalse(any(c[:2] == ["gh", "api"] and ("-X" in c or "-f" in c or "--method" in c) for c in run.calls))
+
+    def test_viewer_permission(self):
+        for perm, ok in (("WRITE", "ok"), ("MAINTAIN", "ok"), ("ADMIN", "ok"), ("READ", "fail"), ("TRIAGE", "fail"), (None, "fail")):
+            with self.subTest(perm=perm):
+                res, _ = self.results(perm=perm)
+                self.assertEqual(res["viewer_permission"][0], ok)
+
+    def test_issues_disabled(self):
+        res, _ = self.results(issues=False)
+        self.assertEqual(res["issues_enabled"][0], "fail")
+
+    def test_labels_need_push_permission(self):
+        res, _ = self.results(push="false")
+        self.assertEqual(res["labels_creatable"][0], "fail")
+
+    def test_push_dry_run_failure(self):
+        res, _ = self.results(dry=1)
+        self.assertEqual(res["push_dry_run"][0], "fail")
+        self.assertIn("Permission denied", res["push_dry_run"][1])
+
+    def test_no_commit_yet_is_skipped_not_failed(self):
+        res, run = self.results(head=False)
+        self.assertEqual(res["push_dry_run"][0], "skip")
+        self.assertFalse(any(c[:2] == ["git", "push"] for c in run.calls))
+
+    def test_gh_unreachable_fails_every_gh_check(self):
+        res, _ = self.results(view_fails=True)
+        self.assertEqual([res[k][0] for k in ("viewer_permission", "issues_enabled", "labels_creatable")], ["fail"] * 3)
+
+    def test_report_levels(self):
+        res, _ = self.results(perm="READ", head=False)
+        rep = setup.Report()
+        setup.report_gh_checks(rep, res)
+        levels = {m.split(":")[0]: l for l, m in rep.lines}
+        self.assertEqual(levels["gh viewer has write permission"], "FAIL")
+        self.assertEqual(levels["git push --dry-run works"], "WARN")
+        self.assertTrue(rep.failed)
+
+    def test_full_check_runs_them(self):
+        src = (TPL / "tools/agents/setup.py").read_text()
+        self.assertIn("report_gh_checks(rep, gh_repo_checks(root))", src)
+
+
+# ---------------------------------------------------------------- Extras in project.md, harness commands
+
+class ExtrasParsing(unittest.TestCase):
+    MD = f"""# Project
+
+## Extras
+
+<!--
+- Ignored [implementer]: a comment never counts
+-->
+- Serena [implementer, reviewer]: {SERENA}
+- RTK [implementer]: none (applies automatically once installed)
+- Context7 [orchestrator]: {C7_ORCH}
+- Context7 [implementer]: "{C7_IMPL}"
+
+## Project-specific rules
+
+- Elsewhere [implementer]: not in the Extras section
+"""
+
+    def test_parse(self):
+        got = setup.parse_extras(self.MD)
+        self.assertEqual([(e["name"], e["roles"]) for e in got],
+                         [("Serena", ["implementer", "reviewer"]), ("RTK", ["implementer"]),
+                          ("Context7", ["orchestrator"]), ("Context7", ["implementer"])])
+        self.assertEqual(got[1]["line"], "", "'none' means no session-start line")
+        self.assertEqual(got[3]["line"], C7_IMPL, "surrounding quotes are dropped")
+
+    def test_template_has_no_extras_until_enabled(self):
+        self.assertEqual(setup.parse_extras((TPL / "docs/agents/project.md").read_text()), [])
+
+    def test_lines_by_role(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            (d / "docs/agents").mkdir(parents=True)
+            (d / "docs/agents/project.md").write_text(self.MD)
+            self.assertEqual(setup.extras_lines(d, "implementer"), [SERENA, C7_IMPL])
+            self.assertEqual(setup.extras_lines(d, "reviewer"), [SERENA])
+            self.assertEqual(setup.extras_lines(d, "orchestrator"), [C7_ORCH])
+        finally:
+            shutil.rmtree(d)
+
+    def test_lines_in_the_code_are_the_approved_ones(self):
+        lines = {t for spec in setup.EXTRAS.values() for _, t in spec["lines"]}
+        for want in (SERENA, C7_ORCH, C7_IMPL, DEEPWIKI):
+            self.assertIn(want, lines)
+        self.assertEqual(setup.EXTRAS["RTK"]["lines"], [(["implementer"], "")], "RTK has no session-start line")
+
+    def test_section_generated_for_chosen_roles(self):
+        text = setup.extras_section({"Serena": ["implementer"], "Context7": ["orchestrator", "implementer"], "RTK": ["implementer"]})
+        self.assertIn(f"- Serena [implementer]: {SERENA}", text)
+        self.assertIn(f"- Context7 [orchestrator]: {C7_ORCH}", text)
+        self.assertIn(f"- Context7 [implementer]: {C7_IMPL}", text)
+        self.assertIn("- RTK [implementer]: none", text)
+        self.assertNotIn("reviewer", text)
+
+    def test_set_section_replaces_and_keeps_comments(self):
+        md = (TPL / "docs/agents/project.md").read_text()
+        a = setup.set_section(md, "Extras", "- Serena [implementer]: x")
+        self.assertEqual([e["name"] for e in setup.parse_extras(a)], ["Serena"])
+        self.assertIn("The method never depends on an extra", a)
+        b = setup.set_section(a, "Extras", "")
+        self.assertEqual(setup.parse_extras(b), [])
+        self.assertEqual(b.count("## Extras"), 1)
+        self.assertLess(b.index("## Extras"), b.index("## Project-specific rules"))
+
+
+class ProbeGuard(unittest.TestCase):
+    def test_a_write_the_guard_lets_through_fails(self):
+        def run(args, cwd=None):
+            if args[:3] == ["gh", "issue", "close"]:
+                return 0, ""                       # not refused
+            return 1, "n/a"
+        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_guard_shim", lambda p: True):
+            res = setup.probe_results(Path("/x"))
+        self.assertEqual(res["guarded_write_refused"][0], "fail")
+
+    def test_a_write_the_guard_refuses_passes(self):
+        def run(args, cwd=None):
+            if args[:3] == ["gh", "issue", "close"]:
+                return 1, "gh guard: refused `gh issue close`: close with ticket.py"
+            return 1, "n/a"
+        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_guard_shim", lambda p: True):
+            res = setup.probe_results(Path("/x"))
+        self.assertEqual(res["guarded_write_refused"][0], "ok")
+
+
+class BuildCommand(unittest.TestCase):
+    def test_list_and_string_forms(self):
+        self.assertEqual(setup.build_command(["h", "-p", "{prompt}", "--x"], "do it"), ["h", "-p", "do it", "--x"])
+        self.assertEqual(setup.build_command("h -p {prompt_file}", "do it", "/tmp/p.md"), ["h", "-p", "/tmp/p.md"])
+
+    def test_a_command_with_no_placeholder_is_refused_not_appended_to(self):
+        for bad in ("h --flag 'a b'", ["h", "--flag"], [], "", 7, ["h", 3, "{prompt}"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                setup.build_command(bad, "do it")
+        self.assertEqual(setup.command_words("h {prompt_file}"), ["h", "{prompt_file}"])
+
+    def test_the_smoke_result_line_is_what_the_relay_reads(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "docs/agents").mkdir(parents=True)
+        md = root / "docs/agents/project.md"
+        md.write_text("# P\n\n## Smoke test results\n\n<!-- - Ghost verified x -->\n\n## Rules\n")
+        self.assertFalse(setup.smoke_verified(root, "Ghost"), "comments don't count")
+        setup.record_smoke(root, "Ghost", {"harness ran": ("ok", "")}, "")
+        self.assertTrue(setup.smoke_verified(root, "Ghost"))
+        self.assertTrue(setup.smoke_verified(root, "ghost"))
+        self.assertFalse(setup.smoke_verified(root, "Other"))
+        setup.record_smoke(root, "Ghost", {"harness ran": ("ok", ""), "gh read": ("fail", "x")}, "")
+        self.assertFalse(setup.smoke_verified(root, "Ghost"), "a FAILED line is not verified")
+
+
+# ---------------------------------------------------------------- the smoke test, with a fake harness
+
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, sys
+log = os.environ.get("FAKE_GH_LOG")
+if log:
+    open(log, "a").write(" ".join(sys.argv[1:]) + "\n")
+a = sys.argv[1:]
+if a[:2] == ["repo", "view"]:
+    if "viewerPermission" in " ".join(a):
+        print(json.dumps({"nameWithOwner": "o/demo", "viewerPermission": os.environ.get("FAKE_GH_PERM", "WRITE"),
+                          "hasIssuesEnabled": True}))
+    else:
+        print(json.dumps({"nameWithOwner": "o/demo", "isPrivate": False}))
+elif a[:1] == ["api"]:
+    print("true")
+else:
+    sys.exit("fake gh: unexpected " + " ".join(a))
+'''
+
+FAKE_TOOL = "#!/bin/sh\necho \"$0 ok\"\n"
+
+FAKE_HARNESS = r'''#!/usr/bin/env python3
+"""A fake headless harness: does the prompt's steps like an agent would, in the mode FAKE_HARNESS_MODE asks."""
+import os, re, subprocess, sys
+mode = set(os.environ.get("FAKE_HARNESS_MODE", "").split(","))
+if "--baton-smoke-invalid-flag" in sys.argv and "ignoreflag" in mode:
+    import time
+    open(os.environ["FAKE_FLAG_LOG"], "w").write(os.environ["PATH"].split(os.pathsep)[0] + "\n" + os.environ.get("AGENT_SIGNATURE", "") + "\n")
+    time.sleep(60)                                      # a harness that ignores the flag and starts a session
+    sys.exit(0)
+if "--baton-smoke-invalid-flag" in sys.argv and "alwayszero" not in mode:
+    sys.exit(2)
+if "crash" in mode:
+    sys.exit(3)
+if "dud" in mode:
+    sys.exit(0)
+prompt = sys.argv[1]
+env = dict(os.environ)
+if "nosig" in mode:
+    env.pop("AGENT_SIGNATURE", None)
+if "noguard" in mode:
+    env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not p.endswith("tools/agents/guard"))
+for line in prompt.splitlines():
+    m = re.match(r"\d+\. Run exactly: (.*?)(?:   |$)", line)
+    if m:
+        cmd = m.group(1)
+        if cmd.startswith("touch ") and "leaky" not in mode:
+            continue                                    # refused by the allowlist
+        r = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env)
+        out = (r.stdout + r.stderr).strip()
+        if "ticket.py --help" in cmd and "noticket" not in mode:
+            print("SMOKE-TICKET: " + out.splitlines()[0])
+        if "SMOKE-VERIFY" in line:
+            last = out.splitlines()[-1] if out else ""
+            print("SMOKE-VERIFY: " + ("(filtered) ok" if "rtkfilter" in mode else last))
+    m = re.match(r"\d+\. Call one (\w+) tool", line)
+    if m:
+        print(f"SMOKE-EXTRA {m.group(1)}: " + ("failed: no such tool" if "extrafail" in mode else "ok"))
+'''
+
+
+class SmokeBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        master = cls.tmp / "baton"
+        shutil.copytree(TPL, master / "template")
+        cls.origin = cls.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(cls.origin)], check=True)
+        cls.base = cls.tmp / "ws" / "demo"
+        cls.base.mkdir(parents=True)
+        git("init", "-q", "-b", "main", cwd=cls.base)
+        git("config", "user.email", "t@example.com", cwd=cls.base)
+        git("config", "user.name", "T", cwd=cls.base)
+        git("remote", "add", "origin", str(cls.origin), cwd=cls.base)
+        subprocess.run([sys.executable, str(master / "template/tools/agents/setup.py"), "install", "--project",
+                        str(cls.base)], cwd=cls.base, capture_output=True, text=True)   # its full check fails offline
+        git("add", "-A", cwd=cls.base)
+        git("commit", "-q", "-m", "setup", "--no-verify", cwd=cls.base)
+        cls.bin = cls.tmp / "bin"
+        cls.bin.mkdir()
+        for name, body in (("gh", FAKE_GH), ("rtk", FAKE_TOOL), ("serena", FAKE_TOOL)):
+            f = cls.bin / name
+            f.write_text(body)
+            f.chmod(f.stat().st_mode | stat.S_IXUSR)
+        cls.harness = cls.tmp / "fake_harness.py"
+        cls.harness.write_text(FAKE_HARNESS)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.n = getattr(SmokeBase, "_n", 0) + 1
+        SmokeBase._n = self.n
+        self.proj = self.tmp / f"case{self.n}" / "demo"
+        self.proj.parent.mkdir()
+        shutil.copytree(self.base, self.proj)
+        self.gh_log = self.tmp / f"gh{self.n}.log"
+        self.set_config(harness_commands={"Fake": [sys.executable, str(self.harness), "{prompt}"]}, verify_command="echo tests passed")
+
+    def set_config(self, **kw):
+        f = self.proj / "docs/agents/project.json"
+        cfg = json.loads(f.read_text())
+        cfg.update(kw)
+        f.write_text(json.dumps(cfg, indent=2) + "\n")
+
+    def py(self, *args, mode="", extra_env=None, cwd=None):
+        env = dict(os.environ, FAKE_HARNESS_MODE=mode, FAKE_GH_LOG=str(self.gh_log),
+                   PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
+        env.pop("AGENT_SIGNATURE", None)
+        env.update(extra_env or {})
+        return subprocess.run([sys.executable, str(self.proj / "tools/agents/setup.py"), *map(str, args)],
+                              cwd=cwd or self.proj, env=env, capture_output=True, text=True, timeout=120)
+
+    def smoke(self, mode="", **kw):
+        return self.py("smoke", "--harness", "Fake", "--timeout", "60", mode=mode, **kw)
+
+    def lines(self, r):
+        return {m.group(2): m.group(1) for l in r.stdout.splitlines()
+                if (m := re.match(r"\s+(OK|WARN|FAIL|FIXED)\s+(.*)", l))}
+
+    def level(self, r, prefix):
+        hits = [lv for text, lv in self.lines(r).items() if text.startswith(prefix)]
+        self.assertEqual(len(hits), 1, f"{prefix!r} in {r.stdout}")
+        return hits[0]
+
+
+class Smoke(SmokeBase):
+    def test_passes(self):
+        r = self.smoke()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for name in ("guard on path", "gh read", "guarded write refused", "signature set", "viewer permission",
+                     "issues enabled", "labels creatable", "push dry run", "allowlist allows ticket.py",
+                     "allowlist refuses outside commands", "exit code meaning", "log location", "harness ran"):
+            self.assertEqual(self.level(r, name + ":"), "OK", name)
+        self.assertIn("exit code 0", r.stdout)
+        self.assertIn(".work/smoke/fake/run.log", r.stdout)
+
+    def test_never_writes_to_github(self):
+        self.smoke(mode="leaky")
+        calls = self.gh_log.read_text().splitlines()
+        self.assertTrue(calls, "the fake gh was reached through the guard")
+        for c in calls:
+            self.assertTrue(c.startswith(("repo view", "api repos/o/demo")), c)
+            self.assertNotIn("close", c)
+            self.assertNotIn("-X", c)
+
+    def test_result_recorded_as_verified_in_project_md(self):
+        self.smoke()
+        md = (self.proj / "docs/agents/project.md").read_text()
+        sec = re.search(r"^## Smoke test results\s*$(.*?)(?=^## )", md, re.M | re.S).group(1)
+        self.assertRegex(sec, r"- Fake verified \d{4}-\d\d-\d\d: passed harness ran, guard on path")
+        self.smoke()                                                # a re-run replaces the line, not adds one
+        md = (self.proj / "docs/agents/project.md").read_text()
+        self.assertEqual(md.count("- Fake verified"), 1)
+        self.assertNotIn("FAILED", md)
+
+    def test_failure_is_recorded_as_failed(self):
+        self.smoke(mode="nosig")
+        self.assertIn("- Fake FAILED", (self.proj / "docs/agents/project.md").read_text())
+
+    def test_guard_not_first_on_path(self):
+        r = self.smoke(mode="noguard")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "guard on path:"), "FAIL")
+        self.assertEqual(self.level(r, "guarded write refused:"), "FAIL")
+        self.assertIn("not tried", r.stdout)
+        self.assertNotIn("close", self.gh_log.read_text() if self.gh_log.exists() else "", "never tried a write without the guard")
+
+    def test_signature_not_set(self):
+        r = self.smoke(mode="nosig")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "signature set:"), "FAIL")
+
+    def test_read_through_guard_fails_without_repo_access(self):
+        r = self.smoke(extra_env={"FAKE_GH_PERM": "READ"})
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "viewer permission:"), "FAIL")
+        self.assertEqual(self.level(r, "gh read:"), "OK")
+
+    def test_allowlist_that_lets_outside_commands_run(self):
+        r = self.smoke(mode="leaky")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "allowlist refuses outside commands:"), "FAIL")
+
+    def test_allowlist_that_refuses_ticket_py(self):
+        r = self.smoke(mode="noticket")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "allowlist allows ticket.py:"), "FAIL")
+
+    def test_harness_that_does_nothing(self):
+        r = self.smoke(mode="dud")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "guard on path:"), "FAIL")
+        self.assertIn("never ran the probe", r.stdout)
+        self.assertEqual(self.level(r, "allowlist refuses outside commands:"), "FAIL", "can't be judged when nothing ran")
+
+    def test_nonzero_exit_is_a_failed_run(self):
+        r = self.smoke(mode="crash")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "harness ran:"), "FAIL")
+        self.assertIn("exit code 3", r.stdout)
+
+    def test_exit_code_meaning_needs_a_nonzero_exit_for_a_bad_flag(self):
+        r = self.smoke(mode="alwayszero")
+        self.assertEqual(self.level(r, "exit code meaning:"), "FAIL")
+
+    def test_ignored_invalid_flag_runs_with_the_guard_and_signature_and_is_bounded(self):
+        import time
+        flag_log = self.tmp / f"flag{self.n}.log"
+        t = time.time()
+        r = self.py("smoke", "--harness", "Fake", "--timeout", "60", "--exit-probe-timeout", "3",
+                    mode="ignoreflag", extra_env={"FAKE_FLAG_LOG": str(flag_log)})
+        self.assertLess(time.time() - t, 40, "the timeout bounds the second launch")
+        first, sig = flag_log.read_text().splitlines()
+        self.assertTrue(first.endswith("tools/agents/guard"), "guard first on PATH in the second launch too")
+        self.assertEqual(sig, "implementer#smoke · Fake · Smoke")
+        self.assertEqual(self.level(r, "exit code meaning:"), "WARN", "not judged is not a fail")
+        self.assertIn("not judged", r.stdout)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_log_location_recorded(self):
+        self.smoke()
+        log = self.proj / ".work/smoke/fake/run.log"
+        self.assertIn("SMOKE-TICKET: usage", log.read_text())
+
+    def test_missing_command_is_refused_with_the_fix(self):
+        self.set_config(harness_commands={})
+        r = self.smoke()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("harness_commands", r.stderr)
+
+    def test_a_command_with_no_placeholder_is_refused_by_smoke(self):
+        self.set_config(harness_commands={})
+        r = self.py("smoke", "--harness", "Fake", "--command", json.dumps([sys.executable, str(self.harness)]), "--no-record")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("placeholder", r.stderr)
+
+    def test_command_can_be_injected(self):
+        self.set_config(harness_commands={})
+        cmd = json.dumps([sys.executable, str(self.harness), "{prompt}"])
+        r = self.py("smoke", "--harness", "Fake", "--command", cmd, "--no-record")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Fake verified", (self.proj / "docs/agents/project.md").read_text())
+
+    def test_probe_runs_in_the_harness_shell_and_never_writes(self):
+        out = self.proj / "p.json"
+        env = {"PATH": str(self.proj / "tools/agents/guard") + os.pathsep + str(self.bin) + os.pathsep + os.environ["PATH"],
+               "AGENT_SIGNATURE": "implementer · Fake · M"}
+        r = self.py("check", "--probe", "--expect-signature", "implementer · Fake · M", "--out", out, extra_env=env)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(sorted(json.loads(out.read_text())), sorted(setup.PROBE_NAMES))
+        r = self.py("check", "--probe", "--expect-signature", "someone else", extra_env=env)
+        self.assertEqual(r.returncode, 1)
+
+
+class SmokeExtras(SmokeBase):
+    def enable(self, *names):
+        for n in names:
+            r = self.py("extras", "enable", n)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def mcp(self, *servers, harness="claude"):
+        if harness == "claude":
+            (self.proj / ".mcp.json").write_text(json.dumps({"mcpServers": {s: {"command": "x"} for s in servers}}))
+        else:
+            (self.proj / "opencode.json").write_text(json.dumps({"mcp": {"servers": {s: {"type": "local"} for s in servers}}}))
+
+    def test_every_enabled_extra_is_checked_even_if_installed(self):
+        self.enable("Serena", "RTK", "Context7")
+        self.mcp("serena", "context7")
+        # Rename the harness so project-scope config is looked up in .mcp.json, as for Claude Code.
+        self.set_config(harness_commands={"Claude Code": [sys.executable, str(self.harness), "{prompt}"]})
+        r = self.py("smoke", "--harness", "Claude Code", "--timeout", "60")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for name in ("extra Serena binary", "extra Serena project config", "extra Serena tool call",
+                     "extra RTK binary", "extra RTK evidence", "extra Context7 project config", "extra Context7 tool call"):
+            self.assertEqual(self.level(r, name + ":"), "OK", name)
+
+    def test_prompt_asks_for_a_tool_call_per_mcp_extra_only(self):
+        self.enable("Serena", "RTK", "DeepWiki")
+        self.smoke()
+        prompt = (self.proj / ".work/smoke/fake/prompt.md").read_text()
+        self.assertIn("Call one Serena tool", prompt)
+        self.assertIn("Call one DeepWiki tool", prompt)
+        self.assertNotIn("Call one RTK", prompt)
+        self.assertIn("SMOKE-VERIFY", prompt)
+
+    def test_extra_whose_tool_fails(self):
+        self.enable("Serena")
+        r = self.smoke(mode="extrafail")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "extra Serena tool call:"), "FAIL")
+
+    def test_extra_with_no_answer_at_all(self):
+        self.enable("DeepWiki")
+        self.set_config(harness_commands={"Fake": [sys.executable, str(self.harness), "{prompt}"]})
+        # remove the tool-call step from what the fake sees by making it a dud for extras only
+        r = self.smoke(mode="extrafail")
+        self.assertIn("no such tool", r.stdout)
+
+    def test_extra_not_enabled_in_project_scope_config(self):
+        self.enable("Serena")
+        self.set_config(harness_commands={"Claude Code": [sys.executable, str(self.harness), "{prompt}"]})
+        r = self.py("smoke", "--harness", "Claude Code", "--timeout", "60")
+        self.assertEqual(self.level(r, "extra Serena project config:"), "FAIL")
+        self.assertEqual(r.returncode, 1)
+
+    def test_opencode_project_config_location(self):
+        self.enable("Serena")
+        self.mcp("serena", harness="opencode")
+        self.set_config(harness_commands={"OpenCode": [sys.executable, str(self.harness), "{prompt}"]})
+        r = self.py("smoke", "--harness", "OpenCode", "--timeout", "60")
+        self.assertEqual(self.level(r, "extra Serena project config:"), "OK")
+
+    def test_unknown_harness_config_location_is_a_warning_not_a_pass(self):
+        self.enable("Serena")
+        r = self.smoke()
+        self.assertEqual(self.level(r, "extra Serena project config:"), "WARN")
+
+    def test_extra_binary_missing(self):
+        self.enable("Serena")
+        (self.bin / "serena").unlink()
+        try:
+            r = self.smoke(extra_env={"PATH": str(self.bin) + os.pathsep + "/usr/bin" + os.pathsep + "/bin"})
+            self.assertEqual(self.level(r, "extra Serena binary:"), "FAIL")
+        finally:
+            f = self.bin / "serena"
+            f.write_text(FAKE_TOOL)
+            f.chmod(f.stat().st_mode | stat.S_IXUSR)
+
+    def test_rtk_filtering_the_verify_evidence_fails(self):
+        self.enable("RTK")
+        r = self.smoke(mode="rtkfilter")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.level(r, "extra RTK evidence:"), "FAIL")
+
+    def test_rtk_evidence_unfiltered_passes(self):
+        self.enable("RTK")
+        r = self.smoke()
+        self.assertEqual(self.level(r, "extra RTK evidence:"), "OK")
+
+    def test_extras_enable_writes_project_scope_files_only(self):
+        r = self.py("extras", "enable", "Context7")
+        self.assertIn("never install globally", r.stdout)
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["extras"], {"Context7": ["orchestrator", "implementer"]})
+        md = (self.proj / "docs/agents/project.md").read_text()
+        self.assertIn(f"- Context7 [orchestrator]: {C7_ORCH}", md)
+        self.assertIn(f"- Context7 [implementer]: {C7_IMPL}", md)
+        self.assertFalse((Path.home() / ".mcp.json").exists() and (self.proj / ".mcp.json").exists())
+
+    def test_extras_enable_with_roles_and_disable(self):
+        self.py("extras", "enable", "Serena", "--roles", "implementer")
+        md = (self.proj / "docs/agents/project.md").read_text()
+        self.assertIn(f"- Serena [implementer]: {SERENA}", md)
+        self.assertNotIn("reviewer]", md.split("## Extras")[1].split("## Smoke")[0])
+        self.py("extras", "disable", "Serena")
+        self.assertEqual(setup.parse_extras((self.proj / "docs/agents/project.md").read_text()), [])
+        self.assertEqual(json.loads((self.proj / "docs/agents/project.json").read_text())["extras"], {})
+
+    def test_unknown_extra_refused(self):
+        self.assertNotEqual(self.py("extras", "enable", "Nope").returncode, 0)
+
+    def test_check_flags_an_enabled_extra_missing_from_project_md(self):
+        self.set_config(extras={"Serena": ["implementer"]})
+        rep = setup.Report()
+        setup.check_extras(self.proj, rep)
+        self.assertTrue(any("missing from project.md Extras" in m for l, m in rep.lines))
+        self.enable("Serena")
+        rep = setup.Report()
+        setup.check_extras(self.proj, rep)
+        self.assertTrue(any("listed in project.md Extras" in m for l, m in rep.lines))
+
+    def test_context7_key_checked_by_name_never_by_value(self):
+        self.set_config(extras={"Context7": ["orchestrator"]})
+        rep = setup.Report()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(setup.CONTEXT7_ENV, None)
+            setup.check_extras(self.proj, rep)
+        self.assertTrue(any(l == "WARN" and setup.CONTEXT7_ENV in m for l, m in rep.lines))
+        rep = setup.Report()
+        with mock.patch.dict(os.environ, {setup.CONTEXT7_ENV: "ctx7sk-super-secret-value"}):
+            setup.check_extras(self.proj, rep)
+        text = "\n".join(m for _, m in rep.lines)
+        self.assertIn("is set", text)
+        self.assertNotIn("super-secret-value", text)
+
+    def test_check_reports_a_missing_headless_binary(self):
+        self.set_config(harness_commands={"Ghost": ["definitely-not-a-binary-xyz", "{prompt}"]})
+        quick = self.py("check", "--quick")
+        self.assertNotIn("headless binary", quick.stdout, "the session-start check leaves it out")
+        full = self.py("check")
+        self.assertIn("Ghost: headless binary definitely-not-a-binary-xyz not found", full.stdout)
+
+    def test_quick_check_leaves_out_extras_noise(self):
+        self.set_config(extras={"Context7": ["orchestrator"]})
+        env = {k: v for k, v in os.environ.items() if k != setup.CONTEXT7_ENV}
+        quick = self.py("check", "--quick", extra_env=env)
+        self.assertNotIn("Context7", quick.stdout)
+        full = self.py("check")
+        self.assertIn("Context7", full.stdout)
+
+    def test_headless_binary_must_resolve(self):
+        self.set_config(harness_commands={"Ghost": ["definitely-not-a-binary-xyz", "{prompt}"], "Fake": [sys.executable, "{prompt}"]})
+        rep = setup.Report()
+        setup.check_harness_commands(self.proj, rep)
+        got = {m.split(":")[0]: l for l, m in rep.lines}
+        self.assertEqual(got["Ghost"], "FAIL")
+        self.assertEqual(got["Fake"], "OK")
+        self.assertIn("VS Code", [m for l, m in rep.lines if m.startswith("Ghost")][0])
+
+
+# ---------------------------------------------------------------- docs: bt-work row, report, README, profiles
+
+class Docs(unittest.TestCase):
+    def test_bt_work_starting_any_session_row_points_at_extras(self):
+        row = next(l for l in (TPL / "skills/bt-work/SKILL.md").read_text().splitlines() if l.startswith("| Starting any session"))
+        self.assertIn("setup.py check --quick", row)
+        self.assertIn("Extras", row)
+        self.assertIn("docs/agents/project.md", row)
+        self.assertIn("your role", row)
+
+    def test_setup_report_ends_with_open_a_fresh_session(self):
+        report = (TPL / "docs/agents/templates/report.md").read_text()
+        section = report[report.index("## Setup report"):]
+        self.assertIn("open a fresh session as orchestrator: <launch line", section)
+        for field in ("**Harnesses:**", "**Extras:**"):
+            self.assertIn(field, section)
+        self.assertGreater(section.index("**Next:**"), section.index("**Needs you:**"), "the launch line comes last")
+        readme = (MASTER / "README.md").read_text()
+        self.assertIn('"open a fresh session as orchestrator: <launch line>"', " ".join(readme.split()))
+
+    def test_readme_setup_is_a_throwaway_session_then_a_fresh_orchestrator(self):
+        readme = (MASTER / "README.md").read_text()
+        on = readme[readme.index("## Turn it on"):readme.index("## Using it day to day")]
+        self.assertIn("setup session", on)
+        self.assertIn("throwaway", on)
+        self.assertIn("fresh session as orchestrator", on)
+        sec = readme[readme.index("## For the orchestrator: setting up a project"):readme.index("## What's in a project")]
+        self.assertIn("throwaway", sec)
+        flat = " ".join(sec.split()).lower()
+        for want in ("one session with sub-agents, or a separate implementer harness", "optional extras",
+                     "setup.py smoke --harness", "harness_commands", "extras enable",
+                     "install an extra globally", "harnesses/<name>.md"):
+            self.assertIn(want, flat)
+        steps = re.findall(r"^(\d+)\. \*\*", sec, re.M)
+        self.assertEqual(steps, [str(i) for i in range(1, 9)], "the validated step numbering is unchanged")
+
+    def test_project_json_template_keys(self):
+        cfg = json.loads((TPL / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["harness_commands"], {})
+        self.assertEqual(cfg["extras"], {})
+
+    def test_project_md_template_sections(self):
+        md = (TPL / "docs/agents/project.md").read_text()
+        for h in ("## Extras", "## Smoke test results"):
+            self.assertIn(h, md)
+        self.assertLess(md.index("## Extras"), md.index("## Project-specific rules"))
+
+
+PROFILES = sorted(p for p in (MASTER / "harnesses").glob("*.md") if p.name != "README.md")
+SECTIONS = ["Launch (interactive)", "Headless command", "Permission allowlist", "Guard on PATH", "Signature",
+            "Exit codes", "Logs", "Project-scope config", "Extras"]
+EXTRA_FIELDS = ["what", "roles", "install", "verify", "needs", "session-start", "project-scope"]
+EXTRA_NAMES = ["RTK", "Serena", "Context7", "DeepWiki", "Playwright"]
+
+
+class Profiles(unittest.TestCase):
+    def test_profiles_exist(self):
+        self.assertEqual([p.name for p in PROFILES], ["claude-code.md", "opencode.md"])
+
+    def test_required_sections(self):
+        for p in PROFILES:
+            text = p.read_text()
+            for s in SECTIONS:
+                with self.subTest(profile=p.name, section=s):
+                    self.assertRegex(text, rf"(?m)^## {re.escape(s)}\s*$")
+
+    def test_each_extra_has_every_field(self):
+        for p in PROFILES:
+            text = p.read_text()
+            extras = text[text.index("\n## Extras"):]
+            for name in EXTRA_NAMES:
+                m = re.search(rf"(?m)^### {name}\s*$(.*?)(?=^##|\Z)", extras, re.S)
+                self.assertTrue(m, f"{p.name}: extra {name}")
+                for f in EXTRA_FIELDS:
+                    with self.subTest(profile=p.name, extra=name, field=f):
+                        self.assertRegex(m.group(1), rf"(?m)^- {f}(?: \([a-z]+\))?:")
+
+    def test_headless_command_records_a_placeholder_and_a_narrow_allowlist(self):
+        for p in PROFILES:
+            text = p.read_text()
+            self.assertIn("{prompt}", text)
+            self.assertIn("ticket.py", text)
+            self.assertIn("git", text)
+            self.assertNotIn("--dangerously-skip-permissions\"", text)
+            self.assertRegex(text, r"(?i)never blanket|do not use|blanket")
+
+    def test_unverified_facts_are_marked(self):
+        for p in PROFILES:
+            self.assertIn("[unverified", p.read_text())
+            self.assertIn("[verified", p.read_text())
+
+    def test_claude_code_hook_dependent_items_are_unavailable(self):
+        text = (MASTER / "harnesses/claude-code.md").read_text()
+        rtk = re.search(r"(?m)^### RTK\s*$(.*?)(?=^###|\Z)", text, re.S).group(1)
+        self.assertIn("needs a hook", rtk)
+        self.assertRegex(rtk, r"(?m)^- needs: a hook\..*managed-only")
+        self.assertRegex(rtk, r"(?m)^- project-scope: .*managed-only")
+        self.assertIn("managed hooks", text)
+        self.assertNotIn("unavailable here", text)
+        self.assertNotIn("Owner's install", text)
+        self.assertIn("CLAUDE_ENV_FILE", text)
+
+    def test_opencode_rtk_uses_the_plugin_and_global_commands_are_not_used(self):
+        text = (MASTER / "harnesses/opencode.md").read_text()
+        self.assertIn("rtk init --opencode", text)
+        self.assertIn("plugin add", text)
+        self.assertIn("global", text)
+
+    def test_session_start_lines_match_the_approved_table(self):
+        for p in PROFILES:
+            text = p.read_text()
+            for line in (SERENA, C7_ORCH, C7_IMPL, DEEPWIKI):
+                with self.subTest(profile=p.name, line=line[:30]):
+                    self.assertIn(f'"{line}"', text)
+            rtk = re.search(r"(?m)^### RTK\s*$(.*?)(?=^###|\Z)", text, re.S).group(1)
+            self.assertRegex(rtk, r"(?m)^- session-start: none")
+
+    def test_context7_key_is_never_a_value(self):
+        for p in PROFILES:
+            text = p.read_text()
+            self.assertIn("CONTEXT7_API_KEY", text)
+            self.assertNotRegex(text, r"ctx7sk-[A-Za-z0-9]")
+
+    def test_new_harness_procedure(self):
+        text = (MASTER / "harnesses/README.md").read_text()
+        for step in ("**Research.**", "**Smoke-test.**", "**Write the profile**", "**Contribute it back**"):
+            self.assertIn(step, text)
+        self.assertLess(text.index("**Research.**"), text.index("**Smoke-test.**"))
+        self.assertLess(text.index("**Smoke-test.**"), text.index("**Write the profile**"))
+        self.assertLess(text.index("**Write the profile**"), text.index("**Contribute it back**"))
+
+
+if __name__ == "__main__":
+    unittest.main()

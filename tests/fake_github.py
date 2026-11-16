@@ -331,7 +331,10 @@ class FakeGitHubRunner(ticket.Runner):
             g.branches[ref] = set(g.branches[base]); g.heads[ref] = sha
             return ""
         if "/git/ref/heads/" in rest[0]:
-            return g.heads[rest[0].split("/git/ref/heads/", 1)[1]] + "\n"
+            branch = rest[0].split("/git/ref/heads/", 1)[1]
+            if branch not in g.heads:
+                raise ticket.ContractError(f"gh api: {branch}: Not Found (HTTP 404)")
+            return g.heads[branch] + "\n"
         if rest[0] == "--method" and rest[1] == "DELETE" and "/git/refs/heads/" in rest[2]:
             if g.delete_fails:
                 raise ticket.ContractError("gh api: HTTP 422 Reference does not exist")

@@ -45,4 +45,7 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 **Checked:** <what `setup.py check` found; each warning with what you did about it>
 **Verify command:** <the command, and whether it passes now>
 **Notifications:** <how the owner is notified, or "none">
+**Harnesses:** <each harness, its headless command, and its smoke-test result as recorded in project.md; what failed and what you did>
+**Extras:** <each extra enabled, for which roles, and its smoke-test result; "none" if none. Say if anything was installed globally (only with the owner's OK) or the Context7 key is unset>
 **Needs you:** <the owner merges the setup PR on GitHub; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
+**Next:** open a fresh session as orchestrator: <launch line from the harness profile, e.g. `AGENT_SIGNATURE="orchestrator · Claude Code · Opus 5.5" claude`>. This setup session ends here; don't continue as orchestrator in it.

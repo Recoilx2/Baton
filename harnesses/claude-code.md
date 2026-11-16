@@ -1,0 +1,166 @@
+# Harness profile: Claude Code
+
+Knowledge, not config: it enables nothing. The setup session reads it, records
+what applies in the project's `project.md` and `project.json`, and smoke-tests
+it (`setup.py smoke --harness "Claude Code"`). Last researched 2026-11-16 against
+Claude Code 2.1.325 (the VS Code extension's bundled binary). Facts are marked
+`[verified: source]` or `[unverified]`.
+
+Where an organisation allows only managed hooks, project hooks never run. Items below
+that need a hook are marked "needs a hook" and are unavailable under that policy.
+
+## Launch (interactive)
+
+`AGENT_SIGNATURE="orchestrator · Claude Code · Opus 5.5" claude`
+[verified: README, used since 3.x]
+
+VS Code only, no `claude` on PATH: the bundled binary is
+`~/.vscode-server/extensions/anthropic.claude-code-<version>/resources/native-binary/claude`
+(remote) [verified: found and run with `--version` and `--help`, 2.1.325]. The path
+changes with each extension version, so record it in `harness_commands` and re-run
+`setup.py check` after an update; a local (non-remote) VS Code install keeps it under
+`~/.vscode/extensions/` [unverified]. Or install the CLI.
+
+## Headless command
+
+```
+claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts none
+```
+
+- `-p` prints the response and exits [verified: `--help`, code.claude.com/docs/en/headless].
+- The prompt goes first: `--allowedTools` takes a variadic list, so a prompt placed
+  after it would be read as a tool name [verified: `--help` shows `<tools...>`].
+- `--permission-prompts none` (v2.1.259+): a call that would prompt is denied instead
+  of waiting, so an unattended session never hangs [verified: headless docs].
+- Without `--bare`, `-p` reads CLAUDE.md, skills, project settings and `.mcp.json`
+  [verified: headless docs]. Do not use `--bare`: it skips CLAUDE.md and `.mcp.json`
+  servers, and Baton's rules arrive through them.
+- No `--dangerously-skip-permissions`, and no `--permission-mode bypassPermissions`.
+- Since v2.1.302 `-p` starts in Manual mode when nothing sets a mode [verified: headless docs].
+
+`harness_commands` entry (a list; `{prompt}` is replaced, `{prompt_file}` also works):
+
+```json
+"Claude Code": ["claude", "-p", "{prompt}", "--allowedTools",
+  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/setup.py check *),Bash(git *),Bash(<verify command> *),Read,Edit,Write",
+  "--permission-prompts", "none"]
+```
+
+Whether an enterprise policy restricts these flags [unverified]; the smoke test shows it.
+
+## Permission allowlist
+
+Narrow, never blanket. Syntax: `Bash(<prefix> *)`, the trailing ` *` is a prefix match;
+the space before `*` matters (`Bash(git diff *)` does not match `git diff-index`)
+[verified: headless docs]. Allow: `ticket.py`, `setup.py check` (the session-start check
+and the smoke probe), `git`, the project's verify command, language tooling the project
+needs, plus `Read`, `Edit`, `Write`. Anything else (for example `curl`, `touch`) is denied
+under `--permission-prompts none`. `Bash(git *)` includes `git push`; the git hooks
+(`core.hooksPath`) keep pushes off `main`. For a persistent setting instead of a flag,
+`permissions.allow` in `.claude/settings.json` takes the same rule syntax [verified: headless
+docs link to the settings reference; not read in full].
+
+## Guard on PATH
+
+`setup.py check --fix` writes `env.PATH` (guard folder first) into the gitignored
+`.claude/settings.local.json`; the CLI and the VS Code extension both read it
+[verified: contract 4.5, run with the extension's binary]. A headless child launched by
+the relay or smoke test also gets the guard first in its own environment. No hooks needed.
+`CLAUDE_ENV_FILE` is for hooks only: it needs a hook, so it is unavailable where hooks are managed-only.
+
+## Signature
+
+`AGENT_SIGNATURE` in the environment at launch, per session; sub-agents `export` it in
+every shell command (shell state doesn't persist) [verified: README, 4.x runs].
+
+## Exit codes
+
+0 on success, nonzero when the run fails; SIGTERM exits 143 and records no result for
+the interrupted turn; send SIGINT to end a turn first [verified: headless docs]. A
+failure inside the run (for example missing auth) is printed as the result on stdout.
+
+## Logs
+
+Stdout and stderr go wherever the launcher sends them (smoke: `.work/smoke/<harness>/run.log`;
+relay: `.work/relay/<id>/<seq>.log`). Session transcripts are
+`~/.claude/projects/<project>/<session-id>.jsonl`, `<project>` being the working directory
+with non-alphanumerics replaced by `-`; `-p` sessions are kept out of the picker but
+resumable by ID [verified: code.claude.com/docs/en/sessions]. `--output-format json`
+returns the session ID and cost [verified: headless docs].
+
+## Project-scope config
+
+- Rules: `AGENTS.md` via `CLAUDE.md` (`@AGENTS.md`); skills `.claude/skills/` [verified: README].
+- Settings: `.claude/settings.json` (committed), `.claude/settings.local.json` (machine-local) [verified].
+- MCP servers: `.mcp.json` at the project root, or
+  `claude mcp add --scope project <name> ...`; the default scope is local and private to you,
+  not the project [verified: code.claude.com/docs/en/mcp]. `${VAR}` and `${VAR:-default}` expand in
+  `command`, `args`, `env`, `url` and `headers`; an unset variable leaves the literal text in
+  place [verified: same page].
+- Interactive sessions ask before using a project server; `claude -p` loads them without asking
+  [verified: same page].
+
+## Extras
+
+Enable only in `.mcp.json` of the project. Never `claude mcp add --scope user` and never
+`rtk init -g` without the owner's explicit OK. In headless mode MCP tools also need an
+allowlist entry (`mcp__<server>`) [unverified syntax; confirm with the smoke test].
+
+### RTK
+- what: filters and compacts shell output before it reaches the model.
+- roles: implementer, only where no hook is needed.
+- install: `rtk init` installs a Claude Code hook [verified: `rtk init --help`].
+- verify: `rtk --version`; the smoke test also checks the verify command's last line is unfiltered.
+- needs: a hook. Unavailable where hooks are managed-only (project hooks never run).
+- session-start: none (empty).
+- project-scope: needs a hook, so unavailable where hooks are managed-only. Evidence must come from unfiltered output wherever RTK is on.
+
+### Serena
+- what: symbol-aware code search and edits over language servers; about 20+ tools [unverified count].
+- roles: implementer, reviewer.
+- install: `serena` on PATH, for example via `uv tool install` from the Serena project [unverified for this machine].
+- verify: `serena --help` runs; the smoke test has the harness call one Serena tool.
+- needs: Python/uv and a language server per language.
+- session-start: "Activate the project in Serena and use it for symbol search and edits."
+- project-scope: `claude mcp add --scope project serena -- serena start-mcp-server --context claude-code --project .`
+  [verified for the command shape: oraios.github.io/serena client page, which uses `--project "$(pwd)"`;
+  `.` instead of an absolute path (so `.mcp.json` carries no machine path) is unverified].
+  Activate per project once at setup (Serena project activation and onboarding). Serena's
+  optional SessionStart hook needs a hook, so it is unavailable where hooks are managed-only; the session-start line replaces it.
+
+### Context7
+- what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].
+- roles: orchestrator (for specs), implementer.
+- install: nothing local; remote server `https://mcp.context7.com/mcp` [verified: same page].
+- verify: the smoke test has the harness call `resolve-library-id`.
+- needs: a key is optional but recommended, passed as `Authorization: Bearer <key>` [verified: same page].
+  Use the variable `CONTEXT7_API_KEY` and reference it as `"Authorization": "Bearer ${CONTEXT7_API_KEY}"`
+  in `.mcp.json` [`${VAR}` expansion in headers verified: Claude Code MCP docs; the name `CONTEXT7_API_KEY`
+  is Context7's own name in other clients' docs but is not stated for Claude Code: unverified as an official
+  name, and since we choose the name in our own config, any name works]. The owner puts the key in a
+  user-level environment outside the repo; setup only checks the variable is set, never its value.
+- session-start (orchestrator): "When a spec or research note names a library or API, check the current version's docs with Context7 before writing it down (bt-to-spec, bt-research)."
+- session-start (implementer): "Before calling a library API not already used the same way in this codebase, or when an error suggests the API changed or doesn't exist, look it up in Context7."
+- project-scope: `.mcp.json` entry `{"type": "http", "url": "https://mcp.context7.com/mcp", "headers": {"Authorization": "Bearer ${CONTEXT7_API_KEY}"}}`.
+
+### DeepWiki
+- what: questions about public repositories' docs; 3 tools, no key [unverified; from the design].
+- roles: orchestrator.
+- install: nothing local; remote server `https://mcp.deepwiki.com/mcp` [unverified].
+- verify: the smoke test has the harness call one DeepWiki tool (`read_wiki_structure`, unverified name).
+- needs: network; public repositories only.
+- session-start: "When researching or comparing an external library or project, ask DeepWiki before reading its source."
+- project-scope: `.mcp.json` entry with `"type": "http"` and that URL.
+
+### Playwright
+- what: browser control through MCP; about 25 tools [unverified].
+- roles: implementer, reviewer, on web or UI projects only.
+- install: `npx @playwright/mcp@latest` [unverified]; browsers are a machine-wide binary, inert until a project enables it.
+- verify: the smoke test has the harness call one Playwright tool (`browser_navigate`, unverified name).
+- needs: Node and a browser download.
+- session-start: "When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in the verify command, and a manual click-through is never evidence." (Our wording: the design had the rule but no line.)
+- project-scope: `.mcp.json` stdio entry `{"command": "npx", "args": ["@playwright/mcp@latest"]}`.
+
+## Not offered
+
+No GitHub MCP with write tools, and no plugin that offers shell or git writes outside the guard.

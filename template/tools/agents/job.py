@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""job.py: run a long command detached and wait for it in plain Python.
+
+An agent's tool calls time out, and polling in a shell loop burns tokens (or
+hangs: a self-matching `pgrep -f` loop did). Start the command here, then wait
+here; the waiting is Python, not an agent.
+
+  job.py run --name <n> [--limit 2h] -- <command ...>   start it, return at once
+  job.py wait <n> --max 9m                               block up to --max; one line
+  job.py tail <n> -n 20                                  the last lines of the log (capped)
+  job.py status                                          one line per job
+
+Every output is one line or a capped tail; there is no full-log command. The
+log is .work/jobs/<n>.log. State (pid, exit status) lives in the git common
+dir, shared by every worktree, never committed. `--limit` is a safety timeout
+that kills a hung job (default: project.json `job_limit`); it is plumbing, not
+a process rule. relay.py reuses the helpers here.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TAIL_CAP = 100          # most lines `tail` ever prints
+LINE_CAP = 300          # longest line any output prints
+STATUS_CAP = 20         # most jobs `status` lists
+DEFAULT_LIMIT = "2h"
+
+
+class JobError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------
+# Helpers shared with relay.py
+# --------------------------------------------------------------------------
+
+def parse_duration(text) -> float:
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smh]?)", str(text).strip())
+    if not m:
+        raise JobError(f"a duration looks like 90s, 9m, 2h or plain seconds, got '{text}'")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def fmt_age(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 90:
+        return f"{seconds}s"
+    if seconds < 90 * 60:
+        return f"{seconds // 60}m"
+    return f"{seconds / 3600:.1f}h"
+
+
+def clip(text: str, cap: int = LINE_CAP) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= cap else text[: cap - 1] + "…"
+
+
+def project_root(start: Path | None = None) -> Path:
+    """The project's top folder (the one with docs/agents/project.json), else the git top."""
+    here = (start or Path.cwd()).resolve()
+    for q in [here, *here.parents]:
+        if (q / "docs/agents/project.json").exists():
+            return q
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=here, text=True, capture_output=True)
+    if r.returncode == 0 and r.stdout.strip():
+        return Path(r.stdout.strip())
+    raise JobError("not inside a set-up project or a git repo")
+
+
+def common_dir(root: Path) -> Path:
+    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       cwd=root, text=True, capture_output=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise JobError("no git common dir here; run inside the project's git repo")
+    return Path(r.stdout.strip())
+
+
+def state_dir(root: Path, kind: str) -> Path:
+    d = common_dir(root) / "baton" / kind
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json(path: Path, data: dict):
+    """Atomic: a reader never sees half a file."""
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+def pid_alive(pid) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:                                    # a zombie is finished, whatever kill says
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def tail_lines(path: Path, n: int, cap: int = TAIL_CAP) -> list[str]:
+    n = max(1, min(int(n), cap))
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 64 * 1024))        # the tail only; a big log is never read whole
+            data = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    return [clip(l) for l in data.splitlines()[-n:]]
+
+
+def last_line(path: Path) -> str:
+    for line in reversed(tail_lines(path, 20)):
+        if line.strip():
+            return line
+    return ""
+
+
+def detach(argv: list[str], log: Path | None, cwd: Path, env: dict | None = None) -> subprocess.Popen:
+    """Start argv in its own session with all output going to `log` (or nowhere)."""
+    out = open(log, "ab") if log else subprocess.DEVNULL
+    try:
+        return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                start_new_session=True)
+    finally:
+        if log:
+            out.close()
+
+
+def kill_group(pid: int, sig=signal.SIGTERM):
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+# --------------------------------------------------------------------------
+# Jobs
+# --------------------------------------------------------------------------
+
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def job_paths(root: Path, name: str) -> tuple[Path, Path]:
+    if not NAME.fullmatch(name):
+        raise JobError(f"job name '{name}' must be letters, digits, . _ - (up to 64)")
+    logs = root / ".work" / "jobs"
+    logs.mkdir(parents=True, exist_ok=True)
+    return state_dir(root, "jobs") / f"{name}.json", logs / f"{name}.log"
+
+
+def default_limit(root: Path) -> str:
+    cfg = read_json(root / "docs/agents/project.json")
+    return str(cfg.get("job_limit") or DEFAULT_LIMIT)
+
+
+def view(state: dict) -> dict:
+    """The state plus what is true now: running, done or lost (its runner died)."""
+    s = dict(state)
+    if "exit" in s:
+        s["phase"] = "done"
+    elif pid_alive(s.get("runner")):
+        s["phase"] = "running"
+    else:
+        s["phase"] = "lost"
+    return s
+
+
+def finish_line(root: Path, name: str, state: dict, log: Path) -> str:
+    s = view(state)
+    age = fmt_age((s.get("finished") or time.time()) - s.get("started", time.time()))
+    last = last_line(log)
+    if s["phase"] == "done":
+        why = " (killed at its limit)" if s.get("killed") else ""
+        return clip(f"done, exit {s['exit']}{why}, {age}, {last}")
+    if s["phase"] == "lost":
+        return clip(f"lost after {age}: its runner died without recording an exit, {last}")
+    return clip(f"running {age} (last: {last})")
+
+
+def cmd_run(a) -> int:
+    root = project_root()
+    sp, log = job_paths(root, a.name)
+    old = view(read_json(sp)) if sp.exists() else None
+    if old and old["phase"] == "running":
+        raise JobError(f"job '{a.name}' is already running (pid {old.get('runner')}); wait for it or pick another name")
+    cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not cmd:
+        raise JobError("no command; use: job.py run --name <n> -- <command ...>")
+    limit = parse_duration(a.limit or default_limit(root))
+    log.write_text("")
+    write_json(sp, {"name": a.name, "cmd": cmd, "limit": limit, "started": time.time(), "log": str(log),
+                    "cwd": str(root)})
+    runner = detach([sys.executable, str(Path(__file__).resolve()), "_runner", a.name, str(root)], None, root)
+    for _ in range(100):                                    # the runner records its pid at once
+        st = read_json(sp)
+        if st.get("runner") or "exit" in st or runner.poll() is not None:
+            break
+        time.sleep(0.05)
+    print(clip(f"started {a.name} (pid {read_json(sp).get('runner', runner.pid)}, limit {fmt_age(limit)}, "
+               f"log {os.path.relpath(log, root)})"))
+    return 0
+
+
+def cmd_runner(a) -> int:
+    """Internal: the detached supervisor. Runs the command, enforces the limit, records the exit."""
+    root = Path(a.root)
+    sp, log = job_paths(root, a.name)
+    st = read_json(sp)
+    st["runner"] = os.getpid()
+    write_json(sp, st)
+    out = open(log, "ab")
+    try:
+        proc = subprocess.Popen(st["cmd"], cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                start_new_session=True)
+    except OSError as e:
+        out.write(f"could not start: {e}\n".encode())
+        st.update(exit=127, finished=time.time())
+        write_json(sp, st)
+        return 0
+    st["child"] = proc.pid
+    write_json(sp, st)
+    deadline = time.time() + st["limit"]
+    killed = False
+    while True:
+        try:
+            rc = proc.wait(timeout=0.2)
+            break
+        except subprocess.TimeoutExpired:
+            if time.time() >= deadline:
+                killed = True
+                kill_group(proc.pid, signal.SIGTERM)
+                try:
+                    rc = proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    kill_group(proc.pid, signal.SIGKILL)
+                    rc = proc.wait()
+                break
+    if killed:
+        kill_group(proc.pid, signal.SIGKILL)        # anything it left behind
+    st = read_json(sp)
+    st.update(exit=rc, finished=time.time(), **({"killed": True} if killed else {}))
+    write_json(sp, st)
+    return 0
+
+
+def load(name: str) -> tuple[Path, dict, Path]:
+    root = project_root()
+    sp, log = job_paths(root, name)
+    if not sp.exists():
+        raise JobError(f"no job named '{name}' (job.py status lists them)")
+    return root, read_json(sp), log
+
+
+def cmd_wait(a) -> int:
+    root, state, log = load(a.name)
+    deadline = time.time() + parse_duration(a.max)
+    sp = job_paths(root, a.name)[0]
+    while True:
+        state = read_json(sp)
+        if view(state)["phase"] != "running" or time.time() >= deadline:
+            break
+        time.sleep(min(0.5, max(0.0, deadline - time.time())))
+    print(finish_line(root, a.name, state, log))
+    return 0
+
+
+def cmd_tail(a) -> int:
+    root, state, log = load(a.name)
+    for line in tail_lines(log, a.n):
+        print(line)
+    return 0
+
+
+def cmd_status(a) -> int:
+    root = project_root()
+    rows = []
+    for sp in sorted(state_dir(root, "jobs").glob("*.json")):
+        s = read_json(sp)
+        if not s:
+            continue
+        v = view(s)
+        age = fmt_age((s.get("finished") or time.time()) - s.get("started", time.time()))
+        res = f"exit {s['exit']}" if v["phase"] == "done" else v["phase"]
+        rows.append((s.get("started", 0), clip(f"{s.get('name', sp.stem)} {res} {age} · {' '.join(s.get('cmd', []))}", 120)))
+    if not rows:
+        print("no jobs")
+    for _, line in sorted(rows, reverse=True)[:STATUS_CAP]:
+        print(line)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="job.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("run", help="start a command detached; returns at once")
+    s.add_argument("--name", required=True)
+    s.add_argument("--limit", help="kill the job after this long (90s, 30m, 2h); default project.json job_limit")
+    s.add_argument("command", nargs=argparse.REMAINDER, help="-- <command ...>")
+    s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("wait", help="block up to --max, then print one line")
+    s.add_argument("name"); s.add_argument("--max", default="9m", help="at most this long (default 9m)")
+    s.set_defaults(fn=cmd_wait)
+    s = sub.add_parser("tail", help=f"the last lines of the log (at most {TAIL_CAP})")
+    s.add_argument("name"); s.add_argument("-n", type=int, default=20)
+    s.set_defaults(fn=cmd_tail)
+    s = sub.add_parser("status", help="one line per job"); s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("_runner"); s.add_argument("name"); s.add_argument("root"); s.set_defaults(fn=cmd_runner)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build_parser().parse_args(argv)
+    try:
+        return a.fn(a) or 0
+    except JobError as e:
+        print(f"REFUSED: {clip(e)}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

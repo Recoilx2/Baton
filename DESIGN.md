@@ -104,6 +104,126 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **The relay, setup session, harness profiles, activity-based stale claims
+  and a long-job helper (2026-11-16, contract 5.0).** MAJOR: it changes who
+  starts sessions and what a stale claim is. In two-harness mode nothing
+  started the implementer's session; the owner now talks only to the
+  orchestrator. Owner decisions (2026-11-16):
+  - **The method is the loop.** The relay (`tools/agents/relay.py`, stdlib) adds
+    no judgement: it starts one headless session per job `ticket.py next` names
+    and the session follows `bt-work` and `bt-implement-spec`. Success goes to
+    review, failure goes up the failure ladder, then a stuck handoff and a loud
+    stop.
+  - **An allowlist, not `--auto`.** `project.json` `harness_commands` carries a
+    narrow tool list (`ticket.py`, `git`, the verify command, the language
+    tooling) and never a blanket approve. For Claude Code the profile uses
+    `--allowedTools ... --permission-prompts none`, so anything that would
+    prompt is denied and an unattended session never hangs (checked in the
+    2.1.325 `--help` and the headless docs; the smoke test proves it per
+    machine). OpenCode's `--auto` is the blanket approve we don't use. Whether
+    an enterprise policy restricts these flags is unverified; the smoke test
+    shows it.
+  - **The batch approval is the spend go-ahead.** After the owner approves a
+    batch the orchestrator starts one relay for it; there is no second ask.
+    A batch is one session ("Run the batch on spec #n", checked first by
+    `next`) that dispatches its own sub-agents, so a relay is never offered the
+    batch's tickets as separate "Build #n" jobs. An interactive implementer
+    keeps its "Build #n" jobs and sees the batch job only while nobody holds a
+    claim in the batch; `next` can't tell a relay from an interactive session,
+    so the relay asks in-process with `relay=True`.
+  - **The orchestrator is interactive only.** Nothing starts it; it is never
+    relay-run.
+  - **Activity-based stale claims.** `stale_claim_hours` is gone from
+    `project.json`, the contract, `ticket.py stale` and the audit. A claim is
+    stale when (a) its batch ended and it's still in progress with no handoff,
+    (b) the relay that held it halted or ended a session without progress (the
+    relay's signed `Note`), with nothing by the claimant since, or (c) the
+    claimant moved on (a done or stuck handoff, or a claim, on another ticket)
+    and was silent here since; (c) doesn't apply inside a running batch, where
+    one session works several tickets. The audit's `unpromoted` check used the
+    same hours as its threshold; it now fires whenever a ticket passes its
+    template with no status, since promotion is the orchestrator's next job.
+  - **No orchestrator bloat.** `relay.py start --detach` prints one line. The
+    child's stdout and stderr go only to `.work/relay/<identity>/<seq>.log`;
+    the orchestrator learns outcomes from GitHub and `relay.py status`, never
+    reads a log in normal running, and after a halt hands the log path to a
+    fresh sub-agent that returns a short summary. `relay.py log --tail N` is
+    capped (default 20, at most 100); there is no full-log command.
+  - **Offload to Python.** Waiting, polling, checking, timing and log handling
+    are done by Python (`ticket.py`, `job.py`, `relay.py`, `setup.py`); agents
+    spend tokens only on judgement. `job.py run/wait/tail/status` replaces
+    ad-hoc `pgrep` and sleep loops (a self-matching `pgrep -f` loop hung for
+    hours); state and pid live in the git common dir, logs in `.work/jobs/`,
+    every output is one line or a capped tail, and a per-job `--limit` (default
+    `job_limit`) kills a hung job. `build.md`'s verify step and the failure
+    ladder use it for any command that may outlast the tool-call cap.
+  - **Setup is a throwaway session.** It asks one round of questions (the first
+    now includes one session with sub-agents or a separate implementer harness,
+    and the opt-in extras with roles), installs, smoke-tests each chosen harness
+    and extra, looks up docs, writes the setup report, and ends with "open a
+    fresh session as orchestrator: <launch line>". Its instructions are never
+    loaded again; another setup session is needed only when the harness lineup
+    changes. Why: the instructions are long, used once, and would otherwise sit
+    in the orchestrator's context for the life of the project. Syncs stay with
+    the orchestrator; `setup.py` keeps everything mechanical.
+  - **Harness profiles** live in the master copy as `harnesses/<name>.md` (Claude
+    Code and OpenCode now): knowledge, not config. They enable nothing and are
+    never copied into projects. Each fact is marked verified (with its source) or
+    unverified, and a harness with no profile is researched, smoke-tested and
+    written back to master (`harnesses/README.md`). Where an organisation allows
+    only managed hooks (the owner's install does), project hooks never run, so
+    anything that needs a hook is marked so and unavailable there.
+  - **Smoke test** (`setup.py smoke --harness <name>`). It launches the harness
+    headless with a trivial job, with the guard first on the child's PATH and
+    `AGENT_SIGNATURE` set by the launcher, then runs `setup.py check --probe`
+    inside the harness's shell: `gh` resolves to the guard, a `gh` read reaches
+    the repo, a guarded write is refused, the signature is set. The allowlist is
+    judged two ways: `ticket.py --help` must run, and a `touch` outside it must
+    leave no file (deterministic, not the agent's word). Results go into
+    `project.md` under Smoke test results, one line per harness, FAILED when
+    anything failed. `relay.py` refuses a harness without a verified line, and
+    uses the same command rule as the smoke test: a template needs a `{prompt}`
+    or `{prompt_file}` placeholder.
+  - **Stronger gh checks** in `setup.py check`: write permission, issues enabled,
+    labels creatable (from `permissions.push`), `git push --dry-run`, and each
+    `harness_commands` binary resolving (Claude Code installed only as the VS
+    Code extension has no `claude` on PATH: record the bundled binary's path).
+  - **Optional extras** (RTK, Serena, Context7, DeepWiki, Playwright), offered as
+    an opt-in list by role. Enabled only in project-scope config; never
+    installed globally (such as `rtk init -g`) without the owner's explicit OK.
+    `setup.py extras enable|disable|list` writes `project.json` `extras` and
+    `project.md`'s Extras section, one `- <Extra> [role, role]: <line>` each.
+    Every session reads its role's lines (bt-work "Starting any session"), the
+    relay puts the implementer's into its prompt, and the orchestrator into
+    sub-agent briefs. Each line is triggered by a situation, never "always",
+    because each lookup costs context; RTK has none since it is automatic once
+    installed. The smoke test re-checks every enabled extra even if already
+    installed. The method never depends on an extra and no skill may require
+    one; no GitHub MCP with write tools, and no plugin offering shell or git
+    writes outside the guard. The Context7 key stays in a user-level environment
+    outside the repo; setup only checks the variable is set.
+  - **Scope.** Committed per project: contract, rules, skills, tools,
+    `project.json`, `project.md`. Machine-local: the PATH guard in
+    `.claude/settings.local.json`, relay state, `.work/`, worktrees. Global (master
+    only): the harness profiles.
+  How a relay session ends: exit 0 (stop file, SIGINT, `--once`/`--max-jobs`),
+  2 (refused: bad config, no passing smoke test, or a duplicate identity,
+  enforced by a pid lock), 3 (halted: no progress, or 2 failed sessions in a
+  row, told through `notify_command`). The first SIGINT lets the session
+  finish; the second goes to the child. The relay never releases a claim;
+  housekeeping does, by rule (b). Progress is a new signed comment by the
+  relay's identity or a new commit on the ticket or batch branch. A session
+  over `--limit` (default 8h) is killed (SIGTERM, then SIGKILL), logged, and
+  counts as failed, so a hung harness can't stall the relay and leave the
+  orchestrator waiting on work "in flight"; it is plumbing, not a process rule.
+  `loops.json` gains the relay loop, and loops may name the scripts they use
+  (`tools`).
+  Unverified until a smoke test runs it: OpenCode 2.x runs through a background
+  service unless `--standalone`, so whose environment its shell tool sees is
+  open (the profile uses `--standalone`); `opencode mcp add` writes global
+  config, so extras are enabled by editing the project's `opencode.json`; and
+  `CONTEXT7_API_KEY` is the convention in Context7's docs for other clients, but
+  since the project's own config references it, the name is ours to choose.
 - **Hook-free guard and session start, detected not assumed (2026-11-16,
   contract 4.5).** MINOR. The owner's enterprise Claude Code runs a
   managed-hooks-only policy, so project and user hooks never run: the

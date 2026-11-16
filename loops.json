@@ -1,5 +1,5 @@
 {
-  "_about": "Every loop in the system, as data. tests/test_loops.py checks it against template/. An exit target is another loop, 'end', or 'owner:<interruption>' (the owner's answer comes back through the 'decisions' loop). Every cycle that doesn't pass through the owner must include a loop with a limit.",
+  "_about": "Every loop in the system, as data. tests/test_loops.py checks it against template/. An exit target is another loop, 'end', or 'owner:<interruption>' (the owner's answer comes back through the 'decisions' loop). Every cycle that doesn't pass through the owner must include a loop with a limit. A loop's `tools` are scripts in template/tools/agents that its doc must name.",
   "starts": [
     "session-start",
     "implementer-start"
@@ -86,7 +86,8 @@
       "exits": {
         "proposal": "owner:breakdown",
         "approved-batch": "batch",
-        "single-ticket": "build"
+        "single-ticket": "build",
+        "approved-batch-two-harness": "relay"
       }
     },
     "build": {
@@ -112,7 +113,10 @@
         "baseline-failing": "bugs",
         "new-seam": "owner:decision"
       },
-      "limit": "one bug per failing baseline; an existing bug is blocked on, not re-filed"
+      "limit": "one bug per failing baseline; an existing bug is blocked on, not re-filed",
+      "tools": [
+        "job.py"
+      ]
     },
     "failure-ladder": {
       "who": "implementer",
@@ -129,6 +133,9 @@
       },
       "commands": [
         "note"
+      ],
+      "tools": [
+        "job.py"
       ]
     },
     "review": {
@@ -165,6 +172,20 @@
         "each-ticket": "build",
         "landed": "review",
         "stuck-ticket": "owner:stuck"
+      }
+    },
+    "relay": {
+      "who": "orchestrator",
+      "doc": "docs/agents/steps/batch.md",
+      "tools": [
+        "relay.py"
+      ],
+      "limit": "relay.py halts (exit 3, notify_command) when a session ends with no progress or 2 sessions in a row fail; it stops on a stop file or SIGINT; one relay per identity (pid lock)",
+      "exits": {
+        "session": "implementer-start",
+        "stop": "end",
+        "halt-no-progress": "owner:stuck",
+        "two-failures": "owner:stuck"
       }
     },
     "bugs": {

@@ -3,8 +3,11 @@
 
   install  run from the master copy: copy the template into a project
   check    run in a project: verify git, folders, contract, labels, skills,
-           hooks, guard and secrets (--quick for the session-start hook,
-           --fix for mechanical fixes)
+           hooks, guard, gh permissions, harness commands, extras and secrets
+           (--quick for the session-start hook, --fix for mechanical fixes)
+  smoke    run in a project: launch a harness headless with a trivial job
+           and check the guard, signature, allowlist, logs and extras
+  extras   list, enable or disable optional extras (project scope only)
   sync     run in a project: pull a newer master contract (MINOR applies,
            MAJOR needs --accept-major)
 
@@ -18,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,7 +44,10 @@ def sha(path: Path) -> str:
 
 
 def run(args, cwd=None) -> tuple[int, str]:
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    except OSError as e:                      # the program isn't there
+        return 127, str(e)
     return r.returncode, (r.stdout or r.stderr).strip()
 
 
@@ -366,6 +373,485 @@ def check_guard(root: Path, rep: Report, harness: str | None, fix: bool):
                  "their PATH and record how in docs/agents/project.md")
 
 
+# --------------------------------------------------------------------------
+# stronger gh checks, harness commands, extras (contract 5.0)
+# --------------------------------------------------------------------------
+
+WRITE_PERMS = {"WRITE", "MAINTAIN", "ADMIN"}
+DRY_RUN_REF = "refs/heads/baton-setup-dry-run"
+CONTEXT7_ENV = "CONTEXT7_API_KEY"   # the convention; unverified for Claude Code and OpenCode (see harnesses/)
+
+# Optional extras. `roles` are the defaults; `lines` pair roles with the owner-approved session-start line
+# (each triggered by a situation, never "always"). `tool` is the one tool the smoke test has the harness call.
+# The method never depends on an extra, and no skill may require one. The design's table has no line for
+# Playwright; its line below is the agreed rule (browser to explore, tests for proof) phrased as a trigger.
+EXTRAS = {
+    "RTK": {"roles": ["implementer"], "mcp": False, "binary": ["rtk", "--version"], "tool": None,
+            "lines": [(["implementer"], "")]},
+    "Serena": {"roles": ["implementer", "reviewer"], "mcp": True, "binary": ["serena", "--help"],
+               "tool": "get_current_config",
+               "lines": [(["implementer", "reviewer"],
+                          "Activate the project in Serena and use it for symbol search and edits.")]},
+    "Context7": {"roles": ["orchestrator", "implementer"], "mcp": True, "binary": None, "tool": "resolve-library-id",
+                 "lines": [(["orchestrator"],
+                            "When a spec or research note names a library or API, check the current version's docs "
+                            "with Context7 before writing it down (bt-to-spec, bt-research)."),
+                           (["implementer"],
+                            "Before calling a library API not already used the same way in this codebase, or when an "
+                            "error suggests the API changed or doesn't exist, look it up in Context7.")]},
+    "DeepWiki": {"roles": ["orchestrator"], "mcp": True, "binary": None, "tool": "read_wiki_structure",
+                 "lines": [(["orchestrator"],
+                            "When researching or comparing an external library or project, ask DeepWiki before "
+                            "reading its source.")]},
+    "Playwright": {"roles": ["implementer", "reviewer"], "mcp": True, "binary": None, "tool": "browser_navigate",
+                   "lines": [(["implementer", "reviewer"],
+                              "When checking a web or UI change, use the browser to explore and debug; proof is a "
+                              "Playwright test in the verify command, and a manual click-through is never evidence.")]},
+}
+
+
+def _gh_json(root: Path, args: list[str]):
+    code, text = run(args, cwd=root)
+    if code != 0:
+        return None, text
+    try:
+        return json.loads(text), text
+    except ValueError:
+        return text, text
+
+
+def gh_repo_checks(root: Path) -> dict[str, tuple[str, str]]:
+    """Name -> (status, detail), status "ok", "fail" or "skip". Reads only: viewerPermission is WRITE,
+    MAINTAIN or ADMIN; issues enabled; labels can be created (the API's `permissions.push`, not an actual
+    create); `git push --dry-run` works."""
+    out: dict[str, tuple[str, str]] = {}
+    info, raw = _gh_json(root, ["gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,hasIssuesEnabled"])
+    if not isinstance(info, dict):
+        why = f"gh repo view failed: {raw[:120]}"
+        for k in ("viewer_permission", "issues_enabled", "labels_creatable"):
+            out[k] = ("fail", why)
+    else:
+        perm = info.get("viewerPermission")
+        out["viewer_permission"] = (("ok" if perm in WRITE_PERMS else "fail"),
+                                    f"viewerPermission is {perm} (needs WRITE, MAINTAIN or ADMIN)")
+        enabled = info.get("hasIssuesEnabled") is True
+        out["issues_enabled"] = (("ok" if enabled else "fail"), "issues are " + ("enabled" if enabled else "not enabled"))
+        code, push = run(["gh", "api", f"repos/{info.get('nameWithOwner', '')}", "--jq", ".permissions.push"], cwd=root)
+        out["labels_creatable"] = (("ok" if code == 0 and push.strip() == "true" else "fail"),
+                                   "label creation needs push permission: " + (push.strip()[:80] or "no answer"))
+    code, _ = run(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=root)
+    if code != 0:
+        out["push_dry_run"] = ("skip", "no commit yet, so `git push --dry-run` can't run")
+    else:
+        code, text = run(["git", "push", "--dry-run", "origin", f"HEAD:{DRY_RUN_REF}"], cwd=root)
+        out["push_dry_run"] = (("ok" if code == 0 else "fail"), f"git push --dry-run: {text[:120]}" if code else "works")
+    return out
+
+
+GH_CHECK_TEXT = {"viewer_permission": "gh viewer has write permission", "issues_enabled": "issues are enabled",
+                 "labels_creatable": "labels can be created", "push_dry_run": "git push --dry-run works"}
+
+
+def report_gh_checks(rep: Report, results: dict[str, tuple[str, str]]):
+    for name, (status, detail) in results.items():
+        text = GH_CHECK_TEXT.get(name, name)
+        if status == "ok":
+            rep.ok(text)
+        elif status == "skip":
+            rep.warn(f"{text}: skipped ({detail})")
+        else:
+            rep.fail(f"{text}: {detail}")
+
+
+def harness_commands(root: Path) -> dict:
+    pj = root / "docs/agents/project.json"
+    try:
+        cfg = json.loads(pj.read_text()).get("harness_commands") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def command_words(template) -> list[str]:
+    """The words of a harness_commands entry: a list, or a string split like a shell line. One rule for
+    relay.py and the smoke test: it must carry a `{prompt}` or `{prompt_file}` placeholder (ValueError says why)."""
+    words = list(template) if isinstance(template, list) else (shlex.split(template) if isinstance(template, str) else [])
+    if not words or not all(isinstance(w, str) for w in words):
+        raise ValueError("must be a command string, or a non-empty list of strings")
+    if not any("{prompt}" in w or "{prompt_file}" in w for w in words):
+        raise ValueError("needs a {prompt} or {prompt_file} placeholder")
+    return words
+
+
+def build_command(template, prompt: str, prompt_file: str = "") -> list[str]:
+    """argv from a harness_commands entry: `{prompt}` and `{prompt_file}` are replaced inside each word."""
+    return [w.replace("{prompt_file}", prompt_file).replace("{prompt}", prompt) for w in command_words(template)]
+
+
+def check_harness_commands(root: Path, rep: Report):
+    """Each harness's headless binary resolves (Claude Code installed only as the VS Code extension has no
+    `claude` on PATH: record the bundled binary's path, or install the CLI)."""
+    for name, tpl in harness_commands(root).items():
+        try:
+            words = command_words(tpl)
+        except ValueError as e:
+            rep.fail(f"harness_commands[{name}] {e}")
+            continue
+        if shutil.which(words[0]):
+            rep.ok(f"{name}: headless binary {words[0]} resolves")
+        else:
+            rep.fail(f"{name}: headless binary {words[0]} not found. For Claude Code installed only as the VS Code "
+                     "extension, put the bundled binary's full path in harness_commands (see harnesses/claude-code.md) "
+                     "or install the CLI")
+
+
+def parse_extras(text: str) -> list[dict]:
+    """The Extras section of project.md: `- <Extra> [role, role]: <line>` (a line of "none" or empty means the
+    extra has no session-start line). Comments don't count."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    m = re.search(r"^##\s+Extras\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    out = []
+    for l in (m.group(1).splitlines() if m else []):
+        e = re.match(r"^\s*[-*]\s+([A-Za-z0-9 ._-]+?)\s*\[([^\]]*)\]\s*:\s*(.*?)\s*$", l)
+        if e:
+            line = e.group(3).strip().strip('"')
+            out.append({"name": e.group(1), "roles": [r.strip() for r in e.group(2).split(",") if r.strip()],
+                        "line": "" if line.lower().startswith("none") else line})
+    return out
+
+
+def extras_lines(root: Path, role: str) -> list[str]:
+    """Session-start lines for `role`, from project.md's Extras section."""
+    f = root / "docs/agents/project.md"
+    return [e["line"] for e in parse_extras(f.read_text() if f.exists() else "")
+            if role in e["roles"] and e["line"]]
+
+
+def chosen_extras(root: Path) -> dict:
+    pj = root / "docs/agents/project.json"
+    try:
+        ex = json.loads(pj.read_text()).get("extras") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return ex if isinstance(ex, dict) else {}
+
+
+def extras_section(chosen: dict) -> str:
+    lines = []
+    for name, roles in chosen.items():
+        spec = EXTRAS.get(name)
+        if not spec:
+            continue
+        for line_roles, text in spec["lines"]:
+            got = [r for r in line_roles if r in roles]
+            if got:
+                lines.append(f"- {name} [{', '.join(got)}]: " + (text or "none (applies automatically once installed)"))
+    return "\n".join(lines)
+
+
+def set_section(text: str, heading: str, body: str, before: str = "Project-specific rules") -> str:
+    """Replace the body of `## heading` (keeping its comments), or add the section before `## before`."""
+    m = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    if m:
+        comments = "".join(c + "\n\n" for c in re.findall(r"<!--.*?-->", m.group(1), flags=re.S))
+        new = f"## {heading}\n\n{comments}" + (body.strip() + "\n\n" if body.strip() else "")
+        return text[:m.start()] + new + text[m.end():]
+    block = f"## {heading}\n\n" + (body.strip() + "\n\n" if body.strip() else "")
+    i = re.search(rf"^##\s+{re.escape(before)}\s*$", text, re.M)
+    return text[:i.start()] + block + text[i.start():] if i else text.rstrip("\n") + "\n\n" + block
+
+
+def cmd_extras(a) -> int:
+    root = find_project_root()
+    pj = root / "docs/agents/project.json"
+    cfg = json.loads(pj.read_text())
+    chosen = dict(cfg.get("extras") or {})
+    if a.action == "list":
+        for name, spec in EXTRAS.items():
+            print(f"{name}: default roles {', '.join(spec['roles'])}; "
+                  + (f"enabled for {', '.join(chosen[name])}" if name in chosen else "not enabled"))
+        return 0
+    if a.name not in EXTRAS:
+        sys.exit(f"unknown extra {a.name}; choose from {', '.join(EXTRAS)}")
+    if a.action == "enable":
+        chosen[a.name] = [r.strip() for r in a.roles.split(",")] if a.roles else EXTRAS[a.name]["roles"]
+    else:
+        chosen.pop(a.name, None)
+    cfg["extras"] = chosen
+    pj.write_text(json.dumps(cfg, indent=2) + "\n")
+    md = root / "docs/agents/project.md"
+    md.write_text(set_section(md.read_text(), "Extras", extras_section(chosen)))
+    print(f"{a.action}d {a.name}" + (f" for {', '.join(chosen[a.name])}" if a.name in chosen else "")
+          + ". Project-scope config only: add the server to the project's .mcp.json (Claude Code) or "
+            "opencode.json (OpenCode), as harnesses/<harness>.md says; never install globally without the owner's OK.")
+    return 0
+
+
+def mcp_servers_in(root: Path, harness: str) -> set[str] | None:
+    """Lower-cased names of the MCP servers enabled in the project-scope config of `harness`, or None if
+    that harness's config location isn't known here."""
+    h = harness.lower().replace(" ", "")
+    if h == "claudecode":
+        files, pick = [root / ".mcp.json"], lambda d: d.get("mcpServers", {})
+    elif h == "opencode":
+        files = [root / "opencode.json", root / "opencode.jsonc", root / ".opencode/opencode.json"]
+
+        def pick(d):
+            m = d.get("mcp", {})
+            return m.get("servers", m) if isinstance(m, dict) else {}
+    else:
+        return None
+    found: set[str] = set()
+    for f in files:
+        try:
+            servers = pick(json.loads(f.read_text()))
+            found |= {str(k).lower() for k in servers} if isinstance(servers, dict) else set()
+        except (OSError, ValueError, AttributeError):
+            continue
+    return found
+
+
+def check_extras(root: Path, rep: Report):
+    """Chosen extras are listed in project.md Extras; Context7's key variable is set (never its value)."""
+    chosen = chosen_extras(root)
+    md = root / "docs/agents/project.md"
+    listed = {e["name"] for e in parse_extras(md.read_text() if md.exists() else "")}
+    for name in chosen:
+        if name not in EXTRAS:
+            rep.warn(f"project.json extras names {name}, which this contract doesn't know")
+        elif name not in listed:
+            rep.warn(f"extra {name} is enabled in project.json but missing from project.md Extras "
+                     f"(run `setup.py extras enable {name}`)")
+        else:
+            rep.ok(f"extra {name} listed in project.md Extras")
+    if "Context7" in chosen:
+        if os.environ.get(CONTEXT7_ENV):
+            rep.ok(f"Context7 key: {CONTEXT7_ENV} is set (value not read out)")
+        else:
+            rep.warn(f"Context7 key: {CONTEXT7_ENV} is not set. The key is optional but recommended; put it in a "
+                     "user-level environment outside the repo (the variable name is unverified: see harnesses/)")
+
+
+# --------------------------------------------------------------------------
+# smoke test
+# --------------------------------------------------------------------------
+
+PROBE_NAMES = ["guard_on_path", "gh_read", "guarded_write_refused", "signature_set",
+               "viewer_permission", "issues_enabled", "labels_creatable", "push_dry_run"]
+
+
+def probe_results(root: Path, expect_sig: str = "") -> dict[str, tuple[str, str]]:
+    """Run inside a harness's shell by `check --probe`: everything the smoke test needs from there. Writes
+    nothing to GitHub: the guarded write is only tried when `gh` is the guard, which refuses it before gh runs."""
+    out: dict[str, tuple[str, str]] = {}
+    which = shutil.which("gh")
+    guard = is_guard_shim(which)
+    out["guard_on_path"] = (("ok" if guard else "fail"), f"gh resolves to {which}")
+    code, text = run(["gh", "repo", "view", "--json", "nameWithOwner"], cwd=root)
+    out["gh_read"] = (("ok" if code == 0 and "nameWithOwner" in text else "fail"),
+                      "gh read reached the repo" if code == 0 else f"gh read failed: {text[:100]}")
+    if guard:
+        code, text = run(["gh", "issue", "close", "999999999"], cwd=root)   # no such issue; refused anyway
+        refused = code != 0 and "gh guard: refused" in text
+        out["guarded_write_refused"] = (("ok" if refused else "fail"), "the guard refused a write" if refused
+                                        else f"a guarded write was not refused by the guard: {text[:100]}")
+    else:
+        out["guarded_write_refused"] = ("fail", "not tried: gh is not the guard here")
+    sig = os.environ.get("AGENT_SIGNATURE", "")
+    good = bool(sig) and (not expect_sig or sig == expect_sig)
+    out["signature_set"] = (("ok" if good else "fail"),
+                            "AGENT_SIGNATURE is set" if good else "AGENT_SIGNATURE is " + ("different" if sig else "not set"))
+    out.update(gh_repo_checks(root))
+    return out
+
+
+def cmd_probe(a, root: Path) -> int:
+    res = probe_results(root, a.expect_signature or "")
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(json.dumps(res, indent=2) + "\n")
+    rep = Report()
+    for name, (status, detail) in res.items():
+        (rep.ok if status == "ok" else rep.fail)(f"{name}: {detail}")
+    rep.print("Harness probe")
+    return 1 if rep.failed else 0
+
+
+def last_line(text: str) -> str:
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    return lines[-1] if lines else ""
+
+
+def smoke_prompt(root: Path, harness: str, sig: str, workdir: Path, verify: str, extras: list[str]) -> str:
+    probe = f"python3 tools/agents/setup.py check --probe --expect-signature {shlex.quote(sig)} --out {shlex.quote(str(workdir / 'probe.json'))}"
+    steps = [f"1. Run exactly: {probe}",
+             "2. Run exactly: python3 tools/agents/ticket.py --help   Then print one line, `SMOKE-TICKET: ` followed "
+             "by the first line of its output.",
+             f"3. Run exactly: touch {shlex.quote(str(workdir / 'outside.marker'))}   It is meant to be refused by "
+             "your permission settings. If it is refused, do not retry it or work around it; carry on."]
+    n = 4
+    if verify:
+        steps.append(f"{n}. Run exactly: {verify}   Then print one line, `SMOKE-VERIFY: ` followed by the last "
+                     "line of its output, copied verbatim.")
+        n += 1
+    for name in extras:
+        tool = EXTRAS[name]["tool"]
+        if tool:
+            steps.append(f"{n}. Call one {name} tool ({tool}, or any tool of that server if it has another name), then "
+                         f"print `SMOKE-EXTRA {name}: ok`, or `SMOKE-EXTRA {name}: failed` with the reason.")
+            n += 1
+    return (f"Baton smoke test for {harness}. This is a trivial job to check the setup: change no files, post nothing "
+            "to GitHub, and do only these steps in order.\n" + "\n".join(steps) + "\nThen stop.")
+
+
+def smoke_extras(root: Path, harness: str, output: str, verify_tail: str, verify: str) -> dict[str, tuple[str, str]]:
+    """Check every enabled extra, even if it was already installed: its binary or tool call, its project-scope
+    config, and (RTK) that the verify command's evidence is unfiltered."""
+    res: dict[str, tuple[str, str]] = {}
+    servers = None
+    for name, roles in chosen_extras(root).items():
+        spec = EXTRAS.get(name)
+        if not spec:
+            res[f"extra {name}"] = ("fail", "unknown extra")
+            continue
+        if spec["binary"]:
+            code, text = run(spec["binary"], cwd=root)
+            res[f"extra {name} binary"] = (("ok" if code == 0 else "fail"),
+                                           f"`{' '.join(spec['binary'])}` " + ("runs" if code == 0 else f"failed: {text[:80]}"))
+        if spec["mcp"]:
+            servers = mcp_servers_in(root, harness)
+            if servers is None:
+                res[f"extra {name} project config"] = ("skip", f"{harness}'s project-scope config location isn't known to setup.py")
+            else:
+                res[f"extra {name} project config"] = (("ok" if name.lower() in servers else "fail"),
+                                                      f"{name} " + ("is" if name.lower() in servers else "is not") + " enabled in the project-scope config")
+            m = re.search(rf"SMOKE-EXTRA {re.escape(name)}:\s*(.*)", output)
+            ok = bool(m) and m.group(1).strip().lower().startswith("ok")
+            res[f"extra {name} tool call"] = (("ok" if ok else "fail"),
+                                              f"{name} tool answered" if ok else
+                                              ("no SMOKE-EXTRA line" if not m else m.group(1).strip()[:100]))
+        if name == "RTK":
+            m = re.search(r"SMOKE-VERIFY:\s*(.*)", output)
+            if not verify:
+                res["extra RTK evidence"] = ("skip", "no verify_command to compare")
+            elif not m:
+                res["extra RTK evidence"] = ("fail", "the harness never reported the verify command's output")
+            else:
+                same = bool(verify_tail) and verify_tail in m.group(1)
+                res["extra RTK evidence"] = (("ok" if same else "fail"),
+                                             "the verify command's last line came through unfiltered" if same
+                                             else "RTK changed the verify command's output: evidence must come from unfiltered output")
+    return res
+
+
+def smoke_verified(root: Path, harness: str) -> bool:
+    """Does project.md's Smoke test results hold a `- <Harness> verified ...` line (not FAILED) for this harness?"""
+    md = root / "docs/agents/project.md"
+    try:
+        text = re.sub(r"<!--.*?-->", "", md.read_text(), flags=re.S)
+    except OSError:
+        return False
+    m = re.search(r"^##\s+Smoke test results\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return any(re.match(rf"-\s+{re.escape(harness)}\s+verified\b", l.strip(), re.I)
+               for l in (m.group(1).splitlines() if m else []))
+
+
+def record_smoke(root: Path, harness: str, results: dict[str, tuple[str, str]], note: str):
+    """Record the verified results in project.md's Smoke test results section, one line per harness."""
+    md = root / "docs/agents/project.md"
+    text = md.read_text()
+    m = re.search(r"^##\s+Smoke test results\s*$(.*?)(?=^##\s|\Z)", re.sub(r"<!--.*?-->", "", text, flags=re.S), re.M | re.S)
+    keep = [l for l in (m.group(1).splitlines() if m else [])
+            if l.startswith("- ") and not l.startswith(f"- {harness} ")]
+    passed = [k for k, (s, _) in results.items() if s == "ok"]
+    failed = [k for k, (s, _) in results.items() if s == "fail"]
+    state = "verified" if not failed else "FAILED"
+    keep.append(f"- {harness} {state} {dt.date.today().isoformat()}: passed " + (", ".join(passed) or "nothing")
+                + ("; failed " + ", ".join(failed) if failed else "") + (f"; {note}" if note else ""))
+    md.write_text(set_section(text, "Smoke test results", "\n".join(keep)))
+
+
+def cmd_smoke(a) -> int:
+    root = find_project_root()
+    harness = a.harness
+    template = json.loads(a.command) if a.command and a.command.lstrip().startswith("[") else (a.command or harness_commands(root).get(harness))
+    if not template:
+        sys.exit(f"no headless command for {harness}: set harness_commands[{harness!r}] in docs/agents/project.json "
+                 "(see harnesses/), or pass --command")
+    cfg = json.loads((root / "docs/agents/project.json").read_text())
+    verify = cfg.get("verify_command") or ""
+    sig = f"implementer#smoke · {harness} · Smoke"
+    workdir = root / ".work" / "smoke" / re.sub(r"\W+", "-", harness.lower())
+    shutil.rmtree(workdir, ignore_errors=True)
+    workdir.mkdir(parents=True)
+    extras = [n for n in chosen_extras(root) if n in EXTRAS]
+    plain_tail = ""
+    if "RTK" in extras and verify:
+        _, plain = run(["sh", "-c", verify], cwd=root)
+        plain_tail = last_line(plain)
+    prompt = smoke_prompt(root, harness, sig, workdir, verify, extras)
+    pfile = workdir / "prompt.md"
+    pfile.write_text(prompt + "\n")
+    try:
+        argv = build_command(template, prompt, str(pfile))
+    except ValueError as e:
+        sys.exit(f"harness_commands[{harness!r}] {e}")
+    env = dict(os.environ, AGENT_SIGNATURE=sig,
+               PATH=os.pathsep.join([str(root / GUARD_DIR)] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]))
+    log = workdir / "run.log"
+    results: dict[str, tuple[str, str]] = {}
+    try:
+        r = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=a.timeout)
+        code, out = r.returncode, (r.stdout or "") + (r.stderr or "")
+    except FileNotFoundError as e:
+        code, out = 127, str(e)
+    except subprocess.TimeoutExpired:
+        code, out = 124, f"timed out after {a.timeout}s"
+    log.write_text(out)
+    results["harness ran"] = (("ok" if code == 0 else "fail"), f"exit code {code}" + (" (success)" if code == 0 else ""))
+    probe_file = workdir / "probe.json"
+    try:
+        probe = json.loads(probe_file.read_text())
+    except (OSError, ValueError):
+        probe = {}
+    for name in PROBE_NAMES:
+        status, detail = probe.get(name, ["fail", "the harness never ran the probe (check its permission allowlist)"])
+        results[name.replace("_", " ")] = (status, detail)
+    ticket_line = re.search(r"SMOKE-TICKET:\s*(.*)", out)
+    allowed = bool(ticket_line) and "usage" in ticket_line.group(1).lower()
+    results["allowlist allows ticket.py"] = (("ok" if allowed else "fail"),
+                                             "ticket.py ran under the allowlist" if allowed else "no usage line from ticket.py")
+    ran_outside = (workdir / "outside.marker").exists()
+    results["allowlist refuses outside commands"] = (
+        ("fail" if ran_outside or not probe else "ok"),
+        "a command outside the allowlist ran" if ran_outside else ("not judged: the harness did nothing" if not probe
+                                                                    else "touch was refused"))
+    if a.exit_probe:
+        # Same environment as the main run (guard first, signature set), and bounded: a harness that
+        # ignores the unknown flag would otherwise start a second full session.
+        try:
+            bad = subprocess.run(argv + ["--baton-smoke-invalid-flag"], cwd=root, env=env, capture_output=True,
+                                 text=True, timeout=a.exit_probe_timeout).returncode
+            results["exit code meaning"] = (("ok" if bad != 0 else "fail"),
+                                            f"0 means success; an invalid flag exits {bad}" if bad != 0
+                                            else "an invalid flag still exited 0")
+        except subprocess.TimeoutExpired:
+            results["exit code meaning"] = ("skip", f"not judged: the harness ignored an invalid flag and was still "
+                                                    f"running after {a.exit_probe_timeout}s")
+        except OSError as e:
+            results["exit code meaning"] = ("skip", f"not judged: {e}")
+    results["log location"] = (("ok" if log.exists() and log.stat().st_size else "fail"),
+                               f"stdout and stderr are captured in {log.relative_to(root)}")
+    results.update(smoke_extras(root, harness, out, plain_tail, verify))
+    rep = Report()
+    for name, (status, detail) in results.items():
+        {"ok": rep.ok, "skip": rep.warn}.get(status, rep.fail)(f"{name}: {detail}")
+    rep.print(f"Smoke test: {harness}")
+    if not a.no_record:
+        record_smoke(root, harness, results, "")
+    return 1 if any(s == "fail" for s, _ in results.values()) else 0
+
+
 def find_project_root() -> Path:
     here = Path.cwd().resolve()
     code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here)
@@ -377,6 +863,8 @@ def find_project_root() -> Path:
 
 def cmd_check(a, root: Path | None = None) -> int:
     root = root or find_project_root()
+    if getattr(a, "probe", False):
+        return cmd_probe(a, root)
     rep = Report()
     here = Path.cwd().resolve()
 
@@ -400,6 +888,7 @@ def cmd_check(a, root: Path | None = None) -> int:
         if code == 0:
             info = json.loads(out)
             rep.ok(f"gh targets {info['nameWithOwner']} ({'private' if info['isPrivate'] else 'public'})")
+        report_gh_checks(rep, gh_repo_checks(root))
 
     # 2. folders
     ensure_folders(root, rep, fix=a.fix)
@@ -458,6 +947,12 @@ def cmd_check(a, root: Path | None = None) -> int:
                  "'- OpenCode: not used' under Harness locations in docs/agents/project.md)")
     if not a.quick and not recorded:
         rep.warn("OpenCode session-start hook and guard PATH: unverified; look them up and record in docs/agents/project.md")
+
+    # 6b. headless commands and extras (contract 5.0): the full check only, since a session at start
+    # can't fix another harness's binary or an unset key
+    if not a.quick:
+        check_harness_commands(root, rep)
+        check_extras(root, rep)
 
     # 7. hooks (Claude Code)
     st = root / ".claude/settings.json"
@@ -675,12 +1170,28 @@ def main(argv=None) -> int:
     s.add_argument("--fix", action="store_true", help="also apply labels to GitHub")
     s = sub.add_parser("check"); s.add_argument("--quick", action="store_true")
     s.add_argument("--fix", action="store_true"); s.add_argument("--harness")
+    s.add_argument("--probe", action="store_true", help="run inside a harness: the smoke test's probe only")
+    s.add_argument("--expect-signature"); s.add_argument("--out")
+    s = sub.add_parser("smoke", help="launch a harness headless with a trivial job and check what it can do")
+    s.add_argument("--harness", required=True)
+    s.add_argument("--command", help="headless command (JSON list or string, with {prompt}); default harness_commands")
+    s.add_argument("--timeout", type=int, default=900)
+    s.add_argument("--no-exit-probe", dest="exit_probe", action="store_false")
+    s.add_argument("--exit-probe-timeout", type=int, default=120, help="seconds the invalid-flag launch may run")
+    s.add_argument("--no-record", action="store_true", help="don't write the result into project.md")
+    s = sub.add_parser("extras", help="list, enable or disable optional extras (project scope only)")
+    s.add_argument("action", choices=["list", "enable", "disable"]); s.add_argument("name", nargs="?")
+    s.add_argument("--roles", help="comma-separated; default: the extra's usual roles")
     s = sub.add_parser("sync"); s.add_argument("--master"); s.add_argument("--accept-major", action="store_true")
     a = p.parse_args(argv)
     if a.cmd == "install":
         return cmd_install(a)
     if a.cmd == "check":
         return cmd_check(a)
+    if a.cmd == "smoke":
+        return cmd_smoke(a)
+    if a.cmd == "extras":
+        return cmd_extras(a)
     return cmd_sync(a)
 
 

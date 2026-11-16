@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 4.5
+Contract-Version: 5.0
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -98,7 +98,9 @@ Allowed moves (anything else is refused):
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; for the orchestrator a stderr line says whether work is in flight or only the owner can unblock; `--wait` keeps checking every `--every` seconds, default 120, with one cheap call per check and a full check only when the repo changed; run it in the background, because tool calls time out) |
-| Stale claims | `ticket.py stale [--release]` |
+| Stale claims | `ticket.py stale [--release]` (activity-based; see Claims) |
+| Long command | `job.py run --name <n> -- <cmd>`, `job.py wait <n> --max 9m`, `job.py tail <n> -n 20`, `job.py status`: detached, with a safety `--limit` (project.json `job_limit`); every output is one line or a capped tail |
+| Relay (two-harness mode) | `relay.py start --as "implementer#<n> · <Harness> · <Model>" [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
 Put `--dry-run` before the subcommand to print the `gh` calls instead of making
@@ -217,9 +219,24 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 
 - `claim` refuses if another signed claim is active or the ticket has open
   blockers.
-- A claim with no commits on its branch and no signed comments for
-  `stale_claim_hours` (default 24) is released by housekeeping; branch and
-  work are kept. Tickets in an active batch are exempt.
+- A claim is stale by activity, never by elapsed time, when any of these holds:
+  - (a) its batch has `Batch ended` and the ticket is still `in-progress`
+    with no handoff;
+  - (b) the relay that held it halted, or its session ended without progress
+    (the relay's signed `Note`, "Relay halted…" or "Relay session ended
+    without progress…"), and the claimant has made no signed comment or commit
+    since;
+  - (c) the claimant moved on (a `done` or `stuck` handoff, or a claim, on
+    another ticket) and has made no signed comment or commit on this one since.
+    Not applied inside an active batch, where one session works several tickets.
+
+  Housekeeping releases them with `ticket.py stale --release`; branch and work
+  are kept.
+- `next --role implementer` offers "Run the batch on spec #n (target batch/…)"
+  while a batch is active, has no `Batch report` and still has a ticket that
+  hasn't landed or gone to the owner. A relay is offered only that job for the
+  batch's tickets (never "Build #n"); an interactive implementer sees it only
+  while nobody holds a claim in the batch, and keeps its "Build #n" jobs.
 
 ## Enforcement
 

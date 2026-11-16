@@ -1,0 +1,956 @@
+"""Contract 5.0, part A: the "Run the batch" job, activity-based stale claims,
+job.py (long-job helper) and relay.py (headless implementer sessions).
+
+The relay runs a real child process: a tiny Python script standing in for a
+harness. GitHub is the in-memory fake; since the child can't reach it, a test
+makes the "session's work" happen right after the child exits (see `session`).
+"""
+import contextlib
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_contract import LABELS, SIG_CC, SIG_OC, SLICE, TPL, load, ticket  # noqa: E402
+from test_scenarios import PROJECT, Sim, handoff  # noqa: E402
+from fake_github import FakeGitHubRunner  # noqa: E402
+
+job = load("job", TPL / "tools/agents/job.py")
+relay = load("relay", TPL / "tools/agents/relay.py")
+
+RELAY_SIG = "implementer#1 · Fake · Model 1"
+OTHER_SIG = "implementer#2 · Claude Code · Sonnet 5.5"
+I1 = "implementer#1 · Claude Code · Sonnet 5.5"
+
+FAKE_HARNESS = r'''
+import json, os, sys, time
+prompt_file, outdir = sys.argv[1], sys.argv[2]
+n = len([f for f in os.listdir(outdir) if f.startswith("run-")]) + 1
+json.dump({"env_sig": os.environ.get("AGENT_SIGNATURE"), "path": os.environ.get("PATH"),
+           "prompt": open(prompt_file).read(), "cwd": os.getcwd()}, open(os.path.join(outdir, f"run-{n}.json"), "w"))
+print("CHILD-STDOUT-MARKER"); print("CHILD-STDERR-MARKER", file=sys.stderr)
+codes = os.path.join(outdir, "codes")
+if os.path.exists(codes):
+    c = open(codes).read().split()
+    sys.exit(int(c[min(n, len(c)) - 1]))
+if os.path.exists(os.path.join(outdir, "sleep")):
+    import signal
+    if os.path.exists(os.path.join(outdir, "stubborn")):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    open(os.path.join(outdir, "sleeping"), "w").write("x")
+    time.sleep(60)
+if os.path.exists(os.path.join(outdir, "hang")):
+    import signal
+    def on_int(*a):
+        open(os.path.join(outdir, "got-sigint"), "w").write("x"); sys.exit(130)
+    signal.signal(signal.SIGINT, on_int)
+    open(os.path.join(outdir, "hanging"), "w").write("x")
+    time.sleep(60)
+'''
+
+
+def capture_fds():
+    """Point fds 1 and 2 at a file, so anything a child inherits from us would land there."""
+    f = tempfile.TemporaryFile()
+    saved = os.dup(1), os.dup(2)
+    sys.stdout.flush(); sys.stderr.flush()
+    os.dup2(f.fileno(), 1); os.dup2(f.fileno(), 2)
+
+    def restore() -> str:
+        sys.stdout.flush(); sys.stderr.flush()
+        os.dup2(saved[0], 1); os.dup2(saved[1], 2)
+        os.close(saved[0]); os.close(saved[1])
+        f.seek(0)
+        text = f.read().decode()
+        f.close()
+        return text
+    return restore
+
+
+class RelayBase(Sim):
+    def setUp(self):
+        super().setUp()
+        self.proj = self.tmp / "proj"
+        (self.proj / "docs/agents").mkdir(parents=True)
+        (self.proj / "tools/agents/guard").mkdir(parents=True)
+        (self.proj / "docs/agents/labels.json").write_text(json.dumps(LABELS))
+        subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
+        self.out = self.tmp / "harness-out"
+        self.out.mkdir()
+        (self.tmp / "fake_harness.py").write_text(FAKE_HARNESS)
+        self.write_project()
+        self.write_project_md()
+        self._cwd = os.getcwd()
+        os.chdir(self.proj)
+        self.addCleanup(os.chdir, self._cwd)
+        self._popen, self._sleep = subprocess.Popen, time.sleep
+        self.addCleanup(self.restore_patches)
+
+    def restore_patches(self):
+        subprocess.Popen, time.sleep = self._popen, self._sleep
+
+    def write_project_md(self, extras="", smoke="- Fake verified 2026-11-16: passed harness ran, allowlist allows ticket.py"):
+        """project.md as setup leaves it: Extras (`- <Extra> [roles]: <line>`) and the smoke result line the relay requires."""
+        (self.proj / "docs/agents/project.md").write_text(
+            f"# Project\n\n## Extras\n\n{extras}\n\n## Smoke test results\n\n{smoke}\n\n## Project-specific rules\n")
+
+    def write_project(self, **extra):
+        cmd = [sys.executable, str(self.tmp / "fake_harness.py"), "{prompt_file}", str(self.out)]
+        cfg = dict(PROJECT, harness_commands={"Fake": cmd}, notify_command="notify-test {message}", **extra)
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+
+    # drive the relay -------------------------------------------------------
+    def relay(self, *argv, sig=RELAY_SIG):
+        """relay.py start ..., through main(): returns (exit code, the relay's own stdout)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = relay.main(["start", "--as", sig, "--every", "0.01", *argv],
+                            runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+        self.relay_err = err.getvalue()
+        return rc, out.getvalue()
+
+    def session(self, effect):
+        """After each session's child exits, run `effect(n)`: the work the child couldn't do on the fake GitHub."""
+        real, count = self._popen, [0]
+
+        class P(real):
+            def __init__(s, *a, **k):
+                s.is_session = "AGENT_SIGNATURE" in (k.get("env") or {})  # only the relay's session child
+                super().__init__(*a, **k)
+
+            def wait(s, timeout=None):
+                rc = super().wait(timeout)
+                if s.is_session:
+                    count[0] += 1
+                    effect(count[0])
+                return rc
+        subprocess.Popen = P
+
+    def idle_hook(self, fn, limit=50):
+        """What the relay does while idle: `fn()` runs on each sleep. A relay that keeps idling past
+        `limit` sleeps fails the test at once instead of spinning."""
+        calls = [0]
+
+        def sleeper(seconds):
+            calls[0] += 1
+            if calls[0] > limit:
+                raise AssertionError("the relay kept idling")
+            fn()
+        time.sleep = sleeper
+
+    def say_progress(self, n=2, sig=RELAY_SIG):
+        self.g.raw_comment(n, ticket.format_comment("Note", "Worked on it.", sig))
+
+    def stop_file(self):
+        return relay.Files(self.proj, "implementer#1").stop
+
+    def runs(self):
+        return sorted(self.out.glob("run-*.json"))
+
+    def record(self, n=1):
+        return json.loads((self.out / f"run-{n}.json").read_text())
+
+    def notes_on(self, n):
+        return [c["body"] for c in self.g.items[n]["comments"] if c["body"].startswith("Note")]
+
+
+class RelayLoop(RelayBase):
+    def test_a_session_that_makes_progress_lets_the_relay_continue(self):
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--max-jobs", "2")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.runs()), 2)
+        self.assertEqual(self.status(2), ["in-progress"], "the relay claimed #2 before the session")
+        claim = ticket.active_claim(self.g.items[2]["comments"])
+        self.assertEqual(ticket.identity_of(ticket.parse_signature(claim["body"])), "implementer#1")
+        first, second = self.record(1)["prompt"], self.record(2)["prompt"]
+        self.assertIn("Build #2", first)
+        self.assertIn("Resume #2", second, "holding the claim, the next job resumes it (no second claim)")
+        for p in (first, second):
+            self.assertIn(RELAY_SIG, p)
+            self.assertIn("AGENTS.md and the bt-work skill", p)
+            self.assertIn("this one job", p)
+            self.assertIn("hand off", p)
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Claimed")), 1)
+        wd = self.proj / ".work/relay/implementer#1"
+        self.assertTrue((wd / "001.md").exists() and (wd / "001.log").exists() and (wd / "002.md").exists())
+
+    def test_a_session_that_does_nothing_halts_the_relay_and_tells_the_owner(self):
+        self.plan()
+        rc, out = self.relay("--max-jobs", "6")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("HALTED: session ended without progress; log .work/relay/implementer#1/001.log", out)
+        self.assertEqual(len(self.g.notifications), 1)
+        self.assertIn("halted: session ended without progress", self.g.notifications[0])
+        self.assertIn("001.log", self.g.notifications[0])
+        self.assertEqual(self.status(2), ["in-progress"], "the relay never releases a claim itself")
+        self.assertTrue(any("Relay session ended without progress" in b for b in self.notes_on(2)))
+        # rule (b): the halt note makes the claim stale; housekeeping releases it
+        self.cc("stale", "--release")
+        self.assertIn("(b)", self.last_output)
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+        self.assertFalse(relay.Files(self.proj, "implementer#1").pid.exists(), "the lock is released on exit")
+
+    def test_a_commit_on_the_ticket_branch_counts_as_progress(self):
+        self.plan()
+        self.session(lambda n: self.g.commit(self.branch_of(2), SPEC_BRANCH_NAME))
+        rc, out = self.relay("--once")
+        self.assertEqual(rc, 0, out)
+
+    def test_two_failed_sessions_in_a_row_halt(self):
+        self.plan()
+        (self.out / "codes").write_text("1 1 0")
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--max-jobs", "5")
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(len(self.runs()), 2)
+        self.assertIn("2 sessions in a row failed", out)
+        self.assertIn("2 sessions in a row failed", self.g.notifications[0])
+        self.assertTrue(any("Relay halted: 2 sessions in a row failed" in b for b in self.notes_on(2)))
+
+    def test_one_failure_between_successes_does_not_halt(self):
+        self.plan()
+        (self.out / "codes").write_text("1 0 1")
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--max-jobs", "3")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.runs()), 3)
+
+    def test_a_stop_file_finishes_the_session_then_exits_0(self):
+        self.plan()
+        def effect(n):
+            self.say_progress()
+            self.assertEqual(relay.main(["stop", "--as", RELAY_SIG],
+                                        runner_factory=lambda r, d: FakeGitHubRunner(self.g)), 0)
+        self.session(effect)
+        rc, out = self.relay("--max-jobs", "5")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.runs()), 1)
+        self.assertIn("stopped", out)
+        self.assertFalse(relay.Files(self.proj, "implementer#1").pid.exists())
+
+    def test_a_stop_file_ends_an_idle_relay(self):
+        self.idle_hook(lambda: self.stop_file().write_text("stop"))
+        rc, out = self.relay()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.runs(), [])
+
+    def test_a_refused_claim_moves_on_without_running_a_session(self):
+        self.plan()
+        real = relay.ticket.cmd_claim
+
+        def lose_the_race(ctx, a):
+            relay.ticket.cmd_claim = real
+            self.run_as(OTHER_SIG, "claim", str(a.number))           # another implementer got there first
+            relay.ticket.cmd_claim = lose_the_race
+            return real(ctx, a)
+        relay.ticket.cmd_claim = lose_the_race
+        self.addCleanup(setattr, relay.ticket, "cmd_claim", real)
+        self.idle_hook(lambda: self.stop_file().write_text("stop"))
+        rc, out = self.relay()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("claim refused on #2", out)
+        self.assertEqual(self.runs(), [], "no tokens spent on a job someone else holds")
+
+    def test_the_same_refused_job_is_not_retried_until_the_repo_changes(self):
+        self.plan()
+        calls = []
+        def refuse(ctx, a):
+            calls.append(a.number)
+            raise ticket.ContractError("nope")
+        relay.ticket.cmd_claim, real = refuse, relay.ticket.cmd_claim
+        self.addCleanup(setattr, relay.ticket, "cmd_claim", real)
+        ticks = [0]
+        def idle():
+            ticks[0] += 1
+            if ticks[0] >= 3:
+                self.stop_file().write_text("stop")
+        self.idle_hook(idle)
+        self.assertEqual(self.relay()[0], 0)
+        self.assertEqual(calls, [2], "one attempt while nothing changed")
+
+    def test_a_duplicate_identity_is_refused_with_exit_2(self):
+        files = relay.Files(self.proj, "implementer#1")
+        files.pid.write_text(str(os.getpid()))                        # a live process holds the lock
+        rc, out = self.relay()
+        self.assertEqual(rc, 2)
+        self.assertIn("already running", self.relay_err)
+        self.assertEqual(files.pid.read_text(), str(os.getpid()), "the holder's lock is untouched")
+        def never(*a, **k):
+            raise AssertionError("a duplicate relay must be refused before anything is started")
+        real = relay.job.detach
+        relay.job.detach = never
+        self.addCleanup(setattr, relay.job, "detach", real)
+        rc, _ = self.relay("--detach")
+        self.assertEqual(rc, 2)
+
+    def test_the_pid_lock_itself_refuses_a_second_holder(self):
+        files = relay.Files(self.proj, "implementer#1")
+        files.pid.write_text(str(os.getpid()))
+        with self.assertRaises(relay.Refused):
+            files.lock()
+        files.pid.unlink()
+        files.lock()
+        self.assertEqual(files.holder(), os.getpid())
+        files.unlock()
+        self.assertFalse(files.pid.exists())
+
+    def test_someone_elses_comment_is_not_progress(self):
+        self.plan()
+        self.session(lambda n: self.say_progress(sig=OTHER_SIG))
+        rc, out = self.relay("--max-jobs", "3")
+        self.assertEqual(rc, 3, out)
+
+    def test_a_dead_holders_lock_is_taken_over(self):
+        files = relay.Files(self.proj, "implementer#1")
+        files.pid.write_text("999999")
+        self.idle_hook(lambda: self.stop_file().write_text("stop"))
+        self.assertEqual(self.relay()[0], 0)
+
+    def test_bad_config_is_refused_with_exit_2(self):
+        cases = {
+            "no command for the harness": dict(harness_commands={}),
+            "no placeholder": dict(harness_commands={"Fake": [sys.executable, "x.py"]}),
+            "binary missing": dict(harness_commands={"Fake": ["/no/such/bin", "{prompt}"]}),
+        }
+        for name, cfg in cases.items():
+            with self.subTest(name):
+                self.write_project()
+                pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+                pj.update(cfg)
+                (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+                rc, out = self.relay()
+                self.assertEqual((rc, out), (2, ""), self.relay_err)
+                self.assertEqual(len(self.relay_err.strip().splitlines()), 1)
+        self.write_project()
+        self.assertEqual(self.relay(sig="orchestrator · Fake · M")[0], 2, "only implementers get a relay")
+        self.assertEqual(self.relay(sig="Fake · M")[0], 2, "a bad signature")
+
+    def test_a_harness_needs_a_passing_smoke_test_first(self):
+        self.plan()
+        for name, smoke in (("no line", ""),
+                            ("a FAILED line", "- Fake FAILED 2026-11-16: passed harness ran; failed gh read"),
+                            ("another harness's line", "- Claude Code verified 2026-11-16: passed everything")):
+            with self.subTest(name):
+                self.write_project_md(smoke=smoke)
+                rc, out = self.relay("--once")
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn('setup.py smoke --harness "Fake"', self.relay_err)
+                self.assertEqual(self.runs(), [])
+        rc, _ = self.relay("--detach")
+        self.assertEqual(rc, 2, "the detach path checks it too")
+        self.write_project_md(smoke="- fake verified 2026-11-16: passed everything")
+        self.session(lambda n: self.say_progress())
+        self.assertEqual(self.relay("--once")[0], 0, "a verified line passes, whatever the case of the name")
+
+    def test_a_command_without_a_placeholder_is_refused_exactly_as_the_smoke_test_would(self):
+        for cmd in ([sys.executable, "x.py"], f"{sys.executable} x.py"):
+            pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+            pj["harness_commands"] = {"Fake": cmd}
+            (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+            self.assertEqual(self.relay()[0], 2)
+            self.assertIn("placeholder", self.relay_err)
+            with self.assertRaises(ValueError):
+                relay.project_setup.build_command(cmd, "do it")
+
+    def test_a_session_past_its_limit_is_killed_logged_and_counted_failed(self):
+        self.plan()
+        (self.out / "sleep").write_text("")
+        self.session(lambda n: self.say_progress())
+        t0 = time.time()
+        rc, out = self.relay("--limit", "1", "--max-jobs", "5")
+        self.assertLess(time.time() - t0, 30)
+        self.assertEqual(rc, 3, out)
+        self.assertEqual(len(self.runs()), 2)
+        self.assertIn("2 sessions in a row failed", out, "two kills with progress are two failures")
+        log = (self.proj / ".work/relay/implementer#1/001.log").read_text()
+        self.assertIn("session killed at its limit", log)
+        self.assertIn("session 001 done: exit 124, progress", out)
+
+    def test_a_session_past_its_limit_with_no_progress_halts(self):
+        self.plan()
+        (self.out / "sleep").write_text("")
+        rc, out = self.relay("--limit", "1", "--max-jobs", "5")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("session ended without progress", out)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("session 00")]), 2)
+
+    def test_a_session_that_ignores_sigterm_is_killed_after_the_grace(self):
+        self.plan()
+        (self.out / "sleep").write_text("")
+        (self.out / "stubborn").write_text("")
+        relay.KILL_GRACE = 0.3
+        self.addCleanup(setattr, relay, "KILL_GRACE", 5)
+        t0 = time.time()
+        rc, out = self.relay("--limit", "1", "--once")
+        self.assertLess(time.time() - t0, 30)
+        self.assertEqual(rc, 3, out)
+        self.assertIn("session killed at its limit", (self.proj / ".work/relay/implementer#1/001.log").read_text())
+
+    def test_the_limit_is_passed_to_the_detached_relay_and_checked(self):
+        started = []
+
+        class Stub:
+            pid = os.getpid()
+            returncode = None
+            def poll(self): return None
+        def fake_detach(argv, log, cwd, env=None):
+            started.append(argv)
+            relay.Files(self.proj, "implementer#1").pid.write_text(str(os.getpid()))
+            return Stub()
+        real = relay.job.detach
+        relay.job.detach = fake_detach
+        self.addCleanup(setattr, relay.job, "detach", real)
+        self.assertEqual(self.relay("--detach")[0], 0)
+        self.assertEqual(started[0][started[0].index("--limit") + 1], "8h", "the default")
+        relay.Files(self.proj, "implementer#1").pid.unlink()
+        self.assertEqual(self.relay("--detach", "--limit", "90m")[0], 0)
+        self.assertEqual(started[1][started[1].index("--limit") + 1], "90m")
+        self.assertEqual(self.relay("--limit", "soon")[0], 2)
+
+    def test_the_child_gets_the_signature_and_the_guard_first_on_path(self):
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        self.assertEqual(self.relay("--once")[0], 0)
+        rec = self.record()
+        self.assertEqual(rec["env_sig"], RELAY_SIG)
+        self.assertEqual(rec["path"].split(os.pathsep)[0], str(self.proj / "tools/agents/guard"))
+        self.assertEqual(Path(rec["cwd"]).resolve(), self.proj.resolve())
+
+    def test_a_harness_command_can_be_a_string_with_an_inline_prompt(self):
+        self.plan()
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["harness_commands"] = {"fake": f"{sys.executable} -c \"import sys; print(len(sys.argv[1]))\" {{prompt}}"}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--once")
+        self.assertEqual(rc, 0, out + self.relay_err)
+        log = (self.proj / ".work/relay/implementer#1/001.log").read_text().strip()
+        self.assertGreater(int(log), 100, "the prompt text itself went to the command")
+
+    def test_the_prompt_carries_the_implementer_extras_lines_setup_wrote(self):
+        self.plan()
+        self.write_project_md(extras=(
+            '- Serena [implementer, reviewer]: Activate the project in Serena and use it for symbol search and edits.\n'
+            '- Context7 [orchestrator]: Check docs with Context7 first.\n'
+            '- Context7 [implementer]: Before calling an unfamiliar library API, look it up in Context7.\n'
+            '- DeepWiki [reviewer]: Ask DeepWiki about external projects.\n'
+            '- RTK [implementer]: none (applies automatically once installed)'))
+        self.session(lambda n: self.say_progress())
+        self.assertEqual(self.relay("--once")[0], 0)
+        prompt = self.record()["prompt"]
+        self.assertIn("- Activate the project in Serena and use it for symbol search and edits.", prompt)
+        self.assertIn("- Before calling an unfamiliar library API, look it up in Context7.", prompt)
+        self.assertNotIn("Check docs with Context7 first", prompt, "an orchestrator line")
+        self.assertNotIn("DeepWiki", prompt, "a reviewer-only line")
+        self.assertNotIn("RTK", prompt)
+        self.assertNotIn("none (", prompt, "RTK has no session-start line")
+
+    def test_the_relay_and_setup_share_one_extras_parser_and_one_command_rule(self):
+        src = (TPL / "tools/agents/relay.py").read_text()
+        self.assertIn("project_setup.extras_lines", src)
+        self.assertIn("project_setup.build_command", src)
+        self.assertNotIn("def parse_extras", src)
+        self.assertNotIn('"{prompt}" in', src, "the placeholder rule lives in setup.py")
+
+    def test_no_extras_section_adds_nothing(self):
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        self.assertEqual(self.relay("--once")[0], 0)
+        self.assertNotIn("Session-start instructions", self.record()["prompt"])
+
+    def test_the_first_sigint_lets_the_session_finish_and_the_second_reaches_the_child(self):
+        self.plan()
+        (self.out / "hang").write_text("")
+        sent = []
+
+        def interrupt():
+            while not (self.out / "hanging").exists():
+                time.sleep(0.05)
+            for _ in range(2):
+                os.kill(os.getpid(), signal.SIGINT)
+                sent.append(1)
+                time.sleep(0.6)
+                if _ == 0:
+                    self.assertFalse((self.out / "got-sigint").exists(), "the first interrupt doesn't touch the child")
+        t = threading.Thread(target=interrupt)
+        t.start()
+        rc, out = self.relay()
+        t.join()
+        self.assertEqual(rc, 0, out)
+        self.assertTrue((self.out / "got-sigint").exists(), "the second interrupt reached the child")
+        self.assertIn("second interrupt", out)
+        self.assertEqual(self.status(2), ["in-progress"], "the claim is left for rule (b) or the owner")
+
+    def test_the_first_sigint_alone_waits_for_the_session_then_stops(self):
+        self.plan()
+        self.session(lambda n: (self.say_progress(), os.kill(os.getpid(), signal.SIGINT)))
+        rc, out = self.relay("--max-jobs", "5")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.runs()), 1)
+
+    # D2: no orchestrator bloat ----------------------------------------------
+    def test_child_output_never_reaches_the_relays_own_output(self):
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        restore = capture_fds()
+        try:
+            rc, out = self.relay("--once")
+        finally:
+            fd_output = restore()
+        self.assertEqual(rc, 0)
+        for text in (out, self.relay_err, fd_output):
+            self.assertNotIn("CHILD-STDOUT-MARKER", text)
+            self.assertNotIn("CHILD-STDERR-MARKER", text)
+        log = (self.proj / ".work/relay/implementer#1/001.log").read_text()
+        self.assertIn("CHILD-STDOUT-MARKER", log)
+        self.assertIn("CHILD-STDERR-MARKER", log, "stderr goes to the same log")
+        self.assertLess(max(len(l) for l in out.splitlines()), 201)
+
+    def test_start_detach_prints_one_bounded_line(self):
+        started = []
+
+        class Stub:
+            pid = os.getpid()
+            returncode = None
+            def poll(self): return None
+        def fake_detach(argv, log, cwd, env=None):
+            started.append((argv, log))
+            relay.Files(self.proj, "implementer#1").pid.write_text(str(os.getpid()))
+            return Stub()
+        real = relay.job.detach
+        relay.job.detach = fake_detach
+        self.addCleanup(setattr, relay.job, "detach", real)
+        rc, out = self.relay("--detach", "--max-jobs", "3")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertLessEqual(len(out), 201)
+        self.assertIn("relay implementer#1 started", out)
+        self.assertIn(".work/relay/implementer#1/relay.log", out)
+        argv, log = started[0]
+        self.assertNotIn("--detach", argv)
+        self.assertEqual(argv[argv.index("--max-jobs") + 1], "3")
+        self.assertEqual(log.name, "relay.log")
+
+    def test_relay_log_is_capped_and_status_is_one_line_per_relay(self):
+        wd = self.proj / ".work/relay/implementer#1"
+        wd.mkdir(parents=True)
+        (wd / "001.log").write_text("".join(f"line {i} " + "x" * 400 + "\n" for i in range(500)))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(relay.main(["log", "--as", "implementer#1"]), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 1 + 20, "a header and the default 20 lines")
+        self.assertTrue(lines[-1].startswith("line 499"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            relay.main(["log", "--as", "implementer#1", "--tail", "100000"])
+        self.assertEqual(len(out.getvalue().splitlines()), 1 + 100)
+        self.assertTrue(all(len(l) <= 300 for l in out.getvalue().splitlines()))
+        files = relay.Files(self.proj, "implementer#1")
+        files.update(state="halted", result="session ended without progress", log=".work/relay/implementer#1/001.log")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            relay.main(["status"])
+        self.assertEqual(len(out.getvalue().splitlines()), 1)
+        self.assertIn("not running · halted: session ended without progress", out.getvalue())
+        files.pid.write_text(str(os.getpid()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            relay.main(["status"])
+        self.assertEqual(len(out.getvalue().splitlines()), 1)
+        self.assertIn(f"pid {os.getpid()}", out.getvalue())
+
+
+SPEC_BRANCH_NAME = "spec/1-chapters-from-units"
+
+
+class DocsSayIt(unittest.TestCase):
+    """The orchestrator and batch docs carry the relay rules; the contract is 5.0."""
+
+    def doc(self, rel):
+        return " ".join((TPL / rel).read_text().split())
+
+    def test_orchestrator_starts_stops_and_never_reads_relay_logs(self):
+        text = self.doc("docs/agents/orchestrator.md")
+        for phrase in ("relay.py start --detach", "up to `max_parallel_implementers` relays",
+                       "Never read relay logs in normal running", "fresh diagnosis sub-agent",
+                       "relay.py stop --all", "interactive only"):
+            self.assertIn(phrase, text)
+
+    def test_batch_step_starts_the_relay_and_explains_halts(self):
+        text = self.doc("docs/agents/steps/batch.md")
+        for phrase in ("relay.py start --detach", "Run the batch on spec #n", "Never read its logs",
+                       "exits 3", "fresh sub-agent reads"):
+            self.assertIn(phrase, text)
+
+    def test_long_commands_go_through_job_py(self):
+        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md"):
+            self.assertIn("job.py", self.doc(rel))
+        for phrase in ("job.py run --name verify", "job.py wait verify --max 9m", "job.py tail verify"):
+            self.assertIn(phrase, self.doc("docs/agents/steps/build.md"))
+
+    def test_the_contract_is_5_0_and_describes_the_stale_rules(self):
+        text = self.doc("docs/agents/contract.md")
+        self.assertIn("Contract-Version: 5.0", text)
+        for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
+                       "(c) the claimant moved on", "Run the batch on spec #n"):
+            self.assertIn(phrase, text)
+
+    def test_design_has_the_5_0_entry_with_the_owner_decisions(self):
+        text = " ".join((TPL.parent / "DESIGN.md").read_text().split())
+        self.assertIn("contract 5.0", text)
+        for phrase in ("The method is the loop", "An allowlist, not `--auto`", "The batch approval is the spend go-ahead",
+                       "The orchestrator is interactive only", "Activity-based stale claims", "No orchestrator bloat",
+                       "Offload to Python"):
+            self.assertIn(phrase, text)
+
+    def test_readme_explains_the_relay_and_its_limits(self):
+        text = " ".join((TPL.parent / "README.md").read_text().split())
+        self.assertIn("How the relay works, and where it stops", text)
+        self.assertNotIn("Waking up is pull, not push", text)
+
+
+class RunTheBatchJob(RelayBase):
+    """`next --role implementer`: one session runs a batch; tickets aren't offered to a relay separately."""
+
+    def ctx(self, sig):
+        c = ticket.Ctx.__new__(ticket.Ctx)
+        c.root, c.r, c.sig, c.labels, c.project = self.proj, FakeGitHubRunner(self.g), sig, LABELS, PROJECT
+        return c
+
+    def relay_job(self, sig=RELAY_SIG):
+        return ticket.next_job(self.ctx(sig), "implementer", relay=True)
+
+    def three(self):
+        self.plan()
+        self.cc("new", "--title", "Trim titles", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+
+    def start(self, tickets="2,4"):
+        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+        return self.last_output.strip()
+
+    def test_a_started_batch_is_one_job_with_the_target(self):
+        self.three()
+        target = self.start()
+        want = (f"Run the batch on spec #1 (target {target}): bt-work → bt-implement-spec (steps/batch.md).")
+        self.assertEqual(self.relay_job(), want)
+        self.assertEqual(self.next_for(OTHER_SIG, "implementer"), want, "an interactive implementer sees it too")
+
+    def test_a_relay_is_never_offered_a_batch_ticket_as_a_build_job(self):
+        self.three()
+        self.start("2")
+        self.assertTrue(self.relay_job().startswith("Run the batch"))
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
+        self.assertNotIn("#2", self.relay_job() or "", "reported: no batch job, and #2 is not a 'Build' job for a relay")
+        self.assertNotIn("Run the batch", self.relay_job() or "")
+
+    def test_a_relay_still_gets_build_jobs_outside_the_batch(self):
+        self.three()
+        self.start("2")                                            # #4 is not in the batch
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
+        self.assertIn("Build #4", self.relay_job())
+
+    def test_interactive_implementers_keep_build_jobs_in_a_batch(self):
+        self.three()
+        self.start()
+        self.run_as(I1, "claim", "2")                              # someone is running it now
+        self.assertIn("Build #4", self.next_for(OTHER_SIG, "implementer"),
+                      "the batch job is hidden from interactive sessions once a claim is held; Build jobs stay")
+        self.assertTrue(self.relay_job().startswith("Run the batch"), "a relay session still runs the whole batch")
+
+    def test_no_batch_job_when_every_ticket_has_landed_or_waits_on_the_owner(self):
+        self.three()
+        self.start()
+        for n, label in ((2, "landed-on-integration"), (4, "needs-info")):
+            self.g.items[n]["labels"] = {label}
+        self.assertIsNone(self.relay_job())
+
+    def test_no_batch_job_after_the_batch_ends(self):
+        self.three()
+        self.start()
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
+        self.cc("batch", "end", "--tickets", "2,4", "--spec", "1", "--probes", "pytest -q green 1/1")
+        self.assertNotIn("Run the batch", self.relay_job() or "")
+
+    def test_the_batch_job_comes_first_for_a_relay_that_holds_a_claim(self):
+        self.three()
+        self.start()
+        self.run_as(RELAY_SIG, "claim", "2")
+        self.assertTrue(self.relay_job().startswith("Run the batch"))
+        self.assertTrue(self.next_for(RELAY_SIG, "implementer").startswith("Resume #2"),
+                        "interactively, your own claim still comes first")
+
+    def test_the_batch_job_beats_a_ready_batch_merge_for_a_relay(self):
+        from test_scenarios import pr_body
+        self.three()
+        target = self.start()
+        self.run_as(RELAY_SIG, "claim", "2")
+        branch = self.branch_of(2)
+        self.g.commit(branch, target)
+        pr = self.g.open_pr(f"{branch}: change", pr_body(2, 1, RELAY_SIG), branch, target)
+        self.run_as(RELAY_SIG, "handoff", "2", "--file", self.file(self.done(pr)))
+        self.assertTrue(self.next_for(RELAY_SIG, "implementer").startswith(f"Merge PR #{pr} "),
+                        "interactively, your own ready merge comes first")
+        self.assertTrue(self.relay_job().startswith("Run the batch"), "the relay session merges it as part of the batch")
+
+    def test_the_relay_runs_one_session_for_the_batch_and_watches_its_branches(self):
+        self.three()
+        target = self.start()
+        self.session(lambda n: self.g.commit(target, SPEC_BRANCH_NAME))
+        rc, out = self.relay("--once")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.runs()), 1)
+        self.assertIn(f"Run the batch on spec #1 (target {target})", self.record()["prompt"])
+        self.assertEqual(self.status(2), ["ready-for-agent"], "no claim is made for a batch job")
+
+    def test_a_halted_batch_session_notes_its_claimed_tickets(self):
+        self.three()
+        self.start()
+        self.run_as(I1, "claim", "2")
+        rc, out = self.relay("--max-jobs", "6")
+        self.assertEqual(rc, 3, out)
+        self.assertTrue(any("Relay session ended without progress" in b for b in self.notes_on(2)))
+        self.assertEqual(self.notes_on(4), [], "no claim, no note")
+        self.assertEqual(self.notes_on(1), [])
+        self.cc("stale")
+        self.assertIn("#2", self.last_output)
+        self.assertIn("(b)", self.last_output)
+
+
+class StaleClaims(Sim):
+    """Activity, not time: (a) the batch ended, (b) the relay halted, (c) the claimant moved on."""
+
+    def three(self):
+        self.plan()
+        self.cc("new", "--title", "Trim titles", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+
+    def stale(self, *args):
+        self.cc("stale", *args)
+        return self.last_output
+
+    def test_time_alone_never_makes_a_claim_stale(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.tick(24 * 60 * 30)
+        self.assertEqual(self.stale("--release"), "No stale claims.\n")
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_a_claim_is_stale_when_its_batch_ended_with_no_handoff(self):          # rule (a)
+        self.three()
+        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.oc("claim", "2")
+        self.assertEqual(self.stale(), "No stale claims.\n", "the batch is still running")
+        self.cc("batch", "end", "--tickets", "2,4", "--spec", "1", "--probes", "pytest -q green 1/1")
+        out = self.stale("--release")
+        self.assertIn("#2", out)
+        self.assertIn("(a)", out)
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+        self.oc("claim", "2")                                                        # claimable again, and not stale
+        self.assertEqual(self.stale(), "No stale claims.\n", "a claim made after the batch ended is not rule (a)")
+
+    def test_a_claim_is_stale_after_the_relay_halted(self):                          # rule (b)
+        self.plan()
+        self.oc("claim", "2")
+        self.g.raw_comment(2, ticket.format_comment("Note", "Relay session ended without progress: nothing new.", SIG_OC))
+        out = self.stale("--release")
+        self.assertIn("(b)", out)
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+
+    def test_a_relay_note_is_forgiven_once_the_claimant_works_again(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.raw_comment(2, ticket.format_comment("Note", "Relay halted: 2 sessions in a row failed.", SIG_OC))
+        self.g.raw_comment(2, ticket.format_comment("Note", "Back at it.", SIG_OC))
+        self.assertEqual(self.stale(), "No stale claims.\n")
+
+    def test_an_ordinary_note_is_not_a_relay_halt(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.raw_comment(2, ticket.format_comment("Note", "Relays are fun.", SIG_OC))
+        self.g.raw_comment(2, "Note\n\nRelay halted: forged by an unsigned comment.")
+        self.assertEqual(self.stale(), "No stale claims.\n")
+
+    def test_a_claim_is_stale_when_the_claimant_moved_on(self):                       # rule (c)
+        self.three()
+        self.oc("claim", "2")
+        self.oc("claim", "4")
+        out = self.stale()
+        self.assertIn("#2", out)
+        self.assertIn("(c)", out)
+        self.assertNotIn("#4", out, "the newest claim is the one in hand")
+        self.oc("note", "2", "--keyword", "Note", "--file", self.file("Still on this one."))
+        self.assertEqual(self.stale(), "No stale claims.\n", "signed activity after moving on keeps the claim")
+
+    def test_a_done_handoff_on_another_ticket_is_moving_on(self):
+        self.three()
+        pr = self.claim_and_pr(4, handoff_now=False)
+        self.oc("claim", "2")
+        self.assertNotIn("#2", self.stale(), "#4 is the older claim, so it is the one that moved on")
+        self.oc("handoff", "4", "--file", self.file(self.done(pr)))
+        out = self.stale()
+        self.assertIn("#2", out)
+        self.assertIn("(c)", out)
+
+    def test_a_partial_handoff_on_another_ticket_is_not_moving_on(self):
+        self.three()
+        self.claim_and_pr(4, handoff_now=False)
+        self.oc("claim", "2")
+        b = self.branch_of(4)
+        self.oc("handoff", "4", "--file", self.file(handoff("partial", state=f"branch {b} @ {self.g.heads[b]}")))
+        self.assertEqual(self.stale(), "No stale claims.\n")
+
+    def test_rule_c_does_not_apply_inside_a_running_batch(self):
+        self.three()
+        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.oc("claim", "2")
+        self.oc("claim", "4")
+        self.assertEqual(self.stale("--release"), "No stale claims.\n", "a batch session works several tickets at once")
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_a_halted_relay_in_a_running_batch_still_frees_its_claims(self):
+        self.three()
+        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.oc("claim", "2")
+        self.g.raw_comment(2, ticket.format_comment("Note", "Relay halted: x.", SIG_OC))
+        self.assertIn("(b)", self.stale("--release"))
+
+    def test_the_audit_no_longer_reads_stale_hours(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.tick(24 * 60 * 30)
+        self.assertEqual(self.audit(), [])
+        mentions = [str(p.relative_to(TPL.parent)) for p in [*TPL.rglob("*"), TPL.parent / "README.md"]
+                    if p.is_file() and p.suffix in {".py", ".md", ".json", ""} and "stale_claim_hours" in p.read_text(errors="ignore")]
+        self.assertEqual(mentions, [], "stale_claim_hours is gone from the template and README")
+
+
+# ---------------------------------------------------------------------------
+
+class JobHelper(unittest.TestCase):
+    """job.py against a real temporary git repo and real child processes."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / "docs/agents").mkdir(parents=True)
+        self._cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(self.kill_all)
+
+    def kill_all(self):
+        for sp in job.state_dir(self.root, "jobs").glob("*.json"):
+            st = job.read_json(sp)
+            for key in ("child", "runner"):
+                if st.get(key) and "exit" not in st:
+                    job.kill_group(st[key], signal.SIGKILL)
+
+    def job(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = job.main(list(argv))
+        self.err = err.getvalue()
+        return rc, out.getvalue()
+
+    def py(self, code):
+        return [sys.executable, "-c", code]
+
+    def test_run_returns_at_once_and_wait_reports_done_in_one_line(self):
+        t0 = time.time()
+        rc, out = self.job("run", "--name", "t1", "--", *self.py("import time; print('working'); time.sleep(1); print('all green 5/5')"))
+        self.assertEqual(rc, 0)
+        self.assertLess(time.time() - t0, 0.9, "run doesn't wait for the command")
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertIn("started t1", out)
+        self.assertIn(".work/jobs/t1.log", out)
+        rc, out = self.job("wait", "t1", "--max", "30")
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertRegex(out, r"^done, exit 0, \d+s, all green 5/5\n$")
+        self.assertTrue((self.root / ".work/jobs/t1.log").exists())
+
+    def test_a_nonzero_exit_is_reported(self):
+        self.job("run", "--name", "bad", "--", *self.py("import sys; print('boom'); sys.exit(3)"))
+        rc, out = self.job("wait", "bad", "--max", "30")
+        self.assertRegex(out, r"^done, exit 3, .*boom")
+
+    def test_wait_max_returns_running_when_the_job_is_not_done(self):
+        self.job("run", "--name", "slow", "--limit", "60", "--", *self.py("import time; print('step 1', flush=True); time.sleep(30)"))
+        t0 = time.time()
+        rc, out = self.job("wait", "slow", "--max", "1")
+        self.assertLess(time.time() - t0, 5)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertRegex(out, r"^running \d+s \(last: step 1\)\n$")
+        rc, out = self.job("status")
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertIn("slow running", out)
+
+    def test_the_limit_kills_a_hung_job(self):
+        self.job("run", "--name", "hung", "--limit", "1", "--", *self.py("import time; print('hang', flush=True); time.sleep(60)"))
+        rc, out = self.job("wait", "hung", "--max", "30")
+        self.assertIn("done, exit", out)
+        self.assertIn("killed at its limit", out)
+        self.assertNotIn("exit 0", out)
+        st = job.read_json(job.state_dir(self.root, "jobs") / "hung.json")
+        self.assertTrue(st["killed"])
+        self.assertFalse(job.pid_alive(st["child"]))
+
+    def test_the_default_limit_comes_from_project_json(self):
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"job_limit": "1s"}))
+        self.job("run", "--name", "cfg", "--", *self.py("import time; time.sleep(60)"))
+        rc, out = self.job("wait", "cfg", "--max", "30")
+        self.assertIn("killed at its limit", out)
+        shipped = json.loads((TPL / "docs/agents/project.json").read_text())
+        self.assertIn("job_limit", shipped)
+        job.parse_duration(shipped["job_limit"])
+
+    def test_tail_is_capped_in_lines_and_width(self):
+        self.job("run", "--name", "loud", "--", *self.py("for i in range(500): print(f'line {i} ' + 'y' * 500)"))
+        self.job("wait", "loud", "--max", "30")
+        rc, out = self.job("tail", "loud")
+        self.assertEqual(len(out.splitlines()), 20, "the default")
+        self.assertTrue(out.splitlines()[-1].startswith("line 499"))
+        rc, out = self.job("tail", "loud", "-n", "100000")
+        self.assertEqual(len(out.splitlines()), 100)
+        self.assertTrue(all(len(l) <= 300 for l in out.splitlines()))
+        rc, out = self.job("wait", "loud", "--max", "5")
+        self.assertLessEqual(len(out), 301, "the one-line status is capped too")
+
+    def test_a_running_name_cannot_be_reused_and_an_unknown_one_is_refused(self):
+        self.job("run", "--name", "dup", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
+        rc, _ = self.job("run", "--name", "dup", "--", "true")
+        self.assertEqual(rc, 2)
+        self.assertIn("already running", self.err)
+        rc, _ = self.job("wait", "nope", "--max", "1")
+        self.assertEqual(rc, 2)
+        rc, _ = self.job("run", "--name", "../x", "--", "true")
+        self.assertEqual(rc, 2)
+
+    def test_a_job_whose_runner_died_is_called_lost(self):
+        self.job("run", "--name", "gone", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
+        st = job.read_json(job.state_dir(self.root, "jobs") / "gone.json")
+        job.kill_group(st["runner"], signal.SIGKILL)
+        job.kill_group(st["child"], signal.SIGKILL)
+        time.sleep(0.3)
+        rc, out = self.job("wait", "gone", "--max", "5")
+        self.assertTrue(out.startswith("lost after"), out)
+
+    def test_a_command_that_cannot_start_ends_with_exit_127(self):
+        self.job("run", "--name", "nobin", "--", "/no/such/binary")
+        rc, out = self.job("wait", "nobin", "--max", "30")
+        self.assertIn("exit 127", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
