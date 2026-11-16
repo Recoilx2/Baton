@@ -104,6 +104,15 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Trim AGENTS.md; single-session detail moves to the orchestrator file
+  (2026-11-16, contract 4.1).** MINOR: wording. `AGENTS.md` is loaded by every
+  session, and the single-session rules matter only to the orchestrator. They
+  moved to a "Single-session mode" section in `orchestrator.md`: each
+  implementer sub-agent gets its own `implementer#<n>` signature and doesn't
+  inherit the orchestrator's; sub-agents export `AGENT_SIGNATURE` in every
+  shell command; sub-agents never start sub-agents; reviewers are fresh
+  sub-agents (`steps/review.md`). `AGENTS.md` keeps one pointer sentence. The
+  rest was tightened with no rule dropped, from 364 to 284 words (AGENTS.md + CLAUDE.md).
 - **Fixes from the sandbox and blind test runs; approvals survive clean base
   merges (contract 4.0, owner approved 2026-11-15).** MAJOR: merging rules
   changed. Two real-GitHub runs: a sandbox run scripted by the orchestrator with

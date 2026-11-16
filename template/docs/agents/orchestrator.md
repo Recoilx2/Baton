@@ -14,6 +14,17 @@ You're in charge of the process. You don't write product code unless
    prints nothing.
 4. Housekeeping when due: `docs/agents/steps/housekeeping.md`.
 
+## Single-session mode
+
+One session may play both roles by running implementers as sub-agents.
+
+- Each implementer sub-agent gets its own signature,
+  `implementer#<n> · <harness> · <model>`, and must not inherit yours.
+- Shell state doesn't persist between tool calls, so a sub-agent exports
+  `AGENT_SIGNATURE` in every shell command.
+- Sub-agents never start sub-agents.
+- Reviewers are fresh sub-agents: `steps/review.md`.
+
 ## When the owner is interrupted
 
 Only for:
