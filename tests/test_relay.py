@@ -601,7 +601,7 @@ class DocsSayIt(unittest.TestCase):
 
     def test_the_contract_is_5_0_and_describes_the_stale_rules(self):
         text = self.doc("docs/agents/contract.md")
-        self.assertIn("Contract-Version: 5.0", text)
+        self.assertIn("Contract-Version: 5.1", text)
         for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
                        "(c) the claimant moved on", "Run the batch on spec #n"):
             self.assertIn(phrase, text)
@@ -832,7 +832,8 @@ class StaleClaims(Sim):
         self.g.tick(24 * 60 * 30)
         self.assertEqual(self.audit(), [])
         mentions = [str(p.relative_to(TPL.parent)) for p in [*TPL.rglob("*"), TPL.parent / "README.md"]
-                    if p.is_file() and p.suffix in {".py", ".md", ".json", ""} and "stale_claim_hours" in p.read_text(errors="ignore")]
+                    if p.is_file() and p.suffix in {".py", ".md", ".json", ""} and "stale_claim_hours" in p.read_text(errors="ignore")
+                    and p.name != "setup.py"]       # setup.py's RETIRED_KEYS names it so sync can remove it
         self.assertEqual(mentions, [], "stale_claim_hours is gone from the template and README")
 
 

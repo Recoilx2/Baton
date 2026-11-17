@@ -104,6 +104,22 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Sync migrates `project.json`; smoke proves `ticket.py` by file; `.serena/`
+  ignored (2026-11-16, contract 5.1).** MINOR. `project.json` is the project's,
+  but a sync that leaves it alone left the 5.0 keys to be added by hand. Sync
+  now adds every template key the project lacks (template default), removes the
+  keys listed in `setup.py` `RETIRED_KEYS` (`stale_claim_hours`, 5.0), and
+  prints one line per key. Existing values and unknown keys are never touched.
+  The smoke test's `ticket.py` check no longer relies on the model printing a
+  line (it skipped it once): the launcher sets `BATON_SMOKE_MARK`, `ticket.py`
+  touches that file at startup, and existence passes, like the `touch`
+  refusal. The relay strips the variable. `.serena/` (OpenCode's managed
+  Serena cache) and `.playwright-mcp/` (Playwright MCP snapshots) join `.work/` in the `.gitignore` entries install, sync and
+  `check --fix` keep. `setup.py survey` is read-only and prints one OK, MISSING
+  or WARN line per requirement (Python, git, gh and its login, libc, the
+  harnesses, each extra's needs, Playwright's browser) with a package-manager
+  install hint, so the setup session asks informed questions and offers
+  installs; installs stay with the owner's say-so.
 - **The relay, setup session, harness profiles, activity-based stale claims
   and a long-job helper (2026-11-16, contract 5.0).** MAJOR: it changes who
   starts sessions and what a stale claim is. In two-harness mode nothing

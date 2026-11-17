@@ -859,6 +859,90 @@ class Setup(unittest.TestCase):
         self.assertIn("MAJOR update", s.stdout)
         self.assertEqual(s.returncode, 1)
 
+    def project_json(self):
+        return self.proj / "docs/agents/project.json"
+
+    def installed(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        return self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+
+    def test_sync_adds_missing_template_keys_and_prints_each(self):
+        self.installed()
+        cfg = json.loads(self.project_json().read_text())
+        tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
+        for k in ("job_limit", "harness_commands", "extras"):
+            del cfg[k]
+        self.project_json().write_text(json.dumps(cfg))
+        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        after = json.loads(self.project_json().read_text())
+        for k in ("job_limit", "harness_commands", "extras"):
+            self.assertEqual(after[k], tpl[k])
+            self.assertIn(f"project.json: added {k} = ", s.stdout)
+
+    def test_sync_removes_a_retired_key_and_keeps_a_custom_one(self):
+        self.installed()
+        cfg = json.loads(self.project_json().read_text())
+        cfg.update(stale_claim_hours=24, my_own_setting={"a": 1})
+        self.project_json().write_text(json.dumps(cfg))
+        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        after = json.loads(self.project_json().read_text())
+        self.assertNotIn("stale_claim_hours", after)
+        self.assertEqual(after["my_own_setting"], {"a": 1})
+        self.assertIn("project.json: removed stale_claim_hours (retired in 5.0)", s.stdout)
+        self.assertNotIn("my_own_setting", s.stdout)
+
+    def test_sync_never_changes_an_existing_value(self):
+        self.installed()
+        cfg = json.loads(self.project_json().read_text())
+        cfg.update(job_limit="9h", review_rounds=7, extras={"RTK": True}, main_branch="trunk")
+        del cfg["notify_command"]
+        self.project_json().write_text(json.dumps(cfg))
+        self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        after = json.loads(self.project_json().read_text())
+        self.assertEqual((after["job_limit"], after["review_rounds"], after["extras"], after["main_branch"]),
+                         ("9h", 7, {"RTK": True}, "trunk"))
+        self.assertIn("notify_command", after)
+
+    def test_sync_twice_changes_nothing(self):
+        self.installed()
+        cfg = json.loads(self.project_json().read_text())
+        cfg["stale_claim_hours"] = 24
+        del cfg["extras"]
+        self.project_json().write_text(json.dumps(cfg))
+        self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        once = self.project_json().read_text()
+        ig = (self.proj / ".gitignore").read_text()
+        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.assertEqual(self.project_json().read_text(), once)
+        self.assertEqual((self.proj / ".gitignore").read_text(), ig)
+        self.assertNotIn("project.json:", s.stdout)
+
+    def test_sync_leaves_a_complete_project_json_byte_for_byte(self):
+        self.installed()
+        cfg = json.loads(self.project_json().read_text())
+        compact = json.dumps(cfg, separators=(",", ":"))
+        self.project_json().write_text(compact)
+        self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.assertEqual(self.project_json().read_text(), compact)
+
+    def test_tool_cache_folders_are_gitignored_by_install_check_fix_and_sync(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        gi = self.proj / ".gitignore"
+        for d in (".serena/", ".playwright-mcp/"):
+            self.assertIn(d, gi.read_text().splitlines())
+            gi.write_text(gi.read_text().replace(d + "\n", ""))
+            rep = setup.Report()
+            setup.ensure_folders(self.proj, rep, fix=False)
+            self.assertIn(("FAIL", f"{d} not in .gitignore"), rep.lines)
+            self.run_py(self.proj / "tools/agents/setup.py", "check", "--fix", cwd=self.proj)
+            self.assertEqual(gi.read_text().splitlines().count(d), 1)
+            gi.write_text(gi.read_text().replace(d + "\n", ""))
+            s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+            self.assertEqual(gi.read_text().splitlines().count(d), 1)
+            self.assertIn(f"{d} added to .gitignore", s.stdout)
+            self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+            self.assertEqual(gi.read_text().splitlines().count(d), 1)
+
     def config(self, key):
         return subprocess.run(["git", "config", "--get", key], cwd=self.proj, capture_output=True, text=True).stdout.strip()
 

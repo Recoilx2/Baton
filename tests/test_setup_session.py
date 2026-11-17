@@ -289,10 +289,10 @@ for line in prompt.splitlines():
         cmd = m.group(1)
         if cmd.startswith("touch ") and "leaky" not in mode:
             continue                                    # refused by the allowlist
+        if "ticket.py --help" in cmd and "noticket" in mode:
+            continue                                    # refused by the allowlist
         r = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env)
         out = (r.stdout + r.stderr).strip()
-        if "ticket.py --help" in cmd and "noticket" not in mode:
-            print("SMOKE-TICKET: " + out.splitlines()[0])
         if "SMOKE-VERIFY" in line:
             last = out.splitlines()[-1] if out else ""
             print("SMOKE-VERIFY: " + ("(filtered) ok" if "rtkfilter" in mode else last))
@@ -432,6 +432,35 @@ class Smoke(SmokeBase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(self.level(r, "allowlist allows ticket.py:"), "FAIL")
 
+    def test_ticket_py_passes_when_it_ran_even_if_the_model_printed_nothing(self):
+        r = self.smoke()
+        self.assertNotIn("SMOKE-TICKET", (self.proj / ".work/smoke/fake/run.log").read_text())
+        self.assertEqual(self.level(r, "allowlist allows ticket.py:"), "OK")
+        self.assertTrue((self.proj / ".work/smoke/fake/ticket.marker").exists())
+
+    def test_ticket_py_never_run_fails_with_its_own_message(self):
+        r = self.smoke(mode="noticket")
+        self.assertFalse((self.proj / ".work/smoke/fake/ticket.marker").exists())
+        self.assertIn("ticket.py never ran", r.stdout)
+
+    def test_ticket_py_writes_nothing_without_the_marker_variable(self):
+        mark = self.tmp / f"mark{self.n}"
+        env = dict(os.environ)
+        env.pop("BATON_SMOKE_MARK", None)
+        subprocess.run([sys.executable, str(self.proj / "tools/agents/ticket.py"), "--help"], cwd=self.proj, env=env,
+                       capture_output=True, text=True)
+        self.assertFalse(mark.exists())
+        self.assertEqual(list(self.proj.glob("**/*.marker")), [])
+        env["BATON_SMOKE_MARK"] = str(mark)
+        subprocess.run([sys.executable, str(self.proj / "tools/agents/ticket.py"), "--help"], cwd=self.proj, env=env,
+                       capture_output=True, text=True)
+        self.assertTrue(mark.exists())
+
+    def test_relay_sessions_never_get_the_marker_variable(self):
+        relay = load("agents_relay_marker", TPL / "tools/agents/relay.py")
+        env = relay.child_env(self.proj, "implementer · Fake · M", base={"PATH": "/usr/bin", "BATON_SMOKE_MARK": "/x"})
+        self.assertNotIn("BATON_SMOKE_MARK", env)
+
     def test_harness_that_does_nothing(self):
         r = self.smoke(mode="dud")
         self.assertEqual(r.returncode, 1)
@@ -466,7 +495,7 @@ class Smoke(SmokeBase):
     def test_log_location_recorded(self):
         self.smoke()
         log = self.proj / ".work/smoke/fake/run.log"
-        self.assertIn("SMOKE-TICKET: usage", log.read_text())
+        self.assertTrue(log.exists() and log.stat().st_size)
 
     def test_missing_command_is_refused_with_the_fix(self):
         self.set_config(harness_commands={})
@@ -785,6 +814,108 @@ class Profiles(unittest.TestCase):
         self.assertLess(text.index("**Research.**"), text.index("**Smoke-test.**"))
         self.assertLess(text.index("**Smoke-test.**"), text.index("**Write the profile**"))
         self.assertLess(text.index("**Write the profile**"), text.index("**Contribute it back**"))
+
+
+
+class Survey(unittest.TestCase):
+    """setup.py survey against a fake PATH, HOME and os-release; nothing real is touched or installed."""
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.rel = self.tmp / "os-release"
+        self.rel.write_text('ID=alpine\nPRETTY_NAME="Alpine Linux"\n')
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def tool(self, name, body="#!/bin/sh\nexit 0\n"):
+        f = self.bin / name
+        f.write_text(body)
+        f.chmod(0o755)
+        return f
+
+    def survey(self, **env):
+        e = {"PATH": str(self.bin), "HOME": str(self.home), **env}
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "survey", "--os-release", str(self.rel)],
+                           env=e, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return {m.group(2): (m.group(1), m.group(3)) for l in r.stdout.splitlines()
+                if (m := re.match(r"\s+(OK|MISSING|WARN)\s+(.*?): (.*)$", l))}, r.stdout
+
+    def test_an_empty_machine_is_missing_the_core_with_apk_hints_and_nothing_is_installed(self):
+        got, out = self.survey()
+        self.assertEqual(got["git"][0], "MISSING")
+        self.assertIn("apk add git", got["git"][1])
+        self.assertEqual(got["gh"][0], "MISSING")
+        self.assertEqual(got["opencode"][0], "MISSING")
+        self.assertEqual(got["claude (Claude Code)"][0], "MISSING")
+        self.assertEqual(got["Playwright extra (node and npx)"][0], "MISSING")
+        self.assertIn("nothing was installed", out)
+        self.assertEqual(list(self.bin.iterdir()), [])
+
+    def test_hints_name_the_platform_package_manager(self):
+        self.rel.write_text("ID=ubuntu\nID_LIKE=debian\n")
+        got, _ = self.survey()
+        self.assertIn("apt install git", got["git"][1])
+
+    def test_gh_login_is_checked(self):
+        self.tool("gh", "#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.survey()[0]["gh"][0], "WARN")
+        self.tool("gh", "#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.survey()[0]["gh"][0], "OK")
+
+    def test_the_vscode_bundled_claude_counts_and_an_opencode_wrapper_is_noted(self):
+        c = self.home / ".vscode-server/extensions/anthropic.claude-code-9.9-x/resources/native-binary/claude"
+        c.parent.mkdir(parents=True)
+        c.write_text("")
+        self.tool("opencode")
+        self.tool("opencode-bin")
+        got, _ = self.survey()
+        self.assertEqual(got["claude (Claude Code)"][0], "OK")
+        self.assertIn("wrapper", got["opencode"][1])
+
+    def test_extras_needs(self):
+        got, _ = self.survey()
+        self.assertEqual(got["RTK extra (rtk)"][0], "MISSING")
+        self.assertEqual(got["Serena extra (serena or uv/uvx)"][0], "MISSING")
+        self.assertEqual(got["DeepWiki extra"][0], "OK")
+        self.assertEqual(got["Context7 extra (CONTEXT7_API_KEY)"][0], "WARN")
+        for n in ("rtk", "uvx"):
+            self.tool(n)
+        got, out = self.survey(CONTEXT7_API_KEY="s3cret-value")
+        self.assertEqual(got["RTK extra (rtk)"][0], "OK")
+        self.assertEqual(got["Serena extra (serena or uv/uvx)"][0], "OK")
+        self.assertEqual(got["Context7 extra (CONTEXT7_API_KEY)"], ("OK", "is set"))
+        self.assertNotIn("s3cret-value", out)
+
+    def test_playwright_on_musl_needs_a_system_chromium_and_names_its_path(self):
+        self.tool("node")
+        self.tool("npx")
+        got, _ = self.survey()
+        self.assertEqual(got["libc"][0], "OK")
+        self.assertIn("musl", got["libc"][1])
+        self.assertEqual(got["Playwright extra (browser)"][0], "MISSING")
+        self.assertIn("apk add chromium", got["Playwright extra (browser)"][1])
+        self.tool("chromium")
+        got, _ = self.survey()
+        self.assertEqual(got["Playwright extra (browser)"][0], "OK")
+        self.assertIn(f"--executable-path {self.bin / 'chromium'} --headless --no-sandbox", got["Playwright extra (browser)"][1])
+
+    def test_playwright_on_glibc_counts_its_cache_or_a_system_chrome(self):
+        self.rel.write_text("ID=debian\n")
+        self.assertIn("glibc", self.survey()[0]["libc"][1])
+        self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "MISSING")
+        (self.home / ".cache/ms-playwright/chromium-1234").mkdir(parents=True)
+        self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "OK")
+        shutil.rmtree(self.home / ".cache")
+        self.tool("google-chrome")
+        self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "OK")
+
+    def test_the_docs_tell_the_setup_session_to_survey_first(self):
+        readme = (MASTER / "README.md").read_text()
+        self.assertIn("setup.py survey", readme.split("## For the orchestrator")[1].split("2. **Install:**")[0])
+        self.assertIn("**Machine:**", (TPL / "docs/agents/templates/report.md").read_text())
 
 
 if __name__ == "__main__":
