@@ -2,8 +2,7 @@
 
 Knowledge, not config: it enables nothing. Last researched 2026-11-16 against the installed
 `opencode v2.3.0` (`opencode --help`, `opencode run --help`) and opencode.ai/docs. Facts are
-marked `[verified: source]` or `[unverified]`. Nothing here was exercised end to end on a
-real provider; the smoke test (`setup.py smoke --harness OpenCode`) is what decides.
+marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode`) ran end to end on 2026-11-16 (13 of 13 checks, with DeepWiki, Context7 and RTK enabled); items below say what it proved. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-16].
 
 ## Launch (interactive)
 
@@ -23,8 +22,8 @@ opencode run --standalone [--model <provider/model>] "{prompt}"
 - `--auto` auto-approves everything not explicitly denied [verified: help]. It is a blanket mode:
   **do not use it**; use the permission rules below.
 - v2 talks to a background service by default and `--standalone` runs a private server
-  [verified: help]. Which process runs the shell tool, and so whose environment (PATH with the
-  guard, `AGENT_SIGNATURE`) the shell sees, is **[unverified]**. Use `--standalone` so the child's
+  [verified: help]. Which process runs the shell tool decides whose environment (PATH with the
+  guard, `AGENT_SIGNATURE`) the shell sees: with `--standalone` the launcher's, so the guard and signature arrived and the whole probe passed; without it the background service runs the shell, as it may on another user with its own environment (below) [verified: smoke test 2026-11-16]. Use `--standalone` so the child's
   environment is the launcher's, and let the smoke test's "signature set" and "guard on path" checks
   confirm it. If they fail without it, the guard must go on PATH in the service's own environment,
   which is machine-wide: ask the owner first.
@@ -34,6 +33,8 @@ opencode run --standalone [--model <provider/model>] "{prompt}"
 ```json
 "OpenCode": ["opencode", "run", "--standalone", "{prompt}"]
 ```
+
+Sandbox machine exception [verified: smoke test 2026-11-16]: `/usr/local/bin/opencode` is a wrapper that adds `--server http://127.0.0.1:4096`, so `opencode run --standalone` exits 1 with "--server and --standalone cannot be combined". Use the real binary: `["/usr/local/bin/opencode-bin", "run", "--standalone", "{prompt}"]`. Without `--standalone` the service (running as user `syscode`, not the launcher) ran the shell with no guard on PATH, and the probe failed (`git`: "detected dubious ownership" so `setup.py` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
 
 ## Permission allowlist
 
@@ -55,10 +56,9 @@ are split and each part checked [verified: opencode.ai/docs/permissions, for V2:
 }
 ```
 
-The first rule matters for headless: "if no rule matches, OpenCode asks" [verified: same page], and what
-`opencode run` does when asked with nobody there is [unverified], so an explicit deny avoids a hang.
+The first rule matters for headless: "if no rule matches, OpenCode asks" [verified: same page]. With the deny first, a `touch` outside the allowlist was refused at once ("Permission denied: shell") and the run carried on, exit 0, no hang; `ticket.py` and `setup.py check` ran under the allow rules [verified: smoke test 2026-11-16]. What `opencode run` does for an ask with no deny rule is still [unverified].
 `git *` includes `git push`; the git hooks keep pushes off `main`. Whether `edit` and `read` need
-their own rules in headless mode is [unverified]: add `{ "action": "edit", "resource": "*", "effect": "allow" }`
+their own rules in headless mode is [unverified: the smoke test edits nothing]: add `{ "action": "edit", "resource": "*", "effect": "allow" }`
 if the smoke test shows edits refused. A `policies` entry set globally or by managed config overrides
 project config and can only block [verified: same page].
 
@@ -75,8 +75,7 @@ inherits it is [unverified] (see `--standalone` above); the smoke test checks.
 
 ## Exit codes
 
-Not documented in `--help` or on the pages read [unverified]. The smoke test records 0 for a clean run
-and what an invalid flag gives.
+Not documented in `--help` or on the pages read. The smoke test measured 0 for a clean run (including one where a shell call was refused by the rules) and 1 for an invalid flag [verified: smoke test 2026-11-16].
 
 ## Logs
 
@@ -92,8 +91,7 @@ is what Baton relies on.
   `~/.config/opencode/opencode.json(c)`; managed `/etc/opencode` outranks both. Precedence runs
   global, then project, then managed [verified: opencode.ai/docs/config].
 - Rules: `AGENTS.md` [unverified for v2]; skills in `.agents/skills/` [verified: README, how Baton installs them].
-- MCP servers: `mcp.servers.<name>` with `type` and, for local servers, a `command` array; remote server
-  fields (url, headers, OAuth) are [unverified: not covered by the pages read]. `{env:VAR}` inserts an environment
+- MCP servers: `mcp.servers.<name>` with `type` and, for local servers, a `command` array; a remote server is `{"type": "remote", "url": "..."}` [verified: the machine's managed `/etc/opencode/opencode.json` uses that shape for Context7 and DeepWiki, and the smoke test passed with the same entries in the project's `opencode.json`; the managed entries made it impossible to show the project copy alone was loaded]. Headers and OAuth fields are [unverified]. A managed config can already define servers (here context7, deepwiki and serena) and a global plugin (`~/.config/opencode/plugins/rtk.ts`); check `/etc/opencode/` and `~/.config/opencode/` first. `{env:VAR}` inserts an environment
   variable, a missing one becoming an empty string [verified: opencode.ai/docs/config].
 - `opencode mcp add` and `opencode plugin add` write the **global** configuration
   (`plugin add` says so in its help: "add it to the global configuration") [verified: `--help`]. For project
@@ -110,7 +108,7 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 - roles: implementer; the one extra that works here with no hook, through a plugin.
 - install: `rtk init --opencode` installs the OpenCode plugin [verified: `rtk init --help`, rtk 1.2.0];
   needs OpenCode 1.18.29 or newer [design note; installed is v2.3.0, so met].
-- verify: `rtk --version`; the smoke test checks the verify command's last line is unfiltered.
+- verify: `rtk --version`; the smoke test checks the verify command's last line is unfiltered [verified: smoke test 2026-11-16]: both passed with RTK enabled (the machine already had the global `rtk.ts` plugin, so this does not show whether a project-scope install works).
 - needs: the plugin. Whether `rtk init --opencode` can be project-scoped (without `-g`, "local project file"
   in the help text) is [unverified]; if it can't, ask the owner before going global.
 - session-start: none (empty); it applies automatically.
@@ -120,7 +118,7 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 - what: symbol-aware code search and edits; about 20+ tools [unverified count]. Not redundant with
   OpenCode's LSP (diagnostics only, off by default) [design note, unverified].
 - roles: implementer, reviewer.
-- install: `serena` on PATH [unverified for this machine].
+- install: `serena` on PATH [unverified for this machine; `serena` was not on PATH and was not tested here]. The machine's managed OpenCode config already starts Serena with `uvx` and `--project-from-cwd`; running OpenCode in a project then created an untracked `.serena/` folder in it [verified: smoke test 2026-11-16]: gitignore it or ask before enabling Serena.
 - verify: `serena --help` runs; the smoke test has the harness call one Serena tool.
 - needs: Python/uv and a language server per language.
 - session-start: "Activate the project in Serena and use it for symbol search and edits." OpenCode will not use it unless told.
@@ -132,7 +130,7 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 - what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].
 - roles: orchestrator (for specs), implementer.
 - install: nothing local; remote `https://mcp.context7.com/mcp` [verified: same page].
-- verify: the smoke test has the harness call `resolve-library-id`.
+- verify: the smoke test has the harness call `resolve-library-id` [verified: smoke test 2026-11-16]: answered with no key set.
 - needs: an optional key sent as `Authorization: Bearer <key>` [verified: Context7 docs, OpenCode example]. Use
   `"Authorization": "Bearer {env:CONTEXT7_API_KEY}"` [`{env:...}` verified in OpenCode config docs; whether it
   applies inside a remote server's headers is unverified]. `CONTEXT7_API_KEY` appears in Context7's docs for
@@ -140,22 +138,22 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
   key in a user-level environment outside the repo; setup checks only that it is set.
 - session-start (orchestrator): "When a spec or research note names a library or API, check the current version's docs with Context7 before writing it down (bt-to-spec, bt-research)."
 - session-start (implementer): "Before calling a library API not already used the same way in this codebase, or when an error suggests the API changed or doesn't exist, look it up in Context7."
-- project-scope: `opencode.json` `mcp.servers.context7` as a remote server [field names unverified].
+- project-scope: `opencode.json` `mcp.servers.context7 = {"type": "remote", "url": "https://mcp.context7.com/mcp"}`; add `headers` only once the key exists.
 
 ### DeepWiki
 - what: questions about public repositories' docs; 3 tools, no key [unverified; from the design].
 - roles: orchestrator.
-- install: nothing local; remote `https://mcp.deepwiki.com/mcp` [unverified].
-- verify: the smoke test has the harness call one DeepWiki tool.
+- install: nothing local; remote `https://mcp.deepwiki.com/mcp` [verified: smoke test 2026-11-16]: no key.
+- verify: the smoke test has the harness call one DeepWiki tool [verified: smoke test 2026-11-16]: a tool answered (tool name not recorded).
 - needs: network; public repositories only.
 - session-start: "When researching or comparing an external library or project, ask DeepWiki before reading its source."
-- project-scope: `opencode.json` `mcp.servers.deepwiki` as a remote server [field names unverified].
+- project-scope: `opencode.json` `mcp.servers.deepwiki = {"type": "remote", "url": "https://mcp.deepwiki.com/mcp"}`.
 
 ### Playwright
 - what: browser control through MCP; about 25 tools [unverified].
 - roles: implementer, reviewer, on web or UI projects only.
 - install: the OpenCode config page's own example runs `["bunx", "@playwright/mcp"]` [verified: opencode.ai/docs/config];
-  `npx` works the same way [unverified]. Browsers are a machine-wide binary, inert until a project enables them.
+  `npx` was tried only through Claude Code (the server starts), not through OpenCode. On the Alpine (musl) sandbox every browser launch fails (the cached chromium is a glibc build); see the Claude Code profile [verified: smoke test 2026-11-16]. Browsers are a machine-wide binary, inert until a project enables them.
 - verify: the smoke test has the harness call one Playwright tool.
 - needs: Node or Bun and a browser download.
 - session-start: "When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in the verify command, and a manual click-through is never evidence." (Our wording: the design had the rule but no line.)
