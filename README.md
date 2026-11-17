@@ -113,7 +113,14 @@ smoke-tests and reports, then ends; the owner opens a fresh session as
 orchestrator. Run these from the project's root. Report to the owner with the
 setup report format (`template/docs/agents/templates/report.md`).
 
-1. **Ask the owner, in one round:**
+1. **Survey the machine, then ask the owner, in one round.** First run
+   `python3 <path-to-baton>/template/tools/agents/setup.py survey`: read-only,
+   one line per item (OK, MISSING or WARN, with an install hint for the
+   platform's package manager): Python, git, gh and its login, libc, the
+   harnesses, and what each extra needs (for Playwright on musl, the system
+   chromium and the `--executable-path` to use). It never installs anything.
+   Shape the questions by what it found, and offer to install anything missing;
+   installs are machine-wide, so ask before running one. The round covers:
    - the project's verify command (how to prove the code works);
    - how they want to be notified (a command, or none); step 5 records it;
    - one session with sub-agents, or a separate implementer harness? If

@@ -135,6 +135,7 @@ def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
     rest = [d for d in env.get("PATH", "").split(os.pathsep) if d and d != guard]
     env["PATH"] = os.pathsep.join([guard] + rest)
     env["AGENT_SIGNATURE"] = sig
+    env.pop("BATON_SMOKE_MARK", None)                       # only the smoke test sets it
     return env
 
 

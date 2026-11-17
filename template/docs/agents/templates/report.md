@@ -41,6 +41,7 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 
 ## Setup report (after install)
 
+**Machine:** <what `setup.py survey` found missing or off, and what was installed with the owner's OK; "all present" if nothing>
 **Installed:** <contract version, master commit, setup PR or first commit>
 **Checked:** <what `setup.py check` found; each warning with what you did about it>
 **Verify command:** <the command, and whether it passes now>

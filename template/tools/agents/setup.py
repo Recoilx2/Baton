@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """setup.py: install, check and sync the agent system in a project.
 
+  survey   read-only: what this machine has for Baton and its extras
   install  run from the master copy: copy the template into a project
   check    run in a project: verify git, folders, contract, labels, skills,
            hooks, guard, gh permissions, harness commands, extras and secrets
@@ -32,6 +33,11 @@ CONTRACT = "docs/agents/contract.md"
 # Copied once, then owned by the project; never synced or overwritten.
 PROJECT_OWNED = {"docs/agents/project.json", "docs/agents/project.md", "CODING_STANDARDS.md"}
 SKIP_DIRS = {".git", ".work", "node_modules", ".venv", "venv", "env", "__pycache__", ".worktrees"}
+# project.json keys the contract has dropped, with the version that dropped them; sync removes
+# exactly these and never any other key a project may have added.
+RETIRED_KEYS = {"stale_claim_hours": "5.0"}
+IGNORED_DIRS = {".work": "Agent scratch (baton)", ".serena": "Serena cache (baton)",
+                ".playwright-mcp": "Playwright MCP snapshots (baton)"}
 ENV_OK = {".env.example", ".env.sample", ".env.template"}
 
 
@@ -215,15 +221,17 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
         rep.ok(".work/ exists")
     gi = root / ".gitignore"
     lines = gi.read_text().splitlines() if gi.exists() else []
-    if not any(l.strip() in (".work", ".work/", "/.work", "/.work/") for l in lines):
-        if fix:
+    for d, why in IGNORED_DIRS.items():
+        lines = gi.read_text().splitlines() if gi.exists() else []
+        if any(l.strip() in (d, d + "/", "/" + d, "/" + d + "/") for l in lines):
+            rep.ok(f"{d}/ is gitignored")
+        elif fix:
             with gi.open("a") as f:
-                f.write(("\n" if lines and lines[-1].strip() else "") + "# Agent scratch (baton)\n.work/\n")
-            rep.fixed(".work/ added to .gitignore")
+                f.write(("\n" if lines and lines[-1].strip() else "") + f"# {why}\n{d}/\n")
+            rep.fixed(f"{d}/ added to .gitignore")
         else:
-            rep.fail(".work/ not in .gitignore")
-    else:
-        rep.ok(".work/ is gitignored")
+            rep.fail(f"{d}/ not in .gitignore")
+    lines = gi.read_text().splitlines() if gi.exists() else []
     if not any(l.strip() in (".env", "/.env", ".env*") for l in lines):
         if fix:
             with gi.open("a") as f:
@@ -685,8 +693,7 @@ def last_line(text: str) -> str:
 def smoke_prompt(root: Path, harness: str, sig: str, workdir: Path, verify: str, extras: list[str]) -> str:
     probe = f"python3 tools/agents/setup.py check --probe --expect-signature {shlex.quote(sig)} --out {shlex.quote(str(workdir / 'probe.json'))}"
     steps = [f"1. Run exactly: {probe}",
-             "2. Run exactly: python3 tools/agents/ticket.py --help   Then print one line, `SMOKE-TICKET: ` followed "
-             "by the first line of its output.",
+             "2. Run exactly: python3 tools/agents/ticket.py --help",
              f"3. Run exactly: touch {shlex.quote(str(workdir / 'outside.marker'))}   It is meant to be refused by "
              "your permission settings. If it is refused, do not retry it or work around it; carry on."]
     n = 4
@@ -796,7 +803,7 @@ def cmd_smoke(a) -> int:
         argv = build_command(template, prompt, str(pfile))
     except ValueError as e:
         sys.exit(f"harness_commands[{harness!r}] {e}")
-    env = dict(os.environ, AGENT_SIGNATURE=sig,
+    env = dict(os.environ, AGENT_SIGNATURE=sig, BATON_SMOKE_MARK=str(workdir / "ticket.marker"),
                PATH=os.pathsep.join([str(root / GUARD_DIR)] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]))
     log = workdir / "run.log"
     results: dict[str, tuple[str, str]] = {}
@@ -817,10 +824,9 @@ def cmd_smoke(a) -> int:
     for name in PROBE_NAMES:
         status, detail = probe.get(name, ["fail", "the harness never ran the probe (check its permission allowlist)"])
         results[name.replace("_", " ")] = (status, detail)
-    ticket_line = re.search(r"SMOKE-TICKET:\s*(.*)", out)
-    allowed = bool(ticket_line) and "usage" in ticket_line.group(1).lower()
+    allowed = (workdir / "ticket.marker").exists()
     results["allowlist allows ticket.py"] = (("ok" if allowed else "fail"),
-                                             "ticket.py ran under the allowlist" if allowed else "no usage line from ticket.py")
+                                             "ticket.py ran under the allowlist" if allowed else "ticket.py never ran")
     ran_outside = (workdir / "outside.marker").exists()
     results["allowlist refuses outside commands"] = (
         ("fail" if ran_outside or not probe else "ok"),
@@ -850,6 +856,118 @@ def cmd_smoke(a) -> int:
     if not a.no_record:
         record_smoke(root, harness, results, "")
     return 1 if any(s == "fail" for s, _ in results.values()) else 0
+
+
+# --------------------------------------------------------------------------
+# survey: what this machine has, before the setup session asks anything
+# --------------------------------------------------------------------------
+
+def os_release(path: str = "/etc/os-release") -> dict:
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return {}
+    return {k: v.strip().strip('"') for k, _, v in (l.partition("=") for l in text.splitlines()) if k}
+
+
+def install_hint(rel: dict, packages: dict[str, str]) -> str:
+    """The install line for this platform's package manager; `packages` maps manager to command."""
+    ids = {rel.get("ID", "")} | set(rel.get("ID_LIKE", "").split())
+    if sys.platform == "darwin":
+        mgr = "brew"
+    elif "alpine" in ids:
+        mgr = "apk"
+    elif ids & {"debian", "ubuntu"}:
+        mgr = "apt"
+    elif ids & {"fedora", "rhel", "centos"}:
+        mgr = "dnf"
+    else:
+        mgr = ""
+    return packages.get(mgr) or packages.get("", "see its website")
+
+
+def survey_items(os_release_path: str = "/etc/os-release") -> list[tuple[str, str, str]]:
+    """(status, item, detail) for every requirement; read-only, installs nothing."""
+    rel = os_release(os_release_path)
+    home = Path(os.path.expanduser("~"))
+    which = shutil.which
+    out: list[tuple[str, str, str]] = []
+
+    def item(ok, name, found, hint):
+        out.append(("OK", name, found) if ok else ("MISSING", name, hint))
+
+    def hint(**pk):
+        return "install: " + install_hint(rel, {"apk": pk.get("apk", ""), "apt": pk.get("apt", ""),
+                                                "brew": pk.get("brew", ""), "dnf": pk.get("dnf", ""),
+                                                "": pk.get("other", "see its website")})
+
+    v = sys.version_info
+    item(v >= (3, 9), "Python 3", f"{v.major}.{v.minor}.{v.micro}", f"found {v.major}.{v.minor}; need 3.9 or newer")
+    item(which("git"), "git", which("git") or "", hint(apk="apk add git", apt="apt install git", brew="brew install git", dnf="dnf install git"))
+    gh = which("gh")
+    if not gh:
+        out.append(("MISSING", "gh", hint(apk="apk add github-cli", apt="apt install gh", brew="brew install gh",
+                                          dnf="dnf install gh")))
+    else:
+        r = subprocess.run([gh, "auth", "status"], capture_output=True, text=True)
+        out.append(("OK", "gh", f"{gh}, logged in") if r.returncode == 0
+                   else ("WARN", "gh", "installed but not logged in; install: gh auth login"))
+    musl = "alpine" in {rel.get("ID", "")} | set(rel.get("ID_LIKE", "").split()) or "musl" in rel.get("ID", "")
+    libc = "musl" if musl else ("n/a (macOS)" if sys.platform == "darwin" else "glibc")
+    out.append(("OK", "libc", f"{libc}{' (' + rel['PRETTY_NAME'] + ')' if rel.get('PRETTY_NAME') else ''}"))
+
+    claude = which("claude") or next(iter(sorted(home.glob(
+        ".vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude"))), None)
+    item(claude, "claude (Claude Code)", str(claude), "install: see https://claude.com/claude-code")
+    oc = which("opencode")
+    if oc:
+        wrap = Path(oc).parent / "opencode-bin"
+        out.append(("OK", "opencode", f"{oc}" + (f" (a wrapper; the binary is {wrap})" if wrap.exists() else "")))
+    else:
+        out.append(("MISSING", "opencode", "install: see https://opencode.ai (only if it is the implementer harness)"))
+
+    item(which("rtk"), "RTK extra (rtk)", which("rtk") or "", "install: see the RTK project's README (cargo or a release binary)")
+    runner = which("serena") or which("uvx") or which("uv")
+    item(runner, "Serena extra (serena or uv/uvx)", runner or "", hint(apk="apk add uv", apt="pipx install uv",
+                                                                       brew="brew install uv", dnf="pipx install uv",
+                                                                       other="pipx install uv"))
+    out.append(("OK", "Context7 extra (CONTEXT7_API_KEY)", "is set") if os.environ.get("CONTEXT7_API_KEY")
+               else ("WARN", "Context7 extra (CONTEXT7_API_KEY)", "not set; works with lower limits; "
+                     "set it in your shell profile (never in the repo)"))
+    out.append(("OK", "DeepWiki extra", "needs nothing"))
+
+    node, npx = which("node"), which("npx")
+    item(node and npx, "Playwright extra (node and npx)", f"{node}, {npx}",
+         "missing " + " and ".join(n for n, f in (("node", node), ("npx", npx)) if not f) + "; "
+         + hint(apk="apk add nodejs npm", apt="apt install nodejs npm", brew="brew install node", dnf="dnf install nodejs npm"))
+    system = [b for b in ("chromium", "chromium-browser") if which(b)]
+    if musl:
+        if system:
+            out.append(("OK", "Playwright extra (browser)", f"musl: use the system {system[0]}: pass "
+                        f"--executable-path {which(system[0])} --headless --no-sandbox (--no-sandbox is needed as root; "
+                        "Playwright's own downloads are glibc builds; verified on Alpine with Chromium 156)"))
+        else:
+            out.append(("MISSING", "Playwright extra (browser)", "musl: Playwright's downloaded browsers are glibc "
+                        "builds and can't run; " + hint(apk="apk add chromium", other="install chromium")))
+    else:
+        cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+        roots = [Path(cache)] if cache else [home / ".cache/ms-playwright", home / "Library/Caches/ms-playwright"]
+        pw = next((str(r) for r in roots if r.is_dir() and any(r.glob("chromium*"))), None)
+        chrome = next((which(b) for b in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser") if which(b)), None)
+        found = pw or chrome
+        item(found, "Playwright extra (browser)", f"{found}", "no Playwright browser or system Chrome; install: "
+             "npx playwright install chromium")
+    return out
+
+
+def cmd_survey(a) -> int:
+    items = survey_items(a.os_release)
+    for status, name, detail in items:
+        print(f"  {status:<8} {name}: {detail}")
+    missing = sum(1 for s, *_ in items if s == "MISSING")
+    print(f"{missing} missing, {sum(1 for s, *_ in items if s == 'WARN')} to look at. Read-only: nothing was "
+          "installed. Any install is machine-wide; ask the owner before running one.")
+    return 0
 
 
 def find_project_root() -> Path:
@@ -1096,6 +1214,27 @@ def print_quick(rep: Report, a, root: Path):
 # sync
 # --------------------------------------------------------------------------
 
+def migrate_project_json(root: Path, master: Path) -> list[str]:
+    """Add template keys the project lacks and drop retired ones; never touch an existing value or an unknown key."""
+    pj = root / "docs/agents/project.json"
+    if not pj.exists():
+        return []
+    cfg = json.loads(pj.read_text())
+    tpl = json.loads((master / "template/docs/agents/project.json").read_text())
+    lines = []
+    for k, v in tpl.items():
+        if k not in cfg:
+            cfg[k] = v
+            lines.append(f"  project.json: added {k} = {json.dumps(v)}")
+    for k, ver in RETIRED_KEYS.items():
+        if k in cfg:
+            del cfg[k]
+            lines.append(f"  project.json: removed {k} (retired in {ver})")
+    if lines:
+        pj.write_text(json.dumps(cfg, indent=2) + "\n")
+    return lines
+
+
 def cmd_sync(a) -> int:
     root = find_project_root()
     mpath = root / MANIFEST
@@ -1147,6 +1286,10 @@ def cmd_sync(a) -> int:
                master_commit=master_commit(master), master_repo=master_repo(master),
                synced=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
     mpath.write_text(json.dumps(man, indent=2) + "\n")
+    key_lines = migrate_project_json(root, master)
+    ign = Report()
+    ensure_folders(root, ign)
+    key_lines += [f"  gitignore {m}" for l, m in ign.lines if l == "FIXED"]
     print(f"Contract {vstr(local_v)} → {vstr(contract_version(root / CONTRACT))}: {len(updated)} updated, "
           f"{len(added)} added, {len(removed)} removed, {len(conflicts)} left alone (edited by hand).")
     for rel in removed:
@@ -1155,6 +1298,8 @@ def cmd_sync(a) -> int:
         print(f"  updated  {rel}")
     for rel in added:
         print(f"  added    {rel}")
+    for line in key_lines:
+        print(line)
     for rel in conflicts:
         print(f"  CONFLICT {rel}: edited by hand; move the project-specific part to docs/agents/project.md, "
               f"then delete the file and re-run sync")
@@ -1182,6 +1327,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("extras", help="list, enable or disable optional extras (project scope only)")
     s.add_argument("action", choices=["list", "enable", "disable"]); s.add_argument("name", nargs="?")
     s.add_argument("--roles", help="comma-separated; default: the extra's usual roles")
+    s = sub.add_parser("survey", help="read-only: what this machine has for Baton and its extras")
+    s.add_argument("--os-release", default="/etc/os-release", help=argparse.SUPPRESS)
     s = sub.add_parser("sync"); s.add_argument("--master"); s.add_argument("--accept-major", action="store_true")
     a = p.parse_args(argv)
     if a.cmd == "install":
@@ -1190,6 +1337,8 @@ def main(argv=None) -> int:
         return cmd_check(a)
     if a.cmd == "smoke":
         return cmd_smoke(a)
+    if a.cmd == "survey":
+        return cmd_survey(a)
     if a.cmd == "extras":
         return cmd_extras(a)
     return cmd_sync(a)
