@@ -31,8 +31,9 @@ Syncs the agent contract (baton) from <from> to <to> (master commit <hash>).
   (<where, when>).
 - **What changed:** one line per DESIGN.md entry between the two versions.
 - **Verify command:** `<command>` → <result>
-- **Untouched:** `docs/agents/project.md`, `project.json` and
-  `CODING_STANDARDS.md` (project-owned).
+- **Untouched:** `docs/agents/project.md` and `CODING_STANDARDS.md`
+  (project-owned). `project.json` only gains missing template keys and loses
+  retired ones, and `.gitignore` gains missing entries; list each in the PR.
 - **After it lands:** `main` gets merged into every open `spec/*` and
   `batch/*` branch.
 - **Merge:** the owner merges this PR on GitHub. The contract applies only

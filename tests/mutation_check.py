@@ -263,7 +263,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "suite) runs as `python3 tools/agents/job.py run --name verify", "suite) runs as `python3 tools/agents/run.py --name verify"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 5.1", "Contract-Version: 5.0"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 5.2", "Contract-Version: 5.1"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -275,6 +275,11 @@ MUTATIONS = [
     ("sync rewrites project.json every time", S, "    if lines:\n        pj.write_text", "    if True:\n        pj.write_text"),
     ("sync skips the project.json migration", S, "    key_lines = migrate_project_json(root, master)", "    key_lines = []"),
     ("sync skips the gitignore check", S, "    ensure_folders(root, ign)\n", ""),
+    # contract 5.2: sync re-execs a changed setup.py
+    ("sync never re-execs a changed setup.py", S, "    if mine.resolve() == Path(__file__).resolve() and", "    if False and"),
+    ("sync re-execs even when setup.py is unchanged", S, "and str(mine.relative_to(root)) in updated + added:", "and True:"),
+    ("sync re-exec skips the per-file summary", S, "        print_sync_summary(vstr(local_v), new_v, updated, added, removed, conflicts, [])\n", ""),
+    ("sync re-exec drops the arguments", S, "str(mine), *sys.argv[1:]])", "str(mine)])"),
     ("serena cache not ignored", S, '".serena": "Serena cache (baton)",', ""),
     ("smoke child lacks the marker variable", S, 'BATON_SMOKE_MARK=str(workdir / "ticket.marker"),', ""),
     ("ticket allowlist judged without the marker", S, 'allowed = (workdir / "ticket.marker").exists()', "allowed = True"),

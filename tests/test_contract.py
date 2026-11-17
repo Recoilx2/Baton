@@ -866,6 +866,36 @@ class Setup(unittest.TestCase):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         return self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
 
+    def test_sync_re_execs_when_setup_py_changed_and_not_otherwise(self):
+        self.installed()
+        mine = self.proj / "tools/agents/setup.py"
+        argv = ["setup.py", "sync", "--accept-major"]
+        with mock.patch.object(setup, "__file__", str(mine)), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(setup.os, "execv") as execv, \
+                mock.patch.object(setup, "find_project_root", return_value=self.proj):
+            with contextlib.redirect_stdout(io.StringIO()):
+                setup.cmd_sync(argparse.Namespace(master=str(self.master), accept_major=True))
+            execv.assert_not_called()           # nothing differs
+            self.setup_py.write_text(self.setup_py.read_text() + "\n# newer\n")
+            out = io.StringIO()
+            execv.side_effect = SystemExit          # a real exec never returns
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+                setup.cmd_sync(argparse.Namespace(master=str(self.master), accept_major=True))
+            execv.side_effect = None
+            execv.assert_called_once_with(sys.executable, [sys.executable, str(mine), "sync", "--accept-major"])
+            self.assertIn("1 updated", out.getvalue())
+            self.assertIn("  updated  tools/agents/setup.py", out.getvalue(), "file lines printed before the exec")
+            self.assertIn("re-running sync with the new copy", out.getvalue())
+            self.assertEqual(mine.read_text(), self.setup_py.read_text())
+            man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
+            self.assertEqual(man["files"]["tools/agents/setup.py"], setup.sha(mine), "manifest written before re-exec")
+            execv.reset_mock()
+            self.setup_py.write_text(self.setup_py.read_text() + "\n# newer again\n")
+            with mock.patch.object(setup, "__file__", str(self.tmp / "elsewhere.py")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                setup.cmd_sync(argparse.Namespace(master=str(self.master), accept_major=True))
+            execv.assert_not_called()           # not the running script
+
     def test_sync_adds_missing_template_keys_and_prints_each(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
