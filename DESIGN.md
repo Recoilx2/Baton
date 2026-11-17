@@ -104,6 +104,13 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Sync re-runs itself when `setup.py` changed (2026-11-17, contract 5.2).**
+  MINOR. Sync replaced `tools/agents/setup.py` but kept running the old code
+  in memory, so steps new in the newer version (the 5.1 `project.json`
+  migration and `.gitignore` entries) were skipped until a second sync. After
+  writing the manifest, sync now prints the copy summary and re-execs the
+  project's new `setup.py` with the same arguments when the copy updated or
+  added it. The second run finds nothing differing, so it never loops.
 - **Sync migrates `project.json`; smoke proves `ticket.py` by file; `.serena/`
   ignored (2026-11-16, contract 5.1).** MINOR. `project.json` is the project's,
   but a sync that leaves it alone left the 5.0 keys to be added by hand. Sync

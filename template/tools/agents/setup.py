@@ -1235,6 +1235,22 @@ def migrate_project_json(root: Path, master: Path) -> list[str]:
     return lines
 
 
+def print_sync_summary(old_v, new_v, updated, added, removed, conflicts, key_lines) -> None:
+    print(f"Contract {old_v} → {new_v}: {len(updated)} updated, "
+          f"{len(added)} added, {len(removed)} removed, {len(conflicts)} left alone (edited by hand).")
+    for rel in removed:
+        print(f"  removed  {rel} (retired from the master copy)")
+    for rel in updated:
+        print(f"  updated  {rel}")
+    for rel in added:
+        print(f"  added    {rel}")
+    for line in key_lines:
+        print(line)
+    for rel in conflicts:
+        print(f"  CONFLICT {rel}: edited by hand; move the project-specific part to docs/agents/project.md, "
+              f"then delete the file and re-run sync")
+
+
 def cmd_sync(a) -> int:
     root = find_project_root()
     mpath = root / MANIFEST
@@ -1286,23 +1302,19 @@ def cmd_sync(a) -> int:
                master_commit=master_commit(master), master_repo=master_repo(master),
                synced=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
     mpath.write_text(json.dumps(man, indent=2) + "\n")
+    new_v = vstr(contract_version(root / CONTRACT))
+    mine = root / "tools/agents/setup.py"
+    if mine.resolve() == Path(__file__).resolve() and str(mine.relative_to(root)) in updated + added:
+        # This process still runs the old code; a second run does the steps the new version added.
+        print_sync_summary(vstr(local_v), new_v, updated, added, removed, conflicts, [])
+        print("  setup.py itself changed; re-running sync with the new copy.")
+        sys.stdout.flush()
+        os.execv(sys.executable, [sys.executable, str(mine), *sys.argv[1:]])
     key_lines = migrate_project_json(root, master)
     ign = Report()
     ensure_folders(root, ign)
     key_lines += [f"  gitignore {m}" for l, m in ign.lines if l == "FIXED"]
-    print(f"Contract {vstr(local_v)} → {vstr(contract_version(root / CONTRACT))}: {len(updated)} updated, "
-          f"{len(added)} added, {len(removed)} removed, {len(conflicts)} left alone (edited by hand).")
-    for rel in removed:
-        print(f"  removed  {rel} (retired from the master copy)")
-    for rel in updated:
-        print(f"  updated  {rel}")
-    for rel in added:
-        print(f"  added    {rel}")
-    for line in key_lines:
-        print(line)
-    for rel in conflicts:
-        print(f"  CONFLICT {rel}: edited by hand; move the project-specific part to docs/agents/project.md, "
-              f"then delete the file and re-run sync")
+    print_sync_summary(vstr(local_v), new_v, updated, added, removed, conflicts, key_lines)
     return 1 if conflicts else 0
 
 
