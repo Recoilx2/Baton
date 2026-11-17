@@ -152,12 +152,11 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 ### Playwright
 - what: browser control through MCP; about 25 tools [unverified].
 - roles: implementer, reviewer, on web or UI projects only.
-- install: the OpenCode config page's own example runs `["bunx", "@playwright/mcp"]` [verified: opencode.ai/docs/config];
-  `npx` was tried only through Claude Code (the server starts), not through OpenCode. On the Alpine (musl) sandbox every browser launch fails (the cached chromium is a glibc build); see the Claude Code profile [verified: smoke test 2026-11-16]. Browsers are a machine-wide binary, inert until a project enables them.
-- verify: the smoke test has the harness call one Playwright tool.
+- install: the OpenCode config page's own example runs `["bunx", "@playwright/mcp"]` [verified: opencode.ai/docs/config]; `npx @playwright/mcp@latest` also works through OpenCode [verified: smoke test 2026-11-16]. Browsers are a machine-wide binary, inert until a project enables them. On Alpine (musl) the Playwright-managed chromium is a glibc build and cannot run; use the system Chromium through `--executable-path /usr/bin/chromium --headless`, plus `--no-sandbox` when running as root [verified: smoke test 2026-11-16, Chromium 156].
+- verify: the smoke test has the harness call one Playwright tool; the log shows `browser_navigate` to example.com answered [verified: smoke test 2026-11-16].
 - needs: Node or Bun and a browser download.
 - session-start: "When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in the verify command, and a manual click-through is never evidence." (Our wording: the design had the rule but no line.)
-- project-scope: `opencode.json` `mcp.servers.playwright = {"type": "local", "command": ["npx", "@playwright/mcp@latest"]}`.
+- project-scope: `opencode.json` `mcp.servers.playwright = {"type": "local", "command": ["npx", "@playwright/mcp@latest", "--executable-path", "/usr/bin/chromium", "--headless", "--no-sandbox"]}` [verified: smoke test 2026-11-16]; the executable-path and sandbox flags are for Alpine as root.
 
 ## Not offered
 

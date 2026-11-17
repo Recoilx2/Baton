@@ -155,11 +155,11 @@ allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` an
 ### Playwright
 - what: browser control through MCP; about 25 tools [unverified].
 - roles: implementer, reviewer, on web or UI projects only.
-- install: `npx @playwright/mcp@latest` [verified: smoke test 2026-11-16]: the server starts. Browsers are a machine-wide binary, inert until a project enables it. It FAILED its tool call on the Alpine (musl) sandbox: the default browser `chrome` is not at `/opt/google/chrome/chrome`, and the Playwright-managed chromium in the shared cache is a glibc build that cannot execute on musl (`spawn .../chromium-1254/chrome-linux64/chrome ENOENT`, no `/lib/ld-linux*`). A real platform limit, not a setup fault; use a glibc host or skip the extra there. `--browser chromium --headless --no-sandbox` and `PLAYWRIGHT_BROWSERS_PATH` were tried without success.
-- verify: the smoke test has the harness call one Playwright tool (`browser_navigate`, unverified name).
+- install: `npx @playwright/mcp@latest` [verified: smoke test 2026-11-16]: the server starts. Browsers are a machine-wide binary, inert until a project enables it. On glibc hosts the Playwright-managed browser works as is. On Alpine (musl) the Playwright-managed chromium is a glibc build and cannot execute (`spawn .../chrome ENOENT`); use the system Chromium (`apk add chromium`, owner's call) through `--executable-path /usr/bin/chromium --headless`, plus `--no-sandbox` when running as root [verified: smoke test 2026-11-16, Chromium 156: the Playwright tool call answered].
+- verify: the smoke test has the harness call one Playwright tool; passed on Claude Code with the allowlist entry `mcp__playwright` [verified: smoke test 2026-11-16]. The run log records only the result line, so the exact tool name the harness called is [unverified] there (OpenCode's log names `browser_navigate`).
 - needs: Node and a browser download.
 - session-start: "When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in the verify command, and a manual click-through is never evidence." (Our wording: the design had the rule but no line.)
-- project-scope: `.mcp.json` stdio entry `{"command": "npx", "args": ["@playwright/mcp@latest"]}`.
+- project-scope: `.mcp.json` stdio entry `{"type": "stdio", "command": "npx", "args": ["@playwright/mcp@latest", "--executable-path", "/usr/bin/chromium", "--headless", "--no-sandbox"]}`; drop `--executable-path` on a glibc host with Playwright's own browser, and add `mcp__playwright` to `--allowedTools` [verified: smoke test 2026-11-16].
 
 ## Not offered
 
