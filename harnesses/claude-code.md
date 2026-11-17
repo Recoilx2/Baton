@@ -46,16 +46,16 @@ claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts non
   "--permission-prompts", "none"]
 ```
 
-Whether an enterprise policy restricts these flags [unverified]; the smoke test shows it.
+Run with the extension's binary (full path) on the sandbox machine, this exact shape ran headless with no policy refusal: `--allowedTools` and `--permission-prompts none` were accepted, exit 0 [verified: smoke test 2026-11-16]. Whether the owner's own enterprise policy differs is still decided per machine by the smoke test.
 
 ## Permission allowlist
 
 Narrow, never blanket. Syntax: `Bash(<prefix> *)`, the trailing ` *` is a prefix match;
 the space before `*` matters (`Bash(git diff *)` does not match `git diff-index`)
-[verified: headless docs]. Allow: `ticket.py`, `setup.py check` (the session-start check
+[verified: headless docs]. `Bash(<verify command> *)` also matches the bare verify command with no arguments [verified: smoke test 2026-11-16]. Allow: `ticket.py`, `setup.py check` (the session-start check
 and the smoke probe), `git`, the project's verify command, language tooling the project
 needs, plus `Read`, `Edit`, `Write`. Anything else (for example `curl`, `touch`) is denied
-under `--permission-prompts none`. `Bash(git *)` includes `git push`; the git hooks
+under `--permission-prompts none` (`touch` refused, never prompted or hung [verified: smoke test 2026-11-16]). `Bash(git *)` includes `git push`; the git hooks
 (`core.hooksPath`) keep pushes off `main`. For a persistent setting instead of a flag,
 `permissions.allow` in `.claude/settings.json` takes the same rule syntax [verified: headless
 docs link to the settings reference; not read in full].
@@ -75,7 +75,7 @@ every shell command (shell state doesn't persist) [verified: README, 4.x runs].
 
 ## Exit codes
 
-0 on success, nonzero when the run fails; SIGTERM exits 143 and records no result for
+0 on success (a clean run, even one where a denied call was reported), an invalid flag exits 1 [verified: smoke test 2026-11-16]; nonzero when the run fails; SIGTERM exits 143 and records no result for
 the interrupted turn; send SIGINT to end a turn first [verified: headless docs]. A
 failure inside the run (for example missing auth) is printed as the result on stdout.
 
@@ -98,27 +98,27 @@ returns the session ID and cost [verified: headless docs].
   `command`, `args`, `env`, `url` and `headers`; an unset variable leaves the literal text in
   place [verified: same page].
 - Interactive sessions ask before using a project server; `claude -p` loads them without asking
-  [verified: same page].
+  [verified: same page; [verified: smoke test 2026-11-16]: `.mcp.json` servers loaded and answered with no approval step].
 
 ## Extras
 
 Enable only in `.mcp.json` of the project. Never `claude mcp add --scope user` and never
 `rtk init -g` without the owner's explicit OK. In headless mode MCP tools also need an
-allowlist entry (`mcp__<server>`) [unverified syntax; confirm with the smoke test].
+allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` and `deepwiki` tools run [verified: smoke test 2026-11-16]; without it they are denied.
 
 ### RTK
 - what: filters and compacts shell output before it reaches the model.
 - roles: implementer, only where no hook is needed.
 - install: `rtk init` installs a Claude Code hook [verified: `rtk init --help`].
 - verify: `rtk --version`; the smoke test also checks the verify command's last line is unfiltered.
-- needs: a hook. Unavailable where hooks are managed-only (project hooks never run).
+- needs: a hook. Unavailable where hooks are managed-only (project hooks never run). Enabled anyway, the smoke test passed (`rtk --version` runs, the verify command's last line unfiltered), but vacuously: with no hook RTK filters nothing, so a pass here does not show RTK is active [verified: smoke test 2026-11-16].
 - session-start: none (empty).
 - project-scope: needs a hook, so unavailable where hooks are managed-only. Evidence must come from unfiltered output wherever RTK is on.
 
 ### Serena
 - what: symbol-aware code search and edits over language servers; about 20+ tools [unverified count].
 - roles: implementer, reviewer.
-- install: `serena` on PATH, for example via `uv tool install` from the Serena project [unverified for this machine].
+- install: `serena` on PATH, for example via `uv tool install` from the Serena project [unverified for this machine; not tested in the 2026-11-16 smoke run: `serena` was not on PATH and `uv tool install` writes outside the project].
 - verify: `serena --help` runs; the smoke test has the harness call one Serena tool.
 - needs: Python/uv and a language server per language.
 - session-start: "Activate the project in Serena and use it for symbol search and edits."
@@ -132,7 +132,7 @@ allowlist entry (`mcp__<server>`) [unverified syntax; confirm with the smoke tes
 - what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].
 - roles: orchestrator (for specs), implementer.
 - install: nothing local; remote server `https://mcp.context7.com/mcp` [verified: same page].
-- verify: the smoke test has the harness call `resolve-library-id`.
+- verify: the smoke test has the harness call `resolve-library-id` [verified: smoke test 2026-11-16]: answered with no key set (the check only WARNs that `CONTEXT7_API_KEY` is unset). Project entry without the `headers` block works; with the block and the variable unset the literal `${CONTEXT7_API_KEY}` would be sent, so add `headers` only once the key exists.
 - needs: a key is optional but recommended, passed as `Authorization: Bearer <key>` [verified: same page].
   Use the variable `CONTEXT7_API_KEY` and reference it as `"Authorization": "Bearer ${CONTEXT7_API_KEY}"`
   in `.mcp.json` [`${VAR}` expansion in headers verified: Claude Code MCP docs; the name `CONTEXT7_API_KEY`
@@ -146,8 +146,8 @@ allowlist entry (`mcp__<server>`) [unverified syntax; confirm with the smoke tes
 ### DeepWiki
 - what: questions about public repositories' docs; 3 tools, no key [unverified; from the design].
 - roles: orchestrator.
-- install: nothing local; remote server `https://mcp.deepwiki.com/mcp` [unverified].
-- verify: the smoke test has the harness call one DeepWiki tool (`read_wiki_structure`, unverified name).
+- install: nothing local; remote server `https://mcp.deepwiki.com/mcp` [verified: smoke test 2026-11-16]: connected from the project `.mcp.json` as `{"type": "http", "url": ...}`, no key.
+- verify: the smoke test has the harness call one DeepWiki tool [verified: smoke test 2026-11-16]: a tool answered (the tool name was not recorded; `read_wiki_structure` still unverified).
 - needs: network; public repositories only.
 - session-start: "When researching or comparing an external library or project, ask DeepWiki before reading its source."
 - project-scope: `.mcp.json` entry with `"type": "http"` and that URL.
@@ -155,7 +155,7 @@ allowlist entry (`mcp__<server>`) [unverified syntax; confirm with the smoke tes
 ### Playwright
 - what: browser control through MCP; about 25 tools [unverified].
 - roles: implementer, reviewer, on web or UI projects only.
-- install: `npx @playwright/mcp@latest` [unverified]; browsers are a machine-wide binary, inert until a project enables it.
+- install: `npx @playwright/mcp@latest` [verified: smoke test 2026-11-16]: the server starts. Browsers are a machine-wide binary, inert until a project enables it. It FAILED its tool call on the Alpine (musl) sandbox: the default browser `chrome` is not at `/opt/google/chrome/chrome`, and the Playwright-managed chromium in the shared cache is a glibc build that cannot execute on musl (`spawn .../chromium-1254/chrome-linux64/chrome ENOENT`, no `/lib/ld-linux*`). A real platform limit, not a setup fault; use a glibc host or skip the extra there. `--browser chromium --headless --no-sandbox` and `PLAYWRIGHT_BROWSERS_PATH` were tried without success.
 - verify: the smoke test has the harness call one Playwright tool (`browser_navigate`, unverified name).
 - needs: Node and a browser download.
 - session-start: "When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in the verify command, and a manual click-through is never evidence." (Our wording: the design had the rule but no line.)
