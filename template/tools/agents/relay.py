@@ -40,6 +40,7 @@ import io
 import json
 import os
 import re
+import shlex
 
 import shutil
 import signal
@@ -60,6 +61,8 @@ FAILURES_TO_HALT = 2
 SESSION_LIMIT = "8h"        # safety timeout for one session; plumbing, not a process rule
 KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
 RETRY_SLEEPS = (30, 60, 120)  # a failing gh read gets three more tries, backing off each time
+NO_HARNESS = ("no implementer harness: set roles.implementer in docs/agents/project.json "
+              "(the setup session does this), or pass --harness <name>")
 INSTRUCTIONS = ("Follow AGENTS.md and the bt-work skill (if your tool can't load skills, read "
                 ".agents/skills/bt-work/SKILL.md). Do this one job only. When it is done, or you are "
                 "stuck, hand off (`python3 tools/agents/ticket.py handoff`) and exit.")
@@ -182,6 +185,22 @@ def role_config(ctx) -> dict:
 
 def harness_of(ctx) -> str:
     return role_config(ctx).get("harness", "")
+
+
+def model_args_of(role: dict) -> list[str]:
+    """A role's model_args as argv words: the old string form is shell-split."""
+    raw = (role or {}).get("model_args") or []
+    return shlex.split(raw) if isinstance(raw, str) else list(raw)
+
+
+def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[str]:
+    """The child's argv: the bare identity, plus --harness when no role table can name it."""
+    argv = [sys.executable, str(Path(__file__).resolve()), "start", "--as", sig, "--every", str(a.every),
+                "--limit", a.limit]
+    argv += ["--max-jobs", str(max_jobs)] if max_jobs else []
+    if not (ctx.project.get("roles") or {}).get("implementer"):
+        argv += ["--harness", harness]       # the child has only the stripped identity
+    return argv
 
 
 def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
@@ -403,7 +422,7 @@ class Relay:
             seq = files.next_seq()
             prompt_file = write_prompt(files, self.sig, job_text, seq)
             log = files.work / f"{seq}.log"
-            model_args = self.role.get("model_args") or []
+            model_args = model_args_of(self.role)
             argv = project_setup.build_command(command_template(ctx, self.role.get("harness", ""), model_args),
                                                prompt_file.read_text(), str(prompt_file), model_args)
             files.update(state="running", job=job.clip(job_text, 80), seq=seq, started=time.time(), log=files.rel(log))
@@ -439,7 +458,12 @@ class Relay:
 # Commands
 # --------------------------------------------------------------------------
 
-def preflight(ctx, sig: str | None) -> tuple[str, Files, dict]:
+def preflight(ctx, sig: str | None, harness: str | None = None) -> tuple[str, Files, dict, str]:
+    """`harness` is the explicit --harness for a project with no role table.
+
+    ctx.sig still holds the original --as / AGENT_SIGNATURE here, so an old long
+    signature can name the harness before need_sig() strips it to an identity.
+    """
     try:
         sig = ctx.need_sig()
     except ticket.ContractError as e:
@@ -447,8 +471,10 @@ def preflight(ctx, sig: str | None) -> tuple[str, Files, dict]:
     if ticket.role_of(sig) != "implementer":
         raise Refused("a relay runs implementer sessions; sign as implementer#<n>")
     role = role_config(ctx)
-    harness = harness_of(ctx)
-    argv = command_template(ctx, harness, role.get("model_args"))
+    harness = (harness or "").strip() or harness_of(ctx)
+    if not harness:
+        raise Refused(NO_HARNESS)
+    argv = command_template(ctx, harness, model_args_of(role))
     smoke_line_needed(ctx.root, harness)
     path = child_env(ctx.root, sig)["PATH"]
     if not shutil.which(argv[0], path=path):
@@ -458,21 +484,21 @@ def preflight(ctx, sig: str | None) -> tuple[str, Files, dict]:
     files = Files(ctx.root, ticket.identity_of(sig))
     if files.holder():
         raise Refused(f"{files.ident} is already running (pid {files.holder()})")
-    return sig, files, role
+    return sig, files, role, harness
 
 
 def cmd_start(ctx, a) -> int:
     limit = job.parse_duration(a.limit)
-    sig, files, role = preflight(ctx, ctx.sig)
+    sig, files, role, harness = preflight(ctx, ctx.sig, a.harness)
+    role = dict(role)
+    role.setdefault("harness", harness)         # the child has no role table to fall back on
     say(f"relay {files.ident}: {role.get('harness', '?')}, model {role.get('model', '?')}, "
         f"effort {role.get('effort', '?')}")
     max_jobs = 1 if a.once else a.max_jobs
     if a.detach:
         files.work.mkdir(parents=True, exist_ok=True)
         log = files.work / "relay.log"
-        argv = [sys.executable, str(Path(__file__).resolve()), "start", "--as", sig, "--every", str(a.every),
-                "--limit", a.limit]
-        argv += ["--max-jobs", str(max_jobs)] if max_jobs else []
+        argv = detach_argv(ctx, a, sig, harness, max_jobs)
         proc = job.detach(argv, log, ctx.root)
         for _ in range(100):                        # the child takes the lock within moments
             if files.holder() == proc.pid or proc.poll() is not None:
@@ -570,6 +596,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("start", help="run implementer sessions for the jobs `next` names")
     ident(s)
+    s.add_argument("--harness", help="launch harness when roles.implementer is unset (else read from --as)")
     s.add_argument("--detach", action="store_true", help="run in the background; prints one line")
     s.add_argument("--once", action="store_true", help="one session, then exit")
     s.add_argument("--max-jobs", type=int, help="exit after this many sessions")

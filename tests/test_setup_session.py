@@ -754,6 +754,30 @@ class SmokeExtras(SmokeBase):
         setup.check_roles(self.proj, rep)
         self.assertEqual(rep.lines, [], "a usable table is quiet")
 
+    def test_check_warns_when_both_roles_share_an_unlisted_harness(self):
+        self.set_config(roles={
+            "orchestrator": {"harness": "Shared", "model": "o", "effort": "default"},
+            "implementer": {"harness": "Shared", "model": "m", "effort": "high"}})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        self.assertIn("roles.implementer.harness 'Shared' isn't a key of harness_commands",
+                      "\n".join(m for l, m in rep.lines if l == "WARN"))
+
+    def test_check_warns_when_model_args_is_not_a_list_of_strings(self):
+        for bad in ("-m m-fake", ["-m", 3], {"m": "fake"}):
+            with self.subTest(bad=bad):
+                self.set_config(roles={"implementer": {
+                    "harness": "Fake", "model": "m-fake", "effort": "high", "model_args": bad}})
+                rep = setup.Report()
+                setup.check_roles(self.proj, rep)
+                self.assertIn("roles.implementer.model_args must be a list of strings",
+                              "\n".join(m for l, m in rep.lines if l == "WARN"))
+        self.set_config(roles={"implementer": {
+            "harness": "Fake", "model": "m-fake", "effort": "high", "model_args": ["-m", "m-fake"]}})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        self.assertEqual(rep.lines, [], "a proper list is quiet")
+
     def test_check_reports_a_missing_headless_binary(self):
         self.set_config(harness_commands={"Ghost": ["definitely-not-a-binary-xyz", "{prompt}"]})
         quick = self.py("check", "--quick")
