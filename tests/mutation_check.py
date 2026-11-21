@@ -331,7 +331,7 @@ MUTATIONS = [
     ("survey wants no node", S, 'item(node and npx, "Playwright extra (node and npx)"', 'item(True, "Playwright extra (node and npx)"'),
     ("survey accepts uv alone for Serena", S, 'runner = which("serena") or which("uvx") or which("uv")', 'runner = which("serena")'),
     ("survey command unreachable", S, '    if a.cmd == "survey":\n        return cmd_survey(a)', '    if a.cmd == "survey":\n        return 1'),
-    ("README skips the survey", "README.md", "`python3 <path-to-baton>/template/tools/agents/setup.py survey`", "`python3 <path-to-baton>/template/tools/agents/setup.py check`"),
+    ("setup skill skips the survey", "setup/SKILL.md", "`python3 <path-to-baton>/template/tools/agents/setup.py survey`", "`python3 <path-to-baton>/template/tools/agents/setup.py check`"),
     ("setup report drops the Machine line", "template/docs/agents/templates/report.md", "**Machine:**", "**Hardware:**"),
     ("relay loop unreachable", L, '"approved-batch-two-harness": "relay"', '"approved-batch-two-harness": "batch"'),
     # review fixes: shared parser and command rule, smoke requirement, session limit
