@@ -1484,15 +1484,24 @@ def owner_answered(comments: list[dict]) -> bool:
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
 
 
+LIST_COMMENTS_CAP = 100     # a gh list's `--json comments` holds at most the last 100
+
+
+def comments_truncated(issue: dict) -> bool:
+    """Might a listed issue's comments be cut off? Only then is a `view` worth it."""
+    return len(issue.get("comments") or []) >= LIST_COMMENTS_CAP
+
+
 def full_comment_issues(ctx, issues: list[dict], by_n: dict) -> list[dict]:
     """Re-read only the issues whose comments decide a job. A gh list's
     `--json comments` holds the last 100, which can hide a claim or a Batch."""
     out = []
     for i in issues:
         statuses = status_of(i.get("labels"), ctx.labels)
-        if "spec" in label_names(i["labels"]) or any(
-                s in OWNER_STATES or s in ("in-progress", "needs-review", "landed-on-integration")
-                for s in statuses):
+        relevant = "spec" in label_names(i["labels"]) or any(
+            s in OWNER_STATES or s in ("in-progress", "needs-review", "landed-on-integration")
+            for s in statuses)
+        if relevant and comments_truncated(i):
             i = by_n[i["number"]] = ctx.issue(i["number"])
         out.append(i)
     return out
@@ -1814,7 +1823,7 @@ def cmd_stale(ctx, a):
                          "--json", "number,title,labels,comments,state"]) or []
     # A list's --json comments stops at 100, and claims, handoffs and batch notes
     # can be older than that: re-read the open tickets with view before deciding.
-    issues = [ctx.issue(i["number"]) for i in listed]
+    issues = [ctx.issue(i["number"]) if comments_truncated(i) else i for i in listed]
     heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
              ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
     stale = []
