@@ -9,10 +9,11 @@ diagnose before fixing, research what you don't know, plan before building,
 prove "done", and stop and ask rather than repeat a fix that failed.
 
 - **Roles.** Each session is the orchestrator or the implementer; the owner
-  (or orchestrator) says which. Sign as `<role> · <harness> · <model>`,
-  where `<model>` is a short display name ("Opus 5.5"). `AGENT_SIGNATURE` is
-  per session and per sub-agent, set at launch or passed as `--as`; it isn't
-  a project setting. One session may play both roles with implementer
+  (or orchestrator) says which. Sign as `<role>` (or `<role>#<n>` for a tagged
+  sub-agent): `— implementer#2`. `AGENT_SIGNATURE` is per session and per
+  sub-agent, set at launch or passed as `--as`; it isn't a project setting.
+  The harness, model and effort for each role are in `project.json`'s `roles`
+  table, and `setup.py check --quick` prints them. One session may play both
   sub-agents; see `docs/agents/orchestrator.md`, which the orchestrator also
   reads. The owner is the architect.
 - **GitHub** is the only channel between roles; rules in

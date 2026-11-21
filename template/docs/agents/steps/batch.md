@@ -6,7 +6,7 @@ The owner approved a batch proposal, so they can leave until the end.
 creates the batch branch (`batch/<spec>-<time>`) from the spec's integration
 branch, records it on each ticket, and prints it. In two-harness mode, start
 the implementer's session for it: `python3 tools/agents/relay.py start
---detach --as "implementer#1 · <Harness> · <Model>"` (one relay per batch; one
+--detach --as implementer#1` (one relay per batch; one
 line comes back, and the owner's approval of the batch is the go-ahead). Never
 read its logs: the owner is told if it halts (below), and a session over its
 `--limit` (default 8h) is killed and counts as failed. Then keep following

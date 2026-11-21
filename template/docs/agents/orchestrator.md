@@ -25,8 +25,9 @@ You're in charge of the process. You don't write product code unless
 
 One session may play both roles by running implementers as sub-agents.
 
-- Each implementer sub-agent gets its own signature,
-  `implementer#<n> · <harness> · <model>`, and must not inherit yours.
+- Each implementer sub-agent gets its own signature, `implementer#<n>`, and
+  must not inherit yours. Which harness and model it uses is in `project.json`'s
+  `roles` table, printed by `setup.py check --quick`.
 - Shell state doesn't persist between tool calls, so a sub-agent exports
   `AGENT_SIGNATURE` in every shell command.
 - Sub-agents never start sub-agents.
@@ -40,7 +41,7 @@ The implementer is another harness, so nothing starts its session until you do.
 Never run a relay for the orchestrator: you are interactive only.
 
 - After the owner approves a batch (`steps/batch.md`), start one relay for it:
-  `python3 tools/agents/relay.py start --detach --as "implementer#1 · <Harness> · <Model>"`.
+  `python3 tools/agents/relay.py start --detach --as implementer#1`.
   For single "Build #n" jobs, start up to `max_parallel_implementers` relays
   (`implementer#1`, `#2`, …). Then follow step 3's wait rule.
 - `relay.py start --detach` prints one line. A session's output goes only to

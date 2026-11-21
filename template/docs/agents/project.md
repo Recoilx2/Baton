@@ -41,8 +41,8 @@ in `.claude/settings.local.json` (machine-local, gitignored; verified to put
 the shim first for the Bash tool); alternatively launch the CLI as
 `PATH="$PWD/tools/agents/guard:$PATH" claude`. `CLAUDE_ENV_FILE` is for
 hooks only, so it fails under a managed-hooks-only policy.
-AGENT_SIGNATURE (`<role> · <harness> · <model>`, `<model>` a short display
-name such as "Opus 5.5") is per session and per sub-agent, set at launch or
+AGENT_SIGNATURE (`<role>`, e.g. `implementer#2`) is per session and per
+sub-agent, set at launch or
 passed as `--as`: record how this harness sets it for a sub-agent. Shell state
 doesn't persist between tool calls, so a sub-agent exports it in every shell
 command. -->

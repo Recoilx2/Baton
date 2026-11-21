@@ -93,7 +93,8 @@ def handoff(status: str, pr: int | None = None, nxt: str = "Review the PR.",
 
 
 def pr_body(closes: int | None, part_of: int, sig: str = SIG_OC) -> str:
-    body = PR.replace("Part of #10", f"Part of #{part_of}").replace("— OpenCode · Muse Contributor 1.3", f"— {sig}")
+    body = PR.replace("Part of #10", f"Part of #{part_of}").replace(
+        "— implementer", f"— {ticket.identity_of(sig) or sig}")
     return body.replace("Closes #12", f"Closes #{closes}") if closes else body.replace("Closes #12\n", "")
 
 
@@ -681,7 +682,10 @@ class ReviewFindingsFixed(Sim):
         self.run_as(same_model, "review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Ran it."))
         approved = [c for c in self.g.items[pr]["comments"] if c["body"].startswith("Approved")][-1]
-        self.assertIn("Same harness and model as the author", approved["body"])
+        self.assertNotIn("Same harness and model as the author", approved["body"],
+                         "review independence is by role, not by model")
+        self.assertNotIn(" · ", ticket.parse_signature(approved["body"]),
+                         "ticket.py writes the role alone, not the long form it was given")
         self.run_as(same_model, "merge", str(pr))
         self.assertEqual(self.status(2), ["landed-on-integration"])
 
@@ -1479,7 +1483,7 @@ class RealRunFindings(Sim):
         ticket.Ctx.issue = stale_first
         try:
             with self.assertRaisesRegex(ticket.ContractError,
-                                        r"#2 was claimed first by implementer#1 · .*; run `ticket.py next` for another job"):
+                                        r"#2 was claimed first by implementer#1; run `ticket.py next` for another job"):
                 self.run_as(self.I2, "claim", "2")
         finally:
             ticket.Ctx.issue = real
