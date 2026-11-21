@@ -399,6 +399,7 @@ class Relay:
                                       "ticket or batch branch. The relay halted; the owner is told.")
             if failures >= FAILURES_TO_HALT:
                 return self.halt(f"{failures} sessions in a row failed", watch, log)
+            self.watch = None                           # progress was made: a later halt mustn't note this ticket
 
     def stopped(self, why: str) -> int:
         self.files.update(state="stopped", result=why)
