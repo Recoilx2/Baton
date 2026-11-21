@@ -1038,6 +1038,12 @@ def cmd_handoff(ctx, a):
             else:
                 why = f"verify failed on {short}: {rec.get('last_line') or '(no output)'}"
             raise ContractError(f"#{a.number}: {why}.\n{verify_hint()}")
+        if ticket_type(issue["body"]) in ("bug", "fix"):
+            missing = failing_test_proof(ctx, a.number, pr, claim)
+            if missing:
+                base = field(claim["body"], "Base") or pr["baseRefName"]
+                raise ContractError(f"#{a.number}: no failing-test proof on {pr['headRefName']} after {base}. "
+                                    f"{missing}\n{verify_hint()}")
     # The handed-off commit must be on GitHub, where the next agent starts from.
     st = re.search(r"branch\s+(\S+)\s+@\s+([0-9a-f]{7,40})", handoff_fields(text).get("State", ""))
     if not st:
@@ -1301,6 +1307,43 @@ def passing_receipt(root: Path, sha: str | None) -> dict | None:
     want = " ".join(verify_command(root).split())
     got = " ".join(str(rec.get("command") or "").split())
     return rec if got == want else None
+
+
+def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
+    """Bug and fix tickets need a failing receipt on an earlier, test-changing commit.
+
+    A passing receipt on the head only proves the final state. The earlier
+    commit must sit on this branch, after its base, and its diff must touch a
+    test path: that is proof the new test can fail. The return value is None
+    when proved, else the exact instruction for the implementer.
+    """
+    instruction = ("Commit the failing test first, run `python3 tools/agents/job.py verify` "
+                   "(it fails, and that's recorded), then commit the fix and verify again.")
+    root, r = ctx.root, ctx.r
+    head = pr.get("headRefOid") or ""
+    if not head:
+        return instruction
+    verify = " ".join(verify_command(root).split())
+    base = field(claim["body"], "Base") or pr["baseRefName"]
+    r.run(["git", "fetch", "--quiet", "origin", base, pr["headRefName"]], check=False)
+    for p in sorted(receipts_dir(root).glob("*.json")):
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        sha = rec.get("sha") or ""
+        if not sha or sha == head or rec.get("exit") in (None, 0) or rec.get("dirty") is not False:
+            continue
+        if " ".join(str(rec.get("command") or "").split()) != verify:
+            continue
+        if not r.ok(["git", "merge-base", "--is-ancestor", sha, head]):
+            continue
+        if r.ok(["git", "merge-base", "--is-ancestor", sha, f"origin/{base}"]):
+            continue                            # already on the base: not this branch's work
+        changed = r.run(["git", "diff", "--name-only", f"{sha}^", sha], check=False)
+        if any("test" in line.strip().lower() for line in changed.splitlines()):
+            return None
+    return instruction
 
 
 def verify_at_head(ctx, head: str) -> str:

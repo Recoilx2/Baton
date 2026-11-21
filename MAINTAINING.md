@@ -14,7 +14,7 @@ the suite when it goes stale:
 | One step file | At that step | 144–680 each (12 files) |
 | One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,330 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 1,007 |
-| `contract.md` | Looking up a GitHub rule | 2,640 |
+| `contract.md` | Looking up a GitHub rule | 2,665 |
 | `DESIGN.md` | Never | 13,694 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to

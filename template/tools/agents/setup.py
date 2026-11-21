@@ -9,6 +9,8 @@
   smoke    run in a project: launch a harness headless with a trivial job
            and check the guard, signature, allowlist, logs and extras
   extras   list, enable or disable optional extras (project scope only)
+  ci --write  write .github/workflows/verify.yml from the example, using the
+           project's verify command and the --setup-step options given
   sync     run in a project: pull a newer master contract (MINOR applies,
            MAJOR needs --accept-major)
 
@@ -539,6 +541,17 @@ def check_roles(root: Path, rep: Report):
         args = role.get("model_args")
         if args is not None and (not isinstance(args, list) or not all(isinstance(x, str) for x in args)):
             rep.warn(f"roles.{name}.model_args must be a list of strings")
+        if name == "implementer" and role.get("hard") is not None:
+            hard = role["hard"]
+            if not isinstance(hard, dict):
+                rep.warn("roles.implementer.hard must be an object with model and effort")
+            else:
+                for field in ("model", "effort"):
+                    if not hard.get(field):
+                        rep.warn(f"roles.implementer.hard needs {field}")
+                hargs = hard.get("model_args")
+                if hargs is not None and (not isinstance(hargs, list) or not all(isinstance(x, str) for x in hargs)):
+                    rep.warn("roles.implementer.hard.model_args must be a list of strings")
         agent_file = role.get("agent_file")
         if agent_file and not (root / agent_file).exists():
             rep.warn(f"roles.{name}.agent_file '{agent_file}' doesn't exist")
@@ -671,6 +684,46 @@ def cmd_extras(a) -> int:
     print(f"{a.action}d {a.name}" + (f" for {', '.join(chosen[a.name])}" if a.name in chosen else "")
           + ". Project-scope config only: add the server to the project's .mcp.json (Claude Code) or "
             "opencode.json (OpenCode), as harnesses/<harness>.md says; never install globally without the owner's OK.")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# CI: a remote verify run on every PR (contract 6.3)
+# --------------------------------------------------------------------------
+
+VERIFY_WORKFLOW = ".github/workflows/verify.yml"
+VERIFY_EXAMPLE = VERIFY_WORKFLOW + ".example"
+
+
+def ci_indent(text: str, spaces: int) -> str:
+    """Indent a block so a --setup-step or the verify command is valid YAML under its parent key."""
+    pad = " " * spaces
+    return "\n".join(pad + line if line.strip() else line for line in text.splitlines())
+
+
+def cmd_ci(a, root: Path | None = None) -> int:
+    """Write the verify workflow from the template, recording the setup steps in project.json."""
+    if not a.write:
+        sys.exit("use `python3 tools/agents/setup.py ci --write` to write the verify workflow")
+    root = root or find_project_root()
+    src = root / VERIFY_EXAMPLE
+    if not src.exists():
+        sys.exit(f"{VERIFY_EXAMPLE} missing; run `python3 tools/agents/setup.py sync`")
+    pj = root / "docs/agents/project.json"
+    cfg = json.loads(pj.read_text())
+    verify = (a.verify or cfg.get("verify_command") or "").strip()
+    if not verify:
+        sys.exit("set verify_command in docs/agents/project.json; `ci --write` needs it (or pass --verify)")
+    steps = list(a.setup_step or [])
+    text = src.read_text()
+    setup_yaml = ci_indent("\n".join(steps), 6) if steps else "      # No language setup steps; add them with --setup-step and re-run."
+    text = text.replace("{{SETUP_STEPS}}", setup_yaml).replace("{{VERIFY}}", ci_indent(verify, 8))
+    dst = root / VERIFY_WORKFLOW
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(text)
+    cfg["ci_setup_steps"] = steps
+    pj.write_text(json.dumps(cfg, indent=2) + "\n")
+    print(f"Wrote {VERIFY_WORKFLOW} with {len(steps)} setup step(s); commit it and push so PRs get a verify run.")
     return 0
 
 
@@ -1439,6 +1492,11 @@ def main(argv=None) -> int:
     s = sub.add_parser("extras", help="list, enable or disable optional extras (project scope only)")
     s.add_argument("action", choices=["list", "enable", "disable"]); s.add_argument("name", nargs="?")
     s.add_argument("--roles", help="comma-separated; default: the extra's usual roles")
+    s = sub.add_parser("ci", help="write the pull_request verify workflow from its example")
+    s.add_argument("--write", action="store_true", help="write .github/workflows/verify.yml")
+    s.add_argument("--verify", help="verify command (default: project.json verify_command)")
+    s.add_argument("--setup-step", action="append", default=[], dest="setup_step",
+                   help="a YAML step block for language setup; repeat for more steps")
     s = sub.add_parser("survey", help="read-only: what this machine has for Baton and its extras")
     s.add_argument("--os-release", default="/etc/os-release", help=argparse.SUPPRESS)
     s = sub.add_parser("sync"); s.add_argument("--master"); s.add_argument("--accept-major", action="store_true")
@@ -1453,6 +1511,8 @@ def main(argv=None) -> int:
         return cmd_survey(a)
     if a.cmd == "extras":
         return cmd_extras(a)
+    if a.cmd == "ci":
+        return cmd_ci(a)
     return cmd_sync(a)
 
 
