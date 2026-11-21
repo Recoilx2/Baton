@@ -5,17 +5,20 @@ nothing; the setup session reads it and records what applies in the project's `p
 `project.md`. Mark every fact `[verified: source]` or `[unverified]`; a smoke test
 (`setup.py smoke --harness <name>`) turns unverified into verified.
 
-Each profile has these sections: Launch (interactive), Headless command, Permission allowlist,
-Guard on PATH, Signature, Exit codes, Logs, Project-scope config, and Extras, where each extra
+Each profile has these sections: Launch (interactive), Headless command, Model and effort,
+Sub-agent definitions, Permission allowlist, Guard on PATH, Signature, Exit codes, Logs,
+Project-scope config, and Extras, where each extra
 (RTK, Serena, Context7, DeepWiki, Playwright) records what, roles, install, verify, needs,
 session-start and project-scope. `tests/` checks the headings and fields.
 
 ## A new harness
 
-1. **Research.** Its headless command (`--help`), how permissions are allowed narrowly (never
-   blanket auto), how the guard goes on PATH, how `AGENT_SIGNATURE` reaches its shell, where its logs
-   go, where project-scope config lives, which extras it supports and which need hooks. Read its help
-   and official docs; mark anything you couldn't check.
+1. **Research.** Its headless command (`--help`), how the model and effort are chosen and which
+   values are valid, how sub-agents get their own model and effort, how to confirm which model ran,
+   how permissions are allowed narrowly (never blanket auto), how the guard goes on PATH, how
+   `AGENT_SIGNATURE` reaches its shell, where its logs go, where project-scope config lives, which
+   extras it supports and which need hooks. Read its help and official docs; mark anything you
+   couldn't check.
 2. **Smoke-test.** Put a `harness_commands[<Harness>]` entry in the project's `project.json` and run
    `python3 tools/agents/setup.py smoke --harness "<Harness>"`. Fix what fails; record what the harness
    needed.
