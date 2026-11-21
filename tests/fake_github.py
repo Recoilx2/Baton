@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import ticket
@@ -169,9 +170,12 @@ class FakeGitHubRunner(ticket.Runner):
         if args[:3] == ["gh", "pr", "checks"]:
             return g.checks_code, "" if g.checks_code else self.run(args), g.checks_err
         try:
-            return 0, self.run(args, input=input), ""
+            out = self.run(args, input=input)
         except ticket.ContractError as e:
             return 1, "", str(e)
+        if re.match(r"^HTTP/\S+ 304\b", out):   # gh api -i exits non-zero on a conditional miss
+            return 1, out, ""
+        return 0, out, ""
 
     def ok(self, args: list[str]) -> bool:
         if args[:2] == ["git", "rev-parse"]:
@@ -432,7 +436,7 @@ class FakeGitHubRunner(ticket.Runner):
             body = json.dumps([{"number": i["number"], "updated_at": g.updated_at(i)} for i in newest])
             if include:
                 if headers.get("if-none-match") == g.etag():
-                    raise ticket.ContractError("gh: HTTP 304")
+                    return f"HTTP/2.0 304 Not Modified\nEtag: {g.etag()}\n\n"
                 return f"HTTP/2.0 200 OK\nEtag: {g.etag()}\nContent-Type: application/json\n\n{body}"
             return body
         if "/issues/comments?" in url:

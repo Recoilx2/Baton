@@ -12,6 +12,7 @@ import json
 import re
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -1291,6 +1292,92 @@ class LocalMirror(unittest.TestCase):
             ticket.cmd_sync(ctx, argparse.Namespace(rebuild=False, status=True))
         self.assertIn("last sync", out.getvalue())
 
+    def test_a_corrupt_copy_falls_back_to_gh_lists(self):
+        self.file_issue()
+        p = mirror.mirror_path(self.root)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not a sqlite database")
+        ctx = self.ctx()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(ctx.tracker())
+            rows = ctx.mirror_or_gh(lambda m: m.issues("open"),
+                                    ["gh", "issue", "list", "--state", "open"])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("tracker copy unavailable", err.getvalue())
+
+    def test_a_reader_failure_falls_back_to_gh_lists(self):
+        self.file_issue()
+        ctx = self.ctx()
+        m = mock.Mock()
+        m.issues.side_effect = sqlite3.OperationalError("database is locked")
+        with mock.patch.object(ctx, "tracker", return_value=m), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            rows = ctx.mirror_or_gh(lambda x: x.issues("open"),
+                                    ["gh", "issue", "list", "--state", "open"])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("tracker copy unreadable", err.getvalue())
+
+    def test_a_probe_403_with_304_in_its_headers_is_not_unchanged(self):
+        with mock.patch.object(self.runner, "run_result",
+                               side_effect=lambda args, **kw: (1, "HTTP/2.0 403 Forbidden\nX-Cache: 304\n\n", "denied")):
+            with self.assertRaisesRegex(mirror.MirrorError, "tracker probe failed"):
+                mirror.probe(self.runner, "o/demo", root=self.root)
+        with mock.patch.object(self.runner, "run_result",
+                               side_effect=lambda args, **kw: (1, "HTTP/2.0 304 Not Modified\n\n", "")):
+            self.assertIs(mirror.probe(self.runner, "o/demo", root=self.root).stamp, mirror.UNCHANGED)
+
+    def test_an_empty_repo_syncs_once_then_stops_fetching(self):
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        calls = []
+        real = self.runner.run_result
+
+        def spy(args, input=None, env_extra=None):
+            calls.append(" ".join(args))
+            return real(args, input, env_extra)
+
+        self.runner.run_result = spy
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual(m.issues("all"), [])
+        fetches = [c for c in calls if "/issues?" in c and "per_page=1" not in c]
+        self.assertEqual(fetches, [], "a synced empty repo must not re-fetch on every call")
+
+    def test_a_failed_probe_forgets_the_old_snapshot(self):
+        ctx = self.ctx()
+        ctx._tracker = object()
+        with mock.patch.object(mirror, "probe", side_effect=mirror.MirrorError("offline")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(ticket.latest_update(ctx))
+        self.assertIsNone(ctx._tracker, "the next full check must re-sync, not read a stale copy")
+
+    def test_network_reads_happen_outside_the_write_transaction(self):
+        self.file_issue()
+        real_connect, real_run = mirror._connect, self.runner.run_result
+        state = {"in_tx": False}
+
+        class Conn:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def execute(self, sql, *a):
+                if "BEGIN" in sql:
+                    state["in_tx"] = True
+                return self.inner.execute(sql, *a)
+
+            def commit(self):
+                state["in_tx"] = False
+                return self.inner.commit()
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+        def run(args, **kw):
+            self.assertFalse(state["in_tx"], f"gh called while the write lock is held: {args}")
+            return real_run(args, **kw)
+
+        with mock.patch.object(mirror, "_connect", lambda path: Conn(real_connect(path))), \
+                mock.patch.object(self.runner, "run_result", run):
+            mirror.sync(self.runner, "o/demo", root=self.root)
+
 
 class MaintainingNumbers(unittest.TestCase):
     def test_always_loaded_layer_stays_capped(self):
@@ -2344,6 +2431,102 @@ class WorkflowTest(unittest.TestCase):
 
     def test_checkout_is_pinned_to_a_full_commit_sha(self):
         self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")
+
+
+class ReviewFindings(unittest.TestCase):
+    """6.3 review findings: approvals, fail-closed reads, test paths and full file lists."""
+
+    def test_guard_refuses_every_approval_spelling(self):
+        for body in ("approved", "APPROVED. ship it", "Approved: I checked it",
+                     "approved\n\nSigned by an agent"):
+            for argv in (["pr", "comment", "5", "--body", body],
+                         ["issue", "comment", "5", "-b", body],
+                         ["api", "-X", "POST", "repos/o/r/pulls/5/comments", "-F", f"body={body}"]):
+                with self.subTest(body=body, argv=argv):
+                    self.assertTrue(guard.refusal(argv))
+        for body in ("Approvals are fine", "I approved the plan", "Disapproved"):
+            self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", body]))
+
+    def test_owner_approval_needs_an_exact_unsigned_line(self):
+        pr = {"headRefOid": "a" * 40, "body": "Closes #1\n\n— implementer", "comments": []}
+        at = lambda body, when="2026-11-20T00:00:00Z": {"body": body, "createdAt": when}
+        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
+        for body in ("Approved: I checked it", "approvals are fine", "Approved\n\n— implementer"):
+            pr["comments"] = [at(body)]
+            self.assertIsNone(ticket.owner_approval(pr), body)
+        for body in ("Approved", "APPROVED.", "approved\n\nI checked it."):
+            pr["comments"] = [at(body)]
+            self.assertIsNotNone(ticket.owner_approval(pr), body)
+        pr["comments"] = [at("Approved", "2026-11-18T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
+        pr["comments"] = [at("Approved"), at("Changes requested\n\n— orchestrator", "2026-11-21T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr))
+
+    def test_owner_note_must_be_signed_by_the_orchestrator(self):
+        head = "a" * 40
+        note = lambda sig: {"body": f"Approved\n\nHead: {head}\n\nOwner: \"ship it\"\n\n— {sig}",
+                            "createdAt": "2026-11-20T00:00:00Z"}
+        by_author = {"headRefOid": head, "body": "Closes #1\n\n— orchestrator",
+                     "comments": [note("implementer")]}
+        self.assertIsNone(ticket.owner_approval(by_author), "another role is not the owner's proxy")
+        by_other = {"headRefOid": head, "body": "Closes #1\n\n— implementer",
+                    "comments": [note("orchestrator")]}
+        self.assertIsNotNone(ticket.owner_approval(by_other))
+
+    def test_a_head_time_read_failure_refuses(self):
+        class Broken:
+            def run(self, args):
+                raise ticket.ContractError("gh failed")
+        ctx = mock.Mock(r=Broken())
+        for pr in ({"headRefOid": "a" * 40}, {}):
+            with self.subTest(pr=pr), self.assertRaisesRegex(
+                    ticket.ContractError, "couldn't read the head commit's time; retry"):
+                ticket.pr_head_time(ctx, pr)
+
+    def test_test_paths_are_segments_and_filename_patterns(self):
+        for p in ("tests/test_x.py", "test/x.py", "spec/a.py", "__tests__/a.py",
+                  "a/b/tests/c.py", "test_x.py", "x_test.py", "x.test.js", "x.spec.ts"):
+            with self.subTest(path=p):
+                self.assertTrue(ticket.is_test_path(p))
+        for p in ("latest.md", "attestation.py", "src/contest.py", "src/testing.py"):
+            with self.subTest(path=p):
+                self.assertFalse(ticket.is_test_path(p))
+
+    def test_pr_files_uses_the_full_diff_not_the_view_files(self):
+        class R:
+            def run(self, args):
+                self.args = args
+                return "\n".join(f"src/f{i}.py" for i in range(120))
+        r = R()
+        files = ticket.pr_files(mock.Mock(r=r), {"number": 5, "files": [{"path": "one.py"}]})
+        self.assertEqual(len(files), 120)
+        self.assertEqual(r.args, ["gh", "pr", "diff", "5", "--name-only"])
+
+    def test_truncated_comments_are_re_read_only_when_listed(self):
+        row = {"number": 1, "comments": [{"body": "x"}] * 100,
+               "labels": [{"name": "needs-review"}], "body": "", "title": "t"}
+        self.assertTrue(ticket.comments_truncated(row))
+        ctx = mock.Mock(labels=LABELS)
+        full = {**row, "comments": [{"body": "Claimed\n\n— implementer"}] * 101}
+        ctx.issue.return_value = full
+        out = ticket.full_comment_issues(ctx, [row], {})
+        self.assertEqual(out[0], full)
+        ctx.issue.assert_called_once_with(1)
+
+    def test_report_last_re_reads_truncated_lists_only_on_fallback(self):
+        rows = [{"number": 1, "comments": [{"body": "filler"}] * 100}]
+        ctx = mock.Mock(orch="orchestrator")
+        ctx.using_copy.return_value = False
+        ctx.mirror_or_gh.return_value = rows
+        ctx.issue.return_value = {"number": 1, "comments": [
+            {"body": "Report\n\n— orchestrator", "createdAt": "2026-01-02T00:00:00Z"}]}
+        self.assertEqual(ticket.report_last(ctx, None), "2026-01-02T00:00:00Z")
+        ctx.issue.assert_called_once_with(1)
+        ctx.reset_mock()
+        ctx.using_copy.return_value = True
+        ctx.mirror_or_gh.return_value = rows
+        self.assertEqual(ticket.report_last(ctx, None), "")
+        ctx.issue.assert_not_called()
 
 
 if __name__ == "__main__":
