@@ -5,10 +5,11 @@ Every label change, claim, handoff, review, merge and close goes through this
 script, so every harness does them the same way. Standard library only; it
 shells out to `gh` and `git`. Run `ticket.py -h` for the commands.
 
-Signature: pass --as "<role> · <harness> · <model>" or set AGENT_SIGNATURE
-(role may carry an instance tag, implementer#2, for parallel sub-agents).
-Role: orchestrator or implementer, the first part of the signature. Roles
-aren't tied to harnesses: whichever harness and model plays a role signs as it.
+Signature: pass --as "<role>" or set AGENT_SIGNATURE (role may carry an
+instance tag, implementer#2, for parallel sub-agents). Old long signatures
+("<role> · <harness> · <model>") still parse; writing uses the role alone.
+Role: orchestrator or implementer. Roles aren't tied to harnesses: which
+harness and model plays a role is recorded in project.json's `roles` table.
 Every command checks everything first and writes only when all checks pass.
 """
 from __future__ import annotations
@@ -63,7 +64,7 @@ PROOF_BY_TYPE = {"decision": re.compile(r"\b(answer|comment)\b", re.I),
                  "research": re.compile(r"\b(findings|link)\b", re.I)}
 PLACEHOLDER = re.compile(r"^\s*[-*]?\s*(TBD|TODO)\s*[:.…]*\s*$|^\s*[-*]?\s*<[^>\n]+>\s*$", re.M | re.I)
 INLINE_PLACEHOLDER = re.compile(r"<[^>\n]+>")
-SIG_LINE = re.compile(r"^\s*—\s*(?P<sig>[^\n·]+?\s·\s[^\n]+?)\s*$", re.M)
+SIG_LINE = re.compile(r"^\s*—\s*(?P<sig>[^\n]+?)\s*$", re.M)
 
 KW_CLAIMED, KW_RELEASED = "Claimed", "Claim released"
 KW_RETRACTED = "Claim retracted"   # a claimant that lost a claim race withdraws its own claim
@@ -251,7 +252,7 @@ def lint_pr(text: str, head: str | None = None) -> list[str]:
             problems.append(f"PR body section empty: ## {h}")
     sig = parse_signature(text)
     if not sig or INLINE_PLACEHOLDER.search(sig):
-        problems.append("PR body needs a signature line: — <role> · <harness> · <model>")
+        problems.append("PR body needs a signature line: — <role>")
     return problems
 
 
@@ -280,13 +281,15 @@ def parse_signature(body: str) -> str | None:
     return found[-1].strip() if found else None
 
 
-ROLES = ("orchestrator", "implementer")
 IDENTITY = re.compile(r"^(orchestrator|implementer)(#[A-Za-z0-9_-]+)?$")
 
 
 def identity_of(sig: str | None) -> str | None:
-    """Who signed, exactly: the first part, with any instance tag ('implementer#2')."""
-    return sig.split(" · ")[0].strip() if sig and " · " in sig else None
+    """Who signed, exactly: the first part, with any instance tag ('implementer#2').
+
+    New signatures have only this part; old long ones keep it before the first
+    ' · ', so both forms read the same way."""
+    return sig.split(" · ", 1)[0].strip() if sig else None
 
 
 def role_of(sig: str | None) -> str | None:
@@ -294,11 +297,6 @@ def role_of(sig: str | None) -> str | None:
     Every role check (review independence, who may merge) uses this."""
     ident = identity_of(sig)
     return ident.split("#", 1)[0] if ident else None
-
-
-def model_of(sig: str | None) -> str | None:
-    """Everything after the role: '<harness> · <model>'."""
-    return sig.split(" · ", 1)[1].strip() if sig and " · " in sig else None
 
 
 def first_line(body: str) -> str:
@@ -570,11 +568,13 @@ class Ctx:
 
     # identity -------------------------------------------------------------
     def need_sig(self) -> str:
-        if (not self.sig or role_of(self.sig) not in ROLES or " · " not in (model_of(self.sig) or "")
-                or not IDENTITY.match(identity_of(self.sig))):
-            raise ContractError('Signature needed: --as "<role> · <harness> · <model>" (role: orchestrator '
-                                'or implementer, optionally tagged: implementer#2) or AGENT_SIGNATURE')
-        return self.sig
+        """The identity to write: old long signatures are stripped to the role, not re-signed verbatim."""
+        sig = identity_of(self.sig) or ""
+        if not IDENTITY.match(sig):
+            raise ContractError('Signature needed: --as "<role>" (role: orchestrator or implementer, '
+                                'optionally tagged: implementer#2) or AGENT_SIGNATURE; '
+                                'e.g. --as implementer#2, written as — implementer#2')
+        return sig
 
     def harness(self) -> str:
         """Who is acting, for "same actor?" checks: the role."""
@@ -1005,7 +1005,7 @@ def reviewer_allowed(ctx, pr: dict) -> bool:
     PR when it only aggregates already-handled tickets (spec/* or batch/*)."""
     me, author = ctx.harness(), pr_author_role(pr)
     if author is None:
-        raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role> · <harness> · <model>')")
+        raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role>')")
     return author != me or (is_aggregate(pr["headRefName"]) and ctx.role() == "orchestrator")
 
 
@@ -1035,9 +1035,7 @@ def cmd_review(ctx, a):
         if not pr["headRefOid"].startswith(given):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
-        same = model_of(ctx.sig) == model_of(parse_signature(pr.get("body", "")))
-        note = "\nSame harness and model as the author: review independence is by role only." if same else ""
-        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}{note}\n\n{read_file(a.file)}")
+        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{read_file(a.file)}")
         print(f"Approved PR #{a.number} at {pr['headRefOid'][:7]}")
         return 0
     body = read_file(a.file)
@@ -2217,7 +2215,7 @@ def find_root(start: Path) -> Path:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ticket.py", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--as", dest="sig", help='signature "<harness> · <model>"')
+    p.add_argument("--as", dest="sig", help='identity "<role>", e.g. implementer#2 (or AGENT_SIGNATURE)')
     p.add_argument("--dry-run", action="store_true", help="print write commands instead of running them")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -2334,7 +2332,7 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
         if a.cmd == "lint":
             return cmd_lint(None, a)
         env_sig = os.environ.get("AGENT_SIGNATURE")
-        if a.sig and env_sig and a.sig.strip() != env_sig.strip():
+        if a.sig and env_sig and identity_of(a.sig) != identity_of(env_sig):
             raise ContractError(f"--as says '{a.sig}' but this session is '{env_sig}' (AGENT_SIGNATURE); "
                                 "sign as the role, harness and model you are")
         root = find_root(Path.cwd().resolve())

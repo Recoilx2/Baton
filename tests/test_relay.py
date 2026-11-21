@@ -184,7 +184,8 @@ class RelayLoop(RelayBase):
         self.assertIn("Build #2", first)
         self.assertIn("Resume #2", second, "holding the claim, the next job resumes it (no second claim)")
         for p in (first, second):
-            self.assertIn(RELAY_SIG, p)
+            self.assertIn("implementer#1", p)
+            self.assertNotIn(" · ", p.splitlines()[0], "the prompt's identity line is bare")
             self.assertIn("AGENTS.md and the bt-work skill", p)
             self.assertIn("this one job", p)
             self.assertIn("hand off", p)
@@ -430,9 +431,39 @@ class RelayLoop(RelayBase):
         self.session(lambda n: self.say_progress())
         self.assertEqual(self.relay("--once")[0], 0)
         rec = self.record()
-        self.assertEqual(rec["env_sig"], RELAY_SIG)
+        self.assertEqual(rec["env_sig"], "implementer#1", "old long --as is stripped to the identity")
         self.assertEqual(rec["path"].split(os.pathsep)[0], str(self.proj / "tools/agents/guard"))
         self.assertEqual(Path(rec["cwd"]).resolve(), self.proj.resolve())
+
+    def test_the_role_table_names_the_model_and_supplies_model_args(self):
+        wrapper = self.tmp / "role_harness.py"
+        argv_log = self.tmp / "role-argv.json"
+        wrapper.write_text(
+            "import json, os, sys\n"
+            f"json.dump(sys.argv[1:-2], open({str(argv_log)!r}, 'w'))\n"
+            "sys.argv = [sys.argv[0]] + sys.argv[-2:]\n"
+            f"exec(open({str(self.tmp / 'fake_harness.py')!r}).read())\n")
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["harness_commands"]["Fake"] = [sys.executable, str(wrapper), "{model_args}", "{prompt_file}", str(self.out)]
+        pj["roles"] = {"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                       "model_args": ["-m", "m-fake#high"]}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--once", sig="implementer#1")
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertIn("relay implementer#1: Fake, model m-fake, effort high", out)
+        self.assertEqual(json.loads(argv_log.read_text()), ["-m", "m-fake#high"])
+        self.assertEqual(self.record()["env_sig"], "implementer#1")
+
+    def test_model_args_without_a_command_word_are_refused_at_preflight(self):
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["roles"] = {"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                       "model_args": ["-m", "m-fake#high"]}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.assertEqual(self.relay(), (2, ""))
+        self.assertIn("{model_args}", self.relay_err)
+        self.assertIn("roles.implementer.model_args is set", self.relay_err)
 
     def test_a_harness_command_can_be_a_string_with_an_inline_prompt(self):
         self.plan()
@@ -540,8 +571,11 @@ class RelayLoop(RelayBase):
         self.addCleanup(setattr, relay.job, "detach", real)
         rc, out = self.relay("--detach", "--max-jobs", "3")
         self.assertEqual(rc, 0)
-        self.assertEqual(len(out.splitlines()), 1)
-        self.assertLessEqual(len(out), 201)
+        started_lines = [l for l in out.splitlines() if "relay implementer#1 started" in l]
+        self.assertEqual(len(started_lines), 1, out)
+        self.assertLessEqual(len(started_lines[0]), 201)
+        self.assertIn("relay implementer#1: Fake, model Model 1, effort default", out,
+                      "the start line names the harness, model and effort")
         self.assertIn("relay implementer#1 started", out)
         self.assertIn(".work/relay/implementer#1/relay.log", out)
         argv, log = started[0]

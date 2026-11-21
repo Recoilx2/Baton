@@ -11,5 +11,6 @@
   "notify_command": "",
   "small_fixes_spec": null,
   "harness_commands": {},
+  "roles": {},
   "extras": {}
 }

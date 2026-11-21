@@ -6,7 +6,7 @@ the implementer's session. This does, as plain stdlib Python. The method is the
 loop (bt-work, bt-implement-spec: success goes to review, failure goes up the
 failure ladder, then a stuck handoff); the relay adds no judgement.
 
-  relay.py start --as "implementer#1 · <Harness> · <Model>" [--detach] [--once] [--max-jobs N] [--limit 8h]
+  relay.py start --as implementer#1 [--detach] [--once] [--max-jobs N] [--limit 8h]
   relay.py stop [--as <identity> | --all]     the current session finishes, then the relay exits
   relay.py status                             one line per relay
   relay.py log [--as <identity>] --tail N     capped tail (default 20, at most 100) of the newest session log
@@ -14,7 +14,8 @@ failure ladder, then a stuck handoff); the relay adds no judgement.
 Per job: claim first for "Build #n" (a refused claim moves on, no tokens spent);
 write the prompt to .work/relay/<identity>/<seq>.md; run
 project.json `harness_commands[<Harness>]` (a list, or a string; `{prompt}` or
-`{prompt_file}` is replaced) with AGENT_SIGNATURE set and tools/agents/guard
+`{prompt_file}` is replaced, and `{model_args}` expands to the implementer
+role's argv words) with AGENT_SIGNATURE set and tools/agents/guard
 first on PATH. The child's stdout and stderr go ONLY to <seq>.log, never to this
 process, so an orchestrator that starts a relay never reads its output. Then check
 progress: a new signed comment by this identity, or a new commit on the ticket or
@@ -164,8 +165,22 @@ class Files:
 # Config and the child
 # --------------------------------------------------------------------------
 
-def harness_of(sig: str) -> str:
-    return (ticket.model_of(sig) or "").split(" · ")[0].strip()
+def role_config(ctx) -> dict:
+    """Harness, model and effort for the implementer: the role table, or the raw --as's old parts.
+
+    ctx.sig, not need_sig()'s identity: an old long signature is the only record
+    of its harness and model on projects that have no role table yet."""
+    role = (ctx.project.get("roles") or {}).get("implementer") or {}
+    if isinstance(role, dict) and role.get("harness"):
+        return role
+    parts = (ctx.sig or "").split(" · ")
+    if len(parts) >= 2:
+        return {"harness": parts[1].strip(), "model": " · ".join(parts[2:]).strip(), "effort": "default"}
+    return {}
+
+
+def harness_of(ctx) -> str:
+    return role_config(ctx).get("harness", "")
 
 
 def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
@@ -179,15 +194,19 @@ def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
     return env
 
 
-def command_template(ctx, harness: str) -> list[str]:
+def command_template(ctx, harness: str, model_args: list[str] | None = None) -> list[str]:
     cmds = ctx.project.get("harness_commands") or {}
     key = harness if harness in cmds else next((k for k in cmds if k.lower() == harness.lower()), None)
     if not key or not cmds[key]:
         raise Refused(f"project.json harness_commands has no command for '{harness}'")
     try:
-        return project_setup.command_words(cmds[key])
+        words = project_setup.command_words(cmds[key])
     except ValueError as e:
         raise Refused(f"harness_commands['{key}'] {e}")
+    if model_args and not any(w == "{model_args}" for w in words):
+        raise Refused(f"harness_commands['{key}'] needs a whole {{model_args}} word: "
+                      "roles.implementer.model_args is set")
+    return words
 
 
 def smoke_line_needed(root: Path, harness: str):
@@ -263,8 +282,9 @@ def post_halt_notes(ctx, watch: Watch | None, text: str):
 # --------------------------------------------------------------------------
 
 class Relay:
-    def __init__(self, ctx, files: Files, sig: str, every: float, limit: float = 8 * 3600):
+    def __init__(self, ctx, files: Files, sig: str, every: float, limit: float = 8 * 3600, role: dict | None = None):
         self.ctx, self.files, self.sig, self.every, self.limit = ctx, files, sig, every, limit
+        self.role = role if role is not None else role_config(ctx)
         self.interrupts, self.child, self.terminated, self.watch = 0, None, False, None
 
     # signals ------------------------------------------------------------
@@ -377,7 +397,9 @@ class Relay:
             seq = files.next_seq()
             prompt_file = write_prompt(files, self.sig, job_text, seq)
             log = files.work / f"{seq}.log"
-            argv = project_setup.build_command(command_template(ctx, harness_of(self.sig)), prompt_file.read_text(), str(prompt_file))
+            model_args = self.role.get("model_args") or []
+            argv = project_setup.build_command(command_template(ctx, self.role.get("harness", ""), model_args),
+                                               prompt_file.read_text(), str(prompt_file), model_args)
             files.update(state="running", job=job.clip(job_text, 80), seq=seq, started=time.time(), log=files.rel(log))
             say(f"session {seq}: {job.clip(job_text, 100)}")
             sessions += 1
@@ -411,29 +433,33 @@ class Relay:
 # Commands
 # --------------------------------------------------------------------------
 
-def preflight(ctx, sig: str | None) -> tuple[str, Files]:
+def preflight(ctx, sig: str | None) -> tuple[str, Files, dict]:
     try:
         sig = ctx.need_sig()
     except ticket.ContractError as e:
         raise Refused(str(e))
     if ticket.role_of(sig) != "implementer":
-        raise Refused("a relay runs implementer sessions; sign as implementer#<n> · <Harness> · <Model>")
-    argv = command_template(ctx, harness_of(sig))
-    smoke_line_needed(ctx.root, harness_of(sig))
+        raise Refused("a relay runs implementer sessions; sign as implementer#<n>")
+    role = role_config(ctx)
+    harness = harness_of(ctx)
+    argv = command_template(ctx, harness, role.get("model_args"))
+    smoke_line_needed(ctx.root, harness)
     path = child_env(ctx.root, sig)["PATH"]
     if not shutil.which(argv[0], path=path):
-        raise Refused(f"'{argv[0]}' (the {harness_of(sig)} command) isn't on PATH; fix harness_commands or install it")
+        raise Refused(f"'{argv[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
     if not (ctx.root / "tools" / "agents" / "guard").is_dir():
         raise Refused("tools/agents/guard is missing; run `python3 tools/agents/setup.py check --fix`")
     files = Files(ctx.root, ticket.identity_of(sig))
     if files.holder():
         raise Refused(f"{files.ident} is already running (pid {files.holder()})")
-    return sig, files
+    return sig, files, role
 
 
 def cmd_start(ctx, a) -> int:
     limit = job.parse_duration(a.limit)
-    sig, files = preflight(ctx, ctx.sig)
+    sig, files, role = preflight(ctx, ctx.sig)
+    say(f"relay {files.ident}: {role.get('harness', '?')}, model {role.get('model', '?')}, "
+        f"effort {role.get('effort', '?')}")
     max_jobs = 1 if a.once else a.max_jobs
     if a.detach:
         files.work.mkdir(parents=True, exist_ok=True)
@@ -451,7 +477,7 @@ def cmd_start(ctx, a) -> int:
         say(f"relay {files.ident} started (pid {proc.pid}, log {files.rel(log)})")
         return STOPPED
     files.lock()
-    rl = Relay(ctx, files, sig, a.every, limit)
+    rl = Relay(ctx, files, sig, a.every, limit, role)
     old = {s: signal.signal(s, rl.on_signal) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
         say(f"relay {files.ident} running (pid {os.getpid()}); `relay.py stop` ends it after the current session")
@@ -534,7 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def ident(s):
-        s.add_argument("--as", dest="sig", help='signature "implementer#1 · <Harness> · <Model>" (or AGENT_SIGNATURE)')
+        s.add_argument("--as", dest="sig", help='identity "implementer#1" (or AGENT_SIGNATURE)')
 
     s = sub.add_parser("start", help="run implementer sessions for the jobs `next` names")
     ident(s)

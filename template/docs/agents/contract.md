@@ -10,10 +10,12 @@ signature always happen together, the same way in every harness.
 ## Identity
 
 - One shared GitHub account. Sign every comment and PR body with a last line
-  `— <role> · <harness> · <model>`, where the role is `orchestrator` or
-  `implementer` (`ticket.py` adds it; pass `--as` or set `AGENT_SIGNATURE`).
-  Roles aren't tied to harnesses: any harness and model can play either, and
-  one session can play both by running the implementer as sub-agents.
+  `— <role>`, where the role is `orchestrator` or `implementer` (`ticket.py`
+  adds it; pass `--as` or set `AGENT_SIGNATURE`). Old long forms
+  `— <role> · <harness> · <model>` still parse, but new comments carry only
+  the identity (`implementer#2` for a tagged sub-agent). Roles aren't tied to
+  harnesses: any harness and model can play either, and one session can play
+  both by running the implementer as sub-agents.
 - Instance tag: a role may carry a tag, `implementer#2` (letters, digits, `_`,
   `-`), so implementers working tickets in parallel stay apart. Every role
   rule (who reviews, merges, releases) uses the role alone; `implementer#1`
@@ -29,13 +31,18 @@ signature always happen together, the same way in every harness.
   note keywords below. The gh guard refuses a raw comment that starts with
   one.
 - `AGENT_SIGNATURE` is per session and per sub-agent, set at launch or
-  passed as `--as`; it isn't a fixed project setting. `<model>` is a short
-  display name ("Opus 5.5", "Sonnet 5.5"). `ticket.py` refuses an `--as` that
-  differs from it. An orchestrator that spawns implementer sub-agents gives
-  each its own signature (`implementer#<n> · <harness> · <model>`), set as
-  that sub-agent's `AGENT_SIGNATURE` (or `--as`, with the variable unset or
+  passed as `--as`; it isn't a fixed project setting. `ticket.py` refuses an
+  `--as` whose identity differs from it. An orchestrator that spawns
+  implementer sub-agents gives each its own signature (`implementer#<n>`), set
+  as that sub-agent's `AGENT_SIGNATURE` (or `--as`, with the variable unset or
   equal); a sub-agent never inherits the orchestrator's. Shell state doesn't
   persist between tool calls, so a sub-agent exports it in every shell command.
+- Which harness, model and effort plays each role lives in `project.json`'s
+  `roles` table: `harness`, free-text `model` and `effort` (`default` means the
+  harness default), and optional `model_args` (the argv words proved by setup)
+  and `agent_file`. `setup.py check --quick` prints one Roles line, so every
+  session tells the owner which models are in use. The code reads that table;
+  models never appear in signatures.
 - Opening a PR with `gh pr create` is the one allowed raw `gh` write (the
   guard permits it). Status, merge, close and labels go through `ticket.py`.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
@@ -100,7 +107,7 @@ Allowed moves (anything else is refused):
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; for the orchestrator a stderr line says whether work is in flight or only the owner can unblock; `--wait` keeps checking every `--every` seconds, default 120, with one cheap call per check and a full check only when the repo changed; run it in the background, because tool calls time out) |
 | Stale claims | `ticket.py stale [--release]` (activity-based; see Claims) |
 | Long command | `job.py run --name <n> -- <cmd>`, `job.py wait <n> --max 9m`, `job.py tail <n> -n 20`, `job.py status`: detached, with a safety `--limit` (project.json `job_limit`); every output is one line or a capped tail |
-| Relay (two-harness mode) | `relay.py start --as "implementer#<n> · <Harness> · <Model>" [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
+| Relay (two-harness mode) | `relay.py start --as implementer#<n> [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
 Put `--dry-run` before the subcommand to print the `gh` calls instead of making
