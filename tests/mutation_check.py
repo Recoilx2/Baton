@@ -310,7 +310,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.5", "Contract-Version: 6.4"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.6", "Contract-Version: 6.5"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -458,6 +458,7 @@ MUTATIONS += [
     ("Serena deny never required", S, '    if not serena:\n        return\n', '    if True:\n        return\n'),
     ("any deny counts as the Serena deny", S, 'str(p.get("action", "")).startswith("serena") and p.get("effect") == "deny"', 'p.get("effect") == "deny"'),
     ("AGENTS.md drops the refusal rule", "template/AGENTS.md", "- **Refused?** Follow the message; never run that command another way.\n", ""),
+    ("guard skips only its own folder", "template/tools/agents/guard/gh", "os.access(cand, os.X_OK) and not is_guard(cand)", "os.access(cand, os.X_OK) and cand.resolve().parent != Path(__file__).resolve().parent"),
 ]
 
 

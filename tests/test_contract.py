@@ -609,6 +609,27 @@ class Fixes(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-git status --short"))
         self.assertTrue((repo / ".git/baton-guard-seen-path").exists())
 
+    def test_two_guard_folders_on_path_reach_the_real_binary(self):
+        # A checkout's guard and a worktree's (or another repo's) both first on PATH used to exec each other
+        # forever under one pid: each skipped only its own folder.
+        guard_dir = TPL / "tools/agents/guard"
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        other = tmp / "other-guard"
+        shutil.copytree(guard_dir, other)
+        real = tmp / "bin"
+        real.mkdir()
+        for name in ("gh", "git"):
+            (real / name).write_text(f"#!/bin/sh\necho real-{name} \"$@\"\n")
+            (real / name).chmod(0o755)
+        env = dict(os.environ, PATH=os.pathsep.join([str(other), str(guard_dir), str(real), os.environ["PATH"]]))
+        env.pop("TICKET_CONTRACT_CALL", None)
+        for first in (other, guard_dir):
+            for name, argv in (("gh", ["pr", "view", "20"]), ("git", ["status"])):
+                r = subprocess.run([sys.executable, str(first / name), *argv], cwd=tmp, env=env,
+                                   capture_output=True, text=True, timeout=20)
+                self.assertEqual((r.returncode, r.stdout.split()[0]), (0, f"real-{name}"), r.stderr)
+
     def test_guard_api_joined_method(self):
         for argv in (["api", "-XPUT", "repos/o/r/pulls/5/merge"],
                      ["api", "--method=PUT", "repos/o/r/pulls/5/merge"],
