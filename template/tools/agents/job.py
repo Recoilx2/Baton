@@ -11,14 +11,16 @@ here; the waiting is Python, not an agent.
   job.py status                                          one line per job
 
 Every output is one line or a capped tail; there is no full-log command. The
-log is .work/jobs/<n>.log. State (pid, exit status) lives in the git common
-dir, shared by every worktree, never committed. `--limit` is a safety timeout
+log is .work/jobs/<n>.log. State (pid, exit status) lives under the git common
+dir in a folder keyed by this worktree, never committed: parallel implementers
+in sibling worktrees can share the name `verify`. `--limit` is a safety timeout
 that kills a hung job (default: project.json `job_limit`); it is plumbing, not
 a process rule. relay.py reuses the helpers here.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -83,8 +85,14 @@ def common_dir(root: Path) -> Path:
     return Path(r.stdout.strip())
 
 
+def worktree_key(root: Path) -> str:
+    """A short stable id for this worktree: the git common dir is shared, so
+    state kept there must say which checkout it belongs to."""
+    return hashlib.sha1(str(root.resolve()).encode()).hexdigest()[:8]
+
+
 def state_dir(root: Path, kind: str) -> Path:
-    d = common_dir(root) / "baton" / kind
+    d = common_dir(root) / "baton" / worktree_key(root) / kind
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -103,8 +111,23 @@ def write_json(path: Path, data: dict):
     os.replace(tmp, path)
 
 
-def pid_alive(pid) -> bool:
+def process_start(pid) -> str | None:
+    """The kernel's start time for a pid, so a reused pid isn't mistaken for
+    the process we recorded. None when it can't be read."""
+    try:
+        if Path("/proc").is_dir():                      # Linux: field 22, after the last ')'
+            fields = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
+            return fields[19] if len(fields) > 19 else None
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], text=True, capture_output=True)
+        return r.stdout.strip() or None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def pid_alive(pid, start: str | None = None) -> bool:
     if not isinstance(pid, int) or pid <= 0:
+        return False
+    if start and process_start(pid) != start:            # an old state file has no start: behave as before
         return False
     try:
         os.kill(pid, 0)
@@ -184,7 +207,7 @@ def view(state: dict) -> dict:
     s = dict(state)
     if "exit" in s:
         s["phase"] = "done"
-    elif pid_alive(s.get("runner")):
+    elif pid_alive(s.get("runner"), s.get("runner_start")):
         s["phase"] = "running"
     else:
         s["phase"] = "lost"
@@ -197,7 +220,11 @@ def finish_line(root: Path, name: str, state: dict, log: Path) -> str:
     last = last_line(log)
     if s["phase"] == "done":
         why = " (killed at its limit)" if s.get("killed") else ""
-        return clip(f"done, exit {s['exit']}{why}, {age}, {last}")
+        line = f"done, exit {s['exit']}{why}, {age}, {last}"
+        if s["exit"] != 0:                              # tell the agent how to see what went wrong
+            hint = f"; next: job.py tail {name} -n 40"
+            line = clip(line, LINE_CAP - len(hint)) + hint
+        return clip(line)
     if s["phase"] == "lost":
         return clip(f"lost after {age}: its runner died without recording an exit, {last}")
     return clip(f"running {age} (last: {last})")
@@ -233,6 +260,7 @@ def cmd_runner(a) -> int:
     sp, log = job_paths(root, a.name)
     st = read_json(sp)
     st["runner"] = os.getpid()
+    st["runner_start"] = process_start(st["runner"])
     write_json(sp, st)
     out = open(log, "ab")
     try:
@@ -244,6 +272,7 @@ def cmd_runner(a) -> int:
         write_json(sp, st)
         return 0
     st["child"] = proc.pid
+    st["child_start"] = process_start(proc.pid)
     write_json(sp, st)
     deadline = time.time() + st["limit"]
     killed = False

@@ -25,6 +25,7 @@ Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refus
 owner (`notify_command`): a session ended with no progress, or 2 sessions in a row
 failed. A halt is recorded as a signed Note on the ticket (stale-claim rule b).
 The first SIGINT lets the session finish; the second is forwarded to the child.
+A SIGTERM ends the session's whole process group (SIGTERM, then SIGKILL) and stops.
 The relay never releases claims.
 Preflight (exit 2) needs a passing `setup.py smoke` for the harness (project.md, Smoke
 test results). A session that outlasts --limit (default 8h) is killed (SIGTERM, then
@@ -35,6 +36,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import os
 import re
 
@@ -52,9 +54,11 @@ import ticket   # noqa: E402
 
 STOPPED, REFUSED, HALTED = 0, 2, 3
 LOG_DEFAULT, LOG_CAP = 20, 100
+KEEP_LOGS = 50              # session prompts and logs kept per identity
 FAILURES_TO_HALT = 2
 SESSION_LIMIT = "8h"        # safety timeout for one session; plumbing, not a process rule
 KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
+RETRY_SLEEPS = (30, 60, 120)  # a failing gh read gets three more tries, backing off each time
 INSTRUCTIONS = ("Follow AGENTS.md and the bt-work skill. Do this one job only. When it is done, or you are "
                 "stuck, hand off (`python3 tools/agents/ticket.py handoff`) and exit.")
 
@@ -66,6 +70,19 @@ class Refused(Exception):
 def say(text: str):
     """The relay's own output: one short line at a time. Child output never comes through here."""
     print(job.clip(text, 200), flush=True)
+
+
+def gh_read(fn, *args, **kw):
+    """A GitHub read gets three more tries, with growing waits, before it
+    counts as a failure; one bad response doesn't halt the relay."""
+    for attempt, delay in enumerate((0, *RETRY_SLEEPS)):
+        if delay:
+            time.sleep(delay)
+        try:
+            return fn(*args, **kw)
+        except ticket.ContractError:
+            if attempt == len(RETRY_SLEEPS):
+                raise
 
 
 # --------------------------------------------------------------------------
@@ -82,12 +99,26 @@ class Files:
     def rel(self, p: Path) -> str:
         return os.path.relpath(p, self.root)
 
-    def holder(self) -> int | None:
+    def pid_info(self) -> tuple[int | None, str | None]:
+        """(pid, start time): old plain-pid lock files have no start time."""
         try:
-            pid = int(self.pid.read_text().strip())
-        except (OSError, ValueError):
-            return None
-        return pid if job.pid_alive(pid) else None
+            text = self.pid.read_text().strip()
+        except OSError:
+            return None, None
+        try:
+            data = json.loads(text)
+        except ValueError:
+            try:
+                return int(text), None
+            except ValueError:
+                return None, None
+        if isinstance(data, dict):
+            return data.get("pid"), data.get("start")
+        return (data, None) if isinstance(data, int) else (None, None)  # a plain pid is old state
+
+    def holder(self) -> int | None:
+        pid, start = self.pid_info()
+        return pid if job.pid_alive(pid, start) else None
 
     def lock(self):
         """One relay per identity on this machine: an exclusive pid file."""
@@ -100,7 +131,7 @@ class Files:
             except FileExistsError:
                 continue
             with os.fdopen(fd, "w") as f:
-                f.write(str(os.getpid()))
+                json.dump({"pid": os.getpid(), "start": job.process_start(os.getpid())}, f)
             self.stop.unlink(missing_ok=True)       # a stop meant for the last run
             self.work.mkdir(parents=True, exist_ok=True)
             return
@@ -118,6 +149,15 @@ class Files:
     def next_seq(self) -> str:
         seqs = [int(m.group(1)) for p in self.work.glob("*.md") if (m := re.fullmatch(r"(\d+)\.md", p.name))]
         return f"{max(seqs, default=0) + 1:03d}"
+
+    def prune(self):
+        """Keep the newest KEEP_LOGS sessions, prompts and logs alike; the
+        relay's own log is not a session log."""
+        for pattern in ("*.md", "*.log"):
+            old = sorted((p for p in self.work.glob(pattern) if p.name != "relay.log"),
+                         key=lambda p: int(p.stem) if p.stem.isdigit() else -1)
+            for p in old[:-KEEP_LOGS]:
+                p.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------
@@ -225,10 +265,18 @@ def post_halt_notes(ctx, watch: Watch | None, text: str):
 class Relay:
     def __init__(self, ctx, files: Files, sig: str, every: float, limit: float = 8 * 3600):
         self.ctx, self.files, self.sig, self.every, self.limit = ctx, files, sig, every, limit
-        self.interrupts, self.child = 0, None
+        self.interrupts, self.child, self.terminated, self.watch = 0, None, False, None
 
     # signals ------------------------------------------------------------
     def on_signal(self, signum, frame):
+        if signum == signal.SIGTERM:
+            self.terminated = True
+            if self.child and self.child.poll() is None:
+                job.kill_group(self.child.pid, signal.SIGTERM)
+                time.sleep(KILL_GRACE)                  # let the group go quietly, then make sure
+                job.kill_group(self.child.pid, signal.SIGKILL)
+                say("SIGTERM: ending the session's process group")
+            return
         self.interrupts += 1
         if self.interrupts >= 2 and self.child and self.child.poll() is None:
             job.kill_group(self.child.pid, signal.SIGINT)
@@ -237,7 +285,7 @@ class Relay:
             say("interrupt: finishing the current session, then stopping (again to forward it)")
 
     def should_stop(self) -> bool:
-        return self.interrupts > 0 or self.files.stop.exists()
+        return self.terminated or self.interrupts > 0 or self.files.stop.exists()
 
     def sleep(self, seconds: float):
         end = time.time() + seconds
@@ -252,7 +300,7 @@ class Relay:
         while not self.should_stop():
             stamp = ticket.latest_update(self.ctx)
             if not checked or stamp is None or stamp != seen:
-                found = ticket.next_job(self.ctx, "implementer", relay=True)
+                found = gh_read(ticket.next_job, self.ctx, "implementer", relay=True)
                 seen, checked = stamp, True
                 if found and not (stamp is not None and refused.get(found) == stamp):
                     return found, stamp
@@ -280,16 +328,19 @@ class Relay:
         try:
             self.child.wait(timeout=KILL_GRACE)
         except subprocess.TimeoutExpired:
-            job.kill_group(self.child.pid, signal.SIGKILL)
-            self.child.wait()
+            pass
+        job.kill_group(self.child.pid, signal.SIGKILL)   # the group, even if the leader already exited
+        self.child.wait()
         with open(log, "a") as f:
             f.write(f"\nrelay: session killed at its limit ({job.fmt_age(self.limit)})\n")
         return 124
 
-    def halt(self, reason: str, watch: Watch | None, log: Path | None, note: str | None = None) -> int:
+    def halt(self, reason: str, watch: Watch | None = None, log: Path | None = None, note: str | None = None) -> int:
         where = f"; log {self.files.rel(log)}" if log else ""
-        if watch:
-            post_halt_notes(self.ctx, watch, note or f"Relay halted: {reason}.")
+        w = watch or self.watch                         # a gh error can halt us with no watch to hand in
+        if w:
+            with contextlib.suppress(ticket.ContractError):
+                post_halt_notes(self.ctx, w, note or f"Relay halted: {reason}.")
         self.files.update(state="halted", result=reason)
         self.ctx.notify(f"relay {self.files.ident} halted: {reason}{where}")
         say(f"HALTED: {reason}{where}")
@@ -313,12 +364,16 @@ class Relay:
                         ticket.cmd_claim(ctx, argparse.Namespace(number=int(m.group(1))))
                 except ticket.ContractError as e:
                     refused[job_text] = stamp
+                    if stamp is None:                   # nothing changed to compare: back off before retrying
+                        self.sleep(self.every)
                     say(f"claim refused on #{m.group(1)}: {e}; moving on")
                     continue
-            watch = watch_for(ctx, job_text)
+                self.watch = Watch([int(m.group(1))])   # the claim is held: a halt must note it
+            watch = gh_read(watch_for, ctx, job_text)
+            self.watch = watch
             if watch is None:
                 return self.halt(f"unrecognised job '{job.clip(job_text, 80)}'", None, None)
-            before = snapshot(ctx, files.ident, watch)
+            before = gh_read(snapshot, ctx, files.ident, watch)
             seq = files.next_seq()
             prompt_file = write_prompt(files, self.sig, job_text, seq)
             log = files.work / f"{seq}.log"
@@ -328,12 +383,15 @@ class Relay:
             sessions += 1
             rc = self.run_child(argv, log)
             self.child = None
+            if self.terminated:
+                return self.stopped("terminated by SIGTERM")
             if self.interrupts >= 2:
                 return self.stopped("session cut short by the second interrupt")
-            progressed = snapshot(ctx, files.ident, watch) != before
+            progressed = gh_read(snapshot, ctx, files.ident, watch) != before
             failures = failures + 1 if rc != 0 else 0
             result = f"exit {rc}, {'progress' if progressed else 'no progress'}"
             files.update(state="idle", last=f"session {seq}: {result}", result=result)
+            files.prune()
             say(f"session {seq} done: {result}")
             if not progressed:
                 return self.halt("session ended without progress", watch, log,
@@ -458,7 +516,10 @@ def cmd_log(root: Path, a) -> int:
     dirs = [base / ident] if ident else [d for d in sorted(base.glob("*")) if d.is_dir()]
     if len(dirs) != 1:
         raise Refused(f"say which relay with --as: {', '.join(d.name for d in dirs) or 'none has run here'}")
-    logs = sorted(p for p in dirs[0].glob("*.log") if p.name != "relay.log") or sorted(dirs[0].glob("relay.log"))
+    def order(p: Path):
+        return (0, int(p.stem)) if p.stem.isdigit() else (1, p.stem)  # 1000 is newer than 999
+    logs = sorted((p for p in dirs[0].glob("*.log") if p.name != "relay.log"), key=order) \
+        or sorted(dirs[0].glob("relay.log"), key=order)
     if not logs:
         raise Refused(f"no logs yet for {dirs[0].name}")
     print(f"# {os.path.relpath(logs[-1], root)} (last {min(max(a.tail, 1), LOG_CAP)} lines)")
