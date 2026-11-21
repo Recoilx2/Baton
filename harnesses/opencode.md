@@ -34,7 +34,7 @@ opencode run --standalone [--model <provider/model>] "{prompt}"
 "OpenCode": ["opencode", "run", "--standalone", "{prompt}"]
 ```
 
-Sandbox machine exception [verified: smoke test 2026-11-16]: `/usr/local/bin/opencode` is a wrapper that adds `--server http://127.0.0.1:4096`, so `opencode run --standalone` exits 1 with "--server and --standalone cannot be combined". Use the real binary: `["/usr/local/bin/opencode-bin", "run", "--standalone", "{prompt}"]`. Without `--standalone` the service (running as user `syscode`, not the launcher) ran the shell with no guard on PATH, and the probe failed (`git`: "detected dubious ownership" so `setup.py` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
+Sandbox machine note [re-checked 2026-11-21]: on this machine `/usr/local/bin/opencode` and `/usr/local/bin/opencode-bin` are symlinks to the same `opencode.exe`, so the wrapper no longer injects `--server`: both accept `--standalone`, and `opencode run --standalone` exits 0 [verified: `file /usr/local/bin/opencode*`, and a trivial `run --standalone` with each]. The earlier note that the wrapper adds `--server http://127.0.0.1:4096` no longer applies here; still record `/usr/local/bin/opencode-bin` in `harness_commands` for clarity. Without `--standalone` the background service may run the shell with no guard on PATH (previously it ran as user `syscode`, not the launcher, and the probe failed with `git`: "detected dubious ownership" so `setup.py` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
 
 ## Model and effort
 
@@ -112,8 +112,8 @@ Not documented in `--help` or on the pages read. The smoke test measured 0 for a
 
 `--print-logs` sends logs to stderr; `--log-level` sets the minimum [verified: `--help`].
 `opencode debug paths [data|config|cache|state|log|...]` prints where things are [verified: `--help`
-lists it]. The `opencode` wrapper forces `--server` and fails with "Unrecognized flag: --server"; the real
-binary works: `/usr/local/bin/opencode-bin debug paths` → data `/root/.local/share/opencode`, log
+lists it]. Both `opencode` and `opencode-bin` now resolve to the same binary on this machine [verified:
+`ls -l /usr/local/bin/opencode*`, 2026-11-21]: `/usr/local/bin/opencode-bin debug paths` → data `/root/.local/share/opencode`, log
 `/root/.local/share/opencode/log`, db `/root/.local/share/opencode/opencode.db`, config
 `/root/.config/opencode` [verified: 2026-11-21]. The launcher's own capture (`.work/smoke/<harness>/run.log`,
 `.work/relay/<id>/<seq>.log`) is what Baton relies on.

@@ -2,8 +2,12 @@
 
 Knowledge, not config: it enables nothing. The setup session reads it, records
 what applies in the project's `project.md` and `project.json`, and smoke-tests
-it (`setup.py smoke --harness "Claude Code"`). Last researched 2026-11-16 against
-Claude Code 2.1.325 (the VS Code extension's bundled binary). Facts are marked
+it (`setup.py smoke --harness "Claude Code"`). Last researched 2026-11-21 against
+Claude Code 2.1.326 (the VS Code extension's bundled binary resolved by `setup.py survey`);
+`--model`, `--effort low|medium|high|xhigh|max`, `-p/--print`, `--allowedTools` and
+`--permission-prompts` were re-checked on that binary, and a headless
+`--model opus --effort high --output-format json` run reported `claude-opus-5-5`.
+Facts are marked
 `[verified: source]` or `[unverified]`.
 
 Where an organisation allows only managed hooks, project hooks never run. Items below

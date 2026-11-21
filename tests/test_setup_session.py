@@ -911,7 +911,7 @@ class Profiles(unittest.TestCase):
         for want in ("--model provider/model#variant", "`-m`", "no separate effort flag",
                      "`opencode api model.list`", "only `none` and `high`",
                      '"Variant unavailable for <model>: <v>"', "--format json",
-                     "opencode session export <sessionID>", '"model":{"id":…,"variant":…}',
+                     "opencode session export <sessionID>", '`.info.model` → `{"id":…,"providerID":…,"variant":…}`',
                      "`opencode debug agents`", "`default`"):
             with self.subTest(want=want):
                 self.assertIn(want, " ".join(sec.split()))
