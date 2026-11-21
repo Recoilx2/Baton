@@ -536,17 +536,18 @@ def check_roles(root: Path, rep: Report):
         for field in ("model", "effort"):
             if not role.get(field):
                 rep.warn(f"roles.{name} needs {field} (set it in docs/agents/project.json)")
+        args = role.get("model_args")
+        if args is not None and (not isinstance(args, list) or not all(isinstance(x, str) for x in args)):
+            rep.warn(f"roles.{name}.model_args must be a list of strings")
         agent_file = role.get("agent_file")
         if agent_file and not (root / agent_file).exists():
             rep.warn(f"roles.{name}.agent_file '{agent_file}' doesn't exist")
     impl = roles.get("implementer") or {}
-    orch = roles.get("orchestrator") or {}
     if not isinstance(impl, dict):
         return
     harness = impl.get("harness") or ""
-    # Two harnesses: the orchestrator's display name differs from the relay's launch harness.
-    other = orch.get("harness") if isinstance(orch, dict) else None
-    if cmds and harness and harness != other and harness not in cmds:
+    # A shared harness is no excuse: the relay still needs its own headless command.
+    if cmds and harness not in cmds:
         rep.warn(f"roles.implementer.harness '{harness}' isn't a key of harness_commands; add one, "
                  "since the relay needs a headless command for it")
 

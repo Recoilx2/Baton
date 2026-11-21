@@ -118,6 +118,9 @@ class Sim(unittest.TestCase):
         ctx = ticket.Ctx.__new__(ticket.Ctx)
         ctx.root, ctx.r, ctx.sig = self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
         ctx.labels, ctx.project = LABELS, project or PROJECT
+        cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps(ctx.project))
         out = StringIO()
         with redirect_stdout(out):
             rc = a.fn(ctx, a)
@@ -2025,23 +2028,49 @@ class VerifyReceiptsAndCounters(Sim):
     def test_done_handoff_needs_a_receipt_for_the_pr_head(self):
         self.plan()
         pr = self.claim_and_pr(2, handoff_now=False)
-        with self.assertRaisesRegex(ticket.ContractError, r"job\.py run --name verify -- pytest -q") as cm:
+        with self.assertRaisesRegex(ticket.ContractError, r"python3 tools/agents/job\.py verify") as cm:
             self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
-        self.assertIn("job.py wait verify", str(cm.exception))
+        msg = str(cm.exception)
+        self.assertIn(f"no receipt for {self.head_of(pr)[:7]}", msg)
+        self.assertIn("python3 tools/agents/job.py wait verify", msg)
+        self.assertIn("PR's worktree at its head commit", msg)
         self.assertEqual(self.status(2), ["in-progress"], "the refusal wrote nothing")
         self.receipt(self.head_of(pr), last_line="41 passed")
         self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
         self.assertEqual(self.status(2), ["needs-review"])
 
-    def test_done_handoff_with_no_verify_command_warns_once_and_passes(self):
+    def test_done_handoff_with_no_verify_command_is_refused(self):
         self.plan()
         pr = self.claim_and_pr(2, handoff_now=False)
-        rc = self.run_as(SIG_OC, "handoff", "2", "--file", self.file(self.done_text(pr)),
-                         project=dict(PROJECT, verify_command=""))
-        self.assertEqual(rc, 0)
-        self.assertEqual(len(self.last_output.strip().splitlines()), 1)
-        self.assertIn("warning:", self.last_output)
-        self.assertEqual(self.status(2), ["needs-review"])
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "set verify_command in docs/agents/project.json; merge needs it to prove the head"):
+            self.run_as(SIG_OC, "handoff", "2", "--file", self.file(self.done_text(pr)),
+                        project=dict(PROJECT, verify_command=""))
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_done_handoff_refusal_names_a_failed_verify_and_its_last_line(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.receipt(self.head_of(pr), exit=3, last_line="2 failed, 39 passed")
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    rf"verify failed on {self.head_of(pr)[:7]}: 2 failed, 39 passed") as cm:
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertIn("python3 tools/agents/job.py verify", str(cm.exception))
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_done_handoff_refusal_lists_the_dirty_files(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.receipt(self.head_of(pr), dirty=True, last_line="41 passed")
+        rec_file = self.tmp / "workspace/demo/.git/baton/receipts" / f"{self.head_of(pr)}.json"
+        rec = json.loads(rec_file.read_text())
+        rec["dirty_files"] = ["src/a.py", "tests/b_test.py"]
+        rec_file.write_text(json.dumps(rec))
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    rf"worktree was dirty on {self.head_of(pr)[:7]} \(src/a.py, tests/b_test.py\)") as cm:
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertIn("commit them, delete them or add them to .gitignore, then run `job.py verify` again",
+                      str(cm.exception))
 
     def test_tried_is_counted_from_the_claim_and_stops_after_three(self):
         self.plan()
@@ -2122,6 +2151,47 @@ class VerifyReceiptsAndCounters(Sim):
         self.cc("merge", str(pr))
         landed = [c["body"] for c in self.g.items[2]["comments"] if c["body"].startswith("Landed")][-1]
         self.assertIn(f"Verify: pass on {self.g.heads[self.branch_of(2)][:7]} (pytest -q: 41 passed)", landed)
+
+    def test_bookkeeping_on_an_already_merged_pr_does_not_rerun_verify(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        FakeGitHubRunner(self.g).run(["gh", "pr", "merge", str(pr), "--merge"], write=True)
+        self.g.verify_fails = True
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        self.assertNotIn("Verify: pass", self.last_output)
+
+    def test_merge_refuses_an_empty_verify_command(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "set verify_command in docs/agents/project.json; merge needs it to prove the head"):
+            self.run_as(SIG_CC, "merge", str(pr), project=dict(PROJECT, verify_command=""))
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+
+    def test_batch_next_excludes_tickets_already_handed_off_or_landed(self):
+        self.three_unblocked()
+        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.claim_and_pr(3)                                # a done handoff leaves #3 needs-review
+        self.assertEqual(self.status(3), ["needs-review"])
+        self.g.items[4]["labels"].discard("ready-for-agent")
+        self.g.raw_label(4, "landed-on-integration")
+        self.oc("batch", "next", "1")
+        lines = self.last_output.strip().splitlines()
+        self.assertEqual([l.split()[0] for l in lines[:-1]], ["#2"])
+        self.assertEqual(lines[-1], "free slots: 3")
+
+    def test_interactive_implementer_is_offered_a_batch_merge_after_a_done_handoff(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = self.last_output.strip()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["baseRefName"] = target
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace("green 41/41", "red: 2 failing")
+        self.assertNotIn("green 41/41", self.g.items[pr]["body"])
+        offered = self.next_for(SIG_OC, "implementer")
+        self.assertIn(f"Merge PR #{pr} into {target}", offered)
 
 
 if __name__ == "__main__":

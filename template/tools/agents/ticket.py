@@ -982,13 +982,20 @@ def cmd_handoff(ctx, a):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
         verify = (ctx.project.get("verify_command") or "").strip()
-        if verify:
-            if not passing_receipt(ctx.root, pr["headRefOid"]):
-                raise ContractError(f"#{a.number} has no passing verify receipt for {pr['headRefOid'][:7]}. Run:\n"
-                                    f"  python3 tools/agents/job.py run --name verify -- {verify}\n"
-                                    f"  python3 tools/agents/job.py wait verify")
-        else:
-            print(f"warning: #{a.number} has no verify_command; done handoff is not receipt-gated")
+        if not verify:
+            raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")
+        if not passing_receipt(ctx.root, pr["headRefOid"]):
+            short = pr["headRefOid"][:7]
+            rec = read_receipt(ctx.root, pr["headRefOid"])
+            if rec is None:
+                why = f"no receipt for {short}"
+            elif rec.get("dirty"):
+                files = ", ".join(rec.get("dirty_files") or []) or "(none listed)"
+                why = (f"worktree was dirty on {short} ({files}); commit them, delete them or add them to "
+                       ".gitignore, then run `job.py verify` again")
+            else:
+                why = f"verify failed on {short}: {rec.get('last_line') or '(no output)'}"
+            raise ContractError(f"#{a.number}: {why}.\n{verify_hint()}")
     # The handed-off commit must be on GitHub, where the next agent starts from.
     st = re.search(r"branch\s+(\S+)\s+@\s+([0-9a-f]{7,40})", handoff_fields(text).get("State", ""))
     if not st:
@@ -1225,10 +1232,30 @@ def read_receipt(root: Path, sha: str | None) -> dict | None:
     return None
 
 
+def verify_command(root: Path) -> str:
+    """The current verify command, read from disk: receipts outlive one session."""
+    pj = root / "docs/agents/project.json"
+    try:
+        return str(json.loads(pj.read_text()).get("verify_command") or "") if pj.exists() else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def verify_hint() -> str:
+    """The two commands that leave a passing receipt, and where to run them."""
+    return ("  python3 tools/agents/job.py verify\n"
+            "  python3 tools/agents/job.py wait verify\n"
+            "Run them in the PR's worktree at its head commit.")
+
+
 def passing_receipt(root: Path, sha: str | None) -> dict | None:
-    """The receipt for sha only when verify passed on a clean worktree."""
+    """The receipt for sha only when the current verify passed on a clean worktree."""
     rec = read_receipt(root, sha)
-    return rec if rec and rec.get("exit") == 0 and rec.get("dirty") is False else None
+    if not rec or rec.get("exit") != 0 or rec.get("dirty") is not False:
+        return None
+    want = " ".join(verify_command(root).split())
+    got = " ".join(str(rec.get("command") or "").split())
+    return rec if got == want else None
 
 
 def verify_at_head(ctx, head: str) -> str:
@@ -1244,7 +1271,7 @@ def verify_at_head(ctx, head: str) -> str:
     try:
         out = r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])  # test runners report on stderr
     except ContractError as e:
-        raise ContractError(f"Verify fails on {head[:7]}; not merged: {str(e)[-500:]}")
+        raise ContractError(f"Verify fails on {head[:7]}; not merged: {str(e)[-500:]}\n{verify_hint()}")
     finally:
         r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
@@ -1289,7 +1316,8 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         try:
             r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])
         except ContractError as e:
-            raise ContractError(f"Verify fails on '{head}' with '{base}' merged in; not merged: {str(e)[-500:]}")
+            raise ContractError(f"Verify fails on '{head}' with '{base}' merged in; not merged: "
+                                f"{str(e)[-500:]}\n{verify_hint()}")
         r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{head}"], write=True)
         write_receipt(ctx.root, {"sha": new, "command": verify, "exit": 0, "dirty": False,
                                  "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -1301,6 +1329,8 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
 
 def cmd_merge(ctx, a):
     pr = ctx.pr(a.number)
+    if not (ctx.project.get("verify_command") or "").strip():
+        raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")
     if pr["state"] not in ("OPEN", "MERGED"):
         raise ContractError(f"PR #{a.number} isn't open: it was closed without merging")
     # MERGED: an earlier run merged on GitHub but stopped before the bookkeeping.
@@ -1386,7 +1416,7 @@ def cmd_merge(ctx, a):
     # verify never passed on this machine: run it now, or refuse. The Probes line
     # is only a PR field, never a gate.
     verify_note = ""
-    if (ctx.project.get("verify_command") or "").strip():
+    if not done and (ctx.project.get("verify_command") or "").strip():
         last_line = verify_for_merge(ctx, pr["headRefOid"])
         verify_note = f" Verify: pass on {pr['headRefOid'][:7]} ({last_line})"
     m = re.search(r"^\s*Probes:.*$", pr["body"] or "", re.M | re.I)
@@ -1656,8 +1686,8 @@ def cmd_batch_next(ctx, a):
         raise ContractError(f"#{spec} has no active batch")
     target = active_batch(members[0]["comments"], ctx.orch)
     for i in sorted(members, key=lambda i: i["number"]):
-        if active_batch(i["comments"], ctx.orch) == target and not ctx.open_blockers(i) \
-                and not active_claim(i["comments"]):
+        if active_batch(i["comments"], ctx.orch) == target and ctx.status(i) == "ready-for-agent" \
+                and not ctx.open_blockers(i) and not active_claim(i["comments"]):
             print(f"#{i['number']} {i['title']}")
     cap = int(ctx.project.get("max_parallel_implementers", 3))
     print(f"free slots: {cap - batch_active(ctx, target, issues)}")
@@ -1798,6 +1828,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         refs = closing_refs(p["body"])
         return bool(refs) and all(st(by_n.get(r, {})) == "needs-review" for r in refs)
 
+    def handed_off_done(issue):
+        notes = keyword_comments(issue.get("comments"), KW_HANDOFF)
+        return bool(notes) and handoff_fields(notes[-1]["body"]).get("Status", "").lower() == "done"
+
     if role == "implementer":
         me = ctx.identity() if role_of(ctx.sig) == "implementer" and IDENTITY.match(identity_of(ctx.sig)) else "implementer"
         runs = batch_runs(ctx, issues, by_n)
@@ -1824,7 +1858,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
 
         for p in prs:                                   # batch run: the implementer merges into batch/*
             if p["baseRefName"].startswith("batch/") and ready_for_review(p) and mine(p) \
-                    and probes_green(p["body"]):
+                    and all(handed_off_done(by_n.get(r, {})) for r in closing_refs(p["body"])):
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: steps/batch.md step 3."
         if batch_job:                                   # interactive: after your own resume and merge
             return batch_job
