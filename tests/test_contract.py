@@ -1181,5 +1181,30 @@ class Setup(unittest.TestCase):
         self.assertTrue(resolved["codebase-design"].startswith(str(skills)))
 
 
+class WorkflowTest(unittest.TestCase):
+    """The Action must stay green for read-only events and avoid racing comments."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (TPL / ".github/workflows/agents-contract.yml").read_text()
+
+    def test_fork_and_dependabot_events_lint_without_act(self):
+        # A hard-coded `--act` makes gh 403 on fork/Dependabot PRs and reddens the run.
+        self.assertNotIn("lint-event --act", self.text)
+        self.assertIn("github.event.pull_request.head.repo.fork", self.text)
+        self.assertIn("dependabot[bot]", self.text)
+        self.assertIn("lint-event $CONTRACT_ACT", self.text)
+        # In a GitHub expression `cond && '' || x` always yields x ('' is falsy),
+        # so the empty value must be the || branch, never the && branch.
+        self.assertNotIn("&& ''", self.text)
+
+    def test_concurrency_queues_runs_for_the_same_item(self):
+        self.assertIn("cancel-in-progress: false", self.text)
+        self.assertRegex(self.text, r"group:.*github\.event\.issue\.number.*github\.event\.pull_request\.number")
+
+    def test_checkout_is_pinned_to_a_full_commit_sha(self):
+        self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")
+
+
 if __name__ == "__main__":
     unittest.main()
