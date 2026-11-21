@@ -756,7 +756,10 @@ class Skills(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertEqual(fm.get("name"), name)
                 self.assertTrue(fm.get("description"))
-                self.assertNotIn("disable-model-invocation", text)
+                if name == "bt-wait-what":
+                    self.assertEqual(fm.get("disable-model-invocation"), "true")
+                else:
+                    self.assertNotIn("disable-model-invocation", text)
                 if name != "bt-work":
                     self.assertRegex(text, r"Derived from mattpocock/skills .* \(computedHash [0-9a-f]{12}\)")
 
@@ -796,6 +799,24 @@ class Skills(unittest.TestCase):
             for cmd in re.findall(r"ticket\.py\s+([a-z][a-z-]+)", text):
                 with self.subTest(file=str(p.relative_to(TPL)), cmd=cmd):
                     self.assertIn(cmd, COMMANDS | {"py"})
+
+    def test_no_skill_tool_wording_in_template(self):
+        """Other CLIs load skills differently, so references give a path instead."""
+        for p in TPL.rglob("*"):
+            if p.is_file():
+                with self.subTest(file=str(p.relative_to(TPL))):
+                    self.assertNotIn("Skill tool", p.read_bytes().decode("utf-8", "ignore"))
+
+    def test_named_bt_skills_all_have_folders(self):
+        """A bt- skill named in the template is one the template ships."""
+        names = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+        for p in TPL.rglob("*"):
+            if not p.is_file():
+                continue
+            for name in re.findall(r"bt-[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
+                                    p.read_bytes().decode("utf-8", "ignore")):
+                with self.subTest(file=str(p.relative_to(TPL)), skill=name):
+                    self.assertIn(name, names)
 
 
 class EverySkillIsUsed(unittest.TestCase):
@@ -1530,16 +1551,38 @@ class Setup(unittest.TestCase):
             self.assertTrue(setup.guard_seen(self.proj, route), route)
 
     def test_skills_resolved_by_path(self):
-
-        skills = self.ws / ".agents/skills"
         cfg = json.loads((TPL / "docs/agents/skills.json").read_text())
-        for name in cfg["required"]:
-            (skills / name).mkdir(parents=True)
-            (skills / name / "SKILL.md").write_text(f"# {name}\n")
+        self.assertEqual(cfg["required"], [], "no Matt skill is required")
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         resolved = json.loads((self.proj / ".work/skills.json").read_text())
-        self.assertTrue(set(cfg["required"]) <= set(resolved))
-        self.assertTrue(resolved["codebase-design"].startswith(str(skills)))
+        self.assertEqual(resolved, {}, "no outside skill is resolved")
+        for name in ("bt-codebase-design", "bt-wait-what", "bt-writing-for-agents"):
+            for d in (".claude", ".agents"):
+                with self.subTest(skill=name, dest=d):
+                    self.assertTrue((self.proj / d / "skills" / name / "SKILL.md").exists())
+
+        # Path resolution still works for an optional skill, without requiring it.
+        skills = self.ws / ".agents/skills"
+        (skills / "helper").mkdir(parents=True)
+        (skills / "helper" / "SKILL.md").write_text("# helper\n")
+        cfg_path = self.proj / "docs/agents/skills.json"
+        local = json.loads(cfg_path.read_text())
+        local["optional"] = ["helper"]
+        cfg_path.write_text(json.dumps(local))
+        self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        resolved = json.loads((self.proj / ".work/skills.json").read_text())
+        self.assertTrue(resolved["helper"].startswith(str(skills)))
+
+    def test_check_skills_never_requires_an_outside_skill(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        cfg_path = self.proj / "docs/agents/skills.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg["required"] = ["matt-skill-not-installed"]
+        cfg_path.write_text(json.dumps(cfg))
+        rep = setup.Report()
+        setup.check_skills(self.proj, rep)
+        self.assertFalse(rep.failed, [m for level, m in rep.lines if level == "FAIL"])
+        self.assertNotIn("matt-skill-not-installed", (self.proj / ".work/skills.json").read_text())
 
 
 class WorkflowTest(unittest.TestCase):

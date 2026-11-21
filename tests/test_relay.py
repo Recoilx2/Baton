@@ -187,6 +187,7 @@ class RelayLoop(RelayBase):
         for p in (first, second):
             self.assertIn(RELAY_SIG, p)
             self.assertIn("AGENTS.md and the bt-work skill", p)
+            self.assertIn(".agents/skills/bt-work/SKILL.md", p)
             self.assertIn("this one job", p)
             self.assertIn("hand off", p)
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Claimed")), 1)

@@ -59,7 +59,8 @@ FAILURES_TO_HALT = 2
 SESSION_LIMIT = "8h"        # safety timeout for one session; plumbing, not a process rule
 KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
 RETRY_SLEEPS = (30, 60, 120)  # a failing gh read gets three more tries, backing off each time
-INSTRUCTIONS = ("Follow AGENTS.md and the bt-work skill. Do this one job only. When it is done, or you are "
+INSTRUCTIONS = ("Follow AGENTS.md and the bt-work skill (if your tool can't load skills, read "
+                ".agents/skills/bt-work/SKILL.md). Do this one job only. When it is done, or you are "
                 "stuck, hand off (`python3 tools/agents/ticket.py handoff`) and exit.")
 
 
