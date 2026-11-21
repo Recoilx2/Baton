@@ -75,7 +75,7 @@ Publish the approved tickets one issue per ticket, in dependency order (blockers
 
 Once every ticket is filed, promote each with `python3 tools/agents/ticket.py check <n> --promote`, then, once the spec has its integration branch (`python3 tools/agents/ticket.py integration --spec <spec>`), start the approved batch with `python3 tools/agents/ticket.py batch start --tickets N,M,… --spec <spec>`. It creates the `batch/<spec>-<time>` branch.
 
-Now update the parent spec's `## Children` section: replace `Pending to-tickets.` with the filed tickets, one `#<n> <title>` per line in dependency order. Fetch the body with `gh issue view <spec> --json body`, write the edited body into `.work/`, then push it with `gh issue edit <spec> --body-file <file>`. This is the **only** edit allowed to a parent: don't close the spec or change any other part of it. Recording the list here is what lets the next reader find the tickets without re-reading the whole plan.
+`ticket.py` fills in the spec's Children section as it files each ticket: it replaces `Pending to-tickets.` in `## Children` with `- #<n> <title>` lines, one per ticket, in dependency order, and never adds a duplicate. This is the **only** edit allowed to a parent: don't close the spec or change any other part of it. Recording the list here is what lets the next reader find the tickets without re-reading the whole plan.
 
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom; `ticket.py batch next <spec>` prints it and the free slots.
 

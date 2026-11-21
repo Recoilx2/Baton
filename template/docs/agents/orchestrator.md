@@ -39,12 +39,14 @@ line. You rule on the findings and post the review with `ticket.py`; see
 ## Sub-agents
 
 Sub-agents do the reading, searching, building and reviewing from a short
-brief; they return 200 words or fewer, with verify as one line. They never
-count, keep time or judge their own work: `ticket.py`, `job.py` and receipts do
-that. In single-session mode, use the role's `agent_file` from `project.json`
-when set; otherwise say the model and effort in the brief. Give each its own
-identity (`implementer#<n>`, `reviewer#<n>`), export `AGENT_SIGNATURE` in every
-shell command, and never let a sub-agent start another.
+brief; they return 200 words or fewer, with verify as one line. Paste the
+ticket's or spec's body into the brief; a sub-agent may not be able to read
+GitHub. They never count, keep time or judge their own work: `ticket.py`,
+`job.py` and receipts do that. In single-session mode, use the role's
+`agent_file` from `project.json` when set; otherwise say the model and effort
+in the brief. Give each its own identity (`implementer#<n>`, `reviewer#<n>`),
+export `AGENT_SIGNATURE` in every shell command, and never let a sub-agent
+start another.
 
 ## Single-session mode
 
