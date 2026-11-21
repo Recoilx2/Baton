@@ -12,7 +12,7 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   (or orchestrator) says which. Sign as `<role>` (or `<role>#<n>` for a tagged
   sub-agent): `— implementer#2`. `AGENT_SIGNATURE` is per session and per
   sub-agent, set at launch or passed as `--as`; it isn't a project setting.
-  One session may play both sub-agents; see `docs/agents/orchestrator.md`,
+  One session may play both roles, with sub-agents; see `docs/agents/orchestrator.md`,
   which the orchestrator also reads. The owner is the architect.
 - **GitHub** is the only channel between roles; rules in
   `docs/agents/contract.md`. Write to it only through
