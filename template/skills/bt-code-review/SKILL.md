@@ -1,116 +1,62 @@
 ---
 name: bt-code-review
-description: "Three-section review of a branch or PR against its base branch: Standards (does the code follow CODING_STANDARDS.md?), Spec (does it do what the issue in `Closes #<n>` asked?) and Fit (does it fit the existing codebase?). Runs the sections in parallel subagents (inline, one after the other, when already inside a subagent) and reports them side by side, ranked by severity. Use when reviewing a `needs-review` PR (docs/agents/steps/review.md), as the implementer's self-check after committing (docs/agents/steps/build.md step 6), when reviewing a whole batch or integration branch, or when asked to \"review\" a branch, PR or work in progress."
+description: "Review a branch or PR against its base in three sections: Standards (CODING_STANDARDS.md), Spec (the issue in `Closes #<n>`) and Fit (the codebase). Section reviewers load only SECTIONS.md; run them as fresh parallel sub-agents, or inline one after another when sub-agents aren't available, then aggregate by severity. Use for a `needs-review` PR (docs/agents/steps/review.md), the self-check after committing (docs/agents/steps/build.md step 6), a batch or integration branch, or any review request."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (severity scale, reasonable-user requirements, bounded outside-the-diff checks, whole-branch final review), and from mattpocock/skills triage (search by domain concept, record where you looked). Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (severity scale, reasonable-user requirements, bounded outside-the-diff checks, whole-branch final review), and from mattpocock/skills triage (search by domain concept, record where you looked). Regenerate when upstream changes. 2026-11-21: section briefs and the smell baseline moved to SECTIONS.md; severity and modes moved to the top so the coordinator holds the rules and a reviewer loads one file. -->
 
-Review of the diff between `HEAD` and the PR's base branch, in three sections:
+# Code review
 
-- **Standards**: does the code conform to `CODING_STANDARDS.md`?
-- **Spec**: does the code faithfully implement the issue the PR closes?
-- **Fit**: does the change fit the codebase it landed in? (step 4)
+Review of the diff between `HEAD` and a fixed point, in three deliberately separate sections: **Standards**, **Spec**, **Fit**. The briefs, smell baseline and output formats live in `bt-code-review/SECTIONS.md`: that is the only file a section reviewer reads from this skill. This file decides the mode, runs the sections and aggregates them.
 
-The sections run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
+The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If setup looks missing, run `python3 tools/agents/setup.py check`.
 
-**A sub-agent never starts sub-agents.** If you are running inside one (the implementer's self-check, or the fresh reviewer from `docs/agents/steps/review.md`), run all three sections yourself, inline and one after the other, in your own context, using the same briefs as below: Standards, then Spec, then Fit. Judge Spec from the ticket and diff, not from your memory of building it.
+## Severity
 
-The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If the setup looks missing, run `python3 tools/agents/setup.py check`.
+Put one level on every finding:
 
-**Inside a reviewer sub-agent** (`docs/agents/steps/review.md`), the orchestrator's brief gives you the inputs: the diff file, the ticket(s) or spec, the base ref by name, a scratch worktree of the PR head (run the product there), and a scratch path for your findings. Use those instead of `gh pr view`, `gh issue view` and `ticket.py`; run no `gh` or `ticket.py` writes and post nothing. Return your findings; the orchestrator posts them.
+- **Critical**: broken functionality, a missing requirement, a security hole, data loss.
+- **Important**: wrong behaviour in an edge case, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern.
+- **Minor**: naming, style, small leftovers. Not everything is Critical.
+
+## Modes
+
+| Mode | When | Fixed point / spec | Files the outcome |
+|---|---|---|---|
+| PR review | `docs/agents/steps/review.md` | PR base; issue in `Closes #<n>` | Orchestrator, via `ticket.py review` |
+| Self-check | `docs/agents/steps/build.md` step 6 | Branch the ticket was cut from; the ticket | Implementer acts on cited findings |
+| Reviewer sub-agent | Fresh reviewer in `docs/agents/steps/review.md` | Base ref, diff and tickets from the orchestrator's brief | Nobody: return findings |
+| Batch / integration | Whole batch or integration branch | Target's branch point; each ticket in the batch | `.work/reviews/<pr>/` if no single ticket |
+
+A sub-agent starts fresh and never starts sub-agents. Inside one, run all three briefs inline, one after another, using SECTIONS.md; judge Spec from the ticket and diff, not memory of building it. In a reviewer sub-agent, use the brief's inputs (diff file, ticket(s) or spec, base ref, scratch worktree, scratch path) instead of `gh pr view`, `gh issue view` and `ticket.py`; make no `gh` or `ticket.py` writes and post nothing.
 
 ## Process
 
-### 1. Pin the fixed point
+### 1. Pin the fixed point and sources
 
-The fixed point is the PR's base branch: `gh pr view <pr> --json baseRefName` (in a reviewer sub-agent: the base ref you were given). Before the PR exists (the self-check in `docs/agents/steps/build.md`), it is the branch the ticket was cut from. For a whole batch, it is the target's branch point.
+Before spawning anyone, confirm the ref resolves (`git rev-parse origin/<base>`) and the diff is non-empty. Capture the diff command once: `git diff origin/<base>...HEAD` (three-dot, against the merge-base), plus `git log origin/<base>..HEAD --oneline`. The spec is the issue in the PR body's `Closes #<n>`; without it, Spec skips and reports "no spec available". Standards are `CODING_STANDARDS.md` at the repo root, and the Standards brief carries the smell baseline.
 
-Fetch it, then capture the diff command once: `git diff origin/<base>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log origin/<base>..HEAD --oneline`.
+### 2. Run the sections
 
-Before going further, confirm the fixed point resolves (`git rev-parse origin/<base>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside the sub-agents.
+Issue three calls together: one fresh sub-agent per section (Standards, Spec, Fit), each with a fresh context and only its SECTIONS.md brief plus inputs. When sub-agents aren't available, run the same briefs inline, one after another, in your own context. Don't share one section's context with the next.
 
-### 2. Identify the spec source
+### 3. Aggregate
 
-The spec is the issue in the PR body's `Closes #<n>` line (`gh pr view <pr> --json body`, then `gh issue view <n>`; in a reviewer sub-agent: the ticket(s) or spec you were given). Before the PR exists, it is the ticket you are building. For a whole batch, it is each ticket in the batch.
+Present the reports under `## Standards`, `## Spec`, `## Fit`, verbatim or lightly cleaned, each ranked by severity within its section, advisory smells last. Do **not** merge findings or rank across sections: the sections are separate so one can't mask another. Keep the Spec section's **Declined to judge** line.
 
-If there is no `Closes #<n>`, the **Spec** sub-agent skips and reports "no spec available".
+End with one line: cited findings per section and the worst issue _within each section_; no single winner across sections. Mark each finding Critical, Important or Minor. List Minor and advisory ones under `## Carried forward`: they go in the review comment and on to the ship review (`docs/agents/steps/ship.md`), never dropped.
 
-### 3. Identify the standards source
+Write the report to `.work/tickets/<n>/findings.md`; in a reviewer sub-agent, write to its scratch path (for a batch with no ticket, `.work/reviews/<pr>/`) and return it.
 
-The standards file is `CODING_STANDARDS.md` at the repo root.
+### 4. File the outcome
 
-On top of it, the Standards section carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3). Smells are **advisory** (except Speculative Generality, below): only findings that cite a rule, a spec line or a reproduced failure count. A reproduced failure is the exact command and its output, quoted in the finding. Two rules bind the baseline:
+In a reviewer sub-agent, stop here: the orchestrator files it.
 
-- **The repo overrides.** A rule in `CODING_STANDARDS.md` always wins; where it endorses something the baseline would flag, suppress the smell.
-- **Always a judgement call.** Each smell is a labelled heuristic ("possible Feature Envy"), never a hard violation. Like any standard here, skip anything tooling already enforces.
-
-Each smell reads *what it is* → *how to fix*; match it against the diff:
-
-- **Mysterious Name**: a function, variable, or type whose name doesn't reveal what it does or holds. → rename it; if no honest name comes, the design's murky.
-- **Duplicated Code**: the same logic shape appears in more than one hunk or file in the change. → extract the shared shape, call it from both.
-- **Feature Envy**: a method that reaches into another object's data more than its own. → move the method onto the data it envies.
-- **Data Clumps**: the same few fields or params keep travelling together (a type wanting to be born). → bundle them into one type, pass that.
-- **Primitive Obsession**: a primitive or string standing in for a domain concept that deserves its own type. → give the concept its own small type.
-- **Repeated Switches**: the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
-- **Shotgun Surgery**: one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
-- **Divergent Change**: one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
-- **Speculative Generality**: abstraction, parameters, or hooks added for needs the spec doesn't have. Overbuilding beyond the ticket is a finding, not advisory: cite its Behaviour or Out of scope (Important; the Fit section reports it under Leftovers, the Standards section doesn't repeat it). → delete it; inline back until a real need shows.
-- **Message Chains**: long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
-- **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
-- **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
-
-### 4. Spawn the sub-agents in parallel (or run all three inline, inside a sub-agent)
-
-Normally, issue all three sub-agent calls together (Standards, Spec, Fit), in the foreground, and aggregate the reports they return. Inside a sub-agent, run the three briefs inline instead.
-
-**Standards sub-agent prompt** should include:
-
-- The full diff command and commit list.
-- The path to `CODING_STANDARDS.md`, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report, per file/hunk where relevant, (a) every place the diff violates `CODING_STANDARDS.md`: cite the rule (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk, marked advisory. Only (a) counts as a finding (skip Speculative Generality: Fit covers it); a `CODING_STANDARDS.md` rule overrides the baseline. Rank (a) by severity, worst first. Skip anything tooling enforces. Under 400 words."
-
-**Spec sub-agent prompt** should include:
-
-- The diff command and commit list.
-- The fetched contents of the spec issue.
-- The brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep: extra features, options or files the spec doesn't call for; but what a reasonable user would expect is a requirement, and silence in the spec is not permission to skip it); (c) requirements that look implemented but where the implementation looks wrong; (d) new or changed dependencies the ticket doesn't call for. Quote the spec line for each finding (or, for a reasonable-user expectation, the command and output that reproduces the failure); a finding with neither doesn't count. Rank by severity, worst first. End with **Declined to judge**: anything you set aside, and why. Under 400 words."
-
-**Fit sub-agent prompt** should include the diff command and commit list, and the brief: "Perform this review yourself, directly: don't invoke bt-code-review or any other review skill, and don't start more agents. Don't change any files. Focus on what this change contributed. Inspect code outside the diff only to evaluate a concrete risk you can name. Report: (a) **Reuse**: anything the change re-implements that already exists. Search by domain concept, not only by name, and record where you looked; cite the existing code (file:line). (b) **Drift**: where the change departs from an established pattern in the surrounding code (naming, error handling, structure, tests); cite a working example (file:line). (c) **Leftovers**: code the change made dead (superseded code, unused parameters, `[DEBUG-` lines), and Speculative Generality. A finding without a cited location doesn't count. Under 300 words."
-
-If the spec is missing, skip the Spec sub-agent and note this in the final report.
-
-### Severity
-
-Every finding gets one level:
-
-- **Critical**: broken functionality, a requirement missing, a security hole, data loss.
-- **Important**: wrong behaviour in an edge case, verbatim duplication of logic, a swallowed error, a test that asserts nothing, a pattern the change breaks.
-- **Minor**: naming, style, small leftovers. Not everything is Critical.
-
-### 5. Aggregate
-
-Present the three reports under `## Standards`, `## Spec` and `## Fit` headings, verbatim or lightly cleaned, each ranked by severity within its section, with advisory smells listed after the cited findings. Do **not** merge findings or rank across sections, because the sections are deliberately separate (see _Why separate sections_).
-
-End with a one-line summary: cited findings per section, and the worst issue _within each section_ (if any). Don't pick a single winner across sections: that's the reranking the separation exists to prevent.
-
-Mark each finding Critical, Important or Minor. List the Minor and advisory ones under `## Carried forward`: they go in the review comment and on to the ship review (`docs/agents/steps/ship.md`), never dropped.
-
-Write the report to `.work/tickets/<n>/findings.md`. In a reviewer sub-agent, write it to the scratch path you were given (for a batch or spec review with no single ticket, `.work/reviews/<pr>/`) and return it.
-
-### 6. File the outcome
-
-(In a reviewer sub-agent, stop at step 5: the orchestrator files the outcome.)
-
-- **Reviewing a PR** (`docs/agents/steps/review.md`): cited findings → `python3 tools/agents/ticket.py review <pr> changes --file .work/tickets/<n>/findings.md`. A clean result follows that step file's approve and merge: `review <pr> approved --head <sha> --file <evidence>`, where `<sha>` is the commit you actually read (a 7+ character prefix is fine).
-- **Self-check** (`docs/agents/steps/build.md`): act only on the cited findings; smells stay advisory.
-- **Bugs outside the PR**, on either path → `python3 tools/agents/ticket.py new --title T --file <body> --from <pr>` on the bug template, never a comment.
+- **Reviewing a PR**: cited findings → `python3 tools/agents/ticket.py review <pr> changes --file .work/tickets/<n>/findings.md`. A clean result follows `docs/agents/steps/review.md`: `ticket.py review <pr> approved --head <sha> --file <evidence>`.
+- **Self-check**: act only on cited findings; smells stay advisory.
+- **Bugs outside the PR**: `python3 tools/agents/ticket.py new --title T --file <body> --from <pr>` on the bug template, never a comment.
 
 ## Why separate sections
 
-A change can pass one section and fail another:
-
-- Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.**
-- Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
-
-- Code that does what was asked, in the project's style, but re-implements what exists or leaves dead code → **Standards and Spec pass, Fit fail.**
-
-Reporting them separately stops one section from masking another.
+- Every standard followed but the wrong thing built → **Standards pass, Spec fail.**
+- What the issue asked, but the project's conventions broken → **Spec pass, Standards fail.**
+- What was asked, in the right style, but re-implementing what exists or leaving dead code → **Standards and Spec pass, Fit fail.**
