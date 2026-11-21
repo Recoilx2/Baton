@@ -219,6 +219,12 @@ class Comments(unittest.TestCase):
         self.assertEqual(ticket.identity_of(sig), "implementer#1")
         self.assertEqual(ticket.role_of(sig), "implementer")
 
+    def test_only_a_role_starts_a_signature(self):
+        # An em-dash line in prose is not a signature; the last real one is.
+        self.assertEqual(ticket.parse_signature("Report\n\n— implementer#2\n— note: done"), "implementer#2")
+        self.assertIsNone(ticket.parse_signature("— reviewer"))
+        self.assertIsNone(ticket.parse_signature("— orchestrator is great"))
+
     def test_worktree_path(self):
         p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
         self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))

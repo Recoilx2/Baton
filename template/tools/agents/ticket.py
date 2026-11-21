@@ -64,7 +64,9 @@ PROOF_BY_TYPE = {"decision": re.compile(r"\b(answer|comment)\b", re.I),
                  "research": re.compile(r"\b(findings|link)\b", re.I)}
 PLACEHOLDER = re.compile(r"^\s*[-*]?\s*(TBD|TODO)\s*[:.…]*\s*$|^\s*[-*]?\s*<[^>\n]+>\s*$", re.M | re.I)
 INLINE_PLACEHOLDER = re.compile(r"<[^>\n]+>")
-SIG_LINE = re.compile(r"^\s*—\s*(?P<sig>[^\n]+?)\s*$", re.M)
+# `— implementer#2`, or the pre-6.0 long form `— implementer#2 · <harness> · <model>`,
+# whose tail is ignored. Only a role starts a signature, so an em-dash line in prose isn't one.
+SIG_LINE = re.compile(r"^\s*—\s*(?P<sig>(?:orchestrator|implementer)(?:#[A-Za-z0-9_-]+)?(?:\s·\s[^\n]+?)?)\s*$", re.M)
 
 KW_CLAIMED, KW_RELEASED = "Claimed", "Claim released"
 KW_RETRACTED = "Claim retracted"   # a claimant that lost a claim race withdraws its own claim
