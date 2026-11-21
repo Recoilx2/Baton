@@ -104,6 +104,21 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Fewer GitHub calls and a sturdier tracker copy (2026-11-21, contract 6.4).**
+  MINOR. From the 6.3 two-harness pilot (hy4 orchestrator and relay
+  implementer, both in OpenCode). It shipped two specs in 38 minutes with 0
+  audit violations; the 6.2 baseline shipped none in 63. GraphQL calls fell
+  from 415 to 328 while doing about twice the work.
+  - The biggest remaining caller, `gh repo view` (69 calls), only looked up the
+    repo's name. It now comes from the `origin` URL.
+  - `ticket.py sync --rebuild` deleted the SQLite file under other agents'
+    open connections ("disk I/O error"). It now clears the tables in place.
+  - Every connection switched on WAL mode, which takes a lock that ignores the
+    busy timeout, so two agents opening the copy together could fail with
+    "database is locked". WAL is now switched on once.
+  - Worktrees cut from a spec branch that predates a sync run the old
+    `ticket.py`, so the sync step's "merge `main` into every open `spec/*` and
+    `batch/*` branch" matters. The pilot skipped it and paid in gh calls.
 - **A local tracker copy, decisions by reversibility, and the engineering gaps
   (2026-11-21, contract 6.3).** MINOR: no role or signature change; the owner
   gates grow. Owner decisions (2026-11-21):

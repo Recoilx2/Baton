@@ -215,6 +215,8 @@ class FakeGitHubRunner(ticket.Runner):
                 raise ticket.ContractError("`sh -c …` failed: 1 test failed")
             return g.verify_output
         if args[0] == "git":
+            if args[1:4] == ["remote", "get-url", "origin"]:
+                return "git@github.com:o/demo.git\n"
             if args[1] == "fetch":
                 if g.fetch_fails:
                     raise ticket.ContractError("fatal: unable to access origin: authentication failed")
