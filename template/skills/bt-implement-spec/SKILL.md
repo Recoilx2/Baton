@@ -2,7 +2,7 @@
 name: bt-implement-spec
 description: "Run an owner-approved batch run: implement the named tickets of a spec onto the batch's target branch, frontier first, with one implementer subagent and one PR per ticket; each implementer merges its own PR on a green verify receipt. Use only when the orchestrator has started a batch (`ticket.py batch start`; each ticket carries a signed `Batch` comment naming the target), per docs/agents/steps/batch.md, or when the owner says to run implement-spec over named tickets. For a single ticket, use docs/agents/steps/build.md instead."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/implement-spec/SKILL.md (computedHash c3474ef32086), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: dropped the merger subagent because ticket.py merge --batch lets the implementer merge its own PR; frontier and slots come from batch next, returns are capped at 150 words, and there is a no-sub-agents fallback. -->
+<!-- Derived from mattpocock/skills skills/engineering/implement-spec/SKILL.md (computedHash c3474ef32086), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: dropped the merger subagent because ticket.py merge --batch lets the implementer merge its own PR; frontier and slots come from batch next, returns are capped at 200 words, and there is a no-sub-agents fallback. -->
 
 You are running an approved batch run (`docs/agents/steps/batch.md`). The orchestrator has started it, and each ticket in the run carries a signed `Batch` comment naming the **target** branch and the tickets in the run. These tickets describe how to implement part of a spec.
 
@@ -20,7 +20,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 **Before running quick or fix tickets in parallel,** check they don't touch the same files (`--touches`). If they do, run them one after the other, or block one on the other (`ticket.py block`).
 
-**What an implementer subagent returns to you:** at most **150 words** — the ticket, the PR, the head commit, **verify on one line** (`<command> → <receipt or last line>`), proof of each acceptance criterion, and **Concerns** (doubts about the work, or "none"). Nothing else: read the GitHub records when you need detail.
+**What an implementer subagent returns to you:** at most **200 words** — the ticket, the PR, the head commit, **verify on one line** (`<command> → <receipt or last line>`), proof of each acceptance criterion, and **Concerns** (doubts about the work, or "none"). Nothing else: read the GitHub records when you need detail.
 
 ## No sub-agents available
 
@@ -35,11 +35,11 @@ With no sub-agents available, build the frontier tickets one at a time in your o
 3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Create ticket worktrees only with `ticket.py worktree`; don't also turn on the harness's own worktree isolation for implementers. Each implementer subagent:
    - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
    - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it contains the target's latest commit before starting, and if not merges it in (`git merge origin/<target>`; never reset a branch that has pushed commits);
-   - builds it by `docs/agents/steps/build.md` steps 2–10, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), verify, commit and self-check by running `bt-code-review`'s three sections inline, following its SKILL.md (the implementer can't start subagents), then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
+   - builds it by `docs/agents/steps/build.md` steps 2–10, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), commit, then self-check by running `bt-code-review`'s three sections in a fresh sub-agent when the harness allows one, inline otherwise (as `build.md` says), then verify, then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
-4. Once verify has passed on the PR's head (a passing `job.py` receipt; `Probes:` stays optional), the **implementer merges its own PR**: `python3 tools/agents/ticket.py merge <pr> --batch`. In a batch the code skips the orchestrator-role and separate-approval checks. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
+4. Once verify has passed on the PR's head (a passing `job.py` receipt; `Probes:` is required by lint, not a merge gate), the **implementer merges its own PR**: `python3 tools/agents/ticket.py merge <pr> --batch`. In a batch the code skips the orchestrator-role and separate-approval checks. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
 
 5. Run `ticket.py batch next <spec>` again. If it shows new **frontier** tickets, kick off more **implementer subagents** while free slots remain. A stuck ticket stops only the tickets that depend on it; carry on with the rest.
 

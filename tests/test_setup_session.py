@@ -817,7 +817,7 @@ class Docs(unittest.TestCase):
     def test_setup_report_ends_with_open_a_fresh_session(self):
         report = (TPL / "docs/agents/templates/report.md").read_text()
         section = report[report.index("## Setup report"):]
-        self.assertIn("open a fresh session as orchestrator: <launch line", section)
+        self.assertIn("open a fresh interactive session as orchestrator:", section)
         for field in ("**Harnesses:**", "**Extras:**"):
             self.assertIn(field, section)
         self.assertGreater(section.index("**Next:**"), section.index("**Needs you:**"), "the launch line comes last")
@@ -1176,7 +1176,21 @@ class SetupSkill(unittest.TestCase):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
         last = [l for l in self.text.splitlines() if l.strip()][-1]
-        self.assertEqual(last, "open a fresh session as orchestrator: AGENT_SIGNATURE=orchestrator <launch line>")
+        self.assertEqual(last, "open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator "
+                               "PATH=\"<guard dir>:$PATH\" <interactive launch line>")
+
+    def test_skill_proves_the_interactive_launch_and_new_repo_order(self):
+        flat = " ".join(self.text.split()).lower()
+        for want in ("interactive launch", "guard first on path", "gh auth status",
+                     "an `origin` remote", "stop and ask the owner",
+                     "commit and push the first commit on `main` before running",
+                     "setup/small-fixes", "before the report",
+                     "no sub-agent definition files", "leave `agent_file` unset"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+        project = (TPL / "docs/agents/project.md").read_text()
+        self.assertIn("## Model proof", project)
+        self.assertIn("leave `agent_file` unset", project)
 
     def test_skill_fits_in_one_read(self):
         self.assertLessEqual(len(self.text.split()), 1200)

@@ -892,6 +892,79 @@ class LlmCentricDocs(unittest.TestCase):
         self.assertIn("A Report is the hand-off to a fresh context",
                       self.doc("docs/agents/reporting.md"))
 
+    def test_audit_doc_rules_agree_with_the_code(self):
+        """The audit's wrong rules and cross-references, each fixed in one place."""
+        cases = {
+            "docs/agents/steps/failure-ladder.md": [
+                "the count restarts after each `Ladder` note",
+                "ticket.py note <n> --keyword Ladder --file <f>",
+            ],
+            "docs/agents/steps/after.md": [
+                'When `next` says "Retro due"', "run `bt-retro` in a fresh sub-agent",
+                'When `next` says "Restart due"', "tell the owner, and continue in a fresh session",
+            ],
+            "docs/agents/steps/batch.md": [
+                "`orchestrator.md` step 4", "failure-ladder step 2",
+                "hands the batch to one implementer", "signed `implementer#1`",
+                "A sub-agent never starts sub-agents",
+            ],
+            "docs/agents/contract.md": [
+                "| Tried (claimant only) | `ticket.py tried <n> --file <f>`",
+                "| Batch frontier | `ticket.py batch next <spec>`",
+                "| Verify receipt | `job.py verify`",
+                "| Wait for verify | `job.py wait verify --max 9m`",
+                "the head has a passing verify receipt, or `merge` runs verify itself",
+                "no `Approved` needed in a batch",
+                "a fresh reviewer sub-agent's findings",
+                "(in a batch, the implementer merges its own PR)",
+            ],
+            "docs/agents/steps/review.md": [
+                "the orchestrator posts the verdict from a fresh reviewer sub-agent's findings",
+            ],
+            "docs/agents/steps/ship.md": [
+                "run `bt-code-review` in a fresh reviewer sub-agent",
+            ],
+            "docs/agents/steps/planning.md": [
+                "More than one spec's worth of decisions",
+                "the lint limits apply to slice and bug tickets",
+            ],
+            "docs/agents/steps/housekeeping.md": [
+                'at session start, and again whenever `next` says "Housekeeping due"',
+            ],
+            "docs/agents/orchestrator.md": [
+                "Merge: `ticket.py merge` (in a batch, the implementer merges its own PR)",
+            ],
+            "docs/agents/issue-tracker.md": ["Read by the bt- skills"],
+            "docs/agents/templates/handoff.md": [".work/tickets/42/findings.md"],
+            "skills/bt-implement-spec/SKILL.md": [
+                "`Probes:` is required by lint, not a merge gate",
+                "in a fresh sub-agent when the harness allows one, inline otherwise",
+                "then verify, then one PR",
+            ],
+            "skills/bt-implement/SKILL.md": [
+                "in a fresh sub-agent when the harness allows one, inline otherwise",
+                "Merge the base in only if needed", "step 8",
+            ],
+            "skills/bt-diagnosing-bugs/SKILL.md": [
+                "On the third failure, climb the failure ladder",
+            ],
+            "skills/bt-pr/SKILL.md": ["build.md step 8"],
+            "skills/bt-wayfinder/SKILL.md": [
+                "more than one spec's worth of decisions",
+                "ticket.py new --title <title> --file <file> --label wayfinder:map",
+            ],
+            "skills/bt-work/SKILL.md": ['`next` says "Housekeeping due"'],
+            "docs/agents/templates/report.md": [
+                "open a fresh interactive session as orchestrator",
+                'PATH="<guard dir>:$PATH" <interactive launch line>',
+            ],
+        }
+        for rel, phrases in cases.items():
+            text = self.doc(rel)
+            for phrase in phrases:
+                with self.subTest(file=rel, phrase=phrase):
+                    self.assertIn(" ".join(phrase.split()), " ".join(text.split()))
+
 
 class MaintainingNumbers(unittest.TestCase):
     def test_word_counts_are_current(self):
@@ -1125,7 +1198,7 @@ class SkillTightening(unittest.TestCase):
         text = self.text("bt-implement-spec/SKILL.md")
         self.assertNotIn("merger sub-agent", text)
         self.assertIn("ticket.py batch next <spec>", text)
-        self.assertIn("150 words", text)
+        self.assertIn("200 words", text)
         self.assertIn("no sub-agents", text)
         self.assertIn("ticket.py merge <pr> --batch", text)
 
