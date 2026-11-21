@@ -1194,6 +1194,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.fork", self.text)
         self.assertIn("dependabot[bot]", self.text)
         self.assertIn("lint-event $CONTRACT_ACT", self.text)
+        # In a GitHub expression `cond && '' || x` always yields x ('' is falsy),
+        # so the empty value must be the || branch, never the && branch.
+        self.assertNotIn("&& ''", self.text)
 
     def test_concurrency_queues_runs_for_the_same_item(self):
         self.assertIn("cancel-in-progress: false", self.text)
