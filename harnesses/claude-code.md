@@ -11,7 +11,7 @@ that need a hook are marked "needs a hook" and are unavailable under that policy
 
 ## Launch (interactive)
 
-`AGENT_SIGNATURE="orchestrator · Claude Code · Opus 5.5" claude`
+`AGENT_SIGNATURE=orchestrator claude`
 [verified: README, used since 3.x]
 
 VS Code only, no `claude` on PATH: the bundled binary is
@@ -47,6 +47,25 @@ claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts non
 ```
 
 Run with the extension's binary (full path) on the sandbox machine, this exact shape ran headless with no policy refusal: `--allowedTools` and `--permission-prompts none` were accepted, exit 0 [verified: smoke test 2026-11-16]. Whether the owner's own enterprise policy differs is still decided per machine by the smoke test.
+
+## Model and effort
+
+`claude --model <model>` chooses the model, and `--effort low|medium|high|xhigh|max` sets the
+effort, but which levels a model accepts depends on the model [unverified]. Where effort cannot be
+set or checked, record `default` in `project.json`. The environment variable
+`CLAUDE_CODE_EFFORT_LEVEL` overrides every effort setting, including `--effort` and the agent files
+below, so setup checks that it is unset before trusting any effort value [unverified]. Confirm the
+model that ran from the `--output-format json` result or the session transcript [unverified]; quote
+it as the role's Model proof line in `project.md`.
+`harness_commands` may place the verified flags among the `{model_args}` words [unverified].
+
+## Sub-agent definitions
+
+Agent definition files for sub-agents live in `.claude/agents/<name>.md` (project) or
+`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [unverified]. Write the
+implementer's and reviewer's files in project scope, each with a one-line purpose pointing at
+`bt-work`; their `model_args` in `project.json` come from the headless flags above once a trial run
+proves them.
 
 ## Permission allowlist
 

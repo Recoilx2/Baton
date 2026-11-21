@@ -21,6 +21,7 @@ from unittest import mock
 
 MASTER = Path(__file__).resolve().parents[1]
 TPL = MASTER / "template"
+SKILL = MASTER / "setup/SKILL.md"
 
 
 def load(name, path):
@@ -244,6 +245,17 @@ class BuildCommand(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 setup.build_command(bad, "do it")
         self.assertEqual(setup.command_words("h {prompt_file}"), ["h", "{prompt_file}"])
+
+    def test_a_whole_model_args_word_expands_to_the_roles_argv(self):
+        cmd = ["h", "{model_args}", "-p", "{prompt_file}", "--inline", "{prompt}"]
+        self.assertEqual(setup.build_command(cmd, "do it", "/tmp/p.md", ["-m", "m-fake#high"]),
+                         ["h", "-m", "m-fake#high", "-p", "/tmp/p.md", "--inline", "do it"])
+        self.assertEqual(setup.build_command(cmd, "do it", "/tmp/p.md", []),
+                         ["h", "-p", "/tmp/p.md", "--inline", "do it"], "zero words means no flag")
+
+    def test_the_project_json_template_has_an_empty_role_table(self):
+        cfg = json.loads((TPL / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["roles"], {})
 
     def test_the_smoke_result_line_is_what_the_relay_reads(self):
         root = Path(tempfile.mkdtemp())
@@ -509,10 +521,36 @@ class Smoke(SmokeBase):
         self.assertLess(time.time() - t, 40, "the timeout bounds the second launch")
         first, sig = flag_log.read_text().splitlines()
         self.assertTrue(first.endswith("tools/agents/guard"), "guard first on PATH in the second launch too")
-        self.assertEqual(sig, "implementer#smoke · Fake · Smoke")
+        self.assertEqual(sig, "implementer#smoke")
         self.assertEqual(self.level(r, "exit code meaning:"), "WARN", "not judged is not a fail")
         self.assertIn("not judged", r.stdout)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_a_role_supplies_model_args_and_is_named_in_the_recorded_line(self):
+        wrapper = self.tmp / "argv_harness.py"
+        wrapper.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "json.dump(sys.argv[1:], open(os.environ['ARGV_LOG'], 'w'))\n"
+            "sys.argv = [sys.argv[0], sys.argv[-1]]\n"
+            f"exec(open({str(self.harness)!r}).read())\n")
+        self.set_config(
+            harness_commands={"Fake": [sys.executable, str(wrapper), "{model_args}", "{prompt}"]},
+            roles={"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                   "model_args": ["-m", "m-fake#high"]}})
+        argv_log = self.tmp / f"argv{self.n}.json"
+        r = self.py("smoke", "--harness", "Fake", "--role", "implementer", "--timeout", "60",
+                    extra_env={"ARGV_LOG": str(argv_log)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(argv_log.read_text())[:2], ["-m", "m-fake#high"])
+        md = (self.proj / "docs/agents/project.md").read_text()
+        self.assertIn("role implementer, model m-fake, effort high", md)
+        self.assertTrue(setup.smoke_verified(self.proj, "Fake"))
+
+    def test_smoke_refuses_a_role_that_is_not_set(self):
+        r = self.py("smoke", "--harness", "Fake", "--role", "ghost", "--timeout", "60")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("roles.ghost isn't set", r.stderr)
 
     def test_log_location_recorded(self):
         self.smoke()
@@ -681,6 +719,65 @@ class SmokeExtras(SmokeBase):
         self.assertIn("is set", text)
         self.assertNotIn("super-secret-value", text)
 
+    def test_quick_check_reports_the_role_table_after_the_contract_line(self):
+        quick = self.py("check", "--quick")
+        lines = quick.stdout.splitlines()
+        contract = next(l for l in lines if l.startswith("[agents] Contract"))
+        roles = next(l for l in lines if l.startswith("[agents] Roles:"))
+        self.assertEqual(roles, "[agents] Roles: not set; run the setup session")
+        self.assertLess(lines.index(contract), lines.index(roles), "one line right after the contract line")
+        self.set_config(roles={
+            "orchestrator": {"harness": "Claude Code", "model": "Opus 5.5", "effort": "default"},
+            "implementer": {"harness": "Fake", "model": "m-fake", "effort": "high"},
+            "reviewer": {"harness": "Claude Code", "model": "opus", "effort": "high"}})
+        quick = self.py("check", "--quick")
+        self.assertIn("[agents] Roles: orchestrator Opus 5.5 (effort default, Claude Code); "
+                      "implementer m-fake (effort high, Fake); reviewer opus (effort high, Claude Code)",
+                      quick.stdout)
+
+    def test_check_warns_about_an_unusable_role_table(self):
+        self.set_config(roles={
+            "orchestrator": {"model": "Opus 5.5"},
+            "implementer": {"harness": "Other", "model": "m", "effort": "high",
+                            "agent_file": ".claude/agents/bt-implementer.md"},
+            "reviewer": "not-an-object"})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        text = "\n".join(m for l, m in rep.lines if l == "WARN")
+        for want in ("roles.orchestrator needs effort", "roles.reviewer must be an object",
+                     "roles.implementer.agent_file '.claude/agents/bt-implementer.md' doesn't exist",
+                     "roles.implementer.harness 'Other' isn't a key of harness_commands"):
+            with self.subTest(want=want):
+                self.assertIn(want, text)
+        self.set_config(roles={"implementer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        self.assertEqual(rep.lines, [], "a usable table is quiet")
+
+    def test_check_warns_when_both_roles_share_an_unlisted_harness(self):
+        self.set_config(roles={
+            "orchestrator": {"harness": "Shared", "model": "o", "effort": "default"},
+            "implementer": {"harness": "Shared", "model": "m", "effort": "high"}})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        self.assertIn("roles.implementer.harness 'Shared' isn't a key of harness_commands",
+                      "\n".join(m for l, m in rep.lines if l == "WARN"))
+
+    def test_check_warns_when_model_args_is_not_a_list_of_strings(self):
+        for bad in ("-m m-fake", ["-m", 3], {"m": "fake"}):
+            with self.subTest(bad=bad):
+                self.set_config(roles={"implementer": {
+                    "harness": "Fake", "model": "m-fake", "effort": "high", "model_args": bad}})
+                rep = setup.Report()
+                setup.check_roles(self.proj, rep)
+                self.assertIn("roles.implementer.model_args must be a list of strings",
+                              "\n".join(m for l, m in rep.lines if l == "WARN"))
+        self.set_config(roles={"implementer": {
+            "harness": "Fake", "model": "m-fake", "effort": "high", "model_args": ["-m", "m-fake"]}})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        self.assertEqual(rep.lines, [], "a proper list is quiet")
+
     def test_check_reports_a_missing_headless_binary(self):
         self.set_config(harness_commands={"Ghost": ["definitely-not-a-binary-xyz", "{prompt}"]})
         quick = self.py("check", "--quick")
@@ -709,17 +806,18 @@ class SmokeExtras(SmokeBase):
 # ---------------------------------------------------------------- docs: bt-work row, report, README, profiles
 
 class Docs(unittest.TestCase):
-    def test_bt_work_starting_any_session_row_points_at_extras(self):
-        row = next(l for l in (TPL / "skills/bt-work/SKILL.md").read_text().splitlines() if l.startswith("| Starting any session"))
-        self.assertIn("setup.py check --quick", row)
-        self.assertIn("Extras", row)
-        self.assertIn("docs/agents/project.md", row)
-        self.assertIn("your role", row)
+    def test_bt_work_session_start_points_at_extras(self):
+        text = (TPL / "skills/bt-work/SKILL.md").read_text()
+        block = " ".join(text.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
+        self.assertIn("setup.py check --quick", block)
+        self.assertIn("Extras", block)
+        self.assertIn("docs/agents/project.md", block)
+        self.assertIn("your role", block)
 
     def test_setup_report_ends_with_open_a_fresh_session(self):
         report = (TPL / "docs/agents/templates/report.md").read_text()
         section = report[report.index("## Setup report"):]
-        self.assertIn("open a fresh session as orchestrator: <launch line", section)
+        self.assertIn("open a fresh interactive session as orchestrator:", section)
         for field in ("**Harnesses:**", "**Extras:**"):
             self.assertIn(field, section)
         self.assertGreater(section.index("**Next:**"), section.index("**Needs you:**"), "the launch line comes last")
@@ -733,14 +831,22 @@ class Docs(unittest.TestCase):
         self.assertIn("throwaway", on)
         self.assertIn("fresh session as orchestrator", on)
         sec = readme[readme.index("## For the orchestrator: setting up a project"):readme.index("## What's in a project")]
-        self.assertIn("throwaway", sec)
-        flat = " ".join(sec.split()).lower()
-        for want in ("one session with sub-agents, or a separate implementer harness", "optional extras",
-                     "setup.py smoke --harness", "harness_commands", "extras enable",
-                     "install an extra globally", "harnesses/<name>.md"):
-            self.assertIn(want, flat)
-        steps = re.findall(r"^(\d+)\. \*\*", sec, re.M)
-        self.assertEqual(steps, [str(i) for i in range(1, 9)], "the validated step numbering is unchanged")
+        self.assertIn("setup/SKILL.md", sec)
+        self.assertNotIn("1. **Survey", sec, "the procedure now lives in the skill")
+
+    def test_readme_stale_bits_are_fixed(self):
+        readme = (MASTER / "README.md").read_text()
+        self.assertIn("## Known limits\n", readme)
+        self.assertNotIn("Known limits (as of", readme)
+        self.assertNotIn("fixed in contract 3.1 and 4.0", readme)
+        self.assertEqual(readme.count("ticket.py --dry-run"), 1)
+        self.assertNotIn('AGENT_SIGNATURE="orchestrator ·', readme, "signatures are role-only")
+        self.assertIn("AGENT_SIGNATURE=orchestrator claude", readme)
+        on = readme[readme.index("## Turn it on"):readme.index("## Using it day to day")]
+        self.assertEqual(" ".join(on.split()).count("In an existing repo"), 1, "the wording appears once")
+        self.assertIn("Read <path-to-baton>/setup/SKILL.md and set this project up.", on)
+        self.assertIn("Baton calls no outside skills", " ".join(readme.split()))
+        self.assertIn("bt-wait-what", readme)
 
     def test_project_json_template_keys(self):
         cfg = json.loads((TPL / "docs/agents/project.json").read_text())
@@ -755,8 +861,9 @@ class Docs(unittest.TestCase):
 
 
 PROFILES = sorted(p for p in (MASTER / "harnesses").glob("*.md") if p.name != "README.md")
-SECTIONS = ["Launch (interactive)", "Headless command", "Permission allowlist", "Guard on PATH", "Signature",
-            "Exit codes", "Logs", "Project-scope config", "Extras"]
+SECTIONS = ["Launch (interactive)", "Headless command", "Model and effort", "Sub-agent definitions",
+            "Permission allowlist", "Guard on PATH", "Signature", "Exit codes", "Logs",
+            "Project-scope config", "Extras"]
 EXTRA_FIELDS = ["what", "roles", "install", "verify", "needs", "session-start", "project-scope"]
 EXTRA_NAMES = ["RTK", "Serena", "Context7", "DeepWiki", "Playwright"]
 
@@ -796,6 +903,49 @@ class Profiles(unittest.TestCase):
         for p in PROFILES:
             self.assertIn("[unverified", p.read_text())
             self.assertIn("[verified", p.read_text())
+
+    def test_opencode_model_effort_and_subagent_facts_are_verified(self):
+        text = (MASTER / "harnesses/opencode.md").read_text()
+        flat = " ".join(text.split())
+        sec = text[text.index("## Model and effort"):text.index("## Permission allowlist")]
+        for want in ("--model provider/model#variant", "`-m`", "no separate effort flag",
+                     "`opencode api model.list`", "only `none` and `high`",
+                     '"Variant unavailable for <model>: <v>"', "--format json",
+                     "opencode session export <sessionID>", '"model":{"id":…,"variant":…}',
+                     "`opencode debug agents`", "`default`"):
+            with self.subTest(want=want):
+                self.assertIn(want, " ".join(sec.split()))
+        self.assertGreaterEqual(sec.count("[verified: hy4-flash-free trial, 2026-11-21]"), 4)
+        sub = text[text.index("## Sub-agent definitions"):text.index("## Permission allowlist")]
+        self.assertGreaterEqual(sub.count("[verified: hy4-flash-free trial, 2026-11-21]"), 2)
+        for want in (".opencode/agents/<name>.md", "~/.config/opencode/agents/",
+                     "model: provider/model#variant", "mode: subagent", "agent.<name>.model",
+                     "`bt-work`"):
+            with self.subTest(want=want):
+                self.assertIn(want, " ".join(sub.split()))
+        perm = text[text.index("## Permission allowlist"):text.index("## Guard on PATH")]
+        for want in ("{action, resource, effect}", "--auto",
+                     "[verified: hy4-flash-free trial, 2026-11-21]"):
+            self.assertIn(want, perm)
+        self.assertIn("verified: hy4-flash-free trial, 2026-11-21", flat)
+
+    def test_claude_code_model_effort_and_subagent_facts_are_unverified(self):
+        text = (MASTER / "harnesses/claude-code.md").read_text()
+        mod = text[text.index("## Model and effort"):text.index("## Sub-agent definitions")]
+        for want in ("--model <model>", "--effort low|medium|high|xhigh|max", "depends on the model",
+                     "CLAUDE_CODE_EFFORT_LEVEL", "overrides every effort setting", "checks that it is unset",
+                     "`default`", "[unverified]"):
+            with self.subTest(want=want):
+                self.assertIn(want, " ".join(mod.split()))
+        sub = text[text.index("## Sub-agent definitions"):text.index("## Permission allowlist")]
+        for want in (".claude/agents/<name>.md", "model:", "effort:", "`bt-work`", "[unverified]"):
+            with self.subTest(want=want):
+                self.assertIn(want, " ".join(sub.split()))
+
+    def test_profile_index_names_the_new_required_sections(self):
+        text = (MASTER / "harnesses/README.md").read_text()
+        for s in ("Model and effort", "Sub-agent definitions"):
+            self.assertIn(s, text)
 
     def test_claude_code_hook_dependent_items_are_unavailable(self):
         text = (MASTER / "harnesses/claude-code.md").read_text()
@@ -935,9 +1085,115 @@ class Survey(unittest.TestCase):
         self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "OK")
 
     def test_the_docs_tell_the_setup_session_to_survey_first(self):
-        readme = (MASTER / "README.md").read_text()
-        self.assertIn("setup.py survey", readme.split("## For the orchestrator")[1].split("2. **Install:**")[0])
+        skill = SKILL.read_text()
+        self.assertIn("`python3 <path-to-baton>/template/tools/agents/setup.py survey`", skill)
+        self.assertLess(skill.index("survey"), skill.index("## 2."))
         self.assertIn("**Machine:**", (TPL / "docs/agents/templates/report.md").read_text())
+
+
+class SetupSkill(unittest.TestCase):
+    """The setup procedure moved out of README into a skill any CLI's agent can read."""
+    @classmethod
+    def setUpClass(cls):
+        cls.text = SKILL.read_text()
+        cls.flat = " ".join(cls.text.split()).lower()
+
+    def test_frontmatter_names_the_skill_and_when_to_use_it(self):
+        head = self.text.split("---", 2)[1].lower()
+        self.assertRegex(head, r"(?m)^name: bt-setup\s*$")
+        self.assertIn("description:", head)
+        for want in ("set baton up", "harness lineup changes"):
+            self.assertIn(want, head)
+
+    def test_any_cli_can_read_it_in_a_throwaway_session(self):
+        self.assertIn("throwaway", self.flat)
+        self.assertIn("any coding cli", self.flat)
+        self.assertIn("any agent can read a file", self.flat)
+        self.assertIn("you are not the orchestrator yet", self.flat)
+
+    def test_steps_are_numbered_with_the_survey_first(self):
+        self.assertEqual(re.findall(r"(?m)^## (\d+)\.", self.text), [str(i) for i in range(1, 8)])
+        self.assertLess(self.text.index("## 1. Survey the machine"), self.text.index("## 2."))
+
+    def test_one_round_of_questions_with_recommendations(self):
+        sec = self.text[self.text.index("## 2."):self.text.index("## 3.")]
+        flat = " ".join(sec.split()).lower()
+        self.assertIn("one round of questions", flat)
+        self.assertIn("each question with a recommended answer", flat)
+        for want in ("verify command", "notifications", "one session with sub-agents",
+                     "separate implementer harness", "same cli as the orchestrator",
+                     "orchestrator, implementer and reviewer", "harness, model and effort",
+                     "strong model for orchestrator and reviewer", "high effort for the implementer",
+                     "`default` is fine", "extras"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+
+    def test_proof_covers_every_harness_fact(self):
+        sec = self.text[self.text.index("## 4."):self.text.index("## 5.")]
+        flat = " ".join(sec.split()).lower()
+        for want in ("headless launch", "exact argv words that choose a model", "effort",
+                     "sub-agents", "agent definition files", "model that ran", "guard",
+                     "`gh` and `git` shims", "allowlist", "never blanket auto-approve",
+                     "agent_signature", "logs", "`--help`", "docs on disk or online",
+                     "real trivial runs", "[verified: <command>]", "[unverified]",
+                     "harnesses/<name>.md", "head start, not a requirement",
+                     "write a new or updated profile back"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+
+    def test_install_step_keeps_existing_migration_files(self):
+        sec = self.text[self.text.index("## 3."):self.text.index("## 4.")]
+        flat = " ".join(sec.split()).lower()
+        for want in ("migration files", "don't overwrite them", ".work/migration.md", "cleanup ticket breakdown"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+
+    def test_record_step_covers_roles_model_args_agent_files_and_proof(self):
+        sec = self.text[self.text.index("## 5."):self.text.index("## 6.")]
+        flat = " ".join(sec.split()).lower()
+        for want in ("project.json` `roles`", "`harness`, `model` and `effort`", "`model_args`",
+                     "`agent_file`", "agent definition files", "`bt-work`",
+                     "`harness_commands[<harness>]`", "`{prompt}`", "`{model_args}`",
+                     "harness locations", "`model proof`", "`notify_command`"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+
+    def test_smoke_labels_small_fixes_extras_and_commit(self):
+        sec = self.text[self.text.index("## 6."):self.text.index("## 7.")]
+        flat = " ".join(sec.split()).lower()
+        for want in ("setup.py smoke --harness <h> --role <role>", "check --fix", "small fixes",
+                     "small_fixes_spec", "extras enable", "project-scope config only",
+                     "nothing goes global without the owner's ok", "setup/baton", "setup-pr.md",
+                     "first commit on `main`"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+
+    def test_report_states_each_role_and_ends_with_the_launch_line(self):
+        sec = self.text[self.text.index("## 7."):]
+        flat = " ".join(sec.split()).lower()
+        for want in ("report.md", "harness, model and effort", "proved or could not prove",
+                     "setup/sync-<version>", "spec/*", "batch/*", "don't carry on as orchestrator"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+        last = [l for l in self.text.splitlines() if l.strip()][-1]
+        self.assertEqual(last, "open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator "
+                               "PATH=\"<guard dir>:$PATH\" <interactive launch line>")
+
+    def test_skill_proves_the_interactive_launch_and_new_repo_order(self):
+        flat = " ".join(self.text.split()).lower()
+        for want in ("interactive launch", "guard first on path", "gh auth status",
+                     "an `origin` remote", "stop and ask the owner",
+                     "commit and push the first commit on `main` before running",
+                     "setup/small-fixes", "before the report",
+                     "no sub-agent definition files", "leave `agent_file` unset"):
+            with self.subTest(want=want):
+                self.assertIn(want, flat)
+        project = (TPL / "docs/agents/project.md").read_text()
+        self.assertIn("## Model proof", project)
+        self.assertIn("leave `agent_file` unset", project)
+
+    def test_skill_fits_in_one_read(self):
+        self.assertLessEqual(len(self.text.split()), 1200)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ The relay runs a real child process: a tiny Python script standing in for a
 harness. GitHub is the in-memory fake; since the child can't reach it, a test
 makes the "session's work" happen right after the child exits (see `session`).
 """
+import argparse
 import contextlib
 import hashlib
 import io
@@ -185,8 +186,10 @@ class RelayLoop(RelayBase):
         self.assertIn("Build #2", first)
         self.assertIn("Resume #2", second, "holding the claim, the next job resumes it (no second claim)")
         for p in (first, second):
-            self.assertIn(RELAY_SIG, p)
+            self.assertIn("implementer#1", p)
+            self.assertNotIn(" · ", p.splitlines()[0], "the prompt's identity line is bare")
             self.assertIn("AGENTS.md and the bt-work skill", p)
+            self.assertIn(".agents/skills/bt-work/SKILL.md", p)
             self.assertIn("this one job", p)
             self.assertIn("hand off", p)
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Claimed")), 1)
@@ -438,14 +441,92 @@ class RelayLoop(RelayBase):
         self.assertEqual(started[1][started[1].index("--limit") + 1], "90m")
         self.assertEqual(self.relay("--limit", "soon")[0], 2)
 
+    def test_the_detached_child_keeps_the_harness_without_a_role_table(self):
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), RELAY_SIG)
+        a = argparse.Namespace(every=0.01, limit="8h", harness=None)
+        sig, files, role, harness = relay.preflight(ctx, ctx.sig, a.harness)
+        argv = relay.detach_argv(ctx, a, sig, harness, None)  # the real argv builder, not a stub
+        self.assertEqual(argv[argv.index("--as") + 1], "implementer#1", "the child gets the bare identity")
+        self.assertEqual(argv[argv.index("--harness") + 1], "Fake")
+        self.assertNotIn("·", " ".join(argv))
+        child_sig = argv[argv.index("--as") + 1]
+        child = argparse.Namespace(harness=argv[argv.index("--harness") + 1])
+        child_ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), child_sig)
+        self.assertEqual(relay.preflight(child_ctx, child_ctx.sig, child.harness)[3], "Fake",
+                         "the child no longer refuses for lack of a harness")
+
+    def test_a_detach_with_no_way_to_name_a_harness_is_refused(self):
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), "implementer#1")
+        with self.assertRaises(relay.Refused) as cm:
+            relay.preflight(ctx, ctx.sig, None)
+        self.assertIn("no implementer harness: set roles.implementer in docs/agents/project.json", str(cm.exception))
+        self.assertIn("or pass --harness <name>", str(cm.exception))
+
+    def test_an_explicit_harness_names_the_child_when_roles_is_empty(self):
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), "implementer#1")
+        a = argparse.Namespace(every=0.01, limit="8h", harness="Fake")
+        sig, files, role, harness = relay.preflight(ctx, ctx.sig, a.harness)
+        self.assertEqual(harness, "Fake")
+        argv = relay.detach_argv(ctx, a, ticket.identity_of(sig), harness, None)
+        self.assertEqual(argv[argv.index("--harness") + 1], "Fake")
+
+    def test_a_string_model_args_is_shell_split_for_the_child(self):
+        wrapper = self.tmp / "string_model_args.py"
+        argv_log = self.tmp / "string-argv.json"
+        wrapper.write_text(
+            "import json, sys\n"
+            f"json.dump(sys.argv[1:-2], open({str(argv_log)!r}, 'w'))\n"
+            "sys.argv = [sys.argv[0]] + sys.argv[-2:]\n"
+            f"exec(open({str(self.tmp / 'fake_harness.py')!r}).read())\n")
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["harness_commands"]["Fake"] = [sys.executable, str(wrapper), "{model_args}", "{prompt_file}", str(self.out)]
+        pj["roles"] = {"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                       "model_args": "-m m-fake#high --flag"}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--once", sig="implementer#1")
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertEqual(json.loads(argv_log.read_text()), ["-m", "m-fake#high", "--flag"])
+
     def test_the_child_gets_the_signature_and_the_guard_first_on_path(self):
         self.plan()
         self.session(lambda n: self.say_progress())
         self.assertEqual(self.relay("--once")[0], 0)
         rec = self.record()
-        self.assertEqual(rec["env_sig"], RELAY_SIG)
+        self.assertEqual(rec["env_sig"], "implementer#1", "old long --as is stripped to the identity")
         self.assertEqual(rec["path"].split(os.pathsep)[0], str(self.proj / "tools/agents/guard"))
         self.assertEqual(Path(rec["cwd"]).resolve(), self.proj.resolve())
+
+    def test_the_role_table_names_the_model_and_supplies_model_args(self):
+        wrapper = self.tmp / "role_harness.py"
+        argv_log = self.tmp / "role-argv.json"
+        wrapper.write_text(
+            "import json, os, sys\n"
+            f"json.dump(sys.argv[1:-2], open({str(argv_log)!r}, 'w'))\n"
+            "sys.argv = [sys.argv[0]] + sys.argv[-2:]\n"
+            f"exec(open({str(self.tmp / 'fake_harness.py')!r}).read())\n")
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["harness_commands"]["Fake"] = [sys.executable, str(wrapper), "{model_args}", "{prompt_file}", str(self.out)]
+        pj["roles"] = {"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                       "model_args": ["-m", "m-fake#high"]}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--once", sig="implementer#1")
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertIn("relay implementer#1: Fake, model m-fake, effort high", out)
+        self.assertEqual(json.loads(argv_log.read_text()), ["-m", "m-fake#high"])
+        self.assertEqual(self.record()["env_sig"], "implementer#1")
+
+    def test_model_args_without_a_command_word_are_refused_at_preflight(self):
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["roles"] = {"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                       "model_args": ["-m", "m-fake#high"]}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.assertEqual(self.relay(), (2, ""))
+        self.assertIn("{model_args}", self.relay_err)
+        self.assertIn("roles.implementer.model_args is set", self.relay_err)
 
     def test_a_harness_command_can_be_a_string_with_an_inline_prompt(self):
         self.plan()
@@ -553,8 +634,11 @@ class RelayLoop(RelayBase):
         self.addCleanup(setattr, relay.job, "detach", real)
         rc, out = self.relay("--detach", "--max-jobs", "3")
         self.assertEqual(rc, 0)
-        self.assertEqual(len(out.splitlines()), 1)
-        self.assertLessEqual(len(out), 201)
+        started_lines = [l for l in out.splitlines() if "relay implementer#1 started" in l]
+        self.assertEqual(len(started_lines), 1, out)
+        self.assertLessEqual(len(started_lines[0]), 201)
+        self.assertIn("relay implementer#1: Fake, model Model 1, effort default", out,
+                      "the start line names the harness, model and effort")
         self.assertIn("relay implementer#1 started", out)
         self.assertIn(".work/relay/implementer#1/relay.log", out)
         argv, log = started[0]
@@ -730,10 +814,18 @@ class DocsSayIt(unittest.TestCase):
                        "exits 3", "fresh sub-agent reads"):
             self.assertIn(phrase, text)
 
+    def test_batch_without_sub_agents_uses_one_relay_session_per_ticket(self):
+        text = self.doc("docs/agents/steps/batch.md")
+        for phrase in ("No sub-agents in this harness", "one at a time",
+                       "The relay starts a fresh session for each `Build #n` job",
+                       "one ticket", "`merge --batch` runs verify itself"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
     def test_long_commands_go_through_job_py(self):
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md"):
             self.assertIn("job.py", self.doc(rel))
-        for phrase in ("job.py run --name verify", "job.py wait verify --max 9m", "job.py tail verify"):
+        for phrase in ("job.py verify", "job.py wait verify --max 9m", "job.py tail verify"):
             self.assertIn(phrase, self.doc("docs/agents/steps/build.md"))
 
     def test_the_contract_is_5_0_and_describes_the_stale_rules(self):
@@ -1032,6 +1124,113 @@ class JobHelper(unittest.TestCase):
 
     def py(self, code):
         return [sys.executable, "-c", code]
+
+    def commit(self, name="f", text="x\n"):
+        (self.root / name).write_text(text)
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.email=t@t", "-c", "user.name=t",
+                        "commit", "-qm", "init"], check=True, capture_output=True)
+        return subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+
+    def verify_project(self, command="pytest -q"):
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"verify_command": command}))
+
+    def test_a_verify_job_records_a_passing_receipt_for_the_head(self):
+        self.verify_project("echo 41 passed")
+        sha = self.commit()
+        rc, out = self.job("verify")
+        self.assertEqual(rc, 0, out + self.err)
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} pass", out)
+        rec = job.read_json(job.receipts_dir(self.root) / f"{sha}.json")
+        self.assertEqual(rec["sha"], sha)
+        self.assertEqual(rec["command"], "echo 41 passed")
+        self.assertEqual(rec["exit"], 0)
+        self.assertFalse(rec["dirty"])
+        self.assertEqual(rec["dirty_files"], [])
+        self.assertEqual(rec["last_line"], "41 passed")
+        self.assertEqual(rec["worktree"], str(self.root))
+        self.assertTrue(rec["finished"])
+        self.assertIsNotNone(job.passing_receipt(self.root, sha[:7]), "short shas work too")
+
+    def test_verify_runs_the_project_command_through_a_shell(self):
+        self.verify_project("echo one && echo 41 passed")
+        sha = self.commit()
+        self.assertEqual(self.job("verify", "--limit", "30")[0], 0)
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} pass", out)
+        rec = job.read_receipt(self.root, sha)
+        self.assertEqual(rec["command"], "echo one && echo 41 passed")
+        self.assertEqual(rec["last_line"], "41 passed", "&& and pipes work through sh -c")
+
+    def test_verify_refuses_an_empty_verify_command(self):
+        self.verify_project("")
+        self.commit()
+        rc, out = self.job("verify")
+        self.assertEqual(rc, 2)
+        self.assertIn("set verify_command in docs/agents/project.json", self.err)
+        self.assertFalse((job.state_dir(self.root, "jobs") / "verify.json").exists())
+
+    def test_a_job_named_verify_with_another_command_has_no_receipt(self):
+        self.verify_project("echo 41 passed")
+        sha = self.commit()
+        self.job("run", "--name", "verify", "--", *self.py("print('unrelated')"))
+        self.job("wait", "verify", "--max", "30")
+        st = job.read_json(job.state_dir(self.root, "jobs") / "verify.json")
+        self.assertNotIn("verify", st, "the name alone doesn't mark a verify job")
+        self.assertIsNone(job.read_receipt(self.root, sha))
+        self.assertIsNone(job.passing_receipt(self.root, sha))
+
+    def test_a_failed_or_dirty_verify_job_does_not_give_a_passing_receipt(self):
+        self.verify_project(f"{sys.executable} -c \"import sys; print('boom'); sys.exit(3)\"")
+        sha = self.commit()
+        self.job("verify")
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} fail", out)
+        self.assertIsNone(job.passing_receipt(self.root, sha), "exit 3 isn't a pass")
+        self.verify_project("echo 41 passed")
+        sha = self.commit("f", "y\n")
+        for name in ("a.py", "b.py", "c.py"):
+            (self.root / name).write_text("uncommitted")
+        (self.root / ".work").mkdir(exist_ok=True)
+        (self.root / ".work/scratch.txt").write_text("scratch")
+        self.job("verify")
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} dirty", out)
+        rec = job.read_json(job.receipts_dir(self.root) / f"{sha}.json")
+        self.assertTrue(rec["dirty"], "a receipt for the same sha is overwritten by the latest run")
+        self.assertEqual(set(rec["dirty_files"]), {"a.py", "b.py", "c.py"})
+        self.assertIsNone(job.passing_receipt(self.root, sha))
+
+    def test_dirty_files_are_capped_at_ten_and_exclude_work(self):
+        sha = self.commit()
+        for i in range(12):
+            (self.root / f"f{i:02}.py").write_text("x")
+        (self.root / ".work").mkdir(exist_ok=True)
+        (self.root / ".work/scratch.txt").write_text("scratch")
+        self.assertEqual(len(job.dirty_files(self.root)), 10)
+        self.assertNotIn(".work/scratch.txt", job.dirty_files(self.root))
+        self.assertTrue(job.worktree_dirty(self.root))
+
+    def test_a_job_running_the_verify_command_gets_a_receipt_after_whitespace_normalisation(self):
+        self.verify_project("  echo   41 passed  ")
+        sha = self.commit()
+        self.job("run", "--name", "checks", "--", "echo", "41", "passed")
+        rc, out = self.job("wait", "checks", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} pass", out)
+        self.assertIsNotNone(job.passing_receipt(self.root, sha))
+
+    def test_status_and_list_show_the_receipt_for_verify_jobs(self):
+        self.verify_project("echo 41 passed")
+        sha = self.commit()
+        self.job("verify")
+        self.job("wait", "verify", "--max", "30")
+        for cmd in ("status", "list"):
+            with self.subTest(cmd=cmd):
+                rc, out = self.job(cmd)
+                self.assertEqual(rc, 0)
+                self.assertIn(f"receipt: {sha[:7]} pass", out)
 
     def test_run_returns_at_once_and_wait_reports_done_in_one_line(self):
         t0 = time.time()

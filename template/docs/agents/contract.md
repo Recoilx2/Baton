@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 5.3
+Contract-Version: 6.0
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -10,10 +10,12 @@ signature always happen together, the same way in every harness.
 ## Identity
 
 - One shared GitHub account. Sign every comment and PR body with a last line
-  `— <role> · <harness> · <model>`, where the role is `orchestrator` or
-  `implementer` (`ticket.py` adds it; pass `--as` or set `AGENT_SIGNATURE`).
-  Roles aren't tied to harnesses: any harness and model can play either, and
-  one session can play both by running the implementer as sub-agents.
+  `— <role>`, where the role is `orchestrator` or `implementer` (`ticket.py`
+  adds it; pass `--as` or set `AGENT_SIGNATURE`). Old long forms
+  `— <role> · <harness> · <model>` still parse, but new comments carry only
+  the identity (`implementer#2` for a tagged sub-agent). Roles aren't tied to
+  harnesses: any harness and model can play either, and one session can play
+  both by running the implementer as sub-agents.
 - Instance tag: a role may carry a tag, `implementer#2` (letters, digits, `_`,
   `-`), so implementers working tickets in parallel stay apart. Every role
   rule (who reviews, merges, releases) uses the role alone; `implementer#1`
@@ -29,13 +31,18 @@ signature always happen together, the same way in every harness.
   note keywords below. The gh guard refuses a raw comment that starts with
   one.
 - `AGENT_SIGNATURE` is per session and per sub-agent, set at launch or
-  passed as `--as`; it isn't a fixed project setting. `<model>` is a short
-  display name ("Opus 5.5", "Sonnet 5.5"). `ticket.py` refuses an `--as` that
-  differs from it. An orchestrator that spawns implementer sub-agents gives
-  each its own signature (`implementer#<n> · <harness> · <model>`), set as
-  that sub-agent's `AGENT_SIGNATURE` (or `--as`, with the variable unset or
+  passed as `--as`; it isn't a fixed project setting. `ticket.py` refuses an
+  `--as` whose identity differs from it. An orchestrator that spawns
+  implementer sub-agents gives each its own signature (`implementer#<n>`), set
+  as that sub-agent's `AGENT_SIGNATURE` (or `--as`, with the variable unset or
   equal); a sub-agent never inherits the orchestrator's. Shell state doesn't
   persist between tool calls, so a sub-agent exports it in every shell command.
+- Which harness, model and effort plays each role lives in `project.json`'s
+  `roles` table: `harness`, free-text `model` and `effort` (`default` means the
+  harness default), and optional `model_args` (the argv words proved by setup)
+  and `agent_file`. `setup.py check --quick` prints one Roles line, so every
+  session tells the owner which models are in use. The code reads that table;
+  models never appear in signatures.
 - Opening a PR with `gh pr create` is the one allowed raw `gh` write (the
   guard permits it). Status, merge, close and labels go through `ticket.py`.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
@@ -88,19 +95,23 @@ Allowed moves (anything else is refused):
 | Check / promote | `ticket.py check <n> [--promote]` (promote: orchestrator) |
 | Claim | `ticket.py claim <n>` |
 | Hand off (claimant only) | `ticket.py handoff <n> --file handoff.md` |
+| Tried (claimant only) | `ticket.py tried <n> --file <f>` (counts fix attempts; a `Ladder` note restarts the count) |
 | Other status moves | `ticket.py set <n> <status> --note "<why>" [--owner "<owner's words>"]` |
 | Review | `ticket.py review <pr> start`, then `approved --head <sha> --file evidence.md` or `changes --file findings.md` (`--head` is the commit you read, 7+ characters) |
 | Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` |
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
-| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey --file f` |
+| Batch frontier | `ticket.py batch next <spec>` (read-only: free frontier tickets and free slots) |
+| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey\|Housekeeping\|Retro\|Shipped --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; for the orchestrator a stderr line says whether work is in flight or only the owner can unblock; `--wait` keeps checking every `--every` seconds, default 120, with one cheap call per check and a full check only when the repo changed; run it in the background, because tool calls time out) |
 | Stale claims | `ticket.py stale [--release]` (activity-based; see Claims) |
 | Long command | `job.py run --name <n> -- <cmd>`, `job.py wait <n> --max 9m`, `job.py tail <n> -n 20`, `job.py status`: detached, with a safety `--limit` (project.json `job_limit`); every output is one line or a capped tail |
-| Relay (two-harness mode) | `relay.py start --as "implementer#<n> · <Harness> · <Model>" [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
+| Verify receipt | `job.py verify` (runs the project's verify command and records the receipt) |
+| Wait for verify | `job.py wait verify --max 9m` (repeat while it says "running") |
+| Relay (two-harness mode) | `relay.py start --as implementer#<n> [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
 Put `--dry-run` before the subcommand to print the `gh` calls instead of making
@@ -151,9 +162,10 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   (a question for the owner). Every other `set` is the orchestrator's.
 - Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
   words.
-- Notes: `Decided`, `Report`, `Cleanup` and `Survey` are the orchestrator's; `Ladder` and
-  `Batch report` the implementer's. Contract keywords (`Claimed`, `Batch`,
-  `Approved`, …) are written only by their own commands.
+- Notes: `Decided`, `Report`, `Cleanup`, `Survey`, `Housekeeping`, `Retro` and
+  `Shipped` are the orchestrator's; `Ladder` and `Batch report` the
+  implementer's. Contract keywords (`Claimed`, `Batch`, `Approved`, …) are
+  written only by their own commands.
 - Specs and decision tickets are never claimed.
 
 ## Branches and merges
@@ -172,8 +184,10 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
 - One session pushes a branch. Bring the base in with `git merge
   origin/<base>`, never a rebase or force-push of a pushed branch. Push fixes
   to the open PR's branch; one PR per ticket.
-- The orchestrator merges, with a merge commit, the PR title as subject and
-  the `Probes:` line as body. `merge` checks everything before it writes:
+- The orchestrator merges (in a batch, the implementer merges its own PR), with
+  a merge commit, the PR title as subject and the `Probes:` line as body.
+  `merge` checks everything before it writes:
+  - the head has a passing verify receipt, or `merge` runs verify itself;
   - the branch contains the base's latest commit. If it doesn't, `merge`
     brings the base in itself (below) instead of refusing;
   - every `Closes` ticket is `needs-review`, and none is a spec;
@@ -200,13 +214,15 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   - Ticket PRs: the other role than the author's (a tag doesn't make a
     different role). The same harness and model may play both roles; the
     approval then says so.
-  - Integration and batch PRs (`spec/*`, `batch/*` heads): the orchestrator's
-    own review, since they only carry already-handled tickets.
+  - Integration and batch PRs (`spec/*`, `batch/*` heads): a fresh reviewer
+    sub-agent's findings; the orchestrator posts the verdict, since they only
+    carry already-handled tickets.
   - Into `main`: also the owner's go-ahead in that session. An integration
     PR also needs a `Cleanup` note on its spec (the final review's cleanup
     tickets, or "none found").
   - Batch run: the implementer merges ticket PRs into the `batch/*` branch
-    the orchestrator set, on a green `Probes:` line, with no `Approved`.
+    the orchestrator set, after a passing verify receipt for the head, or
+    `merge` runs verify itself; no `Approved` needed in a batch.
     `batch end` opens the batch PR; the orchestrator reviews and merges it.
 - The implementer never merges into a shared branch outside a batch run.
 

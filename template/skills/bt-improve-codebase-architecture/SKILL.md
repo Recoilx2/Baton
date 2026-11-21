@@ -12,7 +12,7 @@ This command ends by grilling the owner, so run it only once the owner has said 
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 
-- Call the Skill tool with "codebase-design" for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use these terms exactly in every suggestion, and don't drift into "component," "service," "API," or "boundary."
+- Use the `bt-codebase-design` skill (if your tool can't load skills, read `.agents/skills/bt-codebase-design/SKILL.md`) for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use these terms exactly in every suggestion, and don't drift into "component," "service," "API," or "boundary."
 - The domain language in `GLOSSARY.md` gives names to good seams; ADRs in `docs/adr/` record decisions this command should not re-litigate.
 
 ## Process
@@ -53,7 +53,7 @@ For each candidate, render a card with:
 
 End the report with a **Top recommendation** section: which candidate you'd tackle first and why.
 
-**Use GLOSSARY.md vocabulary for the domain, and the `codebase-design` vocabulary for the architecture.** If `GLOSSARY.md` defines "Order," talk about "the Order intake module," not "the FooBarHandler," and not "the Order service."
+**Use GLOSSARY.md vocabulary for the domain, and the `bt-codebase-design` vocabulary for the architecture.** If `GLOSSARY.md` defines "Order," talk about "the Order intake module," not "the FooBarHandler," and not "the Order service."
 
 **ADR conflicts**: if a candidate contradicts an existing ADR, only surface it when the friction is real enough to warrant revisiting the ADR. Mark it clearly in the card (e.g. a warning callout: _"contradicts ADR-0007, but worth reopening because…"_). Don't list every theoretical refactor an ADR forbids, and don't re-propose a candidate an ADR records as rejected.
 
@@ -63,13 +63,13 @@ Do NOT propose interfaces yet. After the file is written, ask the owner: "Which 
 
 ### 3. Grilling loop
 
-Once the owner picks a candidate, call the Skill tool with "bt-grilling" to walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive.
+Once the owner picks a candidate, use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`) to walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive.
 
-Side effects happen inline as decisions crystallise; call the Skill tool with "bt-domain-modeling" to keep the domain model current as you go (committed on a ticket or spec branch, never straight to `main`):
+Side effects happen inline as decisions crystallise; use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`) to keep the domain model current as you go (committed on a ticket or spec branch, never straight to `main`):
 
 - **Naming a deepened module after a concept not in `GLOSSARY.md`?** Add the term to `GLOSSARY.md`. Create the file lazily if it doesn't exist.
 - **Sharpening a fuzzy term during the conversation?** Update `GLOSSARY.md` right there.
 - **Owner rejects a candidate with a load-bearing reason?** Offer an ADR with that reason ("Want me to record this as an ADR so future architecture reviews don't re-suggest it?"). Only when a future survey would need the reason to avoid re-suggesting it; skip ephemeral reasons ("not worth it right now") and self-evident ones.
-- **Want to explore alternative interfaces for the deepened module?** Call the Skill tool with "codebase-design" and use its design-it-twice parallel sub-agent pattern.
+- **Want to explore alternative interfaces for the deepened module?** Use the `bt-codebase-design` skill (if your tool can't load skills, read `.agents/skills/bt-codebase-design/SKILL.md`) and its design-it-twice parallel sub-agent pattern.
 
 When the grilling lands a decision, carry it on: "bt-to-spec", then "bt-to-tickets".

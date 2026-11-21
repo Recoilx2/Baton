@@ -21,12 +21,15 @@
       ],
       "exits": {
         "routed": "router",
+        "housekeeping": "housekeeping",
+        "retro": "after",
+        "restart": "end",
         "owner-only": "end"
       }
     },
     "implementer-start": {
       "who": "implementer",
-      "doc": "AGENTS.md",
+      "doc": "skills/bt-work/SKILL.md",
       "skills": [
         "bt-work"
       ],
@@ -39,8 +42,8 @@
       "doc": "skills/bt-work/SKILL.md",
       "skills": [
         "bt-wizard",
-        "wait-what",
-        "writing-for-agents"
+        "bt-wait-what",
+        "bt-writing-for-agents"
       ],
       "commands": [
         "status",
@@ -132,7 +135,8 @@
         "no-seam": "architecture"
       },
       "commands": [
-        "note"
+        "note",
+        "tried"
       ],
       "tools": [
         "job.py"
@@ -166,7 +170,8 @@
       "commands": [
         "batch",
         "merge",
-        "note"
+        "note",
+        "next"
       ],
       "exits": {
         "each-ticket": "build",
@@ -261,7 +266,8 @@
       "doc": "docs/agents/steps/housekeeping.md",
       "commands": [
         "stale",
-        "audit"
+        "audit",
+        "note"
       ],
       "exits": {
         "done": "end",

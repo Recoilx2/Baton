@@ -70,6 +70,22 @@ class Inventory(unittest.TestCase):
                 stack += edges(n) - seen
         self.assertEqual(sorted(set(LOOPS) - seen), [])
 
+    def test_implementer_start_lives_in_the_router(self):
+        """Both roles' numbered session start is in one place, so the inventory points there."""
+        self.assertEqual(LOOPS["implementer-start"]["doc"], "skills/bt-work/SKILL.md")
+        self.assertIn("## Session start", (TPL / LOOPS["implementer-start"]["doc"]).read_text())
+
+    def test_session_start_names_the_next_duties(self):
+        """`next` names housekeeping, retro and restart; the inventory must route them."""
+        exits = LOOPS["session-start"]["exits"]
+        self.assertEqual(exits["housekeeping"], "housekeeping")
+        self.assertEqual(exits["retro"], "after")
+        self.assertEqual(exits["restart"], "end")
+        text = norm((TPL / "docs/agents/orchestrator.md").read_text())
+        for duty in ("housekeeping", "retro", "restart"):
+            with self.subTest(duty=duty):
+                self.assertIn(duty, text)
+
     def test_router_offers_every_loop(self):
         router = norm((TPL / LOOPS["router"]["doc"]).read_text())
         for name, loop in LOOPS.items():
@@ -105,8 +121,8 @@ class Inventory(unittest.TestCase):
     def test_every_skill_belongs_to_a_loop(self):
         used = {s for l in LOOPS.values() for s in l.get("skills", [])}
         # bt-grilling and bt-domain-modeling are parts of bt-grill-with-docs;
-        # codebase-design is read by bt-tdd and bt-improve-codebase-architecture.
-        parts = {"bt-grilling", "bt-domain-modeling", "codebase-design", "bt-work"}
+        # bt-codebase-design is read by bt-tdd and bt-improve-codebase-architecture.
+        parts = {"bt-grilling", "bt-domain-modeling", "bt-codebase-design", "bt-work"}
         missing = set(SKILLS_CFG["ours"] + SKILLS_CFG["required"]) - used - parts
         self.assertEqual(sorted(missing), [])
 

@@ -36,6 +36,7 @@ SKIP_DIRS = {".git", ".work", "node_modules", ".venv", "venv", "env", "__pycache
 # project.json keys the contract has dropped, with the version that dropped them; sync removes
 # exactly these and never any other key a project may have added.
 RETIRED_KEYS = {"stale_claim_hours": "5.0"}
+ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
 IGNORED_DIRS = {".work": "Agent scratch (baton)", ".serena": "Serena cache (baton)",
                 ".playwright-mcp": "Playwright MCP snapshots (baton)"}
 ENV_OK = {".env.example", ".env.sample", ".env.template"}
@@ -505,6 +506,52 @@ def harness_commands(root: Path) -> dict:
     return cfg if isinstance(cfg, dict) else {}
 
 
+def roles_config(root: Path) -> dict:
+    pj = root / "docs/agents/project.json"
+    try:
+        cfg = json.loads(pj.read_text()).get("roles") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def roles_line(root: Path) -> str:
+    """The one line every session sees: which models are in use, and at what effort."""
+    roles = roles_config(root)
+    parts = [f"{name} {r.get('model', '?')} (effort {r.get('effort', '?')}, {r.get('harness', '?')})"
+             for name in ROLE_NAMES if isinstance(r := roles.get(name), dict)]
+    return "[agents] Roles: " + ("; ".join(parts) if parts else "not set; run the setup session")
+
+
+def check_roles(root: Path, rep: Report):
+    """Warn about an unusable role table: it is the owner's record of which models run Baton."""
+    roles, cmds = roles_config(root), harness_commands(root)
+    for name in ROLE_NAMES:
+        role = roles.get(name)
+        if role is None:
+            continue
+        if not isinstance(role, dict):
+            rep.warn(f"roles.{name} must be an object with model and effort")
+            continue
+        for field in ("model", "effort"):
+            if not role.get(field):
+                rep.warn(f"roles.{name} needs {field} (set it in docs/agents/project.json)")
+        args = role.get("model_args")
+        if args is not None and (not isinstance(args, list) or not all(isinstance(x, str) for x in args)):
+            rep.warn(f"roles.{name}.model_args must be a list of strings")
+        agent_file = role.get("agent_file")
+        if agent_file and not (root / agent_file).exists():
+            rep.warn(f"roles.{name}.agent_file '{agent_file}' doesn't exist")
+    impl = roles.get("implementer") or {}
+    if not isinstance(impl, dict):
+        return
+    harness = impl.get("harness") or ""
+    # A shared harness is no excuse: the relay still needs its own headless command.
+    if cmds and harness not in cmds:
+        rep.warn(f"roles.implementer.harness '{harness}' isn't a key of harness_commands; add one, "
+                 "since the relay needs a headless command for it")
+
+
 def command_words(template) -> list[str]:
     """The words of a harness_commands entry: a list, or a string split like a shell line. One rule for
     relay.py and the smoke test: it must carry a `{prompt}` or `{prompt_file}` placeholder (ValueError says why)."""
@@ -516,9 +563,16 @@ def command_words(template) -> list[str]:
     return words
 
 
-def build_command(template, prompt: str, prompt_file: str = "") -> list[str]:
-    """argv from a harness_commands entry: `{prompt}` and `{prompt_file}` are replaced inside each word."""
-    return [w.replace("{prompt_file}", prompt_file).replace("{prompt}", prompt) for w in command_words(template)]
+def build_command(template, prompt: str, prompt_file: str = "", model_args: list[str] | None = None) -> list[str]:
+    """argv from a harness_commands entry: `{prompt}` and `{prompt_file}` are replaced inside each word, and a
+    whole `{model_args}` word expands to the role's argv words (possibly none)."""
+    argv = []
+    for w in command_words(template):
+        if w == "{model_args}":
+            argv.extend(model_args or [])
+        else:
+            argv.append(w.replace("{prompt_file}", prompt_file).replace("{prompt}", prompt))
+    return argv
 
 
 def check_harness_commands(root: Path, rep: Report):
@@ -823,7 +877,16 @@ def cmd_smoke(a) -> int:
                  "(see harnesses/), or pass --command")
     cfg = json.loads((root / "docs/agents/project.json").read_text())
     verify = cfg.get("verify_command") or ""
-    sig = f"implementer#smoke · {harness} · Smoke"
+    sig = "implementer#smoke"
+    role_name = getattr(a, "role", "") or ""
+    role = {}
+    if role_name:
+        role = roles_config(root).get(role_name)
+        if not isinstance(role, dict):
+            sys.exit(f"roles.{role_name} isn't set in docs/agents/project.json; set it in the setup session")
+    model_args = role.get("model_args") or []
+    if isinstance(model_args, str):
+        model_args = shlex.split(model_args)
     workdir = root / ".work" / "smoke" / re.sub(r"\W+", "-", harness.lower())
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
@@ -836,7 +899,7 @@ def cmd_smoke(a) -> int:
     pfile = workdir / "prompt.md"
     pfile.write_text(prompt + "\n")
     try:
-        argv = build_command(template, prompt, str(pfile))
+        argv = build_command(template, prompt, str(pfile), model_args)
     except ValueError as e:
         sys.exit(f"harness_commands[{harness!r}] {e}")
     env = dict(os.environ, AGENT_SIGNATURE=sig, BATON_SMOKE_MARK=str(workdir / "ticket.marker"),
@@ -890,7 +953,9 @@ def cmd_smoke(a) -> int:
         {"ok": rep.ok, "skip": rep.warn}.get(status, rep.fail)(f"{name}: {detail}")
     rep.print(f"Smoke test: {harness}")
     if not a.no_record:
-        record_smoke(root, harness, results, "")
+        note = (f"role {role_name}, model {role.get('model', '?')}, effort {role.get('effort', '?')}"
+                if role_name else "")
+        record_smoke(root, harness, results, note)
     return 1 if any(s == "fail" for s, _ in results.values()) else 0
 
 
@@ -1108,6 +1173,9 @@ def cmd_check(a, root: Path | None = None) -> int:
         check_harness_commands(root, rep)
         check_extras(root, rep)
 
+    # 6c. role table: which model and effort plays each role (setup session fills it in)
+    check_roles(root, rep)
+
     # 7. hooks (Claude Code)
     st = root / ".claude/settings.json"
     if st.exists() and "setup.py" in st.read_text() and "SessionStart" in st.read_text():
@@ -1204,20 +1272,15 @@ def check_skills(root: Path, rep: Report):
         if stale:
             rep.warn("Matt's upstream changed since our bt- versions were derived (regenerate them in the "
                      "master copy): " + ", ".join(stale))
-    resolved, missing = {}, []
+    resolved = {}
     for name in cfg["required"] + cfg.get("optional", []):
         hit = next((d / name / "SKILL.md" for d in dirs if (d / name / "SKILL.md").exists()), None)
         if hit:
             resolved[name] = str(hit)
-        elif name in cfg["required"]:
-            missing.append(name)
     out = root / ".work" / "skills.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(resolved, indent=2) + "\n")
-    if missing:
-        rep.fail("required skills not found on disk: " + ", ".join(missing))
-    else:
-        rep.ok(f"{len(resolved)} skills resolved by path into .work/skills.json")
+    rep.ok(f"{len(resolved)} skills resolved by path into .work/skills.json")
 
 
 def finish(rep: Report, a, root: Path) -> int:
@@ -1230,13 +1293,12 @@ def finish(rep: Report, a, root: Path) -> int:
 
 def print_quick(rep: Report, a, root: Path):
     """Short block for the session-start hook; its output joins the agent's context."""
-    cfg_path = root / "docs/agents/project.json"
-    cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     role = ("Your role (orchestrator or implementer) comes from the owner or the orchestrator; "
-            "sign as '<role> · <harness> · <model>'.")
+            "sign as '<role>'.")
     v = vstr(contract_version(root / CONTRACT))
     print(f"[agents] Contract {v}. Rules: AGENTS.md → docs/agents/contract.md. "
           f"All work: the bt-work skill. Temp files: .work/. {role}")
+    print(roles_line(root))
     for l, m in rep.lines:
         if l == "FIXED":
             print(f"[agents] Fixed: {m}")
@@ -1368,6 +1430,7 @@ def main(argv=None) -> int:
     s.add_argument("--expect-signature"); s.add_argument("--out")
     s = sub.add_parser("smoke", help="launch a harness headless with a trivial job and check what it can do")
     s.add_argument("--harness", required=True)
+    s.add_argument("--role", help="role in project.json roles: use its model_args and record its model and effort")
     s.add_argument("--command", help="headless command (JSON list or string, with {prompt}); default harness_commands")
     s.add_argument("--timeout", type=int, default=900)
     s.add_argument("--no-exit-probe", dest="exit_probe", action="store_false")

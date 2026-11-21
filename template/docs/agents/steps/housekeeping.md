@@ -1,4 +1,4 @@
-# Housekeeping (orchestrator; session start, and after each ship or batch)
+# Housekeeping (orchestrator; at session start, and again whenever `next` says "Housekeeping due")
 
 1. `python3 tools/agents/setup.py check --fix`: folders, labels, skills,
    hooks, guard, secrets, contract version. A newer master contract →
@@ -33,3 +33,5 @@
 8. `ticket.py audit`: count contract violations on this repo. Each kind that
    recurs becomes a retro candidate; the counts go in the next report.
 9. Anything not mechanical becomes a cleanup ticket.
+10. `ticket.py note <spec> --keyword Housekeeping --file <file>` on the Small
+    fixes spec (or the open spec): this clears the "Housekeeping due" trigger.

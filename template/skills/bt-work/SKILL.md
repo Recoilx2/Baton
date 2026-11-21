@@ -7,16 +7,34 @@ description: Router for all ticket and project work in a repo set up with baton.
 # Work router
 
 Find the situation, read that one step file in `docs/agents/steps/`, and use
-the skills it names. Our skills are the `bt-` ones. Matt Pocock's unmodified
-skills (`codebase-design`, `wait-what`, `writing-for-agents`) are called by
-name; their paths are in `.work/skills.json` if a harness can't find them.
+the `bt-` skills it names. No outside skills: Baton owns all of them. If your
+tool can't load skills, read `.agents/skills/<name>/SKILL.md` and follow it.
+
+## Session start
+
+1. **Both roles:** run `python3 tools/agents/setup.py check --quick` (hooks may
+   not run it). Act on every WARN or FAIL; "gh guard not seen" says exactly how
+   to put the guard on PATH. Its `[agents] Roles:` line names your model and
+   effort: state your role, model and effort to the owner, and sign as the role
+   alone. Then follow the lines for your role under Extras in `docs/agents/project.md` (none listed means none apply).
+2. **Orchestrator:** read the latest `Report` note on the open spec (or on the
+   tickets the last session worked on), then run housekeeping
+   (`docs/agents/steps/housekeeping.md`) at session start, and again whenever
+   `next` says "Housekeeping due". Then loop on `ticket.py next --role
+   orchestrator`: do what it prints — housekeeping, retro and restart when due
+   — and ask again. For the wait rule and what only the owner can unblock, read
+   `docs/agents/orchestrator.md`.
+3. **Implementer:** run `ticket.py next --role implementer` and do what it
+   prints. For a "Build #n" job, `ticket.py claim <n>`, then `steps/build.md`.
+   Nothing printed means nothing to do. To wait for work: `ticket.py next
+   --role implementer --wait 4h` in the background (tool calls time out; it
+   wakes when a job appears).
 
 | Situation | Step file |
 |---|---|
 | The owner has an idea or wants to plan ("let's think about X", "plan it") | `planning.md` |
-| You hold a ready ticket ("do this", "build it") | `build.md` |
-| "Do this" / "Build it" with no ticket | Small → `planning.md` step 6 (`quick`); otherwise `planning.md` |
-| A ticket `next` handed you mid-batch (implementer) | `build.md`, then `batch.md` step 3 (merge your own PR) |
+| You hold a ready ticket ("do this", "build it", or a `Build #n` job from `next`) | `build.md`; in a batch, then `batch.md` step 3 (merge your own PR) |
+| A small change with no spec ("fix this", "change that") | `ticket.py quick --title … --what … --verify "<command>"` (see `planning.md` step 6), then build and review |
 | Something failed unexpectedly during a ticket | `failure-ladder.md` |
 | An approved batch run, or `next` said "Run the batch on spec #n" | `batch.md` |
 | A PR is `needs-review` (orchestrator), or "review it" | `review.md` |
@@ -26,14 +44,11 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
 | The owner answered a decision or a stuck halt | `decisions.md` |
 | A paid run is wanted | `paid-run.md` |
 | Code getting hard to change, or "look at the architecture" | `architecture.md` |
-| Session start, or after a ship or batch (orchestrator) | `housekeeping.md` |
-| Starting any session (first step, whatever the task; hooks may not run it for you) | Run `python3 tools/agents/setup.py check --quick` and act on every WARN or FAIL it prints; "gh guard not seen" says exactly how to put the guard on PATH. Then follow the lines for your role under Extras in `docs/agents/project.md` (none listed means none apply) |
-| Starting a session with no task given | Run `python3 tools/agents/ticket.py next --role <your role>` and do what it prints; nothing printed means nothing to do for an implementer (the orchestrator reads `docs/agents/orchestrator.md` step 3 instead). To wait for your turn: `ticket.py next --role <role> --wait 4h` (run it in the background, because tool calls time out; it wakes when a job appears) |
-| A small change that needs no spec ("fix this", "change that") | `python3 tools/agents/ticket.py quick --title … --what … --verify "<command>"`, then the normal build and review |
-| "Where are we?" | Run `python3 tools/agents/ticket.py status`, then answer in the status format in `docs/agents/templates/report.md` |
-| "I don't follow" | `wait-what` |
+| After a ship or batch (orchestrator) | `housekeeping.md` |
+| "Where are we?" | `ticket.py status`, then the status format in `docs/agents/templates/report.md` |
+| "I don't follow" | `bt-wait-what` (if your tool can't load skills, read `.agents/skills/bt-wait-what/SKILL.md`) |
 | A step only a human can do (API keys, a dashboard, an account) | `bt-wizard` |
-| Writing or changing rules, templates or skills (orchestrator) | `writing-for-agents` |
+| Writing or changing rules, templates or skills (orchestrator) | `bt-writing-for-agents` (path fallback as above) |
 
 ## Always
 
