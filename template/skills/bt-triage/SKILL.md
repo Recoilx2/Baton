@@ -77,7 +77,7 @@ Keep drafts and scratch output in `.work/tickets/<n>/`, where `<n>` is the raw i
 
 3. **Verify the claim.** Before any grilling, check that the claim holds up. For a bug, reproduce it from the reporter's steps. For a PR, confirm the diff does what it claims: check it out, run the relevant tests or commands. Record what happened: confirmed (with code path), failed, or insufficient detail. A confirmed verification makes a much stronger agent brief. Insufficient detail from an outside reporter: post triage notes (template below) as a signed `gh issue comment` and leave the issue at `needs-triage` until they reply.
 
-4. **Grill (if needed).** If the request needs fleshing out, call the Skill tool twice, for "bt-grilling" and "bt-domain-modeling", and grill the owner a round at a time, sharpening domain terms and updating `GLOSSARY.md`/ADRs inline as decisions land.
+4. **Grill (if needed).** If the request needs fleshing out, use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`). Use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`). Grill the owner a round at a time, sharpening domain terms and updating `GLOSSARY.md`/ADRs inline as decisions land.
 
 5. **Apply the outcome:**
    - `ready-for-agent`: write the brief as a ticket body on `docs/agents/templates/bug.md` or `slice.md` ([AGENT-BRIEF.md](AGENT-BRIEF.md)), check it with `ticket.py lint ticket <file>`, file it with `ticket.py new --title "..." --file <file> --from <n>`, then promote it with `ticket.py check <new> --promote`. Close the raw issue with `ticket.py close <n> --reason duplicate --note "Filed as #<new>"`.

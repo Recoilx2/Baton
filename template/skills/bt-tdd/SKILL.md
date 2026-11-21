@@ -24,7 +24,7 @@ A **seam** is the public boundary you test at: the interface where you observe b
 
 If the work needs a seam those sections don't name, stop and ask for it: `python3 tools/agents/ticket.py set <n> needs-info --note "<proposed seam: what it catches, what it misses>"`. Never guess a seam.
 
-When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
+When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), use the `bt-codebase-design` skill (if your tool can't load skills, read `.agents/skills/bt-codebase-design/SKILL.md`) for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
 
 ## Anti-patterns
 

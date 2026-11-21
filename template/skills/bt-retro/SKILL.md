@@ -8,7 +8,7 @@ You are running a **retrospective**. You are suggesting improvements to the codi
 
 ## Steps
 
-1. Call the Skill tool with `writing-for-agents` for the writing style guide.
+1. Use the `bt-writing-for-agents` skill (if your tool can't load skills, read `.agents/skills/bt-writing-for-agents/SKILL.md`) for the writing style guide.
 
 2. Read the primary sources for the session: the session logs of both harnesses (their paths are in `docs/agents/project.md`, **Harness locations**), plus the session's tickets, PRs and signed comments. If no session is named, default to the current one. For a long or messy session, run the retro in a fresh session on the old session's log.
 
@@ -51,4 +51,4 @@ You have access to several files in the repo:
 - `docs/agents/project.md`: project-specific rules, each naming the incident that caused it. Rules that apply to every project go to the master copy (baton) instead.
 - `CODING_STANDARDS.md`: this file is read during review, not implementation. Add **navigation pointers** to docs folders if the standards file gets more than 1,000 lines long.
 - Docs: use docs as references files, pointed to by other files. Look for existing docs before writing new ones.
-- Skills: use skills for docs (since their description goes into the agent's context window), or for user-invoked commands. Follow the advice in the `writing-for-agents` skill.
+- Skills: use skills for docs (since their description goes into the agent's context window), or for user-invoked commands. Follow the advice in the `bt-writing-for-agents` skill.
