@@ -35,6 +35,7 @@ class FakeGitHub:
         self.merge_conflict = False               # merging the base into a PR branch conflicts
         self.merge_alters_patch = False           # ... or changes the PR's own diff
         self.verify_fails = False                 # the verify command fails on the merged result
+        self.verify_output = ""                   # what a passing verify prints (its last line is recorded)
         self.scratch: dict[str, dict] = {}        # scratch worktrees made by `merge`
         self.probes = 0                           # cheap `issues?sort=updated` calls answered
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
@@ -164,7 +165,7 @@ class FakeGitHubRunner(ticket.Runner):
         if args[0] == "sh":                           # the verify command in a scratch worktree
             if g.verify_fails:
                 raise ticket.ContractError("`sh -c …` failed: 1 test failed")
-            return ""
+            return g.verify_output
         if args[0] == "git":
             if args[1] == "fetch":
                 if g.fetch_fails:
@@ -177,7 +178,9 @@ class FakeGitHubRunner(ticket.Runner):
                     g.scratch.pop(args[-1], None)
                 else:
                     b = args[-1].removeprefix("origin/")
-                    g.scratch[args[-2]] = {"branch": b, "head": g.heads[b], "set": set(g.branches[b]), "new": None}
+                    # `verify_at_head` checks out a raw sha; base merges check out a branch.
+                    head = g.heads.get(b, b)
+                    g.scratch[args[-2]] = {"branch": b, "head": head, "set": set(g.branches.get(b, {b})), "new": None}
                 return ""
             if args[1] == "-C" and args[3:5] == ["merge", "--abort"]:
                 return ""

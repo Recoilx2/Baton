@@ -26,7 +26,8 @@ Stop and hand off stuck at once if:
 - the spec or rule is wrong → also file a decision ticket; never work around
   it;
 - no loop that reproduces the failure can be built;
-- 3 fixes have failed on this failure: ask whether the approach is right
+- 3 fixes have failed on this failure: `ticket.py tried <n> --file <f>` counts
+  them from the claim and stops at three; ask whether the approach is right
   (`bt-diagnosing-bugs`, "Three hard rules");
 - the code has no sensible place to test → also see `steps/architecture.md`;
 - `ticket.py note --keyword Ladder` refuses: the ticket has used its ladders.

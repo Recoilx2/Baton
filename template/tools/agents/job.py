@@ -20,6 +20,7 @@ a process rule. relay.py reuses the helpers here.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import os
@@ -91,10 +92,81 @@ def worktree_key(root: Path) -> str:
     return hashlib.sha1(str(root.resolve()).encode()).hexdigest()[:8]
 
 
+def baton_dir(root: Path) -> Path:
+    """The shared folder under the git common dir: every worktree reads the same receipts."""
+    return common_dir(root) / "baton"
+
+
 def state_dir(root: Path, kind: str) -> Path:
-    d = common_dir(root) / "baton" / worktree_key(root) / kind
+    d = baton_dir(root) / worktree_key(root) / kind
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def receipts_dir(root: Path) -> Path:
+    d = baton_dir(root) / "receipts"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def git_output(root: Path, *args: str) -> str:
+    r = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def head_sha(root: Path) -> str:
+    """The commit the worktree was on when the job started."""
+    return git_output(root, "rev-parse", "HEAD")
+
+
+def worktree_dirty(root: Path) -> bool:
+    """Uncommitted changes at start, ignoring .work/ (our own scratch files)."""
+    lines = [l for l in git_output(root, "status", "--porcelain").splitlines()
+             if l.strip() and not l[3:].startswith(".work/")]
+    return bool(lines)
+
+
+def is_verify_job(root: Path, name: str, cmd: list[str]) -> bool:
+    """A job named `verify`, or one running project.json's verify command."""
+    if name == "verify":
+        return True
+    verify = " ".join(str(read_json(root / "docs/agents/project.json").get("verify_command") or "").split())
+    return bool(verify) and " ".join(cmd).split() == verify.split()
+
+
+def write_receipt(root: Path, st: dict, log: Path, exit_code: int):
+    info = st.get("verify") or {}
+    if not info.get("sha"):
+        return
+    rec = {"sha": info["sha"], "command": info.get("command", ""), "exit": exit_code,
+           "dirty": bool(info.get("dirty")), "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
+           "last_line": last_line(log), "worktree": str(root)}
+    write_json(receipts_dir(root) / f"{info['sha']}.json", rec)
+
+
+def read_receipt(root: Path, sha: str | None) -> dict | None:
+    """The raw receipt for a (possibly short) sha, regardless of its result."""
+    if not sha:
+        return None
+    for p in sorted(receipts_dir(root).glob("*.json")):
+        rec = read_json(p)
+        if rec.get("sha", "").startswith(sha):
+            return rec
+    return None
+
+
+def passing_receipt(root: Path, sha: str | None) -> dict | None:
+    """The receipt for sha only when verify passed on a clean worktree."""
+    rec = read_receipt(root, sha)
+    return rec if rec and rec.get("exit") == 0 and rec.get("dirty") is False else None
+
+
+def receipt_line(root: Path, state: dict) -> str | None:
+    rec = read_receipt(root, (state.get("verify") or {}).get("sha"))
+    if not rec:
+        return None
+    status = "dirty" if rec.get("dirty") else ("pass" if rec.get("exit") == 0 else "fail")
+    return f"receipt: {rec['sha'][:7]} {status}"
 
 
 def read_json(path: Path) -> dict:
@@ -241,8 +313,11 @@ def cmd_run(a) -> int:
         raise JobError("no command; use: job.py run --name <n> -- <command ...>")
     limit = parse_duration(a.limit or default_limit(root))
     log.write_text("")
-    write_json(sp, {"name": a.name, "cmd": cmd, "limit": limit, "started": time.time(), "log": str(log),
-                    "cwd": str(root)})
+    state = {"name": a.name, "cmd": cmd, "limit": limit, "started": time.time(), "log": str(log),
+             "cwd": str(root)}
+    if is_verify_job(root, a.name, cmd):
+        state["verify"] = {"sha": head_sha(root), "dirty": worktree_dirty(root), "command": " ".join(cmd)}
+    write_json(sp, state)
     runner = detach([sys.executable, str(Path(__file__).resolve()), "_runner", a.name, str(root)], None, root)
     for _ in range(100):                                    # the runner records its pid at once
         st = read_json(sp)
@@ -270,6 +345,7 @@ def cmd_runner(a) -> int:
         out.write(f"could not start: {e}\n".encode())
         st.update(exit=127, finished=time.time())
         write_json(sp, st)
+        write_receipt(root, st, log, 127)
         return 0
     st["child"] = proc.pid
     st["child_start"] = process_start(proc.pid)
@@ -295,6 +371,7 @@ def cmd_runner(a) -> int:
     st = read_json(sp)
     st.update(exit=rc, finished=time.time(), **({"killed": True} if killed else {}))
     write_json(sp, st)
+    write_receipt(root, st, log, rc)
     return 0
 
 
@@ -316,6 +393,10 @@ def cmd_wait(a) -> int:
             break
         time.sleep(min(0.5, max(0.0, deadline - time.time())))
     print(finish_line(root, a.name, state, log))
+    if state.get("verify"):
+        line = receipt_line(root, state)
+        if line:
+            print(line)
     return 0
 
 
@@ -336,7 +417,10 @@ def cmd_status(a) -> int:
         v = view(s)
         age = fmt_age((s.get("finished") or time.time()) - s.get("started", time.time()))
         res = f"exit {s['exit']}" if v["phase"] == "done" else v["phase"]
-        rows.append((s.get("started", 0), clip(f"{s.get('name', sp.stem)} {res} {age} · {' '.join(s.get('cmd', []))}", 120)))
+        line = clip(f"{s.get('name', sp.stem)} {res} {age} · {' '.join(s.get('cmd', []))}", 120)
+        if s.get("verify") and (rline := receipt_line(root, s)):
+            line = clip(f"{line} · {rline}", LINE_CAP)
+        rows.append((s.get("started", 0), line))
     if not rows:
         print("no jobs")
     for _, line in sorted(rows, reverse=True)[:STATUS_CAP]:
@@ -359,6 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name"); s.add_argument("-n", type=int, default=20)
     s.set_defaults(fn=cmd_tail)
     s = sub.add_parser("status", help="one line per job"); s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("list", help="one line per job (alias of status)"); s.set_defaults(fn=cmd_status)
     s = sub.add_parser("_runner"); s.add_argument("name"); s.add_argument("root"); s.set_defaults(fn=cmd_runner)
     return p
 
