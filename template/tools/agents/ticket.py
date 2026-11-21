@@ -156,6 +156,36 @@ def add_blocker_line(body: str, by: int) -> str:
     return body
 
 
+def add_child_line(body: str, child: int, title: str) -> str:
+    """The spec body with `- #<child> <title>` in its `## Children` section.
+
+    The first child replaces the 'Pending to-tickets.' line; later ones append
+    after the existing entries. A child already listed leaves the body alone,
+    so a retried filing never lists it twice."""
+    m = re.search(r"^##[ \t]+Children[ \t]*$", body or "", re.I | re.M)
+    if not m:
+        return body
+    nxt = re.search(r"^##[ \t]", body[m.end():], re.M)
+    end = m.end() + nxt.start() if nxt else len(body)
+    section = body[m.start():end]
+    if re.search(rf"^[ \t]*(?:[-*][ \t]*)?#{child}\b", section, re.M):
+        return body
+    lines = section.split("\n")
+    placeholder = re.compile(r"^[ \t]*Pending to-tickets\.[ \t]*$", re.I)
+    for i, line in enumerate(lines):
+        if placeholder.match(line):
+            lines[i] = f"- #{child} {title}"
+            break
+    else:
+        insert = 1
+        for i in range(len(lines) - 1, 0, -1):
+            if lines[i].strip():
+                insert = i + 1
+                break
+        lines.insert(insert, f"- #{child} {title}")
+    return body[:m.start()] + "\n".join(lines) + body[end:]
+
+
 def blocked_by_line(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
 
@@ -766,6 +796,16 @@ def cmd_lint(ctx, a):
     return 1 if problems else 0
 
 
+def add_child(ctx, parent: int, child: int, title: str):
+    """List a filed ticket in its spec's Children section, using the guarded body edit."""
+    spec = ctx.issue(parent)
+    if ticket_type(spec["body"]) != "spec":
+        return
+    new = add_child_line(spec["body"], child, title)
+    if new != spec["body"]:
+        ctx.r.run(["gh", "issue", "edit", str(parent), "--body-file", "-"], write=True, input=new)
+
+
 def file_ticket(ctx, title: str, body: str, parent=None, blocked_by=None, label=None, from_issue=None) -> str:
     """File a ticket (body already linted by the caller); print and return its URL."""
     ctx.need_sig()
@@ -780,6 +820,8 @@ def file_ticket(ctx, title: str, body: str, parent=None, blocked_by=None, label=
         args += ["--label", label]
     out = ctx.r.run(args, write=True, input=body).strip()
     print(out or "(dry run: not created)")
+    if out and parent:
+        add_child(ctx, parent, int(out.rstrip('/').split('/')[-1]), title)
     if from_issue and out:
         ctx.comment("issue", from_issue, "Filed", f"#{out.rstrip('/').split('/')[-1]}: {title}")
     return out
@@ -1297,10 +1339,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
     after the merge (patch-id of merge-base..head before and after), or if the project's
     verify command fails on the merged result. Returns (new head, patch-id)."""
     n, base, head, old = pr["number"], pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
-    verify = (ctx.project.get("verify_command") or "").strip()
-    if not verify:
-        raise ContractError(f"PR #{n} is behind '{base}', and merge can't check the merged result: "
-                            "set verify_command in docs/agents/project.json")
+    verify = (ctx.project.get("verify_command") or "").strip()   # cmd_merge refuses an empty one
     r = ctx.r
     wt = ctx.root / ".work" / "tmp" / f"merge-pr{n}"
     wt.parent.mkdir(parents=True, exist_ok=True)

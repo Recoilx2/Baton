@@ -80,7 +80,7 @@ The agreed seams: where behaviour is tested. Include:
 
 ## Children
 
-This section is filled in by `bt-to-tickets` after it publishes the tickets: it replaces the line below with the ticket list. Until then, write exactly: `Pending to-tickets.`
+`ticket.py` fills in the spec's Children section as it files each ticket: it replaces the line below with the ticket list. Until then, write exactly: `Pending to-tickets.`
 
 ## Acceptance criteria
 

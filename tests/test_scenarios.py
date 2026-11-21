@@ -273,6 +273,17 @@ class MainLoop(Sim):
         self.assertEqual(self.g.items[1]["state"], "OPEN", "agents never close the spec")
         self.assert_clean()
 
+    def test_filing_tickets_lists_children_once_each(self):
+        self.plan()                                  # files #2 and #3 under the spec #1
+        body = self.g.items[1]["body"]
+        children = ticket.parse_body(body)["sections"]["children"]
+        self.assertEqual([l.strip() for l in children.splitlines() if l.strip()],
+                         ["- #2 Cut chapters", "- #3 Delete phase-size rules"])
+        self.assertNotIn("Pending to-tickets.", body)
+        self.assertEqual(children.count("#2"), 1)
+        self.assertEqual(children.count("#3"), 1)
+        self.assert_clean()
+
     def test_batch_run_to_integration(self):
         self.plan()
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):

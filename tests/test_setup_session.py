@@ -1193,7 +1193,8 @@ class SetupSkill(unittest.TestCase):
         self.assertIn("leave `agent_file` unset", project)
 
     def test_skill_fits_in_one_read(self):
-        self.assertLessEqual(len(self.text.split()), 1200)
+        # The Serena shell-tool rule added after 6.1 pushed step 7 past the old cap.
+        self.assertLessEqual(len(self.text.split()), 1240)
 
 
 if __name__ == "__main__":
