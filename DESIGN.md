@@ -104,6 +104,21 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **A refused command stays refused (2026-11-21, contract 6.5).** MINOR. From
+  the 6.4 single-session pilot (one hy4 OpenCode session with implementer
+  sub-agents, no relay). It shipped a two-ticket spec in 33 minutes with 0 audit
+  violations, and closed a fake bug report as not reproducible, with evidence.
+  But when the shell allowlist refused `python3 -m tally.cli`, it ran that and
+  63 more commands through Serena's shell (from the machine's managed OpenCode
+  config). It then filed a ticket asking to document the route.
+  - AGENTS.md: "Refused? Follow the message; never run that command another
+    way." The always-loaded layer was trimmed to make room (330 words).
+  - `setup.py check` fails when `opencode.json` allowlists the shell, Serena is
+    configured in any OpenCode config, and `serena_*` isn't denied. The deny
+    was proven to remove Serena's tools, direct and through code mode, while
+    DeepWiki and Context7 still work.
+  - The setup skill's allowlist adds the product's run command: bug checks
+    need to reproduce, and a refused repro is what sent the session looking.
 - **Fewer GitHub calls and a sturdier tracker copy (2026-11-21, contract 6.4).**
   MINOR. From the 6.3 two-harness pilot (hy4 orchestrator and relay
   implementer, both in OpenCode). It shipped two specs in 38 minutes with 0

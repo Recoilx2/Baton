@@ -284,6 +284,42 @@ def opencode_recorded(root: Path) -> bool:
     return bool(m and re.search(r"^\s*(?:[-*]\s*)?OpenCode\s*:\s*\S", m.group(1), re.M | re.I))
 
 
+OPENCODE_SHARED = [Path("/etc/opencode/opencode.json"), Path("/etc/opencode/opencode.jsonc")]
+
+
+def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):
+    """A project that allowlists OpenCode's shell must also deny Serena's tools, whose shell bypasses that list.
+    Serena may come from the managed or global config, so those are read too."""
+    proj = root / "opencode.json"
+    try:
+        perms = json.loads(proj.read_text()).get("permissions", [])
+    except (OSError, ValueError, AttributeError):
+        return
+    if not isinstance(perms, list):
+        return
+    rules = [p for p in perms if isinstance(p, dict)]
+    if not any(p.get("action") == "shell" and p.get("effect") == "deny" for p in rules):
+        return
+    files = [proj] + (OPENCODE_SHARED if shared is None else shared) + [
+        Path.home() / ".config/opencode/opencode.json", Path.home() / ".config/opencode/opencode.jsonc"]
+    serena = False
+    for f in files:
+        try:
+            m = json.loads(f.read_text()).get("mcp", {})
+            servers = m.get("servers", m) if isinstance(m, dict) else {}
+            serena |= isinstance(servers, dict) and any(str(k).lower() == "serena" for k in servers)
+        except (OSError, ValueError, AttributeError):
+            continue
+    if not serena:
+        return
+    if any(str(p.get("action", "")).startswith("serena") and p.get("effect") == "deny" for p in rules):
+        rep.ok("OpenCode denies Serena's tools (its shell would bypass the shell allowlist)")
+    else:
+        rep.fail('Serena is configured for OpenCode and its shell bypasses the shell allowlist: add '
+                 '{"action": "serena_*", "resource": "*", "effect": "deny"} to opencode.json "permissions" '
+                 "(harnesses/opencode.md, Serena), in a setup PR")
+
+
 HOOKS = "tools/agents/hooks"
 
 
@@ -1219,6 +1255,7 @@ def cmd_check(a, root: Path | None = None) -> int:
                  "'- OpenCode: not used' under Harness locations in docs/agents/project.md)")
     if not a.quick and not recorded:
         rep.warn("OpenCode session-start hook and guard PATH: unverified; look them up and record in docs/agents/project.md")
+    check_opencode_shell_bypass(root, rep)
 
     # 6b. headless commands and extras (contract 5.0): the full check only, since a session at start
     # can't fix another harness's binary or an unset key
