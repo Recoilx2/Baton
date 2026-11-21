@@ -104,6 +104,12 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Two guards on PATH no longer loop (2026-11-21, contract 6.6).** MINOR. Each
+  guard found the real `gh` or `git` by skipping only its own folder. With two
+  guard folders on PATH (a checkout's and a worktree's, or two repos' in one
+  shell), each exec'd the other forever under one pid, at full CPU: a test-repo
+  merge hung for 11 minutes. A guard now skips any file that is a guard, read
+  from its docstring, so older copies are skipped too.
 - **A refused command stays refused (2026-11-21, contract 6.5).** MINOR. From
   the 6.4 single-session pilot (one hy4 OpenCode session with implementer
   sub-agents, no relay). It shipped a two-ticket spec in 33 minutes with 0 audit
