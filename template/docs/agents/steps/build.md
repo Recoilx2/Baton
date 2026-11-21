@@ -26,7 +26,9 @@
    failures. A command that may outlast the harness's tool-call cap (a long
    suite) runs as `python3 tools/agents/job.py run --name verify -- <command>`,
    then `job.py wait verify --max 9m` (one line; repeat while it says
-   "running"), then `job.py tail verify -n 40` for the output. No sleep or
+   "running"), then `job.py tail verify -n 40` for the output. `job.py wait`
+   prints a receipt line; a `done` handoff needs a passing one for the PR head.
+   No sleep or
    `pgrep` loops. For a bug fix, also prove the test catches the bug:
    revert the fix, watch the test fail, restore it. Put both runs in the PR body's
    Evidence (a signed comment if long; committed only if `evidence_dir` is
@@ -49,7 +51,8 @@
    the ticket's Acceptance criteria) now, and put every result in the
    handoff's Proof. Passing tests alone aren't enough. Anything you're unsure
    of goes in **Concerns**.
-9. `ticket.py handoff <n> --file <handoff>` with Status `done`. If the ticket
+9. `ticket.py handoff <n> --file <handoff>` with Status `done`; it needs the
+   passing verify receipt for the PR head. If the ticket
    is in a batch, go on to `steps/batch.md` step 3 (merge your own PR).
 
 Temp files: `.work/tickets/<n>/`. Name anything written elsewhere in the

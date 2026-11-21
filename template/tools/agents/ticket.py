@@ -73,7 +73,9 @@ KW_RETRACTED = "Claim retracted"   # a claimant that lost a claim race withdraws
 KW_HANDOFF, KW_REVIEWING = "Handoff", "Reviewing"
 KW_APPROVED, KW_CHANGES = "Approved", "Changes requested"
 KW_BATCH, KW_BATCH_END = "Batch", "Batch ended"
-KW_LANDED = "Landed"
+KW_LANDED, KW_TRIED = "Landed", "Tried"
+TRIED_LIMIT = 3
+FAILURE_LADDER_DOC = "docs/agents/steps/failure-ladder.md"
 KW_CLEANUP = "Cleanup"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 KW_SURVEY = "Survey"
@@ -81,7 +83,7 @@ KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED = "Housekeeping", "Retro", "Shipped"
 KW_BASE_MERGED = "Base merged"      # ticket.py merged the base into a PR branch; the approval carries over
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
-            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_INTEGRATION, KW_BASE_MERGED, "Completed",
+            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
@@ -884,6 +886,12 @@ def cmd_check(ctx, a):
     return 0
 
 
+def batch_active(ctx, target: str, issues: list[dict]) -> int:
+    """Tickets of `target` in progress under a live claim (the parallel cap's count)."""
+    return len([i for i in issues if active_batch(i["comments"], ctx.orch) == target
+                and ctx.status(i) == "in-progress" and active_claim(i["comments"])])
+
+
 def cmd_claim(ctx, a):
     ctx.need_sig()
     issue = ctx.issue(a.number)
@@ -904,6 +912,15 @@ def cmd_claim(ctx, a):
     blockers = ctx.open_blockers(issue)
     if blockers:
         raise ContractError(f"#{a.number} has {blockers} open blocker(s)")
+    batch = active_batch(issue["comments"], ctx.orch)
+    if batch:
+        cap = int(ctx.project.get("max_parallel_implementers", 3))
+        listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                             "--json", "number,body,labels,comments,state"]) or []
+        active = batch_active(ctx, batch, listed)
+        if active >= cap:
+            raise ContractError(f"Batch #{parent_of(issue['body'])} is at its parallel cap ({active}/{cap}). "
+                                "Next: wait for a ticket to land (ticket.py next --role implementer --wait 4h)")
     branch = claimed_branch(issue["comments"]) or f"ticket/{a.number}-{slug(issue['title'])}"
     base = ctx.spec_branch(issue)
     lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}"]
@@ -964,6 +981,14 @@ def cmd_handoff(ctx, a):
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
+        verify = (ctx.project.get("verify_command") or "").strip()
+        if verify:
+            if not passing_receipt(ctx.root, pr["headRefOid"]):
+                raise ContractError(f"#{a.number} has no passing verify receipt for {pr['headRefOid'][:7]}. Run:\n"
+                                    f"  python3 tools/agents/job.py run --name verify -- {verify}\n"
+                                    f"  python3 tools/agents/job.py wait verify")
+        else:
+            print(f"warning: #{a.number} has no verify_command; done handoff is not receipt-gated")
     # The handed-off commit must be on GitHub, where the next agent starts from.
     st = re.search(r"branch\s+(\S+)\s+@\s+([0-9a-f]{7,40})", handoff_fields(text).get("State", ""))
     if not st:
@@ -983,6 +1008,32 @@ def cmd_handoff(ctx, a):
     elif problems:
         raise ContractError("; ".join(problems))
     ctx.transition(issue, HANDOFF_LABEL[status], KW_HANDOFF, text)
+    return 0
+
+
+def cmd_tried(ctx, a):
+    """A claimant's numbered fix attempt; code counts from the claim, not the model."""
+    ctx.need_sig()
+    issue = ctx.issue(a.number)
+    claim = active_claim(issue["comments"])
+    if not claim:
+        raise ContractError(f"#{a.number} has no active claim; claim it before posting a Tried")
+    if identity_of(parse_signature(claim["body"])) != ctx.identity():
+        raise ContractError(f"#{a.number} is claimed by {parse_signature(claim['body'])}; "
+                            "only the claimant posts a Tried")
+    body = read_file(a.file)
+    if not body.strip():
+        raise ContractError("A Tried needs --file with the hypothesis and result")
+    me = ctx.identity()
+    used = [c for c in keyword_comments(issue["comments"], KW_TRIED)
+            if c["createdAt"] > claim["createdAt"] and identity_of(parse_signature(c["body"])) == me]
+    attempt = len(used) + 1
+    stop = f"Three fixes have failed on #{a.number}: stop fixing. Next: {FAILURE_LADDER_DOC}"
+    if attempt > TRIED_LIMIT:
+        raise ContractError(stop)
+    ctx.comment("issue", a.number, KW_TRIED, f"Attempt {attempt}.\n\n{body}")
+    if attempt == TRIED_LIMIT:
+        print(stop)
     return 0
 
 
@@ -1143,6 +1194,73 @@ def own_change_ids(r, wt: Path, old: str, new: str, base_tip: str) -> tuple[str,
     return patch_id(r, wt, old_base, old), patch_id(r, wt, base_tip, new)
 
 
+def receipts_dir(root: Path) -> Path:
+    """Receipts live under the git common dir so every worktree reads the same ones."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           cwd=root, text=True, capture_output=True)
+        base = Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else root / ".git"
+    except OSError:
+        base = root / ".git"
+    d = base / "baton" / "receipts"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def write_receipt(root: Path, rec: dict):
+    (receipts_dir(root) / f"{rec['sha']}.json").write_text(json.dumps(rec))
+
+
+def read_receipt(root: Path, sha: str | None) -> dict | None:
+    """The raw receipt for a (possibly short) sha, whatever its result."""
+    if not sha:
+        return None
+    for p in sorted(receipts_dir(root).glob("*.json")):
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if rec.get("sha", "").startswith(sha):
+            return rec
+    return None
+
+
+def passing_receipt(root: Path, sha: str | None) -> dict | None:
+    """The receipt for sha only when verify passed on a clean worktree."""
+    rec = read_receipt(root, sha)
+    return rec if rec and rec.get("exit") == 0 and rec.get("dirty") is False else None
+
+
+def verify_at_head(ctx, head: str) -> str:
+    """Run verify at `head` in a scratch worktree; record the result and return its last line."""
+    verify = (ctx.project.get("verify_command") or "").strip()
+    if not verify or ctx.r.dry_run:
+        return ""
+    r = ctx.r
+    wt = ctx.root / ".work" / "tmp" / f"verify-{head[:12]}"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+    r.run(["git", "worktree", "add", "--detach", str(wt), head])
+    try:
+        out = r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])  # test runners report on stderr
+    except ContractError as e:
+        raise ContractError(f"Verify fails on {head[:7]}; not merged: {str(e)[-500:]}")
+    finally:
+        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+    lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
+    last = lines[-1] if lines else ""
+    write_receipt(ctx.root, {"sha": head, "command": verify, "exit": 0, "dirty": False,
+                             "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
+                             "last_line": last, "worktree": str(ctx.root)})
+    return last
+
+
+def verify_for_merge(ctx, head: str) -> str:
+    """Passing verify's last line for `head`, from a receipt or by running verify here."""
+    rec = passing_receipt(ctx.root, head)
+    return rec.get("last_line", "") if rec else verify_at_head(ctx, head)
+
+
 def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
     """Merge the PR's base into its branch in a scratch worktree (never the implementer's),
     and push the merge commit. Refuses on any conflict, if the PR's own change differs
@@ -1173,6 +1291,9 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         except ContractError as e:
             raise ContractError(f"Verify fails on '{head}' with '{base}' merged in; not merged: {str(e)[-500:]}")
         r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{head}"], write=True)
+        write_receipt(ctx.root, {"sha": new, "command": verify, "exit": 0, "dirty": False,
+                                 "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                 "last_line": f"verify passed with '{base}' merged in", "worktree": str(ctx.root)})
         return new, after
     finally:
         r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
@@ -1214,8 +1335,6 @@ def cmd_merge(ctx, a):
         if not issues or targets != {base}:
             raise ContractError(f"Batch merge only into the batch's target; PR base is '{base}', "
                                 f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
-        if not done and not probes_green(pr["body"]):
-            raise ContractError("Batch merge needs a green Probes line")
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
         author_may = is_aggregate(head)
@@ -1258,10 +1377,18 @@ def cmd_merge(ctx, a):
                 ctx.comment("pr", a.number, KW_BASE_MERGED,
                             f"From: {old}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
                 pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
+                pr["headRefOid"] = new                  # GitHub can lag a moment behind the push
                 if not is_aggregate(head) and not a.batch and not valid_approval(pr, False):
                     raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
                 base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
                                "verify green.")
+    # No receipt for the exact head (including a new one from a base merge) means
+    # verify never passed on this machine: run it now, or refuse. The Probes line
+    # is only a PR field, never a gate.
+    verify_note = ""
+    if (ctx.project.get("verify_command") or "").strip():
+        last_line = verify_for_merge(ctx, pr["headRefOid"])
+        verify_note = f" Verify: pass on {pr['headRefOid'][:7]} ({last_line})"
     m = re.search(r"^\s*Probes:.*$", pr["body"] or "", re.M | re.I)
     probes = m.group(0).strip() if m else ""
     probes_note = re.sub(r"^Probes:", "Probes (from PR body):", probes, flags=re.I)
@@ -1291,7 +1418,7 @@ def cmd_merge(ctx, a):
     sha = (merged.get("mergeCommit") or {}).get("oid")
     if not sha:
         raise ContractError(f"PR #{a.number} is merged but GitHub gave no merge commit; can't record it")
-    note = f"PR #{a.number} merged into {base} as {sha}. {probes_note}{base_merged}"
+    note = f"PR #{a.number} merged into {base} as {sha}. {probes_note}{verify_note}{base_merged}"
     if a.owner_go_ahead:
         note += f"\nOwner go-ahead: \"{a.owner_go_ahead}\""
     for issue in issues:
@@ -1517,7 +1644,31 @@ def standing_branch(ctx) -> str | None:
     return integration_branch(ctx.issue(n)["comments"]) if isinstance(n, int) else None
 
 
+def cmd_batch_next(ctx, a):
+    """Frontier tickets of a batch and how many implementer slots are free. Read-only."""
+    spec = a.spec or a.spec_pos
+    if spec is None:
+        raise ContractError("batch next needs a spec number: `ticket.py batch next <spec>`")
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                         "--json", "number,title,body,labels,comments,state"]) or []
+    members = [i for i in issues if parent_of(i["body"]) == spec and active_batch(i["comments"], ctx.orch)]
+    if not members:
+        raise ContractError(f"#{spec} has no active batch")
+    target = active_batch(members[0]["comments"], ctx.orch)
+    for i in sorted(members, key=lambda i: i["number"]):
+        if active_batch(i["comments"], ctx.orch) == target and not ctx.open_blockers(i) \
+                and not active_claim(i["comments"]):
+            print(f"#{i['number']} {i['title']}")
+    cap = int(ctx.project.get("max_parallel_implementers", 3))
+    print(f"free slots: {cap - batch_active(ctx, target, issues)}")
+    return 0
+
+
 def cmd_batch(ctx, a):
+    if a.action == "next":
+        return cmd_batch_next(ctx, a)
+    if not a.tickets or a.spec is None:
+        raise ContractError("batch start/end needs --tickets <list> and --spec <spec>")
     ctx.need_role("orchestrator", "start or end a batch")
     nums = [int(x) for x in a.tickets.split(",") if x.strip()]
     spec = ctx.issue(a.spec)
@@ -1562,9 +1713,11 @@ def cmd_batch(ctx, a):
     target = targets.pop()
     landed = [f"#{i['number']}" for i in issues if ctx.status(i) == "landed-on-integration"]
     stuck = [f"#{i['number']}" for i in issues if ctx.status(i) != "landed-on-integration"]
-    body = (f"Part of #{a.spec}\nProbes: {a.probes}\n\n## Summary\nBatch {target}: landed "
+    count = f"{len(landed)}/{len(issues)}"
+    probes = re.sub(r"\s+\d+/\d+\s*$", "", a.probes.strip()) + " " + count
+    body = (f"Part of #{a.spec}\nProbes: {probes}\n\n## Summary\nBatch {target}: landed "
             f"{', '.join(landed) or 'none'}; not landed {', '.join(stuck) or 'none'}.\n\n## Evidence\n"
-            f"Each ticket's PR carries its own Probes line; this PR's: {a.probes}.\n\n## Merge Danger\n"
+            f"Each ticket's PR carries its own Probes line; this PR's: {probes}.\n\n## Merge Danger\n"
             f"Two-way door: a merge commit into {integ}, revertible. Reaches every ticket listed above.\n\n"
             f"— {ctx.need_sig()}")
     if target in batch_pr_heads(ctx):
@@ -1575,11 +1728,12 @@ def cmd_batch(ctx, a):
         out = ctx.r.run(["gh", "pr", "create", "--base", integ, "--head", target, "--title",
                          f"{target}: batch for #{a.spec}", "--body-file", "-"], write=True, input=body)
         print(out.strip() or "(dry run: batch PR not opened)")
+    print(f"Probes count is now computed by ticket.py: {count}.")
     # Post only the notes this run still owes: a retry after a partial failure
     # must finish the job without adding a second note to every ticket.
     for i in issues:
         if target not in ended_batch_targets(i["comments"], ctx.orch):
-            ctx.comment("issue", i["number"], KW_BATCH_END, a.note or "Batch run finished.")
+            ctx.comment("issue", i["number"], KW_BATCH_END, (a.note or "Batch run finished.") + f" Landed {count}.")
     ctx.notify(f"{ctx.repo()} batch {target} ended: landed {', '.join(landed) or 'none'}; "
                f"not landed {', '.join(stuck) or 'none'}")
     return 0
@@ -2423,6 +2577,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int); s.add_argument("--keyword", default="Note")
     s.add_argument("--file", required=True); s.set_defaults(fn=cmd_note)
 
+    s = sub.add_parser("tried", help="post a numbered fix attempt (claimant only)")
+    s.add_argument("number", type=int); s.add_argument("--file", required=True)
+    s.set_defaults(fn=cmd_tried)
+
     s = sub.add_parser("block", help="add a blocking edge: <n> is blocked by --by")
     s.add_argument("number", type=int); s.add_argument("--by", type=int, required=True)
     s.set_defaults(fn=cmd_block)
@@ -2433,9 +2591,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("small-fixes", help="create the standing Small fixes spec and its branch (orchestrator)")
     s.set_defaults(fn=cmd_small_fixes)
 
-    s = sub.add_parser("batch", help="start a batch (creates its branch) or end it (opens its PR)")
-    s.add_argument("action", choices=["start", "end"]); s.add_argument("--tickets", required=True)
-    s.add_argument("--spec", type=int, required=True); s.add_argument("--probes")
+    s = sub.add_parser("batch", help="start a batch, end it, or list its frontier")
+    s.add_argument("action", choices=["start", "end", "next"]); s.add_argument("spec_pos", nargs="?", type=int)
+    s.add_argument("--tickets"); s.add_argument("--spec", type=int); s.add_argument("--probes")
     s.add_argument("--note"); s.set_defaults(fn=cmd_batch)
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)

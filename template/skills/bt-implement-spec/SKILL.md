@@ -16,7 +16,7 @@ Start every subagent with a fresh context window. A subagent never starts subage
 
 Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
 
-**Implementer subagents** should be run in the background where possible, at most `max_parallel_implementers` at once (`docs/agents/project.json`, default 3). Tag each one (`implementer#1`, `implementer#2`, …) in its signature, and have it export `AGENT_SIGNATURE` in every shell command (shell state doesn't persist between tool calls).
+**Implementer subagents** should be run in the background where possible, at most `max_parallel_implementers` at once (`docs/agents/project.json`, default 3); `claim` refuses past the cap and `ticket.py batch next <spec>` lists the frontier and free slots. Tag each one (`implementer#1`, `implementer#2`, …) in its signature, and have it export `AGENT_SIGNATURE` in every shell command (shell state doesn't persist between tool calls).
 
 **Before running quick or fix tickets in parallel,** check they don't touch the same files (`--touches`). If they do, run them one after the other, or block one on the other (`ticket.py block`).
 
@@ -35,7 +35,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
-4. Once a ticket's PR has a green `Probes:` line, merge it with a **merger subagent**: run `python3 tools/agents/ticket.py merge <pr> --batch`. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
+4. Once verify has passed on the PR's head (a passing `job.py` receipt; `Probes:` stays optional), merge it with a **merger subagent**: run `python3 tools/agents/ticket.py merge <pr> --batch`. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
 
 5. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency. A stuck ticket stops only the tickets that depend on it; carry on with the rest.
 

@@ -22,7 +22,7 @@ If the redacted output is not enough to diagnose the bug, say so in a stuck hand
 
 - **No fix without a root cause.** A fix the confirmed hypothesis doesn't explain is a guess.
 - **Fix where it starts.** Trace the bad value or state back to its origin; never fix only where the error shows.
-- **Never repeat a failed fix.** Keep a tried-fixes list in `.work/tickets/<n>/tried.md`: what you changed, what you predicted, what happened. Check it before every attempt, and copy it into each `Ladder` note. After **3 failed fixes**, stop: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`).
+- **Never repeat a failed fix.** Keep a tried-fixes list in `.work/tickets/<n>/tried.md`: what you changed, what you predicted, what happened. Check it before every attempt, and copy it into each `Ladder` note; `ticket.py tried <n> --file <f>` counts the attempts from the claim. After **3 failed fixes** it stops: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`).
 
 ## Phase 0: Keep the evidence
 
