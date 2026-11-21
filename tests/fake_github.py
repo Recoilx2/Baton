@@ -29,6 +29,7 @@ class FakeGitHub:
         self.worktrees: list[tuple[str, str]] = []
         self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
         self.notifications: list[str] = []
+        self.notify_env: list[str] = []             # BATON_MESSAGE passed to notify_command
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
         self.delete_fails = False                 # make deleting a remote branch fail
         self.merge_conflict = False               # merging the base into a PR branch conflicts
@@ -117,7 +118,7 @@ class FakeGitHubRunner(ticket.Runner):
         super().__init__(Path("/nonexistent/demo"), dry_run)
         self.gh = gh
 
-    def run_result(self, args, input=None):
+    def run_result(self, args, input=None, env_extra=None):
         """The runner's code/stdout/stderr view, used by failing_checks and the
         guarded fetch in merge. The fake's run() answers, or raises, as gh/git do."""
         g = self.gh
@@ -150,13 +151,15 @@ class FakeGitHubRunner(ticket.Runner):
             return commits(a) <= commits(b)
         raise AssertionError(f"unexpected ok() call: {args}")
 
-    def run(self, args, write=False, check=True, input=None) -> str:
+    def run(self, args, write=False, check=True, input=None, env_extra=None) -> str:
         g = self.gh
         if write and self.dry_run:
             print("DRY-RUN:", " ".join(args))
             return ""
         if args[0] == "notify-test":                  # a project's notify_command, in tests
             g.notifications.append(" ".join(args[1:]))
+            if env_extra and "BATON_MESSAGE" in env_extra:
+                g.notify_env.append(env_extra["BATON_MESSAGE"])
             return ""
         if args[0] == "sh":                           # the verify command in a scratch worktree
             if g.verify_fails:
