@@ -51,9 +51,16 @@ def mirror_path(root: Path) -> Path:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
+    """Wait up to 30 s for another agent's write. WAL is switched on once: changing
+    the journal mode needs an exclusive lock that doesn't honour the busy timeout,
+    so doing it on every connect made concurrent agents fail with 'database is locked'."""
     conn = sqlite3.connect(str(path), timeout=30)
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
+    try:
+        if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+            conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        pass                    # another agent is switching it right now; it'll be WAL
     return conn
 
 
@@ -237,7 +244,17 @@ def rebuild(runner, repo: str, root: Path | None = None) -> "Mirror":
     """Throw the copy away and read the whole tracker again. Deletions are
     invisible to `since`, so this is how they get corrected."""
     path = mirror_path(root or runner.cwd)
-    path.unlink(missing_ok=True)
+    if path.exists():
+        # Clear in place: deleting the file under another agent's open
+        # connection breaks it ("disk I/O error" in WAL mode).
+        conn = _connect(path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for table in ("meta", "issues", "comments", "pulls"):
+                conn.execute(f"DROP TABLE IF EXISTS {table}")
+            conn.commit()
+        finally:
+            conn.close()
     return sync(runner, repo, root=root)
 
 
