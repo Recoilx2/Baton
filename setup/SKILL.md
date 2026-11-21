@@ -89,7 +89,7 @@ reset it names before the next call.
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
    tools/agents/setup.py check`, `git`, the verify command and `gh pr create`;
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
-   project's language tooling. An extra or MCP server that can run shell
+   project's language tooling and its run command (for bug repros). An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that
    list: deny that tool for every role, or leave the extra off, and prove the
    denial in the smoke test.
