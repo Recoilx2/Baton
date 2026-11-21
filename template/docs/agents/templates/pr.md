@@ -11,4 +11,4 @@ Probes: <command> <green|red + reason>
 ## Merge Danger
 <!-- One-way or two-way door (can it be undone?), and blast radius (what it reaches). -->
 
-— <role> · <harness> · <model>
+— <role>

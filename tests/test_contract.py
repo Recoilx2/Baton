@@ -76,7 +76,7 @@ Before: 7 chapters. After: 55, from `pytest -k chapters`.
 ## Merge Danger
 Two-way door; touches the planner only.
 
-— OpenCode · Muse Contributor 1.3
+— implementer
 """
 
 HANDOFF = """**Status:** done
@@ -136,7 +136,7 @@ class Lint(unittest.TestCase):
 
     def test_pr_and_handoff_problems(self):
         self.assertTrue(any("Probes" in x for x in ticket.lint_pr(PR.replace("green 41/41", "<green|red>"))))
-        self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— OpenCode · Muse Contributor 1.3", ""))))
+        self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— implementer", ""))))
         self.assertTrue(any("Status must be" in x for x in ticket.lint_handoff(HANDOFF.replace("done", "finished", 1))))
 
 
@@ -206,15 +206,51 @@ class Comments(unittest.TestCase):
         self.assertIsNone(ticket.active_batch(cs))
 
     def test_signature_and_format(self):
-        text = ticket.format_comment("Approved", "Ran it on my own inputs.", SIG_CC)
+        text = ticket.format_comment("Approved", "Ran it on my own inputs.", "implementer#2")
         self.assertEqual(ticket.first_line(text), "Approved")
-        self.assertEqual(ticket.parse_signature(text), SIG_CC)
+        self.assertEqual(ticket.parse_signature(text), "implementer#2")
         self.assertEqual(ticket.role_of(SIG_OC), "implementer")
-        self.assertEqual(ticket.model_of(SIG_OC), "OpenCode · Muse Contributor 1.3")
+        self.assertEqual(ticket.identity_of(SIG_OC), "implementer")
+
+    def test_an_old_long_form_comment_still_parses(self):
+        body = "Claimed\n\nBranch: ticket/2-first\n\n— implementer#1 · OpenCode · Muse Contributor 1.3"
+        sig = ticket.parse_signature(body)
+        self.assertEqual(sig, "implementer#1 · OpenCode · Muse Contributor 1.3")
+        self.assertEqual(ticket.identity_of(sig), "implementer#1")
+        self.assertEqual(ticket.role_of(sig), "implementer")
 
     def test_worktree_path(self):
         p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
         self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))
+
+
+class Signatures(unittest.TestCase):
+    """What ticket.py writes: the identity only, whether it was given a bare or an old long form."""
+
+    def ctx(self, sig):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "docs/agents").mkdir(parents=True)
+        (root / "docs/agents/labels.json").write_text(json.dumps(LABELS))
+        (root / "docs/agents/project.json").write_text("{}")
+        return ticket.Ctx(root, ticket.Runner(root), sig)
+
+    def test_writing_strips_an_old_long_form_to_the_identity(self):
+        for given, want in ((SIG_OC, "implementer"),
+                            ("implementer#2 · Claude Code · Sonnet 5.5", "implementer#2"),
+                            ("orchestrator", "orchestrator"),
+                            ("implementer#1", "implementer#1")):
+            with self.subTest(given=given):
+                ctx = self.ctx(given)
+                self.assertEqual(ctx.need_sig(), want)
+                self.assertEqual(ctx.identity(), want)
+                self.assertEqual(ctx.role(), want.split("#", 1)[0])
+                self.assertTrue(ticket.format_comment("Claimed", "", ctx.need_sig()).endswith(f"— {want}"))
+
+    def test_a_signature_without_a_role_shows_the_new_form(self):
+        for given in ("OpenCode · Muse", "Fake · M", "implementer#", "implementer#1#2", ""):
+            with self.subTest(given=given), self.assertRaisesRegex(ticket.ContractError, "— implementer#2"):
+                self.ctx(given).need_sig()
 
 
 class ChecksAndOutput(unittest.TestCase):
@@ -1171,12 +1207,12 @@ class Setup(unittest.TestCase):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
         tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
-        for k in ("job_limit", "harness_commands", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        for k in ("job_limit", "harness_commands", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras"):
             self.assertEqual(after[k], tpl[k])
             self.assertIn(f"project.json: added {k} = ", s.stdout)
 

@@ -9,12 +9,12 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 294 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 305 |
 | `bt-work` (the router skill) | Starting any work | 614 |
 | One step file | At that step | 144–591 each (12 files) |
 | One `bt-` skill | When that step uses it | 87 (bt-grill-with-docs) to 2,232 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 813 |
-| `contract.md` | Looking up a GitHub rule | 2,465 |
+| `orchestrator.md` | Orchestrator only | 821 |
+| `contract.md` | Looking up a GitHub rule | 2,530 |
 | `DESIGN.md` | Never | 12,421 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to

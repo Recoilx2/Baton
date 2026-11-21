@@ -17,7 +17,7 @@ Installs the agent contract (baton): `AGENTS.md`, `docs/agents/`,
 - **Merge:** the owner merges this PR on GitHub. The contract applies only
   once it's merged; agents don't merge it.
 
-— <role> · <harness> · <model>
+— <role>
 ```
 
 Sync:
@@ -39,5 +39,5 @@ Syncs the agent contract (baton) from <from> to <to> (master commit <hash>).
 - **Merge:** the owner merges this PR on GitHub. The contract applies only
   once it's merged; agents don't merge it.
 
-— <role> · <harness> · <model>
+— <role>
 ```
