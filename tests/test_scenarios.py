@@ -180,9 +180,13 @@ class Sim(unittest.TestCase):
         branch = self.g.items[pr]["headRefName"]
         return handoff("done", pr, state=f"branch {branch} @ {commit or self.g.heads[branch]}")
 
+    def head_of(self, pr: int) -> str:
+        return self.g.pr_view(pr)["headRefOid"]
+
     def approve(self, pr: int, sig=SIG_CC):
         self.run_as(sig, "review", str(pr), "start")
-        self.run_as(sig, "review", str(pr), "approved", "--file", self.file("Ran it on my own inputs."))
+        self.run_as(sig, "review", str(pr), "approved", "--head", self.head_of(pr),
+                    "--file", self.file("Ran it on my own inputs."))
 
 
 class MainLoop(Sim):
@@ -227,7 +231,7 @@ class MainLoop(Sim):
         self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
         self.cc("review", str(pr3), "start")
         self.assertIn("Round 1.", self.g.items[pr3]["comments"][-1]["body"], "rounds restart after the owner decides")
-        self.cc("review", str(pr3), "approved", "--file", self.file("Ran it."))
+        self.cc("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it."))
         self.cc("merge", str(pr3))
         self.assertEqual(self.status(3), ["landed-on-integration"])
 
@@ -628,7 +632,8 @@ class ReviewFindingsFixed(Sim):
         same_model = "orchestrator · OpenCode · Muse Contributor 1.3"  # one model playing both roles
         pr = self.claim_and_pr(2)
         self.run_as(same_model, "review", str(pr), "start")
-        self.run_as(same_model, "review", str(pr), "approved", "--file", self.file("Ran it."))
+        self.run_as(same_model, "review", str(pr), "approved", "--head", self.head_of(pr),
+                    "--file", self.file("Ran it."))
         approved = [c for c in self.g.items[pr]["comments"] if c["body"].startswith("Approved")][-1]
         self.assertIn("Same harness and model as the author", approved["body"])
         self.run_as(same_model, "merge", str(pr))
@@ -1476,7 +1481,7 @@ class TestRunFindings(Sim):
         self.oc("claim", "2")
         self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.cc("review", str(pr), "start")
-        self.cc("review", str(pr), "approved", "--file", self.file("Ran it."))
+        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it."))
         self.assertIn(f"Approved PR #{pr} at ", self.last_output)
 
     def test_merge_note_labels_the_probes_line_as_copied(self):
@@ -1516,6 +1521,9 @@ class SmallFixesAndEvidence(Sim):
 
     def ship(self, project):
         self.plan()
+        for n in (2, 3):                                           # no open children hold the branch
+            self.g.items[n]["state"] = "CLOSED"
+        self.g.commit(SPEC_BRANCH)                                 # a full-length head sha
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.approve(ship)
         self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
@@ -1528,6 +1536,85 @@ class SmallFixesAndEvidence(Sim):
     def test_shipping_another_spec_deletes_its_branch(self):
         self.ship(dict(PROJECT, small_fixes_spec=None))
         self.assertIn(SPEC_BRANCH, self.g.deleted_remote)
+
+
+class MergeSafety(Sim):
+    """A merge must not trust a stale fetch, a stale approval, or a deleted branch."""
+
+    def test_a_failed_fetch_refuses_the_merge(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.fetch_fails = True
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "fetching 'spec/1-chapters-from-units' and '.+' from origin failed:"
+                                    ".+Fix git credentials and rerun"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_approved_names_the_commit_the_reviewer_read(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        head = self.head_of(pr)
+        self.cc("review", str(pr), "start")
+        for given in (None, head[:6]):
+            args = ["review", str(pr), "approved", "--file", self.file("Ran it.")]
+            if given:
+                args += ["--head", given]
+            with self.subTest(given=given):
+                with self.assertRaisesRegex(ticket.ContractError, "needs --head"):
+                    self.cc(*args)
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    f"PR #{pr} head moved to {head[:7]} since {'0' * 7}; review the new commit"):
+            self.cc("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it."))
+        self.cc("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it."))
+        approved = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]
+        self.assertIn(f"Head: {head}", approved["body"])
+        self.assert_clean()
+
+    def test_main_merge_closes_its_closes_tickets_without_auto_close(self):
+        self.run_as(SIG_CC, "new", "--title", "Fix it", "--file", self.file(SLICE.replace("#10", "none")))
+        self.cc("check", "1", "--promote")
+        self.oc("claim", "1")
+        branch = self.branch_of(1)
+        self.oc("worktree", branch, "--create", "--base", "main")
+        self.g.commit(branch, "main")
+        pr = self.g.open_pr("fix", pr_body(1, 0), branch, "main")
+        self.oc("handoff", "1", "--file", self.file(self.done(pr)))
+        self.approve(pr)
+        self.g.auto_close = False
+        self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
+        self.assertEqual(self.g.items[1]["stateReason"], "COMPLETED")
+        self.assertTrue(any(c["body"].startswith("Closed") and "Completed in" in c["body"]
+                            for c in self.g.items[1]["comments"]))
+        self.assert_clean()
+
+    def test_shipping_a_spec_keeps_the_branch_while_children_are_open(self):
+        self.plan()
+        self.g.commit(SPEC_BRANCH)                                 # a full-length head sha
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.approve(ship)
+        self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
+        self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
+        self.assertIn("kept remote branch", self.last_output)
+        self.assertIn("still has open tickets", self.last_output)
+        self.assert_clean()
+
+    def test_shipping_a_spec_keeps_the_branch_while_an_open_pr_bases_on_it(self):
+        self.plan()
+        self.g.commit(SPEC_BRANCH)                                 # a full-length head sha
+        for n in (2, 3):
+            self.g.items[n]["state"] = "CLOSED"
+        self.g.open_pr("other", pr_body(2, 1), self.branch_of(2), SPEC_BRANCH)
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.approve(ship)
+        self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
+        self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
+        self.assertIn("open PRs still use it as their base", self.last_output)
 
 
 class AuditCatchesBreaks(Sim):
