@@ -44,6 +44,16 @@ There is no separate effort flag: the variant carries it. Valid variants are per
 and `high`; an invalid one fails with "Variant unavailable for <model>: <v>" [verified: hy4-flash-free
 trial, 2026-11-21]. Where a model has no variant to set, record effort as `default` in `project.json`.
 
+`hy4-flash-free` is served by two providers: `opencode models` lists both `opencode/hy4-flash-free` and
+`opencode-go/hy4-flash-free`, and `opencode auth list` shows "OpenCode Go" stored [verified: 2026-11-21].
+`opencode api model.list` gives `opencode-go/hy4-flash-free` providerID `opencode-go`, baseURL
+`https://opencode.ai/inference/go/openai/v1`, zero cost, and variants `none` and `high` [verified:
+`opencode api model.list`, 2026-11-21]. To move a role to that provider use `--model
+opencode-go/hy4-flash-free#high`: a headless run with that argv and `--format json` exited 0 and
+`opencode session export <sessionID>` reported `{"id":"hy4-flash-free","providerID":"opencode-go","variant":"high"}`
+[verified: 2026-11-21]. Project sub-agent files with `model: opencode-go/hy4-flash-free#high` resolve to
+the same triple under `opencode debug agents` [verified: 2026-11-21].
+
 To confirm which model actually ran: run with `--format json`, take the session ID, then
 `opencode session export <sessionID>` and read `.info.model` → `{"id":…,"providerID":…,"variant":…}` [verified: hy4-flash-free
 trial, 2026-11-21]. Quote that output as the role's Model proof line in `project.md`.
