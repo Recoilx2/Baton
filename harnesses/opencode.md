@@ -169,10 +169,14 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 - **Allowlist bypass:** the machine's managed config starts Serena for every OpenCode session, and
   Serena's shell tool runs commands that the project's `shell` permissions never see. A 2026-11-21
   setup session whose narrow allowlist refused a command carried on through Serena's shell [verified:
-  sandbox setup re-run log]. Deny Serena's shell tool in project config (the permission `action`
-  name for an MCP tool is [unverified]: find it with `opencode debug config` and prove it with a
-  refused call), or ask the owner to remove Serena from the managed config. Until one is proved, the
-  allowlist doesn't bind a session that can see Serena.
+  sandbox setup re-run log]. The 6.4 single-session pilot ran 64 commands
+  through Serena (its tools reached through code mode's `execute`) after the allowlist refused them
+  [verified: pilot session log 2026-11-21]. The fix: `{"action": "serena_*", "resource": "*", "effect":
+  "deny"}` in the project's `opencode.json` `permissions`. It removes Serena's tools from the session,
+  called directly or through `execute`, while DeepWiki and Context7 still work [verified: hy4 sessions
+  in a scratch repo 2026-11-21, with and without the rule]. Denying `execute` alone does not: Serena
+  stays callable as `serena_serena_repl`. `setup.py check` fails when the project allowlists the shell,
+  Serena is configured anywhere, and that deny is missing.
 - what: symbol-aware code search and edits; about 20+ tools [unverified count]. Not redundant with
   OpenCode's LSP (diagnostics only, off by default) [design note, unverified].
 - roles: implementer, reviewer.

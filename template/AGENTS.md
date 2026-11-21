@@ -21,10 +21,8 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   guard allows it.
 - **All work** starts with `python3 tools/agents/setup.py check --quick`
   (hooks may not run it), then the `bt-work` skill's **Session start** block;
-  load only the step file the router points to. Use the `bt-` skills, not Matt
-  Pocock's originals. If your tool can't load skills, read
-  `.agents/skills/<name>/SKILL.md` (or
-  `.claude/skills/<name>/SKILL.md`) and follow it. State your role, model and
+  load only the step file the router points to. Use the `bt-` skills. Can't load skills? Follow
+  `.agents/skills/<name>/SKILL.md` (or `.claude/skills/<name>/SKILL.md`). State your role, model and
   effort to the owner, from the `Roles:` line the check prints.
 - **Context.** Hand reading, searching, building and reviewing to fresh
   sub-agents with a short brief; they return 200 words or fewer. Restart when
@@ -35,5 +33,6 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   files written elsewhere in your handoff.
 - **Numbers** come from code or tool output you just ran (name the command);
   otherwise write "unmeasured".
+- **Refused?** Follow the message; never run that command another way.
 - **Paid calls** (the product's calls to paid APIs) need the owner's
   approval of that run.
