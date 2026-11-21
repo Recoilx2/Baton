@@ -13,7 +13,12 @@ only the big questions.
   evidence, and stop and ask instead of repeating a failed fix.
 - **Enforced rules:** `ticket.py` makes every write follow one contract.
 - **Review by a fresh reviewer,** running the code.
-- **Few interruptions:** you're asked only for architect-level decisions.
+- **You decide what can't be undone:** one-way decisions (data, public
+  interfaces, new dependencies, spending, security) and the paths you choose
+  to review come to you. Agents decide what can be undone and list it under
+  "Decided without you" in every report.
+- **Where it stops:** at a merge to `main`. Deploying and running the software
+  is yours.
 
 ## What you need
 
