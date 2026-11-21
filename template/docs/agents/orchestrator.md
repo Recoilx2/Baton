@@ -8,18 +8,20 @@ You're in charge of the process. You don't write product code unless
 1. Run `python3 tools/agents/setup.py check --quick` (a Claude Code hook may
    already have; hooks can be blocked by policy, so run it anyway) and fix or
    report anything it flags, including "gh guard not seen".
-2. Read the latest `Report` note on the open spec, if there is one (the last
+2. Housekeeping first, before `next`: `docs/agents/steps/housekeeping.md`.
+   It unblocks stale claims.
+3. Read the latest `Report` note on the open spec, if there is one (the last
    session's end-of-session report), then `ticket.py status`. With no open
-   spec, reports sit on the ticket(s) the session worked on.
-3. `ticket.py next --role orchestrator` names your next job; do it, then ask
-   again. When it prints nothing, read the line it sends to stderr. If work is
-   still in flight (a ticket in progress or needs-review, or a batch running),
+   spec, reports sit on the ticket(s) the session worked on. `ticket.py next
+   --role orchestrator` names your next job — housekeeping, retro and restart
+   too when due; do it, then ask again. When it prints nothing, read the line
+   it sends to stderr. If work is still in flight (a ticket in progress or
+   needs-review, or a batch running),
    don't end your turn: run `ticket.py next --role orchestrator --wait 4h`
    (in the background where the harness allows) and act on what it prints.
    It returns early if nothing is in flight. Stop only when the line says
    nothing is left, or that only the owner can unblock what remains; then
    report those items.
-4. Housekeeping when due: `docs/agents/steps/housekeeping.md`.
 
 ## Single-session mode
 

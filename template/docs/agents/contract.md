@@ -101,7 +101,7 @@ Allowed moves (anything else is refused):
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
-| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey --file f` |
+| Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey\|Housekeeping\|Retro\|Shipped --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; for the orchestrator a stderr line says whether work is in flight or only the owner can unblock; `--wait` keeps checking every `--every` seconds, default 120, with one cheap call per check and a full check only when the repo changed; run it in the background, because tool calls time out) |
@@ -158,9 +158,10 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   (a question for the owner). Every other `set` is the orchestrator's.
 - Leaving `needs-info` or `ready-for-human` needs `--owner` with the owner's
   words.
-- Notes: `Decided`, `Report`, `Cleanup` and `Survey` are the orchestrator's; `Ladder` and
-  `Batch report` the implementer's. Contract keywords (`Claimed`, `Batch`,
-  `Approved`, …) are written only by their own commands.
+- Notes: `Decided`, `Report`, `Cleanup`, `Survey`, `Housekeeping`, `Retro` and
+  `Shipped` are the orchestrator's; `Ladder` and `Batch report` the
+  implementer's. Contract keywords (`Claimed`, `Batch`, `Approved`, …) are
+  written only by their own commands.
 - Specs and decision tickets are never claimed.
 
 ## Branches and merges

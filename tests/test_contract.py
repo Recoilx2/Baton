@@ -364,6 +364,37 @@ class Guard(unittest.TestCase):
 class Fixes(unittest.TestCase):
     """Unit checks for minor audit findings."""
 
+    def sized_slice(self, criteria=1, touches=0) -> str:
+        """A valid slice with a given number of criteria and Touches entries."""
+        head = SLICE.split("## Acceptance criteria")[0]
+        entries = "".join(f"- src/mod{k}.py\n" for k in range(touches))
+        extra = f"## Touches\n{entries}\n" if touches else ""
+        items = "".join(f"- [ ] `pytest -q` case {k}\n" for k in range(criteria))
+        return head + extra + "## Acceptance criteria\n" + items + "\n## Out of scope\nStage 4 prose.\n"
+
+    def test_lint_ticket_size_limits(self):
+        self.assertEqual(ticket.lint_ticket(self.sized_slice(criteria=8, touches=10)), [])
+        big = ticket.lint_ticket(self.sized_slice(criteria=9))
+        self.assertTrue(any("acceptance criteria" in p and "thinner slices" in p for p in big), big)
+        wide = ticket.lint_ticket(self.sized_slice(touches=11))
+        self.assertTrue(any("Touches entries" in p and "thinner slices" in p for p in wide), wide)
+        custom = {"acceptance_criteria": 1, "touches": 1}
+        self.assertTrue(ticket.lint_ticket(self.sized_slice(criteria=2), custom))
+        self.assertTrue(ticket.lint_ticket(self.sized_slice(touches=2), custom))
+        bug = self.sized_slice(criteria=9).replace("Type: slice", "Type: bug")
+        bug = bug.replace("## What to build\nChapters are cut from story units, one per unit.\n", "## Effect\nBroken chapters.\n") \
+                 .replace("## Behaviour\nA plan with 55 units yields 55 chapters.\n", "## Reproduce\nRun the gate.\n") \
+                 .replace("## Approach constraints\nADR 0009: Python derives the value.\n", "## Expected vs actual\n55, not 42.\n") \
+                 .replace("## Verify\n`python3 -m pytest tests/test_chapters.py`\n\n", "## Evidence\n`pytest -q` fails.\n\n## Where found\nGate.\n\n## Root cause\nOff by one.\n\n")
+        self.assertEqual(ticket.ticket_type(bug), "bug")
+        self.assertTrue(any("thinner slices" in p for p in ticket.lint_ticket(bug)), "bug tickets have the section too")
+
+    def test_new_note_keywords_are_orchestrator_only(self):
+        for kw in ("Housekeeping", "Retro", "Shipped"):
+            with self.subTest(keyword=kw):
+                self.assertEqual(ticket.NOTE_KEYWORDS[kw], "orchestrator")
+                self.assertIn(kw, guard.KEYWORDS)
+
     def test_lint_todo_and_proof_words(self):
         cleanup = SLICE.replace("Type: slice", "Type: cleanup")
         cleanup = cleanup.replace("## What to build", "## What and why").replace("## Behaviour", "## Exact targets") \
@@ -1010,6 +1041,8 @@ class Defaults(unittest.TestCase):
         cfg = json.loads((TPL / "docs/agents/project.json").read_text())
         self.assertIsNone(cfg["evidence_dir"])
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
+        self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
+        self.assertEqual(cfg["restart_after_jobs"], 8)
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/bugs.md", "docs/agents/steps/failure-ladder.md",
                     "skills/bt-diagnosing-bugs/SKILL.md", "skills/bt-pr/SKILL.md", "docs/agents/contract.md"):
             with self.subTest(rel=rel):

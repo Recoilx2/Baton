@@ -145,6 +145,10 @@ class Sim(unittest.TestCase):
         self.assertEqual(self.audit(), [], "audit found contract violations")
 
     # building blocks ------------------------------------------------------
+    def housekeep(self, n: int = 1):
+        """The session-start duty: housekeeping done and recorded on the spec."""
+        self.cc("note", str(n), "--keyword", "Housekeeping", "--file", self.file("Housekeeping done."))
+
     def plan(self):
         """Orchestrator: spec with its integration branch, two slices (#3 blocked by #2), promoted."""
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
@@ -156,6 +160,7 @@ class Sim(unittest.TestCase):
                 "--parent", "1", "--blocked-by", "2")
         self.cc("check", "2", "--promote")
         self.cc("check", "3", "--promote")
+        self.housekeep()                                    # a session starts with housekeeping
 
     def next_for(self, sig, role):
         self.run_as(sig, "next", "--role", role)
@@ -1024,6 +1029,7 @@ class NextLoops(Sim):
         self.start_batch()
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("First run."))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/1")
+        self.housekeep()                                # clear the duty the batch end raised
         self.start_batch("2")                           # a second run: the old report doesn't count
         self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Second run."))
@@ -1308,6 +1314,86 @@ class Survey(Sim):
         self.plan()
         with self.assertRaises(ticket.ContractError):
             self.oc("note", "1", "--keyword", "Survey", "--file", self.file("x"))
+
+
+class Duties(Sim):
+    """`next` names the duties a model would skip: activity, never a time guess."""
+
+    def next_with(self, project, sig=SIG_CC):
+        self.run_as(sig, "next", "--role", "orchestrator", project=project)
+        return self.last_output.strip()
+
+    def start_batch(self, tickets="2,3"):
+        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+
+    def test_housekeeping_due_after_a_batch_end_until_the_note(self):
+        self.plan()                                     # posts the session-start Housekeeping note
+        self.start_batch()
+        self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
+                         "Housekeeping due: docs/agents/steps/housekeeping.md, then "
+                         "ticket.py note 1 --keyword Housekeeping")
+        self.housekeep()
+        self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_housekeeping_due_with_no_note_and_targets_small_fixes_spec(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.assertIn("ticket.py note 1 --keyword Housekeeping", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("new", "--title", "Another spec", "--file", self.file(SPEC))
+        project = dict(PROJECT, small_fixes_spec=2)
+        self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
+        self.assertIn("ticket.py note 2 --keyword Housekeeping", self.next_with(project))
+        self.cc("note", "2", "--keyword", "Housekeeping", "--file", self.file("done"))
+        self.assertNotIn("Housekeeping due", self.next_with(project))
+
+    def test_retro_due_after_ship_until_the_retro_note(self):
+        self.plan()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.assertIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+        self.housekeep()
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
+                         "Retro due on spec #1: run bt-retro in a fresh sub-agent, "
+                         "then ticket.py note 1 --keyword Retro")
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: no candidates"))
+        self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_restart_due_counts_merges_and_verdicts_since_the_report(self):
+        project = dict(PROJECT, restart_after_jobs=3)
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertNotIn("Restart due", self.next_with(project))    # one merge and one verdict
+        pr2 = self.claim_and_pr(3)
+        self.approve(pr2)
+        self.cc("merge", str(pr2))
+        self.assertIn("Restart due: post your Report (docs/agents/templates/report.md), "
+                      "tell the owner, and continue in a fresh session", self.next_with(project))
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
+        self.assertNotIn("Restart due", self.next_with(project))
+
+    def test_restart_counts_only_orchestrator_verdicts_and_zero_turns_it_off(self):
+        self.plan()
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
+        self.assertIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=1)))
+        other = self.g.open_pr("another", pr_body(None, 1, SIG_OC), "ticket/x", "main")
+        self.g.raw_comment(other, ticket.format_comment(ticket.KW_APPROVED, "Head: bbbbbbb", SIG_OC))
+        self.assertNotIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=2)))
+        self.assertNotIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=0)))
+
+    def test_duties_are_ordered_housekeeping_then_retro_then_restart(self):
+        project = dict(PROJECT, restart_after_jobs=1)
+        self.plan()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("shipped"))
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
+        self.assertTrue(self.next_with(project).startswith("Housekeeping due"))
+        self.housekeep()
+        self.assertTrue(self.next_with(project).startswith("Retro due"))
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("done"))
+        self.assertTrue(self.next_with(project).startswith("Restart due"))
 
 
 class ActionAndCli(Sim):

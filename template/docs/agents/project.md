@@ -29,6 +29,11 @@ are in `project.json`.
 - `survey_every_merged_tickets` (default 10, 0 turns it off): once this many
   ticket PRs have merged since the last signed `Survey` note, `ticket.py next
   --role orchestrator` reports "Architecture survey due". Activity, not time.
+- `restart_after_jobs` (default 8): after this many merges and review verdicts
+  on open specs since the orchestrator's last `Report` note, `next` says
+  "Restart due". A session-length rule counted from GitHub, not a guess.
+- `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`
+  refuses bigger slices and bugs, telling the planner to split them thinner.
 
 ## Harness locations
 

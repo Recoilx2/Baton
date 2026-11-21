@@ -33,7 +33,8 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
 # sync with ticket.py RESERVED and NOTE_KEYWORDS: a test checks).
 KEYWORDS = {"Claimed", "Claim released", "Claim retracted", "Handoff", "Reviewing", "Approved", "Changes requested", "Batch",
             "Batch ended", "Landed", "Integration", "Base merged", "Completed", "Closed", "Ready", "Status",
-            "Filed", "Blocked", "Resolved", "Note", "Resolution", "Batch report", "Ladder", "Report", "Decided", "Cleanup", "Survey"}
+            "Filed", "Blocked", "Resolved", "Note", "Resolution", "Batch report", "Ladder", "Report", "Decided", "Cleanup", "Survey",
+            "Housekeeping", "Retro", "Shipped"}
 
 GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}
 API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/issues/\d+/?$|/git/refs")

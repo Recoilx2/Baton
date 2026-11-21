@@ -23,7 +23,9 @@
    creates `spec/<n>-<slug>`), publish the tickets (blockers first), run
    `ticket.py check <n> --promote` on each (`new` leaves no status), then `ticket.py batch start
    --tickets … --spec <n>` (`steps/batch.md`).
-6. **Small change that fits one session:** skip the spec: `ticket.py quick --title … --what … --verify "<command>"`
+6. **Small change within the size limits:** lint enforces at most 8 acceptance
+   criteria and 10 Touches entries; one seam; one verify command. Skip the spec:
+   `ticket.py quick --title … --what … --verify "<command>"`
    files one `fix` ticket and makes it ready. It lands on the Small fixes
    spec's branch (`small_fixes_spec`), shipping with the other small fixes
    under one owner go-ahead. Options: `--acceptance` (a

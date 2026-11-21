@@ -54,7 +54,7 @@ The whole map at low resolution, loaded once per session. Open tickets are **not
 
 ### Tickets
 
-Each ticket is a **sub-issue** of the map; its issue number is its identity. Its body is the question, sized to one 100K token agent session, in the shape below. Wayfinder issues use no ticket template and carry no `Type:` line; their `wayfinder:*` label marks them:
+Each ticket is a **sub-issue** of the map; its issue number is its identity. Its body is the question, sized by observable limits rather than a token count: `lint` enforces at most 8 acceptance criteria and 10 Touches entries; one seam; one verify command. Wayfinder issues use no ticket template and carry no `Type:` line; their `wayfinder:*` label marks them:
 
 ```markdown
 ## Question
