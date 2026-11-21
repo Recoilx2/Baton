@@ -70,6 +70,17 @@ class Inventory(unittest.TestCase):
                 stack += edges(n) - seen
         self.assertEqual(sorted(set(LOOPS) - seen), [])
 
+    def test_session_start_names_the_next_duties(self):
+        """`next` names housekeeping, retro and restart; the inventory must route them."""
+        exits = LOOPS["session-start"]["exits"]
+        self.assertEqual(exits["housekeeping"], "housekeeping")
+        self.assertEqual(exits["retro"], "after")
+        self.assertEqual(exits["restart"], "end")
+        text = norm((TPL / "docs/agents/orchestrator.md").read_text())
+        for duty in ("housekeeping", "retro", "restart"):
+            with self.subTest(duty=duty):
+                self.assertIn(duty, text)
+
     def test_router_offers_every_loop(self):
         router = norm((TPL / LOOPS["router"]["doc"]).read_text())
         for name, loop in LOOPS.items():

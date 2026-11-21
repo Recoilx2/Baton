@@ -33,3 +33,5 @@
 8. `ticket.py audit`: count contract violations on this repo. Each kind that
    recurs becomes a retro candidate; the counts go in the next report.
 9. Anything not mechanical becomes a cleanup ticket.
+10. `ticket.py note <spec> --keyword Housekeeping --file <file>` on the Small
+    fixes spec (or the open spec): this clears the "Housekeeping due" trigger.
