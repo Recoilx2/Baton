@@ -871,7 +871,8 @@ class LlmCentricDocs(unittest.TestCase):
     def test_no_merger_subagent_wording_anywhere(self):
         for p in TPL.rglob("*.md"):
             with self.subTest(file=str(p.relative_to(TPL))):
-                self.assertNotIn("merger subagent", p.read_text().lower())
+                text = re.sub(r"<!--.*?-->", "", p.read_text(), flags=re.S)   # provenance notes may say what was dropped
+                self.assertNotIn("merger subagent", text.lower())
 
     def test_templates_show_a_filled_example_that_lint_still_ignores(self):
         handoff = (TPL / "docs/agents/templates/handoff.md").read_text()
@@ -948,7 +949,6 @@ class Receipts(unittest.TestCase):
 
 # ---------------------------------------------------------------- skills
 
-import re
 
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
