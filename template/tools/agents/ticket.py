@@ -1338,8 +1338,8 @@ def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
             continue
         if not r.ok(["git", "merge-base", "--is-ancestor", sha, head]):
             continue
-        if not r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", sha]):
-            continue
+        if r.ok(["git", "merge-base", "--is-ancestor", sha, f"origin/{base}"]):
+            continue                            # already on the base: not this branch's work
         changed = r.run(["git", "diff", "--name-only", f"{sha}^", sha], check=False)
         if any("test" in line.strip().lower() for line in changed.splitlines()):
             return None
