@@ -1,8 +1,8 @@
 # Harness profile: OpenCode
 
-Knowledge, not config: it enables nothing. Last researched 2026-11-16 against the installed
-`opencode v2.3.0` (`opencode --help`, `opencode run --help`) and opencode.ai/docs. Facts are
-marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode`) ran end to end on 2026-11-16 (13 of 13 checks, with DeepWiki, Context7 and RTK enabled); items below say what it proved. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-16].
+Knowledge, not config: it enables nothing. Last researched 2026-11-21 against the installed
+`opencode v2.3.2` (`opencode --help`, `opencode run --help`, `opencode api model.list`) and opencode.ai/docs. Facts are
+marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with DeepWiki, Context7, RTK and Playwright enabled); items below say what it proved. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
 
 ## Launch (interactive)
 
@@ -45,7 +45,7 @@ and `high`; an invalid one fails with "Variant unavailable for <model>: <v>" [ve
 trial, 2026-11-21]. Where a model has no variant to set, record effort as `default` in `project.json`.
 
 To confirm which model actually ran: run with `--format json`, take the session ID, then
-`opencode session export <sessionID>` and read `"model":{"id":…,"variant":…}` [verified: hy4-flash-free
+`opencode session export <sessionID>` and read `.info.model` → `{"id":…,"providerID":…,"variant":…}` [verified: hy4-flash-free
 trial, 2026-11-21]. Quote that output as the role's Model proof line in `project.md`.
 
 ## Sub-agent definitions
@@ -53,7 +53,8 @@ trial, 2026-11-21]. Quote that output as the role's Model proof line in `project
 Agent definition files live in `.opencode/agents/<name>.md` (project) or `~/.config/opencode/agents/`
 (user), with frontmatter `model: provider/model#variant` and `mode: subagent`; alternatively set
 `agent.<name>.model` in `opencode.json` [verified: hy4-flash-free trial, 2026-11-21]. `opencode debug
-agents` shows the resolved model [verified: hy4-flash-free trial, 2026-11-21]. Write Baton's
+agents` shows the resolved model; with project files in place it lists `implementer` and `reviewer` as
+`mode: subagent` with the frontmatter model [verified: hy4-flash-free trial, 2026-11-21]. Write Baton's
 project-scope implementer and reviewer files there, each with a one-line purpose pointing at `bt-work`.
 
 ## Permission allowlist
@@ -86,6 +87,12 @@ their own rules in headless mode is [unverified: the smoke test edits nothing]: 
 if the smoke test shows edits refused. A `policies` entry set globally or by managed config overrides
 project config and can only block [verified: same page].
 
+The contract's one allowed raw gh write needs its own narrow rule —
+`{ "action": "shell", "resource": "gh pr create *", "effect": "allow" }` — or the broad deny blocks it.
+On a shared account GraphQL can still refuse `gh pr create` with "API rate limit already exceeded"
+while REST has quota; `gh api repos/<owner>/<repo>/pulls --method POST -f title=… -f head=… -f base=…
+-F body=@file` creates the same PR and the guard permits it [verified: setup run, 2026-11-21].
+
 ## Guard on PATH
 
 Launch with `PATH="$PWD/tools/agents/guard:$PATH"` (interactive recipe above); the relay and the smoke test
@@ -105,9 +112,11 @@ Not documented in `--help` or on the pages read. The smoke test measured 0 for a
 
 `--print-logs` sends logs to stderr; `--log-level` sets the minimum [verified: `--help`].
 `opencode debug paths [data|config|cache|state|log|...]` prints where things are [verified: `--help`
-lists it]; it failed on this machine with "Unrecognized flag: --server", so the actual paths are
-[unverified here]. The launcher's own capture (`.work/smoke/<harness>/run.log`, `.work/relay/<id>/<seq>.log`)
-is what Baton relies on.
+lists it]. The `opencode` wrapper forces `--server` and fails with "Unrecognized flag: --server"; the real
+binary works: `/usr/local/bin/opencode-bin debug paths` → data `/root/.local/share/opencode`, log
+`/root/.local/share/opencode/log`, db `/root/.local/share/opencode/opencode.db`, config
+`/root/.config/opencode` [verified: 2026-11-21]. The launcher's own capture (`.work/smoke/<harness>/run.log`,
+`.work/relay/<id>/<seq>.log`) is what Baton relies on.
 
 ## Project-scope config
 
