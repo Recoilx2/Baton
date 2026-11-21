@@ -20,9 +20,11 @@ guard is really active. Writing the marker can never fail a command.
 This catches accidents, such as a skill's own "merge the branch" step. It
 doesn't stop a deliberate bypass.
 """
+import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
@@ -138,6 +140,14 @@ def _keyword_note(first: str) -> str | None:
             if first in KEYWORDS else None)
 
 
+def _approval_note(first: str) -> str | None:
+    """On a shared account an agent can't sign as the owner, so even a variant
+    of 'Approved' may only be posted on the GitHub website by the owner."""
+    return ("an 'Approved' comment may only be posted by the owner on GitHub; agents record "
+            "their words with `ticket.py review <pr> approved --owner '<their words>'`"
+            if first.lower().startswith("approved") else None)
+
+
 def _graphql_file_write(value: str) -> bool:
     """Is this query field a mutation? `@file` is read from the current directory; an
     unreadable query file counts as a write, so it can't hide a mutation from the check."""
@@ -190,6 +200,8 @@ def refusal(argv: list[str]) -> str | None:
             for first in (_first_line(b) for b in _api_body_values(args)):
                 if why := _keyword_note(first):
                     return why
+                if why := _approval_note(first):
+                    return why
         if method != "GET" and API_WRITE_PATHS.search(path):
             return "contract actions go through ticket.py, not raw `gh api` writes"
         return None
@@ -207,6 +219,8 @@ def refusal(argv: list[str]) -> str | None:
         first = _first_line(_comment_body(rest))
         if first in KEYWORDS:
             return _keyword_note(first)
+        if why := _approval_note(first):
+            return why
     if group in ("issue", "pr") and verb == "edit":
         if _labels_in(rest, ("--add-label", "--remove-label")) & STATUS:
             return "change status with `ticket.py claim|handoff|set` (label and comment together)"
@@ -363,9 +377,46 @@ def real_git() -> str:
     return real_exe("git")
 
 
+def gh_api_kind(argv: list[str]) -> str:
+    """`rest` only for `gh api <path>`; GraphQL for `gh api graphql` and every other command."""
+    words = strip_globals(argv)
+    if words[:1] != ["api"]:
+        return "graphql"
+    skip = False
+    for a in words[1:]:
+        if skip:
+            skip = False
+        elif a in API_VALUE_FLAGS:
+            skip = True
+        elif not a.startswith("-"):
+            return "graphql" if a == "graphql" else "rest"
+    return "rest"
+
+
+def log_gh_call(argv: list[str]) -> None:
+    """Append one JSON line per gh call when BATON_GH_LOG is set. Best effort: a broken
+    path never fails the command, and with no path set there is no extra I/O at all."""
+    path = os.environ.get("BATON_GH_LOG")
+    if not path:
+        return
+    try:
+        entry = {
+            "t": time.time(),
+            "api": gh_api_kind(argv),
+            "cmd": " ".join(argv[:3]),
+            "pid": os.getpid(),
+            "caller": "ticket.py" if os.environ.get("TICKET_CONTRACT_CALL") == "1" else "agent",
+        }
+        with open(path, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+    except Exception:
+        pass
+
+
 def main() -> None:
     argv = sys.argv[1:]
     record_seen("path")
+    log_gh_call(argv)
     if os.environ.get("TICKET_CONTRACT_CALL") != "1":
         why = refusal(argv)
         if why:

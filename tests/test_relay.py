@@ -20,6 +20,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, SIG_CC, SIG_OC, SLICE, TPL, load, ticket  # noqa: E402
@@ -38,6 +39,7 @@ import json, os, sys, time
 prompt_file, outdir = sys.argv[1], sys.argv[2]
 n = len([f for f in os.listdir(outdir) if f.startswith("run-")]) + 1
 json.dump({"env_sig": os.environ.get("AGENT_SIGNATURE"), "path": os.environ.get("PATH"),
+           "gh_log": os.environ.get("BATON_GH_LOG"),
            "prompt": open(prompt_file).read(), "cwd": os.getcwd()}, open(os.path.join(outdir, f"run-{n}.json"), "w"))
 print("CHILD-STDOUT-MARKER"); print("CHILD-STDERR-MARKER", file=sys.stderr)
 codes = os.path.join(outdir, "codes")
@@ -498,6 +500,15 @@ class RelayLoop(RelayBase):
         self.assertEqual(rec["env_sig"], "implementer#1", "old long --as is stripped to the identity")
         self.assertEqual(rec["path"].split(os.pathsep)[0], str(self.proj / "tools/agents/guard"))
         self.assertEqual(Path(rec["cwd"]).resolve(), self.proj.resolve())
+
+    def test_the_relay_passes_the_gh_log_variable_to_its_sessions(self):
+        log = str(self.tmp / "session-gh.log")
+        with mock.patch.dict(os.environ, {"BATON_GH_LOG": log}):
+            self.plan()
+            self.session(lambda n: self.say_progress())
+            self.assertEqual(self.relay("--once")[0], 0)
+        self.assertEqual(self.record()["gh_log"], log,
+                         "relay sessions must log to the pilot's gh log too")
 
     def test_the_role_table_names_the_model_and_supplies_model_args(self):
         wrapper = self.tmp / "role_harness.py"
@@ -1103,6 +1114,65 @@ class RelayWorktrees(RelayBase):
 
 # ---------------------------------------------------------------------------
 
+class HardTickets(RelayBase):
+    """Contract 6.3: a ladder or 'hard' ticket runs the session at roles.implementer.hard."""
+
+    def setup_hard(self):
+        wrapper = self.tmp / "hard_harness.py"
+        log = self.tmp / "hard-argv.json"
+        wrapper.write_text(
+            "import json, sys\n"
+            f"json.dump(sys.argv[1:-2], open({str(log)!r}, 'w'))\n"
+            "sys.argv = [sys.argv[0]] + sys.argv[-2:]\n"
+            f"exec(open({str(self.tmp / 'fake_harness.py')!r}).read())\n")
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["harness_commands"]["Fake"] = [sys.executable, str(wrapper), "{model_args}", "{prompt_file}", str(self.out)]
+        pj["roles"] = {"implementer": {
+            "harness": "Fake", "model": "m-fake", "effort": "high", "model_args": ["-m", "m-fake#high"],
+            "hard": {"model": "m-hard", "effort": "xhigh", "model_args": ["-m", "m-hard#xhigh"]}}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        return log
+
+    def run_one(self):
+        self.session(lambda n: self.say_progress())
+        return self.relay("--once", sig="implementer#1")
+
+    def test_a_ladder_ticket_uses_the_hard_model_and_logs_it(self):
+        log = self.setup_hard()
+        self.plan()
+        self.g.raw_comment(2, ticket.format_comment("Ladder", "first ladder", SIG_CC))
+        rc, out = self.run_one()
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertIn("relay implementer#1: hard ticket #2: m-hard, effort xhigh", out)
+        self.assertEqual(json.loads(log.read_text()), ["-m", "m-hard#xhigh"])
+
+    def test_a_hard_label_uses_the_hard_model(self):
+        log = self.setup_hard()
+        self.plan()
+        self.g.raw_label(2, "hard")
+        rc, out = self.run_one()
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertIn("relay implementer#1: hard ticket #2: m-hard, effort xhigh", out)
+        self.assertEqual(json.loads(log.read_text()), ["-m", "m-hard#xhigh"])
+
+    def test_an_ordinary_ticket_keeps_the_base_role(self):
+        log = self.setup_hard()
+        self.plan()
+        rc, out = self.run_one()
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertNotIn("hard ticket", out)
+        self.assertEqual(json.loads(log.read_text()), ["-m", "m-fake#high"])
+
+    def test_hard_model_args_still_need_a_command_placeholder(self):
+        self.setup_hard()
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["roles"]["implementer"]["model_args"] = []          # only the hard role has argv words
+        pj["harness_commands"]["Fake"] = [sys.executable, str(self.tmp / "fake_harness.py"), "{prompt_file}", str(self.out)]
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.assertEqual(self.relay()[0], 2)
+        self.assertIn("{model_args}", self.relay_err)
+
+
 class JobHelper(unittest.TestCase):
     """job.py against a real temporary git repo and real child processes."""
 
@@ -1384,3 +1454,10 @@ class JobHelper(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkingDirectory(unittest.TestCase):
+    def test_child_env_points_pwd_at_the_project_root(self):
+        # OpenCode's shell tool starts in $PWD, so a session must not inherit the launcher's.
+        env = relay.child_env(Path("/ws/demo"), "implementer#1", base={"PATH": "/usr/bin", "PWD": "/elsewhere"})
+        self.assertEqual(env["PWD"], "/ws/demo")

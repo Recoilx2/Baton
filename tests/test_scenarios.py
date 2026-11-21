@@ -17,7 +17,7 @@ from io import StringIO
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, ticket  # noqa: E402
+from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, mirror, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
 PROJECT = {"main_branch": "main",
@@ -55,9 +55,18 @@ Stage 4 prose.
 DECISION = """Type: decision
 Part of: #1
 Blocked by: none
+Door: one-way
 
 ## The decision
 Keep or drop the weight field.
+
+## Door check
+- [x] the spec marks this area owner-only
+- [ ] deletes or migrates data
+- [ ] changes a public API, CLI behaviour or file format others rely on
+- [ ] adds an external dependency or service
+- [ ] spends money
+- [ ] changes security, permissions or secrets
 
 ## Options
 Keep it (no migration); drop it (one fewer rule).
@@ -101,6 +110,7 @@ def pr_body(closes: int | None, part_of: int, sig: str = SIG_OC) -> str:
 class Sim(unittest.TestCase):
     def setUp(self):
         self.g = FakeGitHub()
+        self.project = PROJECT
         self.tmp = Path(tempfile.mkdtemp())
         self._now = ticket.now
         ticket.now = lambda: self.g.now
@@ -113,18 +123,20 @@ class Sim(unittest.TestCase):
         p.write_text(text)
         return str(p)
 
-    def run_as(self, sig: str, *argv: str, project=None):
+    def run_as(self, sig: str, *argv: str, project=None, root=None):
         a = ticket.build_parser().parse_args(list(argv))
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig = self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
-        ctx.labels, ctx.project = LABELS, project or PROJECT
+        ctx.root, ctx.r, ctx.sig = root or self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
+        ctx.labels, ctx.project = LABELS, project or self.project
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text(json.dumps(ctx.project))
         out = StringIO()
-        with redirect_stdout(out):
-            rc = a.fn(ctx, a)
-        self.last_output = out.getvalue()
+        try:
+            with redirect_stdout(out):
+                rc = a.fn(ctx, a)
+        finally:
+            self.last_output = out.getvalue()
         return rc
 
     def cc(self, *a): return self.run_as(SIG_CC, *a)
@@ -178,7 +190,12 @@ class Sim(unittest.TestCase):
         base = [l.split(": ", 1)[1] for l in self.last_output.splitlines() if l.startswith("Base:")][0]
         branch = self.branch_of(n)
         self.oc("worktree", branch, "--create", "--base", base)
-        self.g.commit(branch, base)
+        if ticket.ticket_type(self.g.items[n]["body"]) in ("bug", "fix"):
+            self.g.commit(branch, base, files=["tests/test_typo.py"])  # the failing test, committed first
+            self.receipt(self.g.heads[branch], exit=3, last_line="1 failed, 40 passed")
+            self.g.commit(branch)                                       # then the fix
+        else:
+            self.g.commit(branch, base)
         pr = self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, base)
         if handoff_now:
             self.oc("handoff", str(n), "--file", self.file(self.done(pr)))
@@ -514,7 +531,7 @@ class AuditFindingsFixed(Sim):
         self.assertIn("no active claim (skipped", self.last_output)
         self.assertEqual(self.status(2), ["in-progress"])
 
-    def test_stale_lists_only_open_tickets_and_rereads_their_comments(self):
+    def test_stale_reads_all_comments_from_the_copy_without_gh_lists(self):
         self.plan()
         self.oc("claim", "2")
         for _ in range(101):                                      # push the Claimed note out of list's last 100
@@ -529,13 +546,7 @@ class AuditFindingsFixed(Sim):
             self.cc("stale")
         finally:
             FakeGitHubRunner.json = real
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][calls[0].index("--state") + 1], "open")
-        self.assertNotIn("--label", calls[0])                     # rule (c) reads other open tickets
-        closed = calls[1]
-        self.assertEqual(closed[closed.index("--state") + 1], "closed")
-        self.assertEqual(closed[closed.index("--search") + 1], "sort:updated-desc")
-        self.assertEqual(closed[closed.index("--limit") + 1], "100")
+        self.assertEqual(calls, [])             # the copy holds open and closed tickets and all comments
         self.assertNotIn("no active claim", self.last_output)
         self.assertIn("No stale claims.", self.last_output)
 
@@ -1263,6 +1274,25 @@ class NextLoops(Sim):
         full, slept = self.waiting()
         self.assertEqual((full, slept, self.g.probes), (1, 3, 4))
 
+    def test_fallback_pr_list_is_not_cut_at_30(self):
+        self.spec_only()
+        self.housekeep()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.items[ship]["baseRefName"] = "spec/other"      # an integration PR to review, the oldest open PR
+        self.g.branches["spec/other"] = {"c0"}
+        for k in range(31):
+            self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, mirror=False))
+        self.assertIn(f"Review PR #{ship}", self.last_output)
+
+    def test_second_next_uses_no_graphql_lists_and_one_conditional_probe(self):
+        self.spec_only()
+        self.next_err(SIG_OC, "implementer")
+        self.g.list_calls, self.g.probes = 0, 0
+        self.next_err(SIG_OC, "implementer")
+        self.assertEqual(self.g.list_calls, 0)
+        self.assertEqual(self.g.probes, 1)
+
     def test_a_change_triggers_one_more_full_check(self):
         self.spec_only()
         full, slept = self.waiting(on_sleep=lambda: self.g.raw_comment(1, "A note from the owner."),
@@ -1301,6 +1331,38 @@ class NextLoops(Sim):
         finally:
             ticket.latest_update = real
         self.assertEqual((full, slept), (4, 3))
+
+
+class MirrorRaces(Sim):
+    """The copy can lag; a read that guards a write cannot."""
+
+    def stale_copy(self):
+        """A second worktree whose copy was taken before the other agent's write."""
+        other = self.tmp / "other" / "demo"
+        (other / "docs/agents").mkdir(parents=True, exist_ok=True)
+        mirror.sync(FakeGitHubRunner(self.g), "o/demo", root=other)
+        return other
+
+    def test_claim_rechecks_fresh_even_when_the_copy_is_stale(self):
+        self.plan()
+        other = self.stale_copy()
+        self.oc("claim", "2")                       # agent A claims
+        stale = mirror.Mirror(mirror.mirror_path(other))
+        self.assertFalse(any(ticket.active_claim(i["comments"])
+                             for i in stale.issues("open") if i["number"] == 2))
+        real = mirror.sync
+        mirror.sync = lambda runner, repo, root=None: mirror.Mirror(mirror.mirror_path(other))
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "already claimed"):
+                self.run_as(SIG_OC, "claim", "2", root=other)   # agent B, stale copy
+        finally:
+            mirror.sync = real
+
+    def test_handoff_right_after_a_claim_sees_the_claim(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.oc("handoff", "2", "--file", self.file(handoff("stuck")))
+        self.assertEqual(self.status(2), ["needs-info"])
 
 
 class Survey(Sim):
@@ -2216,6 +2278,382 @@ class VerifyReceiptsAndCounters(Sim):
         self.assertNotIn("green 41/41", self.g.items[pr]["body"])
         offered = self.next_for(SIG_OC, "implementer")
         self.assertIn(f"Merge PR #{pr} into {target}", offered)
+
+
+class BugFixProof(Sim):
+    """Contract 6.3: a bug must prove its new test can fail before handoff done."""
+
+    FIX = """Type: fix
+Part of: #1
+Blocked by: none
+
+## What and why
+Chapters regress after the last change.
+
+## Verify
+`pytest -q tests/test_chapters.py`
+
+## Acceptance criteria
+- [ ] `pytest -q tests/test_chapters.py` passes
+
+## Out of scope
+Other stages.
+"""
+
+    BUG = """Type: bug
+Part of: #1
+Blocked by: none
+
+## Effect
+Chapters regress.
+
+## Reproduce
+Run the gate.
+
+## Expected vs actual
+55, not 42.
+
+## Evidence
+`pytest -q tests/test_chapters.py` fails.
+
+## Where found
+The gate.
+
+## Root cause
+Off by one.
+
+## Acceptance criteria
+- [ ] `pytest -q tests/test_chapters.py` passes
+
+## Out of scope
+Other stages.
+"""
+
+    def filed(self, body, title):
+        self.plan()                                      # spec #1 and its integration branch
+        self.cc("new", "--title", title, "--file", self.file(body), "--parent", "1")
+        n = max(self.g.items)
+        self.cc("check", str(n), "--promote")
+        self.assertEqual(self.status(n), ["ready-for-agent"])
+        return n
+
+    def branch_with_test_then_fix(self, n):
+        self.oc("claim", str(n))
+        base = [l.split(": ", 1)[1] for l in self.last_output.splitlines() if l.startswith("Base:")][0]
+        branch = f"ticket/{n}-{ticket.slug(self.g.items[n]['title'])}"
+        self.oc("worktree", branch, "--create", "--base", base)
+        self.g.commit(branch, base, files=["tests/test_chapters.py"])
+        test_sha = self.g.heads[branch]
+        self.g.commit(branch, files=["src/chapters.py"])
+        pr = self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, base)
+        self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
+        self.receipt(self.g.heads[branch], last_line="41 passed")
+        return pr, branch, test_sha
+
+    def text(self, pr):
+        return handoff("done", pr, state=f"branch {self.g.items[pr]['headRefName']} @ "
+                                        f"{self.g.heads[self.g.items[pr]['headRefName']]}")
+
+    def test_done_handoff_on_a_fix_needs_no_failing_test_receipt(self):
+        n = self.filed(self.FIX, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"], "a fix may be docs or config")
+
+    def test_done_handoff_on_a_bug_needs_the_same_proof(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, branch, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof") as cm:
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        msg = str(cm.exception)
+        self.assertIn("Commit the failing test first, run `python3 tools/agents/job.py verify` "
+                      "(it fails, and that's recorded), then commit the fix and verify again.", msg)
+        self.assertIn("--no-red-proof '<why>'; the owner sees it", msg)
+        self.assertIn(branch, msg)
+        self.assertEqual(self.status(n), ["in-progress"], "the refusal wrote nothing")
+        self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"])
+
+    def test_a_failing_receipt_must_change_a_test_file_after_the_base(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, branch, test_sha = self.branch_with_test_then_fix(n)
+        d = self.tmp / "workspace/demo/.git/baton/receipts"
+        (d / f"{test_sha}.json").unlink()
+        # A failing commit that only changes product code is not proof.
+        self.g.commit_files[test_sha] = ["src/chapters.py"]
+        self.receipt(test_sha, exit=3)
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        # A passing receipt on the test commit is not proof either.
+        self.g.commit_files[test_sha] = ["tests/test_chapters.py"]
+        self.receipt(test_sha, exit=0)
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        # Nor is a failing receipt for another verify command.
+        self.receipt(test_sha, exit=3)
+        rec_file = d / f"{test_sha}.json"
+        rec = json.loads(rec_file.read_text())
+        rec["command"] = "echo unrelated"
+        rec_file.write_text(json.dumps(rec))
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.receipt(test_sha, exit=3)
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"])
+
+    def test_a_slices_handoff_does_not_need_a_failing_test_receipt(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_no_red_proof_handoff_is_recorded_and_shown_in_report(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)),
+                "--no-red-proof", "test and fix share one commit")
+        self.assertEqual(self.status(n), ["needs-review"])
+        self.assertIn("No red proof: test and fix share one commit",
+                      self.g.items[n]["comments"][-1]["body"])
+        self.cc("report")
+        self.assertIn(f"#{n} handed off without red proof: test and fix share one commit",
+                      self.last_output)
+        self.assertIn("## Waiting on you", self.last_output)
+
+    def test_no_red_proof_needs_a_reason(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        with self.assertRaisesRegex(ticket.ContractError, "--no-red-proof needs a reason"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)), "--no-red-proof", "  ")
+        self.assertEqual(self.status(n), ["in-progress"])
+
+
+class DecisionDoorsAndReports(Sim):
+    """Reversibility, owner review paths and the factual report."""
+
+    def file_decision(self, door="two-way", tick=False):
+        body = DECISION.replace("Door: one-way", f"Door: {door}")
+        if not tick:
+            body = body.replace("- [x] the spec marks this area owner-only",
+                                "- [ ] the spec marks this area owner-only")
+        n = self.g.next
+        self.cc("new", "--title", "Weight field", "--file", self.file(body))
+        self.cc("check", str(n), "--promote")
+        return n
+
+    def decide_file(self, choice):
+        return self.file(f"Choice: {choice}\nEvidence: probe green\nUndo: restore the field\n")
+
+    def test_one_way_decision_needs_the_owner(self):
+        self.plan()
+        n = self.file_decision("one-way", tick=True)
+        url = f"https://github.com/o/demo/issues/{n}#issuecomment-1"
+        with self.assertRaisesRegex(ticket.ContractError, "one-way decision needs the owner"):
+            self.cc("close", str(n), "--reason", "completed", "--answer", url)
+        self.assertEqual(self.g.items[n]["state"], "OPEN")
+        err = StringIO()
+        with redirect_stderr(err):
+            self.cc("next", "--role", "orchestrator")
+        self.assertIn(f"#{n}", err.getvalue(), "idle note names the one-way decision as waiting on the owner")
+        self.g.raw_comment(n, "Owner: drop the field.")
+        self.cc("close", str(n), "--reason", "completed", "--answer", url)
+        self.assertEqual(self.g.items[n]["state"], "CLOSED")
+        self.assertIn(url, self.g.items[n]["comments"][-1]["body"])
+
+        other = self.file_decision("one-way", tick=True)
+        other_url = f"https://github.com/o/demo/issues/{other}#issuecomment-2"
+        self.cc("close", str(other), "--reason", "completed", "--answer", other_url,
+                "--owner", "drop it as the spec says")
+        self.assertIn('Owner: "drop it as the spec says"', self.g.items[other]["comments"][-1]["body"])
+        self.assert_clean()
+
+    def test_two_way_decision_can_be_decided(self):
+        self.plan()
+        one_way = self.file_decision("one-way", tick=True)
+        with self.assertRaisesRegex(ticket.ContractError, "one-way"):
+            self.cc("decide", str(one_way), "--file", self.decide_file("drop it"))
+        n = self.file_decision("two-way")
+        self.assertIn(f"Decide #{n}", self.next_for(SIG_CC, "orchestrator"))
+        with self.assertRaisesRegex(ticket.ContractError, "choice, evidence and how to undo"):
+            self.cc("decide", str(n), "--file", self.file("Choice: drop it\n"))
+        self.cc("decide", str(n), "--file", self.decide_file("drop the field"))
+        note = self.g.items[n]["comments"][-2]["body"]
+        self.assertTrue(note.startswith("Decided\n"))
+        self.assertIn("Choice: drop the field", note)
+        self.assertIn("Evidence: probe green", note)
+        self.assertIn("Undo: restore the field", note)
+        self.assertIn("— orchestrator", note)
+        self.assertEqual(self.g.items[n]["state"], "CLOSED")
+        self.assert_clean()
+
+    def test_owner_review_path_blocks_merge_then_owner_approves(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(src/engine.py\\)"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved: checked the engine change")   # a variant is not enough
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "APPROVED.\n\nI checked the engine change myself.")
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assert_clean()
+
+    def test_owner_approval_via_review_owner_words(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.cc("merge", str(pr))
+        self.run_as(SIG_CC, "review", str(pr), "start")
+        self.run_as(SIG_CC, "review", str(pr), "approved", "--head", self.head_of(pr),
+                    "--file", self.file("Ran it on my own inputs."),
+                    "--owner", "the owner said ship the engine change")
+        note = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]["body"]
+        self.assertIn('Owner: "the owner said ship the engine change"', note)
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_only_the_orchestrator_may_record_the_owners_words(self):
+        self.plan()
+        self.g.commit(SPEC_BRANCH)
+        pr = self.g.open_pr("orchestrator PR", pr_body(2, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.oc("review", str(pr), "start")
+        with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator may record"):
+            self.oc("review", str(pr), "approved", "--head", self.head_of(pr),
+                    "--file", self.file("Reviewed it."), "--owner", "the owner said ship")
+        self.assertFalse(ticket.keyword_comments(self.g.items[pr]["comments"], "Approved"))
+
+    def test_a_gated_pr_does_not_jam_the_orchestrator_queue(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        decision = self.file_decision("two-way")
+        job = self.next_for(SIG_CC, "orchestrator")
+        self.assertIn(f"Decide #{decision}", job)
+        self.assertNotIn(f"Merge PR #{pr}", job)
+
+    def test_a_gated_pr_is_listed_as_waiting_on_the_owner(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        err = StringIO()
+        with redirect_stderr(err):
+            self.cc("next", "--role", "orchestrator")
+        self.assertIn(f"PR #{pr}", err.getvalue())
+
+    def test_owner_gate_refusal_says_only_the_owner_posts_the_comment(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub") as cm:
+            self.cc("merge", str(pr))
+        msg = str(cm.exception)
+        self.assertIn("a comment `Approved` on the PR page", msg)
+        self.assertIn("as the orchestrator", msg)
+        self.assertNotIn("unsigned comment starting", msg)
+
+    def test_owner_review_path_applies_in_a_batch(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = self.last_output.strip()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["baseRefName"] = target
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+
+    def test_manifest_pr_needs_dependencies_and_owner_approval(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "PR body doesn't match the contract"):
+            self.cc("merge", str(pr))
+        self.assertIn("## Dependencies", self.last_output)
+        body = self.g.items[pr]["body"] + "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
+        self.g.items[pr]["body"] = body
+        self.assertEqual(ticket.lint_pr(body, files=["web/package.json"]), [])
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(web/package.json\\)"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved.\n\nWidget exists and is maintained.")
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assert_clean()
+
+    def test_report_shows_decided_without_you(self):
+        self.plan()
+        first = self.file_decision("two-way")
+        self.cc("decide", str(first), "--file", self.decide_file("drop the old field"))
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("Earlier report."))
+        second = self.file_decision("two-way")
+        self.cc("decide", str(second), "--file", self.decide_file("keep the legacy flag"))
+        self.file_decision("one-way", tick=True)
+        self.cc("report")
+        out = self.last_output
+        self.assertIn("## Decided without you", out)
+        self.assertIn("Choice: keep the legacy flag", out)
+        self.assertIn(f"o/demo/issues/{second}", out)
+        self.assertNotIn("drop the old field", out)
+        self.assertIn("one-way decision", out)
+        self.assertIn("## Waiting on you", out)
+        self.assertIn("## Open work", out)
+        self.assertIn("## Merged since the last Report", out)
+        self.cc("report", "--spec", "1")
+        self.assertIn("Choice: keep the legacy flag", self.last_output)
+
+    def test_report_lists_merged_prs_with_their_verify_receipt(self):
+        self.plan()
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("Earlier report."))
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.cc("report")
+        out = self.last_output
+        self.assertIn(f"o/demo/pull/{pr}", out)
+        self.assertIn("Verify: pass on", out)
+        self.assertEqual(out.count("Verify: pass on"), 1)
+
+    def test_report_reads_lists_from_the_copy_without_graphql(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.g.list_calls = 0
+        self.cc("report")
+        self.assertEqual(self.g.list_calls, 0)
+        self.assertIn("## Merged since the last Report", self.last_output)
+
+    def test_a_corrupt_copy_does_not_stop_next(self):
+        self.plan()
+        n = self.file_decision("two-way")
+        p = self.tmp / "workspace/demo/.work/baton/mirror.sqlite3"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not a sqlite database")
+        with redirect_stderr(StringIO()):
+            job = self.next_for(SIG_CC, "orchestrator")
+        self.assertIn(f"Decide #{n}", job)
 
 
 if __name__ == "__main__":

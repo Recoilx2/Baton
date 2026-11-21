@@ -12,6 +12,7 @@ import json
 import re
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -33,8 +34,11 @@ def load(name, path):
 
 
 ticket = load("ticket", TPL / "tools/agents/ticket.py")
+mirror = sys.modules.get("mirror") or load("mirror", TPL / "tools/agents/mirror.py")
 guard = load("gh_guard", TPL / "tools/agents/guard/gh")
 setup = load("agents_setup", TPL / "tools/agents/setup.py")
+sys.path.insert(0, str(Path(__file__).parent))
+from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 LABELS = json.loads((TPL / "docs/agents/labels.json").read_text())
 SIG_CC = "orchestrator · Claude Code · Opus 5.5"
 SIG_OC = "implementer · OpenCode · Muse Contributor 1.3"
@@ -139,6 +143,79 @@ class Lint(unittest.TestCase):
         self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— implementer", ""))))
         self.assertTrue(any("Status must be" in x for x in ticket.lint_handoff(HANDOFF.replace("done", "finished", 1))))
 
+    def test_decision_door(self):
+        body = """Type: decision
+Part of: #10
+Blocked by: none
+Door: two-way
+
+## The decision
+Drop the weight field.
+
+## Options
+Keep it; drop it.
+
+## Recommendation
+Drop it.
+
+## Door check
+- [ ] deletes or migrates data
+- [ ] changes a public API, CLI behaviour or file format others rely on
+- [ ] adds an external dependency or service
+- [ ] spends money
+- [ ] changes security, permissions or secrets
+- [ ] the spec marks this area owner-only
+
+## What it blocks
+#3.
+
+## Acceptance criteria
+- [ ] Owner's answer posted as a comment
+
+## Out of scope
+Other fields.
+"""
+        self.assertEqual(ticket.lint_ticket(body), [])
+        self.assertTrue(any("Door" in x for x in ticket.lint_ticket(body.replace("Door: two-way\n", ""))))
+        self.assertTrue(any("Door must be" in x for x in ticket.lint_ticket(body.replace("two-way", "sideways", 1))))
+        ticked = body.replace("- [ ] deletes or migrates data", "- [x] deletes or migrates data")
+        self.assertTrue(any("two-way" in x for x in ticket.lint_ticket(ticked)))
+        self.assertEqual(ticket.lint_ticket(ticked.replace("Door: two-way", "Door: one-way")), [])
+        self.assertEqual(ticket.door_field(body), "two-way")
+        self.assertEqual(ticket.one_way_ticks(ticked), ["- [x] deletes or migrates data"])
+
+    def test_decision_note_parts(self):
+        self.assertEqual(ticket.decision_note_problems(
+            "Choice: drop it\nEvidence: probe is green\nUndo: restore the field\n"), [])
+        self.assertEqual(len(ticket.decision_note_problems("Choice: drop it\n")), 2)
+
+    def test_pr_dependencies(self):
+        deps = "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
+        self.assertEqual(ticket.lint_pr(PR, files=["src/app.py"]), [])
+        self.assertTrue(any("Dependencies" in x for x in ticket.lint_pr(PR, files=["package.json"])))
+        self.assertEqual(ticket.lint_pr(PR + deps, files=["frontend/package.json"]), [])
+        self.assertTrue(any("registry URL" in x for x in ticket.lint_pr(
+            PR + "\n## Dependencies\n- widget (no link)\n", files=["poetry.lock"])))
+        self.assertEqual(ticket.lint_pr(PR, head="setup/1-install"), [])
+
+    def test_owner_review_file_groups(self):
+        ctx = argparse.Namespace(project={"owner_review_paths": ["src/**", "docs/agents/*.md"]})
+        matched, manifests = ticket.review_file_groups(ctx, ["src/app.py", "pyproject.toml", "tests/x.py"])
+        self.assertEqual(matched, ["src/app.py"])
+        self.assertEqual(manifests, ["pyproject.toml"])
+        matched, manifests = ticket.review_file_groups(
+            argparse.Namespace(project={}), ["web/package.json", "Pipfile.lock", "Gemfile", "build.gradle"])
+        self.assertEqual(matched, [])
+        self.assertEqual(manifests, ["Gemfile", "Pipfile.lock", "build.gradle", "web/package.json"])
+
+    def test_owner_answer_url(self):
+        url = "https://github.com/o/demo/issues/4#issuecomment-99"
+        signed = [comment("Decided", SIG_CC, "2026-11-13T10:00:00Z")]
+        self.assertTrue(ticket.owner_answer_ok(url, signed + [{"body": "Owner: drop it", "createdAt": "2026-11-13T11:00:00Z"}]))
+        self.assertFalse(ticket.owner_answer_ok(url, signed))
+        self.assertTrue(ticket.owner_answer_ok(url, signed, "drop it"))
+        self.assertFalse(ticket.owner_answer_ok("https://github.com/o/demo/issues/4", signed, "drop it"))
+
 
 class Labels(unittest.TestCase):
     def test_status_count(self):
@@ -160,6 +237,11 @@ class Labels(unittest.TestCase):
     def test_colours_distinct(self):
         colours = [l["color"].lower() for l in LABELS["status"]]
         self.assertEqual(len(colours), len(set(colours)))
+
+    def test_hard_is_a_non_status_label(self):
+        self.assertIn("hard", [l["name"] for l in LABELS["other"]])
+        self.assertNotIn("hard", [l["name"] for l in LABELS["status"]])
+        self.assertEqual(ticket.label_problems(["hard", "ready-for-agent"], LABELS), [])
 
 
 class Comments(unittest.TestCase):
@@ -332,8 +414,7 @@ class NotifyAndSurvey(unittest.TestCase):
         self.assertEqual(calls[0][0][-1], title)                  # the old trailing-argument form still works
         self.assertEqual(calls[0][1]["env_extra"], {"BATON_MESSAGE": title})
 
-    def test_survey_reads_the_spec_issue_not_a_list_of_every_issue(self):
-        viewed = []
+    def test_survey_reads_the_spec_comments_from_the_list(self):
         tc = self
 
         class Runner:
@@ -344,16 +425,13 @@ class NotifyAndSurvey(unittest.TestCase):
                 if args[:3] == ["gh", "issue", "list"]:
                     tc.assertEqual((args[args.index("--label") + 1], args[args.index("--state") + 1]),
                                    ("spec", "all"))
-                    return [{"number": 1, "comments": [{}] * 100}]   # truncated: re-read the spec
-                if args[:3] == ["gh", "issue", "view"]:
-                    viewed.append(args[3])
-                    return {"comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}
+                    # every comment is in the copy now: no truncation re-read
+                    return [{"number": 1, "comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}]
                 raise AssertionError(f"survey made an unexpected call: {args}")
 
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
+        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1, "mirror": False}
         self.assertIsNone(ticket.survey_due(ctx))
-        self.assertEqual(viewed, ["1"])
 
 
 class Guard(unittest.TestCase):
@@ -720,7 +798,7 @@ class Fixes(unittest.TestCase):
         git("init", "-q", cwd=repo)
         return tmp, repo
 
-    def run_shim(self, repo, *argv):
+    def run_shim(self, repo, *argv, extra_env=None):
         """Run the real shim with a stand-in `gh` after it on PATH; returns the process."""
         real = repo.parent / "bin"
         real.mkdir(exist_ok=True)
@@ -728,6 +806,8 @@ class Fixes(unittest.TestCase):
         (real / "gh").chmod(0o755)
         env = dict(os.environ, PATH=f"{TPL / 'tools/agents/guard'}{os.pathsep}{real}{os.pathsep}{os.environ['PATH']}")
         env.pop("TICKET_CONTRACT_CALL", None)
+        env.pop("BATON_GH_LOG", None)
+        env.update(extra_env or {})
         return subprocess.run([sys.executable, str(TPL / "tools/agents/guard/gh"), *argv], cwd=repo, env=env,
                               capture_output=True, text=True)
 
@@ -748,6 +828,61 @@ class Fixes(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("gh guard: refused", r.stderr)
         self.assertTrue((repo / ".git/baton-guard-seen-path").exists())
+
+    def test_shim_logs_one_line_with_the_right_fields(self):
+        _, repo = self.make_repo()
+        log = repo / "gh.log"
+        env = {"BATON_GH_LOG": str(log), "TICKET_CONTRACT_CALL": "1"}
+        r = self.run_shim(repo, "issue", "view", "5", "--json", "number", extra_env=env)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5 --json number"))
+        lines = log.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertIsInstance(entry["t"], float)
+        self.assertGreater(entry["t"], 1_000_000_000)
+        self.assertEqual(entry["api"], "graphql")
+        self.assertEqual(entry["cmd"], "issue view 5")
+        self.assertIsInstance(entry["pid"], int)
+        self.assertGreater(entry["pid"], 0)
+        self.assertEqual(entry["caller"], "ticket.py")
+
+    def test_shim_logs_the_agent_caller_and_rest_api(self):
+        _, repo = self.make_repo()
+        log = repo / "gh.log"
+        r = self.run_shim(repo, "api", "repos/o/r/issues", extra_env={"BATON_GH_LOG": str(log)})
+        self.assertEqual(r.returncode, 0)
+        entry = json.loads(log.read_text().splitlines()[0])
+        self.assertEqual(entry["api"], "rest")
+        self.assertEqual(entry["caller"], "agent")
+        self.assertEqual(entry["cmd"], "api repos/o/r/issues")
+
+    def test_shim_writes_nothing_when_the_log_variable_is_unset(self):
+        _, repo = self.make_repo()
+        self.assertEqual(self.run_shim(repo, "issue", "view", "5").returncode, 0)
+        self.assertFalse((repo / "gh.log").exists())
+
+    def test_gh_log_api_classification(self):
+        cases = [
+            (["api", "repos/o/r/issues"], "rest"),
+            (["api", "-H", "Accept: application/vnd.github+json", "repos/o/r/issues/5"], "rest"),
+            (["-R", "o/r", "api", "repos/o/r/issues"], "rest"),
+            (["api", "graphql", "-f", "query={viewer{login}}"], "graphql"),
+            (["api", "-H", "Accept: x", "graphql", "-f", "query={viewer{login}}"], "graphql"),
+            (["issue", "view", "5"], "graphql"),
+            (["pr", "list", "--state", "all"], "graphql"),
+            (["repo", "view"], "graphql"),
+            (["label", "list"], "graphql"),
+        ]
+        for argv, want in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(guard.gh_api_kind(argv), want)
+
+    def test_a_failed_log_write_never_fails_the_command(self):
+        _, repo = self.make_repo()
+        directory = repo / "nowhere"
+        directory.mkdir()
+        r = self.run_shim(repo, "issue", "view", "5", extra_env={"BATON_GH_LOG": str(directory)})
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5"))
 
     def test_hook_records_the_hook_route_from_the_payload_cwd(self):
         _, repo = self.make_repo()
@@ -878,6 +1013,15 @@ class LlmCentricDocs(unittest.TestCase):
             with self.subTest(doc=rel):
                 self.assertIn(line, self.doc(rel))
 
+    def test_failure_ladder_switches_to_the_hard_role(self):
+        text = self.doc("docs/agents/steps/failure-ladder.md")
+        for phrase in ("From the first ladder on, the ticket runs at the hard role",
+                       "`roles.implementer.hard`", "single-session mode", "hard role's model and effort",
+                       "not in `AGENTS.md`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+        self.assertNotIn("hard", self.doc("AGENTS.md").lower())
+
     def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
         ladder = self.doc("docs/agents/steps/failure-ladder.md")
         bugs = self.doc("docs/agents/steps/bugs.md")
@@ -999,7 +1143,249 @@ class LlmCentricDocs(unittest.TestCase):
                     self.assertIn(" ".join(phrase.split()), " ".join(text.split()))
 
 
+class LocalMirror(unittest.TestCase):
+    """The disposable copy: REST deltas from the fake, gh-shaped reads for ticket.py."""
+
+    def setUp(self):
+        self.g = FakeGitHub()
+        self.root = Path(tempfile.mkdtemp()) / "workspace" / "demo"
+        (self.root / "docs/agents").mkdir(parents=True)
+        self.runner = FakeGitHubRunner(self.g)
+
+    def ctx(self, project=None):
+        c = ticket.Ctx.__new__(ticket.Ctx)
+        c.root, c.r, c.sig = self.root, self.runner, "orchestrator"
+        c.labels, c.project = LABELS, {"main_branch": "main"} if project is None else project
+        return c
+
+    def file_issue(self, title="A ticket", body=None):
+        self.runner.run(["gh", "issue", "create", "--title", title, "--body-file", "-"],
+                        input=body or SLICE)
+        return self.g.next - 1
+
+    def test_full_sync_then_delta_picks_up_a_comment_a_label_and_an_issue(self):
+        n = self.file_issue()
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual([i["number"] for i in m.issues("all")], [n])
+        self.assertEqual(m.issue(n)["comments"], [])
+        self.g.raw_comment(n, "A note")
+        self.g.raw_label(n, "in-progress")
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        issue = m.issue(n)
+        self.assertEqual([c["body"] for c in issue["comments"]], ["A note"])
+        self.assertIn("in-progress", [l["name"] for l in issue["labels"]])
+        n2 = self.file_issue("Another ticket")
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual(sorted(i["number"] for i in m.issues("all")), [n, n2])
+
+    def test_a_delta_sync_asks_github_only_for_changes(self):
+        # A delta sync must send `since=`, or it re-downloads the whole tracker each time.
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.g.raw_comment(n, "A note")
+        real, calls = self.runner.run_result, []
+
+        def spy(args, input=None, env_extra=None):
+            calls.append(" ".join(args))
+            return real(args, input, env_extra)
+        self.runner.run_result = spy
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        lists = [c for c in calls if "/issues?" in c and "per_page=1" not in c or "/issues/comments?" in c]
+        self.assertTrue(lists, calls)
+        self.assertTrue(all("since=" in c for c in lists), lists)
+
+    def test_304_means_no_delta_fetch(self):
+        self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        real = self.runner.run_result
+        calls = []
+
+        def counted(args, input=None, env_extra=None):
+            calls.append(args)
+            return real(args, input, env_extra)
+
+        self.runner.run_result = counted
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual(len([c for c in calls if "gh" == c[0] and "api" in c]), 1)
+        self.assertTrue(calls[0][1:3] == ["api", "-i"])         # only the conditional probe
+        self.assertEqual(self.g.probes, 2)
+
+    def test_readers_return_gh_shaped_fields(self):
+        n = self.file_issue("Fix it")
+        self.g.raw_label(n, "in-progress")
+        self.g.raw_comment(n, "Claimed\n\n— implementer")
+        head = self.g.commit("ticket/1-fix")
+        pr = self.g.open_pr("Fix", "Closes #1\n\nPart of #1", "ticket/1-fix", "main")
+        self.g.heads["ticket/1-fix"] = head
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        issue = m.issue(n)
+        self.assertEqual(issue["state"], "OPEN")
+        self.assertEqual(issue["createdAt"], self.g.items[n]["createdAt"])
+        self.assertEqual(issue["comments"][0]["createdAt"], self.g.items[n]["comments"][0]["createdAt"])
+        self.assertEqual(issue["labels"][0]["name"], "in-progress")
+        row = next(p for p in m.prs("all") if p["number"] == pr)
+        self.assertEqual((row["headRefName"], row["headRefOid"], row["baseRefName"]),
+                         ("ticket/1-fix", head, "main"))
+        self.assertIsNone(row["mergedAt"])
+        self.assertEqual(row["state"], "OPEN")
+
+    def test_two_syncs_at_once_do_not_corrupt_the_copy(self):
+        self.file_issue()
+        self.g.raw_comment(1, "A note")
+
+        def run():
+            return mirror.sync(FakeGitHubRunner(self.g), "o/demo", root=self.root)
+
+        with mock.patch.object(mirror, "mirror_path", return_value=mirror.mirror_path(self.root)):
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: run(), range(2)))
+        self.assertEqual(results[0].stats()["comments"], 1)
+        self.assertEqual(results[1].issues("all")[0]["comments"][0]["body"], "A note")
+
+    def test_rebuild_refetches_and_drops_deletions(self):
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        del self.g.items[n]                         # `since` cannot see a deletion
+        self.g.tick()
+        self.assertEqual(len(mirror.sync(self.runner, "o/demo", root=self.root).issues("all")), 1)
+        self.assertEqual(mirror.rebuild(self.runner, "o/demo", root=self.root).issues("all"), [])
+
+    def test_fallback_when_sync_raises(self):
+        ctx = self.ctx()
+
+        class Gh:
+            def json(self, args):
+                if args[:3] == ["gh", "repo", "view"]:
+                    return {"nameWithOwner": "o/demo"}
+                return [{"number": 7}]
+
+            def run_result(self, args, **kw):
+                raise AssertionError("no gh api calls expected on fallback")
+
+        ctx.r = Gh()
+        err = io.StringIO()
+        with mock.patch.object(mirror, "sync", side_effect=mirror.MirrorError("offline")), \
+                contextlib.redirect_stderr(err):
+            rows = ctx.mirror_or_gh(lambda m: m.issues("open"), ["gh", "issue", "list", "--state", "open"])
+        self.assertEqual(rows, [{"number": 7}])
+        self.assertIn("tracker copy unavailable", err.getvalue())
+        self.assertIn("offline", err.getvalue())
+
+    def test_baton_mirror_zero_and_project_switch_turn_the_copy_off(self):
+        ctx = self.ctx()
+        with mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}), \
+                mock.patch.object(mirror, "sync", side_effect=AssertionError("must not sync")):
+            self.assertFalse(ctx.mirror_enabled())
+            self.assertIsNone(ctx.tracker())
+        self.assertFalse(self.ctx({"mirror": False}).mirror_enabled())
+
+    def test_sync_status_and_rebuild_command(self):
+        self.file_issue()
+        ctx = self.ctx()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = ticket.cmd_sync(ctx, argparse.Namespace(rebuild=True, status=False))
+        self.assertEqual(rc, 0)
+        self.assertIn("1 issues", out.getvalue())
+        with contextlib.redirect_stdout(out):
+            ticket.cmd_sync(ctx, argparse.Namespace(rebuild=False, status=True))
+        self.assertIn("last sync", out.getvalue())
+
+    def test_a_corrupt_copy_falls_back_to_gh_lists(self):
+        self.file_issue()
+        p = mirror.mirror_path(self.root)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not a sqlite database")
+        ctx = self.ctx()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(ctx.tracker())
+            rows = ctx.mirror_or_gh(lambda m: m.issues("open"),
+                                    ["gh", "issue", "list", "--state", "open"])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("tracker copy unavailable", err.getvalue())
+
+    def test_a_reader_failure_falls_back_to_gh_lists(self):
+        self.file_issue()
+        ctx = self.ctx()
+        m = mock.Mock()
+        m.issues.side_effect = sqlite3.OperationalError("database is locked")
+        with mock.patch.object(ctx, "tracker", return_value=m), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            rows = ctx.mirror_or_gh(lambda x: x.issues("open"),
+                                    ["gh", "issue", "list", "--state", "open"])
+        self.assertEqual(len(rows), 1)
+        self.assertIn("tracker copy unreadable", err.getvalue())
+
+    def test_a_probe_403_with_304_in_its_headers_is_not_unchanged(self):
+        with mock.patch.object(self.runner, "run_result",
+                               side_effect=lambda args, **kw: (1, "HTTP/2.0 403 Forbidden\nX-Cache: 304\n\n", "denied")):
+            with self.assertRaisesRegex(mirror.MirrorError, "tracker probe failed"):
+                mirror.probe(self.runner, "o/demo", root=self.root)
+        with mock.patch.object(self.runner, "run_result",
+                               side_effect=lambda args, **kw: (1, "HTTP/2.0 304 Not Modified\n\n", "")):
+            self.assertIs(mirror.probe(self.runner, "o/demo", root=self.root).stamp, mirror.UNCHANGED)
+
+    def test_an_empty_repo_syncs_once_then_stops_fetching(self):
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        calls = []
+        real = self.runner.run_result
+
+        def spy(args, input=None, env_extra=None):
+            calls.append(" ".join(args))
+            return real(args, input, env_extra)
+
+        self.runner.run_result = spy
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual(m.issues("all"), [])
+        fetches = [c for c in calls if "/issues?" in c and "per_page=1" not in c]
+        self.assertEqual(fetches, [], "a synced empty repo must not re-fetch on every call")
+
+    def test_a_failed_probe_forgets_the_old_snapshot(self):
+        ctx = self.ctx()
+        ctx._tracker = object()
+        with mock.patch.object(mirror, "probe", side_effect=mirror.MirrorError("offline")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(ticket.latest_update(ctx))
+        self.assertIsNone(ctx._tracker, "the next full check must re-sync, not read a stale copy")
+
+    def test_network_reads_happen_outside_the_write_transaction(self):
+        self.file_issue()
+        real_connect, real_run = mirror._connect, self.runner.run_result
+        state = {"in_tx": False}
+
+        class Conn:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def execute(self, sql, *a):
+                if "BEGIN" in sql:
+                    state["in_tx"] = True
+                return self.inner.execute(sql, *a)
+
+            def commit(self):
+                state["in_tx"] = False
+                return self.inner.commit()
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+        def run(args, **kw):
+            self.assertFalse(state["in_tx"], f"gh called while the write lock is held: {args}")
+            return real_run(args, **kw)
+
+        with mock.patch.object(mirror, "_connect", lambda path: Conn(real_connect(path))), \
+                mock.patch.object(self.runner, "run_result", run):
+            mirror.sync(self.runner, "o/demo", root=self.root)
+
+
 class MaintainingNumbers(unittest.TestCase):
+    def test_always_loaded_layer_stays_capped(self):
+        w = lambda p: len(Path(p).read_text().split())
+        # 680 is bt-work's count at 6.3 (660) plus the allowed 20-word headroom.
+        self.assertLessEqual(w(TPL / "AGENTS.md") + w(TPL / "CLAUDE.md"), 340)
+        self.assertLessEqual(w(TPL / "skills/bt-work/SKILL.md"), 680)
+
     def test_word_counts_are_current(self):
         w = lambda p: len(Path(p).read_text().split())
         table = (MASTER / "MAINTAINING.md").read_text()
@@ -1570,7 +1956,7 @@ class BaseMergeWithRealGit(unittest.TestCase):
             def json(self, args):
                 return prs if args[:3] == ["gh", "pr", "list"] else []
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {}, LABELS
+        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {"mirror": False}, LABELS
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = ticket.cmd_audit(ctx, argparse.Namespace(limit=50, timeline=False))
@@ -1706,12 +2092,12 @@ class Setup(unittest.TestCase):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
         tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
             self.assertEqual(after[k], tpl[k])
             self.assertIn(f"project.json: added {k} = ", s.stdout)
 
@@ -2045,6 +2431,102 @@ class WorkflowTest(unittest.TestCase):
 
     def test_checkout_is_pinned_to_a_full_commit_sha(self):
         self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")
+
+
+class ReviewFindings(unittest.TestCase):
+    """6.3 review findings: approvals, fail-closed reads, test paths and full file lists."""
+
+    def test_guard_refuses_every_approval_spelling(self):
+        for body in ("approved", "APPROVED. ship it", "Approved: I checked it",
+                     "approved\n\nSigned by an agent"):
+            for argv in (["pr", "comment", "5", "--body", body],
+                         ["issue", "comment", "5", "-b", body],
+                         ["api", "-X", "POST", "repos/o/r/pulls/5/comments", "-F", f"body={body}"]):
+                with self.subTest(body=body, argv=argv):
+                    self.assertTrue(guard.refusal(argv))
+        for body in ("Approvals are fine", "I approved the plan", "Disapproved"):
+            self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", body]))
+
+    def test_owner_approval_needs_an_exact_unsigned_line(self):
+        pr = {"headRefOid": "a" * 40, "body": "Closes #1\n\n— implementer", "comments": []}
+        at = lambda body, when="2026-11-20T00:00:00Z": {"body": body, "createdAt": when}
+        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
+        for body in ("Approved: I checked it", "approvals are fine", "Approved\n\n— implementer"):
+            pr["comments"] = [at(body)]
+            self.assertIsNone(ticket.owner_approval(pr), body)
+        for body in ("Approved", "APPROVED.", "approved\n\nI checked it."):
+            pr["comments"] = [at(body)]
+            self.assertIsNotNone(ticket.owner_approval(pr), body)
+        pr["comments"] = [at("Approved", "2026-11-18T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
+        pr["comments"] = [at("Approved"), at("Changes requested\n\n— orchestrator", "2026-11-21T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr))
+
+    def test_owner_note_must_be_signed_by_the_orchestrator(self):
+        head = "a" * 40
+        note = lambda sig: {"body": f"Approved\n\nHead: {head}\n\nOwner: \"ship it\"\n\n— {sig}",
+                            "createdAt": "2026-11-20T00:00:00Z"}
+        by_author = {"headRefOid": head, "body": "Closes #1\n\n— orchestrator",
+                     "comments": [note("implementer")]}
+        self.assertIsNone(ticket.owner_approval(by_author), "another role is not the owner's proxy")
+        by_other = {"headRefOid": head, "body": "Closes #1\n\n— implementer",
+                    "comments": [note("orchestrator")]}
+        self.assertIsNotNone(ticket.owner_approval(by_other))
+
+    def test_a_head_time_read_failure_refuses(self):
+        class Broken:
+            def run(self, args):
+                raise ticket.ContractError("gh failed")
+        ctx = mock.Mock(r=Broken())
+        for pr in ({"headRefOid": "a" * 40}, {}):
+            with self.subTest(pr=pr), self.assertRaisesRegex(
+                    ticket.ContractError, "couldn't read the head commit's time; retry"):
+                ticket.pr_head_time(ctx, pr)
+
+    def test_test_paths_are_segments_and_filename_patterns(self):
+        for p in ("tests/test_x.py", "test/x.py", "spec/a.py", "__tests__/a.py",
+                  "a/b/tests/c.py", "test_x.py", "x_test.py", "x.test.js", "x.spec.ts"):
+            with self.subTest(path=p):
+                self.assertTrue(ticket.is_test_path(p))
+        for p in ("latest.md", "attestation.py", "src/contest.py", "src/testing.py"):
+            with self.subTest(path=p):
+                self.assertFalse(ticket.is_test_path(p))
+
+    def test_pr_files_uses_the_full_diff_not_the_view_files(self):
+        class R:
+            def run(self, args):
+                self.args = args
+                return "\n".join(f"src/f{i}.py" for i in range(120))
+        r = R()
+        files = ticket.pr_files(mock.Mock(r=r), {"number": 5, "files": [{"path": "one.py"}]})
+        self.assertEqual(len(files), 120)
+        self.assertEqual(r.args, ["gh", "pr", "diff", "5", "--name-only"])
+
+    def test_truncated_comments_are_re_read_only_when_listed(self):
+        row = {"number": 1, "comments": [{"body": "x"}] * 100,
+               "labels": [{"name": "needs-review"}], "body": "", "title": "t"}
+        self.assertTrue(ticket.comments_truncated(row))
+        ctx = mock.Mock(labels=LABELS)
+        full = {**row, "comments": [{"body": "Claimed\n\n— implementer"}] * 101}
+        ctx.issue.return_value = full
+        out = ticket.full_comment_issues(ctx, [row], {})
+        self.assertEqual(out[0], full)
+        ctx.issue.assert_called_once_with(1)
+
+    def test_report_last_re_reads_truncated_lists_only_on_fallback(self):
+        rows = [{"number": 1, "comments": [{"body": "filler"}] * 100}]
+        ctx = mock.Mock(orch="orchestrator")
+        ctx.using_copy.return_value = False
+        ctx.mirror_or_gh.return_value = rows
+        ctx.issue.return_value = {"number": 1, "comments": [
+            {"body": "Report\n\n— orchestrator", "createdAt": "2026-01-02T00:00:00Z"}]}
+        self.assertEqual(ticket.report_last(ctx, None), "2026-01-02T00:00:00Z")
+        ctx.issue.assert_called_once_with(1)
+        ctx.reset_mock()
+        ctx.using_copy.return_value = True
+        ctx.mirror_or_gh.return_value = rows
+        self.assertEqual(ticket.report_last(ctx, None), "")
+        ctx.issue.assert_not_called()
 
 
 if __name__ == "__main__":

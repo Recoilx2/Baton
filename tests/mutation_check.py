@@ -240,11 +240,13 @@ MUTATIONS = [
     ("batch end ignores the start note's ticket list", T, 'if m else ",".join(str(i["number"]) for i in members)', 'if False else ",".join(str(i["number"]) for i in members)'),
     ("batch end offered to implementers", T, "                return f\"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md.\"\n        return None\n", "                return f\"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md.\"\n        return batch_end_job(ctx, issues, by_n)\n"),
     ("pr list without --limit", T,
-     '    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",',
-     '    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--json",'),
-    ("idle checks always run the full check", T, '        if not checked or stamp is None or stamp != seen:', "        if True:"),
-    ("idle checks never re-check after a change", T, '        if not checked or stamp is None or stamp != seen:', "        if not checked or stamp is None:"),
-    ("idle checks skip the full check when the probe fails", T, '        if not checked or stamp is None or stamp != seen:', "        if not checked or stamp != seen:"),
+     '                                  ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",\n'
+     '                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),',
+     '                                  ["gh", "pr", "list", "--state", "open", "--json",\n'
+     '                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),'),
+    ("idle checks always run the full check", T, '        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):', "        if True:"),
+    ("idle checks never re-check after a change", T, '        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):', "        if not checked or stamp is None:"),
+    ("idle checks skip the full check when the probe fails", T, '        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):', "        if not checked or (stamp != mirror.UNCHANGED and stamp != seen):"),
     ("orchestrator ends its turn with work in flight", T, '    if info["flight"]:\n        return (f" Work is still', '    if False:\n        return (f" Work is still'),
     ("orchestrator wait outlasts the work in flight", T, '        if a.role == "orchestrator" and not info["flight"]:', "        if False:"),
     ("PRs into main count as in flight", T, "    owner += [f\"PR #{p['number']} (into {ctx.main})\" for p in prs if p[\"baseRefName\"] == ctx.main]\n", "    pass\n"),
@@ -268,7 +270,10 @@ MUTATIONS = [
     ("owner-waiting tickets keep the batch job open", T, 'not in ({"landed-on-integration"} | OWNER_STATES)]', 'not in ({"landed-on-integration"})]'),
     ("relay never claims a Build job", R, '            if m := re.match(r"Build #(\\d+)", job_text):\n                try:', '            if False:\n                try:'),
     ("refused claim runs the session anyway", R, '; moving on")\n                    continue', '; moving on")'),
-    ("refused job retried at once", R, "if found and not (stamp is not None and refused.get(found) == stamp):", "if found:"),
+    ("refused job retried at once", R,
+     "                if found and not (previous is not None and\n"
+     "                                  (stamp == previous or stamp == ticket.mirror.UNCHANGED)):",
+     "                if found:"),
     ("no progress doesn't halt", R, "            if not progressed:\n                return self.halt(", "            if False:\n                return self.halt("),
     ("failures never halt", R, "            if failures >= FAILURES_TO_HALT:", "            if False:"),
     ("one failure halts", R, "FAILURES_TO_HALT = 2", "FAILURES_TO_HALT = 1"),
@@ -305,7 +310,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.2", "Contract-Version: 6.1"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.3", "Contract-Version: 6.2"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -357,6 +362,12 @@ MUTATIONS = [
     ("session killed at its limit counts as success", R, "        return 124\n", "        return 0\n"),
     ("limit not passed to the detached relay", R, '"--every", str(a.every),\n                "--limit", a.limit]', '"--every", str(a.every)]'),
     ("session limit default changed", R, 'SESSION_LIMIT = "8h"', 'SESSION_LIMIT = "2h"'),
+    ("owner review gate ignores approval", T, "    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))", "    return matched, manifests, True"),
+    ("decision door not required", T, "        door = door_field(text)\n", "        door = door_field(text) or \"two-way\"\n"),
+    ("two-way door with one-way ticks allowed", T, "        if ticks and door == \"two-way\":", "        if False:"),
+    ("bug handoff skips red proof", T, "        if ticket_type(issue[\"body\"]) == \"bug\" and not no_red:", "        if False:"),
+    ("mirror delta ignores since", "template/tools/agents/mirror.py", "    since_q = f\"&since={since}\" if since else \"\"", "    since_q = \"\""),
+    ("guard allows approval-prefixed comments", G, "            if first.lower().startswith(\"approved\") else None)", "            if False else None)"),
 ]
 
 

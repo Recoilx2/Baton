@@ -25,6 +25,9 @@ and what remains, dated, so the next session needs no memory of this one.
 
 Formats: `docs/agents/templates/report.md` (report, stuck report, status,
 decision request, paid-run request) and `docs/agents/templates/handoff.md`.
+Start from `ticket.py report [--spec <n>]`: it prints the merged PRs, open work,
+what waits on the owner and "Decided without you" from GitHub. Add only the
+narrative; never retype its numbers.
 
 > **Before:** #191 blocks #156: stays_at enforcement failing; placements halt.
 >
