@@ -2,13 +2,15 @@
 """gh guard: put this folder first on a harness's PATH.
 
 It passes every `gh` command through to the real `gh`, except the ones the
-contract routes through tools/agents/ticket.py (merges, closes, native
-approvals, status-label edits, label definitions). Calls made by ticket.py
-itself carry TICKET_CONTRACT_CALL=1 and pass straight through.
+contract routes through tools/agents/ticket.py (merges, issue closes, native
+approvals, status-label edits, label definitions). Closing a PR stays allowed:
+ticket.py close works on issues, not PRs. Calls made by ticket.py itself carry
+TICKET_CONTRACT_CALL=1 and pass straight through.
 
 It also holds the git rule used by the `guard/git` shim and the Claude hook:
-no `--no-verify` or commit `-n`, which would skip the git hooks
-(tools/agents/hooks) that enforce the branch rules.
+no `--no-verify` (or an accepted prefix), `-n` on commit, or a hooksPath
+override, which would skip the git hooks (tools/agents/hooks) that enforce the
+branch rules.
 
 Whenever it runs (this shim, or the Claude hook), it records which route ran
 as an empty marker file in the repo's git common dir (never committed, shared
@@ -38,6 +40,9 @@ API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/is
 # gh api flags that take a value; the value (e.g. "Accept: application/vnd...") isn't the path.
 API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "-X", "--method", "-f", "-F",
                    "--field", "--raw-field", "--input", "--cache", "-p", "--preview", "--hostname"}
+COMMENT_PATH = re.compile(r"/(?:issues|pulls)/\d+/comments/?$")
+GIT_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+HOOKS_PATH_KEY = "core.hookspath"    # git config keys are case-insensitive
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"
                             r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"
                             r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge)\b")
@@ -76,15 +81,60 @@ def _flag_present(args: list[str], flag: str) -> bool:
 
 
 def _query_values(args: list[str]) -> list[str]:
-    """Values of `gh api graphql` query fields (`-f`, `-F`, `--field`, `--raw-field`)."""
+    """Values of `gh api graphql` query fields: -f/-F (also joined) and --input."""
     out = []
     for i, a in enumerate(args):
         if a in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(args):
             out.append(args[i + 1])
+        if a == "--input" and i + 1 < len(args):
+            out.append("@" + args[i + 1])               # a whole query file, not a field
+        if a.startswith("--input="):
+            out.append("@" + a.split("=", 1)[1])
         for f in ("--field=", "--raw-field="):
             if a.startswith(f):
                 out.append(a.split("=", 1)[1])
+        if len(a) > 2 and a[:2] in ("-f", "-F"):
+            out.append(a[2:])                           # -fquery=@file, -Fquery=...
     return out
+
+
+def _api_fields(args: list[str]) -> list[tuple[str, str]]:
+    """`gh api` field name/value pairs, including joined short forms like -fbody=x."""
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(args):
+            item = args[i + 1]
+        elif a.startswith(("--field=", "--raw-field=")):
+            item = a.split("=", 1)[1]
+        elif len(a) > 2 and a[:2] in ("-f", "-F"):
+            item = a[2:]
+        else:
+            continue
+        name, sep, value = item.partition("=")
+        if sep:
+            out.append((name, value))
+    return out
+
+
+def _api_body_values(args: list[str]) -> list[str]:
+    """Bodies supplied to `gh api` fields, with @file read like gh does."""
+    out = []
+    for name, value in _api_fields(args):
+        if name != "body":
+            continue
+        if value.startswith("@"):
+            try:
+                value = Path(value[1:]).read_text()
+            except (OSError, UnicodeError):
+                value = ""
+        out.append(value)
+    return out
+
+
+def _keyword_note(first: str) -> str | None:
+    """Why a comment whose first line is reserved must come from ticket.py."""
+    return (f"a '{first}' comment is written by ticket.py (with its label move); use the matching command"
+            if first in KEYWORDS else None)
 
 
 def _graphql_file_write(value: str) -> bool:
@@ -119,6 +169,7 @@ def refusal(argv: list[str]) -> str | None:
                 method = a[2:].upper()
         if method == "GET" and any(a in ("-f", "-F", "--field", "--raw-field", "--input")
                                    or a.startswith(("--field=", "--raw-field=", "--input="))
+                                   or (len(a) > 2 and a[:2] in ("-f", "-F"))
                                    for a in args):
             method = "POST"
         positional, skip = [], False
@@ -132,8 +183,12 @@ def refusal(argv: list[str]) -> str | None:
         path = positional[0].split("?", 1)[0] if positional else ""
         if path == "graphql" and any(GRAPHQL_WRITES.search(a) for a in args if "@" not in a):
             return "contract actions go through ticket.py, not raw GraphQL mutations"
-        if path == "graphql" and any(_graphql_file_write(v) for v in _query_values(args) if "@" in v):
+        if path == "graphql" and any(_graphql_file_write(v) for v in _query_values(args)):
             return "contract actions go through ticket.py, not raw GraphQL mutations"
+        if method != "GET" and COMMENT_PATH.search(path):
+            for first in (_first_line(b) for b in _api_body_values(args)):
+                if why := _keyword_note(first):
+                    return why
         if method != "GET" and API_WRITE_PATHS.search(path):
             return "contract actions go through ticket.py, not raw `gh api` writes"
         return None
@@ -145,12 +200,12 @@ def refusal(argv: list[str]) -> str | None:
         return "merge with `ticket.py merge <pr>` (checks approval, base and fast-forward)"
     if group == "pr" and verb == "review" and (_flag_present(rest, "--approve") or _flag_present(rest, "-a")):
         return "review with `ticket.py review <pr> approved --head <sha>`; self-approval fails on one shared account"
-    if group in ("issue", "pr") and verb == "close":
+    if group == "issue" and verb == "close":
         return "close with `ticket.py close <n>` (applies the close rule for the ticket's type)"
     if group in ("issue", "pr") and verb == "comment":
         first = _first_line(_comment_body(rest))
         if first in KEYWORDS:
-            return f"a '{first}' comment is written by ticket.py (with its label move); use the matching command"
+            return _keyword_note(first)
     if group in ("issue", "pr") and verb == "edit":
         if _labels_in(rest, ("--add-label", "--remove-label")) & STATUS:
             return "change status with `ticket.py claim|handoff|set` (label and comment together)"
@@ -206,16 +261,52 @@ def _commit_has_no_verify_short(args: list[str]) -> bool:
     return False
 
 
+def _git_globals(argv: list[str]) -> tuple[list[tuple[str, str]], int]:
+    """Global git options before the subcommand, and where that subcommand starts.
+    A value (`-C dir`, `--git-dir=...`) must not be read as the command."""
+    opts, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            i += 1
+            break
+        if a in GIT_VALUE_FLAGS and i + 1 < len(argv):
+            opts.append((a, argv[i + 1]))
+            i += 2
+        elif any(a.startswith(f + "=") for f in GIT_VALUE_FLAGS if f.startswith("--")):
+            flag, value = a.split("=", 1)
+            opts.append((flag, value))
+            i += 1
+        elif len(a) > 2 and a[:2] in ("-C", "-c"):
+            opts.append((a[:2], a[2:]))
+            i += 1
+        elif a.startswith("-"):
+            i += 1
+        else:
+            break
+    return opts, i
+
+
+def _hooks_path_overridden(opts: list[tuple[str, str]]) -> bool:
+    """Did a global -c/--config-env move the hooks away from tools/agents/hooks?"""
+    return any(flag in ("-c", "--config-env")
+               and value.split("=", 1)[0].strip().lower() == HOOKS_PATH_KEY for flag, value in opts)
+
+
+def _no_verify_long(args: list[str]) -> bool:
+    """git accepts any unambiguous prefix of --no-verify; all of them skip hooks."""
+    return any(a.startswith("--no-v") and "--no-verify".startswith(a) for a in args)
+
+
 def git_refusal(argv: list[str]) -> str | None:
-    """Why this git command skips the hooks, or None: `--no-verify` on commit or push,
-    and `-n` on commit (on push, -n is a dry run)."""
-    i = 0
-    while i < len(argv) and argv[i].startswith("-"):     # git -C dir commit ...
-        i += 2 if argv[i] in ("-C", "-c") else 1
+    """Why this git command skips the hooks, or None: --no-verify (or an accepted
+    prefix) on commit or push, -n on commit, or a core.hooksPath override."""
+    opts, i = _git_globals(argv)
     if i >= len(argv) or argv[i] not in ("commit", "push"):
         return None
     args = argv[i + 1:]
-    if "--no-verify" in args or (argv[i] == "commit" and _commit_has_no_verify_short(args)):
+    if _no_verify_long(args) or (argv[i] == "commit" and _commit_has_no_verify_short(args)) \
+            or _hooks_path_overridden(opts):
         return "hooks are the contract's checks; fix what they report instead of skipping them"
     return None
 
