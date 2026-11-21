@@ -32,5 +32,5 @@ jobs:
           # Fork PRs and Dependabot always get a read-only token whatever the
           # permissions block says. Lint them without --act so gh writes aren't
           # attempted; cmd_lint_event still exits 1 on a broken contract.
-          CONTRACT_ACT: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && '' || '--act' }}
+          CONTRACT_ACT: ${{ !(github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && '--act' || '' }}
         run: python3 tools/agents/ticket.py lint-event $CONTRACT_ACT
