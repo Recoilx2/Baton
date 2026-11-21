@@ -54,6 +54,14 @@ if os.path.exists(os.path.join(outdir, "hang")):
     signal.signal(signal.SIGINT, on_int)
     open(os.path.join(outdir, "hanging"), "w").write("x")
     time.sleep(60)
+if os.path.exists(os.path.join(outdir, "spawn")):
+    import signal, subprocess
+    def bye(*a): sys.exit(0)
+    signal.signal(signal.SIGTERM, bye)          # the leader goes quietly; its group does not
+    g = subprocess.Popen([sys.executable, "-c",
+        "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+    open(os.path.join(outdir, "grandchild"), "w").write(str(g.pid))
+    time.sleep(60)
 '''
 
 
@@ -570,6 +578,122 @@ class RelayLoop(RelayBase):
         self.assertEqual(len(out.getvalue().splitlines()), 1)
         self.assertIn(f"pid {os.getpid()}", out.getvalue())
 
+    def test_a_gh_read_is_retried_with_growing_sleeps(self):
+        calls, sleeps = [], []
+        real_sleep = time.sleep
+        def flaky():
+            calls.append(1)
+            if len(calls) < 4:
+                raise ticket.ContractError("gh down")
+            return "ok"
+        time.sleep = lambda s: sleeps.append(s)
+        try:
+            self.assertEqual(relay.gh_read(flaky), "ok")
+        finally:
+            time.sleep = real_sleep
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(sleeps, [30, 60, 120])
+
+    def test_a_persistent_gh_error_halts_with_a_signed_note_on_the_claim(self):
+        self.plan()
+        real = relay.snapshot
+        def boom(ctx, ident, watch):
+            raise ticket.ContractError("gh down")
+        relay.snapshot = boom
+        self.addCleanup(setattr, relay, "snapshot", real)
+        real_sleep = time.sleep
+        time.sleep = lambda s: None
+        self.addCleanup(setattr, time, "sleep", real_sleep)
+        rc, out = self.relay()
+        self.assertEqual(rc, 3, out)
+        self.assertIn("GitHub check failed", out)
+        notes = self.notes_on(2)
+        self.assertTrue(any("Relay halted" in b for b in notes), notes)
+        self.assertTrue(any(ticket.parse_signature(b) for b in notes), "the halt note is signed")
+
+    def test_a_refused_claim_without_a_stamp_backs_off(self):
+        self.plan()
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), RELAY_SIG)
+        files = relay.Files(self.proj, "implementer#1")
+        rl = relay.Relay(ctx, files, RELAY_SIG, 0.01)
+        answers = [("Build #2 (x): steps/build.md.", None)] * 2 + [(None, None)]
+        rl.wait_for_job = lambda refused: answers.pop(0)
+        sleeps = []
+        rl.sleep = lambda seconds: sleeps.append(seconds)
+        real = relay.ticket.cmd_claim
+        def refuse(ctx, a):
+            raise ticket.ContractError("nope")
+        relay.ticket.cmd_claim = refuse
+        try:
+            self.assertEqual(rl.loop(None), 0)
+        finally:
+            relay.ticket.cmd_claim = real
+        self.assertIn(0.01, sleeps, "a refusal with no stamp must sleep before retrying")
+
+    def test_the_limit_kills_processes_the_session_left_behind(self):
+        self.plan()
+        (self.out / "spawn").write_text("")
+        relay.KILL_GRACE = 0.3
+        self.addCleanup(setattr, relay, "KILL_GRACE", 5)
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--limit", "1", "--once")
+        self.assertEqual(rc, 0, out)
+        for _ in range(100):
+            if (self.out / "grandchild").exists():
+                break
+            time.sleep(0.05)
+        pid = int((self.out / "grandchild").read_text())
+        self.addCleanup(lambda: job.kill_group(pid, signal.SIGKILL))
+        for _ in range(100):
+            if not job.pid_alive(pid):
+                break
+            time.sleep(0.05)
+        self.assertFalse(job.pid_alive(pid), "the group was killed though its leader exited first")
+
+    def test_sigterm_kills_the_session_group_and_stops_the_relay(self):
+        self.plan()
+        (self.out / "spawn").write_text("")
+        relay.KILL_GRACE = 0.3
+        self.addCleanup(setattr, relay, "KILL_GRACE", 5)
+        def term():
+            while not (self.out / "grandchild").exists():
+                time.sleep(0.05)
+            os.kill(os.getpid(), signal.SIGTERM)
+        t = threading.Thread(target=term)
+        t.start()
+        try:
+            rc, out = self.relay()
+        finally:
+            t.join(5)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SIGTERM", out)
+        pid = int((self.out / "grandchild").read_text())
+        self.addCleanup(lambda: job.kill_group(pid, signal.SIGKILL))
+        for _ in range(100):
+            if not job.pid_alive(pid):
+                break
+            time.sleep(0.05)
+        self.assertFalse(job.pid_alive(pid), "SIGTERM ended the session's group")
+
+    def test_logs_sort_numerically_and_old_sessions_are_pruned(self):
+        wd = self.proj / ".work/relay/implementer#1"
+        wd.mkdir(parents=True, exist_ok=True)
+        for n in list(range(1, 52)) + [999, 1000]:
+            (wd / f"{n:03d}.md").write_text("prompt")
+            (wd / f"{n:03d}.log").write_text(f"session {n}")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(relay.main(["log", "--as", "implementer#1"]), 0)
+        self.assertIn("session 1000", out.getvalue())
+        self.assertNotIn("session 999", out.getvalue())
+        files = relay.Files(self.proj, "implementer#1")
+        files.prune()
+        logs = sorted(p.name for p in wd.glob("*.log") if p.name != "relay.log")
+        self.assertEqual(len(logs), 50)
+        self.assertIn("1000.log", logs)
+        self.assertNotIn("001.log", logs)
+        self.assertEqual(len(list(wd.glob("*.md"))), 50)
+
 
 SPEC_BRANCH_NAME = "spec/1-chapters-from-units"
 
@@ -951,6 +1075,59 @@ class JobHelper(unittest.TestCase):
         self.job("run", "--name", "nobin", "--", "/no/such/binary")
         rc, out = self.job("wait", "nobin", "--max", "30")
         self.assertIn("exit 127", out)
+
+    def test_jobs_in_sibling_worktrees_do_not_share_state(self):
+        (self.root / "docs/agents/project.json").write_text("{}")
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.email=t@t", "-c", "user.name=t",
+                        "commit", "-qm", "init"], check=True)
+        wt1 = self.root.parent / f"{self.root.name}-wt1"
+        wt2 = self.root.parent / f"{self.root.name}-wt2"
+        for wt in (wt1, wt2):
+            subprocess.run(["git", "-C", str(self.root), "worktree", "add", "-q", "--detach", str(wt)], check=True)
+        os.chdir(wt1)
+        rc, out = self.job("run", "--name", "verify", "--limit", "60", "--",
+                           *self.py("import time; print('wt1'); time.sleep(30)"))
+        self.assertEqual(rc, 0, out)
+        def cleanup():
+            for sp in job.state_dir(wt1, "jobs").glob("*.json"):
+                st = job.read_json(sp)
+                for key in ("runner", "child"):
+                    if st.get(key):
+                        job.kill_group(st[key], signal.SIGKILL)
+        self.addCleanup(cleanup)
+        os.chdir(wt2)
+        rc, out = self.job("run", "--name", "verify", "--", *self.py("print('wt2')"))
+        self.assertEqual(rc, 0, out + "a second worktree may reuse the name verify")
+        self.assertNotEqual(job.state_dir(wt1, "jobs"), job.state_dir(wt2, "jobs"))
+        self.assertTrue((job.state_dir(wt1, "jobs") / "verify.json").exists())
+        self.assertTrue((job.state_dir(wt2, "jobs") / "verify.json").exists())
+        rc, out = self.job("wait", "verify", "--max", "10")
+        self.assertIn("exit 0", out)
+        self.assertIn("wt2", out)
+        os.chdir(wt1)
+        rc, out = self.job("wait", "verify", "--max", "1")
+        self.assertRegex(out, r"^running", "the first worktree still has its own long job")
+
+    def test_a_reused_pid_is_not_a_live_runner(self):
+        start = job.process_start(os.getpid())
+        self.assertTrue(start, "a live process has a recorded start time")
+        self.assertTrue(job.pid_alive(os.getpid(), start))
+        self.assertFalse(job.pid_alive(os.getpid(), "some-other-start"))
+        self.assertTrue(job.pid_alive(os.getpid()), "old state with no start is unchanged")
+        self.job("run", "--name", "reused", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
+        sp = job.state_dir(self.root, "jobs") / "reused.json"
+        st = job.read_json(sp)
+        self.assertTrue(st.get("runner_start"))
+        st["runner_start"] = "some-other-start"           # the pid now belongs to a different process
+        job.write_json(sp, st)
+        rc, out = self.job("wait", "reused", "--max", "1")
+        self.assertTrue(out.startswith("lost after"), out)
+
+    def test_a_failed_job_says_how_to_read_its_log(self):
+        self.job("run", "--name", "oops", "--", *self.py("import sys; print('boom'); sys.exit(3)"))
+        rc, out = self.job("wait", "oops", "--max", "30")
+        self.assertIn("job.py tail oops -n 40", out)
 
 
 if __name__ == "__main__":
