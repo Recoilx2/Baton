@@ -2,7 +2,7 @@
 name: bt-to-spec
 description: "Turn the current conversation (a finished grill, or a resolved wayfinder map) into a spec and file it on the tracker: no interview, just synthesis of what's already been decided. Use when the owner says \"plan it\" or \"write the spec\", when a grill has reached shared understanding on something bigger than one ticket, or when steps/planning.md reaches its spec step. Follow it with bt-to-tickets in the same session."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/to-spec/SKILL.md (computedHash eb934b5eda95), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/to-spec/SKILL.md (computedHash eb934b5eda95), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: user stories are one per distinct behaviour, no duplicates, and Children is filled by bt-to-tickets, because every implementer reads the spec so length costs every ticket. -->
 
 This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the owner; just synthesize what you already know.
 
@@ -32,7 +32,7 @@ The solution to the problem, from the owner's perspective.
 
 ## User Stories
 
-A LONG, numbered list of user stories. Each user story should be in the format of:
+Write **one user story per distinct behaviour; no duplicates**. Every implementer reads the spec, so length costs every ticket: merge repeats into the sharper story and leave behaviours that belong to another spec out. Each user story should be in the format of:
 
 1. As an <actor>, I want a <feature>, so that <benefit>
 
@@ -40,7 +40,7 @@ A LONG, numbered list of user stories. Each user story should be in the format o
 1. As a mobile bank customer, I want to see balance on my accounts, so that I can make better informed decisions about my spending
 </user-story-example>
 
-This list of user stories should be extremely extensive and cover all aspects of the feature.
+Cover each behaviour once. If two stories describe the same behaviour, keep the one that names the actor, action and benefit most precisely.
 
 ## Owner decided
 
@@ -80,7 +80,7 @@ The agreed seams: where behaviour is tested. Include:
 
 ## Children
 
-Until bt-to-tickets runs, write exactly: `Pending to-tickets.`
+This section is filled in by `bt-to-tickets` after it publishes the tickets: it replaces the line below with the ticket list. Until then, write exactly: `Pending to-tickets.`
 
 ## Acceptance criteria
 

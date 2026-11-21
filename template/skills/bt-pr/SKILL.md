@@ -2,7 +2,7 @@
 name: bt-pr
 description: "Write and open a pull request body from docs/agents/templates/pr.md: Closes, Part of, a Probes line, Summary, Evidence, Merge Danger and the signature. Use whenever opening or rewriting a PR: after verify and the self-check in docs/agents/steps/build.md step 7, for each ticket's PR in a batch run, for the integration-branch PR to main in docs/agents/steps/ship.md, or when asked to write a PR description."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md (computedHash a66195583d0f), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md (computedHash a66195583d0f), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: Evidence now pastes the command and trimmed real output, red then green, including the revert-and-fail run from build.md, because pseudocode cannot prove a test ran. -->
 
 Write the PR body to `.work/tickets/<n>/pr.md` from `docs/agents/templates/pr.md`:
 
@@ -17,8 +17,8 @@ Probes: <command> <green|red + reason>
 
 ## Evidence
 
-- **Before:** <screenshot/output/failing test run>
-  **After:** <screenshot/output/passing test run>
+- **Before:** <command> → <trimmed red output>
+  **After:** <same command> → <trimmed green output>
 
 ## Merge Danger
 
@@ -171,11 +171,13 @@ You may use one of these, you may use several, it is unlikely you will use all o
 
 ### Evidence
 
-Concrete evidence that the change works. Show a before and after. It lives here, in the PR body (a signed comment for long output), not committed to the repo, unless `docs/agents/project.json` sets `evidence_dir`.
+Concrete evidence that the change works: **paste the command and the trimmed real output, red then green** — the failing run before the fix, then the same command passing after it. Trim to the lines that carry the signal; don't retype, invent or turn the output into pseudocode. For a bug fix, revert the fix, watch the test fail, restore it (`docs/agents/steps/build.md` step 5), and paste both runs here. For a long suite, the `job.py wait` receipt line is the green output. "Tests are green" alone isn't evidence.
+
+It lives here, in the PR body (a signed comment for long output), not committed to the repo, unless `docs/agents/project.json` sets `evidence_dir`.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 
-Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode. "Tests are green" alone isn't evidence.
+Execution-based evidence is A-tier: a command and its real output, not a description of them.
 
 ### Merge Danger
 
