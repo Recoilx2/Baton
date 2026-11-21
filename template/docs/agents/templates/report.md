@@ -4,6 +4,10 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 
 ## Report (end of a request)
 
+Start from `ticket.py report [--spec <n>]`: it prints the factual sections
+(Merged, Open work, Waiting on you, Decided without you) from GitHub. Add only
+the narrative below; keep its numbers and links.
+
 **Outcome:** <done | partly done | stuck, and what that means for the product>
 **What changed:** <effects, in product or pipeline terms>
 **Proof:** <each number with what it counts and what produced it>

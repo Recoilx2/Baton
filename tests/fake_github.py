@@ -98,6 +98,7 @@ class FakeGitHub:
         return {"number": n, "title": p["title"], "body": p["body"], "state": p["state"],
                 "headRefName": p["headRefName"], "headRefOid": self.heads.get(p["headRefName"]),
                 "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
+                "files": p.get("files"),
                 "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"]}
 
     def updated_at(self, item: dict) -> str:
@@ -325,6 +326,8 @@ class FakeGitHubRunner(ticket.Runner):
             return f"https://github.com/o/demo/pull/{n}\n"
         if verb == "checks":
             return json.dumps(g.checks.get(int(rest[0]), []))
+        if verb == "diff":
+            return "\n".join(g.items[int(rest[0])].get("files") or [])
         if verb == "merge":
             n = int(rest[0]); p = g.items[n]; g.tick()
             if p["state"] != "OPEN":
@@ -380,6 +383,9 @@ class FakeGitHubRunner(ticket.Runner):
             child, blocker = int(parts[4]), int(parts[7]) - 1000
             g.items[child]["blocked_by"].discard(blocker)
             return ""
+        if "/commits/" in rest[0] and ".commit.committer.date" in _opt(rest, "--jq", ""):
+            sha = rest[0].split("/commits/", 1)[1]
+            return g.commit_time.get(sha, g.iso())
         path = rest[0].split("/")
         n = int(path[4])
         if path[5:] == ["timeline"]:

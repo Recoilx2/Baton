@@ -139,6 +139,79 @@ class Lint(unittest.TestCase):
         self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— implementer", ""))))
         self.assertTrue(any("Status must be" in x for x in ticket.lint_handoff(HANDOFF.replace("done", "finished", 1))))
 
+    def test_decision_door(self):
+        body = """Type: decision
+Part of: #10
+Blocked by: none
+Door: two-way
+
+## The decision
+Drop the weight field.
+
+## Options
+Keep it; drop it.
+
+## Recommendation
+Drop it.
+
+## Door check
+- [ ] deletes or migrates data
+- [ ] changes a public API, CLI behaviour or file format others rely on
+- [ ] adds an external dependency or service
+- [ ] spends money
+- [ ] changes security, permissions or secrets
+- [ ] the spec marks this area owner-only
+
+## What it blocks
+#3.
+
+## Acceptance criteria
+- [ ] Owner's answer posted as a comment
+
+## Out of scope
+Other fields.
+"""
+        self.assertEqual(ticket.lint_ticket(body), [])
+        self.assertTrue(any("Door" in x for x in ticket.lint_ticket(body.replace("Door: two-way\n", ""))))
+        self.assertTrue(any("Door must be" in x for x in ticket.lint_ticket(body.replace("two-way", "sideways", 1))))
+        ticked = body.replace("- [ ] deletes or migrates data", "- [x] deletes or migrates data")
+        self.assertTrue(any("two-way" in x for x in ticket.lint_ticket(ticked)))
+        self.assertEqual(ticket.lint_ticket(ticked.replace("Door: two-way", "Door: one-way")), [])
+        self.assertEqual(ticket.door_field(body), "two-way")
+        self.assertEqual(ticket.one_way_ticks(ticked), ["- [x] deletes or migrates data"])
+
+    def test_decision_note_parts(self):
+        self.assertEqual(ticket.decision_note_problems(
+            "Choice: drop it\nEvidence: probe is green\nUndo: restore the field\n"), [])
+        self.assertEqual(len(ticket.decision_note_problems("Choice: drop it\n")), 2)
+
+    def test_pr_dependencies(self):
+        deps = "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
+        self.assertEqual(ticket.lint_pr(PR, files=["src/app.py"]), [])
+        self.assertTrue(any("Dependencies" in x for x in ticket.lint_pr(PR, files=["package.json"])))
+        self.assertEqual(ticket.lint_pr(PR + deps, files=["frontend/package.json"]), [])
+        self.assertTrue(any("registry URL" in x for x in ticket.lint_pr(
+            PR + "\n## Dependencies\n- widget (no link)\n", files=["poetry.lock"])))
+        self.assertEqual(ticket.lint_pr(PR, head="setup/1-install"), [])
+
+    def test_owner_review_file_groups(self):
+        ctx = argparse.Namespace(project={"owner_review_paths": ["src/**", "docs/agents/*.md"]})
+        matched, manifests = ticket.review_file_groups(ctx, ["src/app.py", "pyproject.toml", "tests/x.py"])
+        self.assertEqual(matched, ["src/app.py"])
+        self.assertEqual(manifests, ["pyproject.toml"])
+        matched, manifests = ticket.review_file_groups(
+            argparse.Namespace(project={}), ["web/package.json", "Pipfile.lock", "Gemfile", "build.gradle"])
+        self.assertEqual(matched, [])
+        self.assertEqual(manifests, ["Gemfile", "Pipfile.lock", "build.gradle", "web/package.json"])
+
+    def test_owner_answer_url(self):
+        url = "https://github.com/o/demo/issues/4#issuecomment-99"
+        signed = [comment("Decided", SIG_CC, "2026-11-13T10:00:00Z")]
+        self.assertTrue(ticket.owner_answer_ok(url, signed + [{"body": "Owner: drop it", "createdAt": "2026-11-13T11:00:00Z"}]))
+        self.assertFalse(ticket.owner_answer_ok(url, signed))
+        self.assertTrue(ticket.owner_answer_ok(url, signed, "drop it"))
+        self.assertFalse(ticket.owner_answer_ok("https://github.com/o/demo/issues/4", signed, "drop it"))
+
 
 class Labels(unittest.TestCase):
     def test_status_count(self):
