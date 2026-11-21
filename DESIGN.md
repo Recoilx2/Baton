@@ -104,6 +104,21 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup re-checks cached facts and keeps to its lane (2026-11-21, contract
+  6.1).** MINOR. From the 6.0 pilots, two hy4-flash setup sessions run from
+  `setup/SKILL.md` alone:
+  - Both loosened their own `opencode.json` to get past a refusal, then put it
+    back. Permission files are setup's output for the roles; a refused command
+    is noted and worked around, or put to the owner.
+  - One edited the master copy in the owner's own checkout and left it on a
+    profile branch. Profile updates now go in their own worktree and PR.
+  - One repeated a stale profile note (the `opencode` wrapper "forces
+    `--server`") that the other re-checked and disproved. Cached profile facts
+    are re-checked before they're used.
+  - The allowlist step names the commands every role needs, since one setup
+    left `job.py` out, which would have blocked `job.py verify`.
+  - On a shared account GitHub's rate limit ran out mid-setup; setup reads
+    `gh api rate_limit` and waits for the reset instead of retrying.
 - **Built for how LLMs work: code enforces, counts and triggers (2026-11-21,
   contract 6.0).** MAJOR: it changes signatures, who verifies, and how models
   are chosen. An audit against Anthropic's agent guidance (building effective

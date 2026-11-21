@@ -61,8 +61,16 @@ For each harness a role uses, establish and test every fact below. Quote command
 output as evidence; mark each fact `[verified: <command>]` or `[unverified]`.
 Method: the CLI's `--help`, its docs on disk or online, then real trivial runs.
 Start from `harnesses/<name>.md` in the master copy if it exists: it is a head
-start, not a requirement. Write a new or updated profile back to `harnesses/`
-in the master copy.
+start, not a requirement: re-check every fact it states, because a cached fact
+can be stale. Write a new or updated profile back in its own worktree of the
+master copy (`git -C <path-to-baton> worktree add <dir> -b profile/<harness>-<date>`),
+commit there and open a PR; the owner's own checkout stays on its branch.
+
+When a permission refuses one of your own commands, note it for the report and
+carry on without that command, or ask the owner; your permission files are
+setup's output, so change them only to record the allowlist for the roles. When
+GitHub says "API rate limit exceeded", read `gh api rate_limit` and wait for the
+reset it names before the next call.
 
 1. **Headless launch:** the exact argv that runs one prompt and exits.
 2. **Model:** the exact argv words that choose a model.
@@ -74,7 +82,11 @@ in the master copy.
 6. **Guard:** how `tools/agents/guard` goes first on PATH. It holds both the
    `gh` and `git` shims; prove both resolve to it.
 7. **Allowlist:** which commands a session may run. Allowlist them narrowly;
-   never blanket auto-approve for real work.
+   never blanket auto-approve for real work. Every role needs `python3
+   tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
+   tools/agents/setup.py check`, `git`, the verify command and `gh pr create`;
+   the orchestrator also needs `python3 tools/agents/relay.py`; add the
+   project's language tooling.
 8. **Signature:** how `AGENT_SIGNATURE` reaches the harness's shell, per session
    and per sub-agent. It is role-only: `AGENT_SIGNATURE=orchestrator`.
 9. **Logs:** where a headless run's output and session transcript go.
