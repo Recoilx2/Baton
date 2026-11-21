@@ -102,10 +102,11 @@ def _get(runner, url: str, since: str = "", stop_before: str = "") -> list[dict]
     """Read every page of a REST list, oldest first. `stop_before` ends the
     unpaginated pulls feed once its (descending) updates predate a sync."""
     sep = "&" if "?" in url else "?"
+    since_q = f"&since={since}" if since else ""    # GitHub returns only rows updated since then
     rows = []
     page = 1
     while True:
-        full = f"{url}{sep}page={page}{INTERVAL}"
+        full = f"{url}{sep}page={page}{INTERVAL}{since_q}"
         code, out, err = runner.run_result(["gh", "api", full])
         if code != 0:
             raise MirrorError(f"gh api {url} failed: {err.strip() or out.strip()}")
@@ -236,7 +237,7 @@ def comment_id(comment: dict) -> int:
     """GitHub comments have an `id`; fall back to a stable one for test data."""
     if comment.get("id") is not None:
         return int(comment["id"])
-    return int(hashlib.sha1(f"{issue_number(comment)}:{comment.get('created_at')}:"
+    return int(hashlib.sha256(f"{issue_number(comment)}:{comment.get('created_at')}:"
                             f"{comment.get('body')}".encode()).hexdigest()[:12], 16)
 
 
