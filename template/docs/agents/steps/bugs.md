@@ -10,13 +10,19 @@
 
 Then, as a ticket (`steps/build.md`):
 
-1. `bt-diagnosing-bugs` → root cause; patch or root fix; is the spec wrong?
-   Its Phase 5 is the TDD step: the failing test first, then the fix. Don't
-   run `bt-tdd` again.
-2. Verify → review → merge, as usual. The failing output and the revert proof
+1. **Diagnose in a fresh sub-agent** following `bt-diagnosing-bugs`, phases 1–4
+   only. It only diagnoses: it returns 200 words or fewer with the command
+   that reproduces the bug, the root cause, patch or root fix, and whether the
+   spec is wrong. No sub-agents in this harness → run those phases inline and
+   write the same four answers.
+2. **Fix:** the claimant writes the failing test (phase 5) and the fix — the
+   diagnosing sub-agent doesn't. Don't run `bt-tdd` again. Record every
+   attempt with `ticket.py tried <n> --file <f>` (hypothesis and result); when
+   it says three fixes have failed, follow `steps/failure-ladder.md`.
+3. Verify → review → merge, as usual. The failing output and the revert proof
    go in the PR's Evidence section (a signed comment if long); nothing is
    committed unless `evidence_dir` is set.
-3. Tell the owner, in plain words: why it broke, why the fix works, and how
+4. Tell the owner, in plain words: why it broke, why the fix works, and how
    to spot this kind of bug next time.
-4. Retro asks what kind of bug this was and what check would catch that kind
+5. Retro asks what kind of bug this was and what check would catch that kind
    next time.
