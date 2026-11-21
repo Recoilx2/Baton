@@ -803,6 +803,39 @@ class MaintainingNumbers(unittest.TestCase):
                 self.assertIn(e, table, "MAINTAINING.md word counts are stale; recompute them")
 
 
+class Receipts(unittest.TestCase):
+    """ticket.py reads the same receipts job.py writes; only a clean pass counts."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.sha = "a" * 40
+
+    def put(self, **overrides):
+        rec = {"sha": self.sha, "command": "pytest -q", "exit": 0, "dirty": False,
+               "finished": "2026-11-21T00:00:00+00:00", "last_line": "41 passed", "worktree": str(self.root)}
+        rec.update(overrides)
+        ticket.write_receipt(self.root, rec)
+        return rec
+
+    def test_only_a_clean_zero_exit_passes(self):
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+        self.put()
+        self.assertEqual(ticket.passing_receipt(self.root, self.sha[:7])["last_line"], "41 passed")
+        self.put(exit=3)
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+        self.put(exit=0, dirty=True)
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+        self.put(exit=0, dirty=False)
+        self.assertIsNotNone(ticket.passing_receipt(self.root, self.sha))
+
+    def test_a_missing_or_unreadable_receipt_is_none(self):
+        self.assertIsNone(ticket.passing_receipt(self.root, None))
+        self.assertIsNone(ticket.passing_receipt(self.root, "b" * 40))
+        (ticket.receipts_dir(self.root) / "c.json").write_text("not json")
+        self.assertIsNone(ticket.read_receipt(self.root, "c"))
+
+
 # ---------------------------------------------------------------- skills
 
 import re

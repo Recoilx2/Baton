@@ -1068,6 +1068,68 @@ class JobHelper(unittest.TestCase):
     def py(self, code):
         return [sys.executable, "-c", code]
 
+    def commit(self, name="f", text="x\n"):
+        (self.root / name).write_text(text)
+        subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.email=t@t", "-c", "user.name=t",
+                        "commit", "-qm", "init"], check=True, capture_output=True)
+        return subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+
+    def verify_project(self, command="pytest -q"):
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"verify_command": command}))
+
+    def test_a_verify_job_records_a_passing_receipt_for_the_head(self):
+        self.verify_project()
+        sha = self.commit()
+        cmd = self.py("print('verifying'); print('41 passed')")
+        self.job("run", "--name", "verify", "--", *cmd)
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} pass", out)
+        rec = job.read_json(job.receipts_dir(self.root) / f"{sha}.json")
+        self.assertEqual(rec["sha"], sha)
+        self.assertEqual(rec["command"], " ".join(cmd))
+        self.assertEqual(rec["exit"], 0)
+        self.assertFalse(rec["dirty"])
+        self.assertEqual(rec["last_line"], "41 passed")
+        self.assertEqual(rec["worktree"], str(self.root))
+        self.assertTrue(rec["finished"])
+        self.assertIsNotNone(job.passing_receipt(self.root, sha[:7]), "short shas work too")
+
+    def test_a_failed_or_dirty_verify_job_does_not_give_a_passing_receipt(self):
+        self.verify_project()
+        sha = self.commit()
+        self.job("run", "--name", "verify", "--", *self.py("import sys; print('boom'); sys.exit(3)"))
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} fail", out)
+        self.assertIsNone(job.passing_receipt(self.root, sha), "exit 3 isn't a pass")
+        (self.root / "dirty.txt").write_text("uncommitted")
+        self.job("run", "--name", "verify", "--", *self.py("print('41 passed')"))
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} dirty", out)
+        rec = job.read_json(job.receipts_dir(self.root) / f"{sha}.json")
+        self.assertTrue(rec["dirty"], "a receipt for the same sha is overwritten by the latest run")
+        self.assertIsNone(job.passing_receipt(self.root, sha))
+
+    def test_a_job_running_the_verify_command_gets_a_receipt_after_whitespace_normalisation(self):
+        self.verify_project("  echo   41 passed  ")
+        sha = self.commit()
+        self.job("run", "--name", "checks", "--", "echo", "41", "passed")
+        rc, out = self.job("wait", "checks", "--max", "30")
+        self.assertIn(f"receipt: {sha[:7]} pass", out)
+        self.assertIsNotNone(job.passing_receipt(self.root, sha))
+
+    def test_status_and_list_show_the_receipt_for_verify_jobs(self):
+        self.verify_project()
+        sha = self.commit()
+        self.job("run", "--name", "verify", "--", *self.py("print('41 passed')"))
+        self.job("wait", "verify", "--max", "30")
+        for cmd in ("status", "list"):
+            with self.subTest(cmd=cmd):
+                rc, out = self.job(cmd)
+                self.assertEqual(rc, 0)
+                self.assertIn(f"receipt: {sha[:7]} pass", out)
+
     def test_run_returns_at_once_and_wait_reports_done_in_one_line(self):
         t0 = time.time()
         rc, out = self.job("run", "--name", "t1", "--", *self.py("import time; print('working'); time.sleep(1); print('all green 5/5')"))

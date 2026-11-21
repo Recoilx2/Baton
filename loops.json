@@ -135,7 +135,8 @@
         "no-seam": "architecture"
       },
       "commands": [
-        "note"
+        "note",
+        "tried"
       ],
       "tools": [
         "job.py"
@@ -169,7 +170,8 @@
       "commands": [
         "batch",
         "merge",
-        "note"
+        "note",
+        "next"
       ],
       "exits": {
         "each-ticket": "build",
