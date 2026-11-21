@@ -100,7 +100,7 @@ Write the report to `.work/tickets/<n>/findings.md`. In a reviewer sub-agent, wr
 
 (In a reviewer sub-agent, stop at step 5: the orchestrator files the outcome.)
 
-- **Reviewing a PR** (`docs/agents/steps/review.md`): cited findings → `python3 tools/agents/ticket.py review <pr> changes --file .work/tickets/<n>/findings.md`. A clean result follows that step file's approve and merge.
+- **Reviewing a PR** (`docs/agents/steps/review.md`): cited findings → `python3 tools/agents/ticket.py review <pr> changes --file .work/tickets/<n>/findings.md`. A clean result follows that step file's approve and merge: `review <pr> approved --head <sha> --file <evidence>`, where `<sha>` is the commit you actually read (a 7+ character prefix is fine).
 - **Self-check** (`docs/agents/steps/build.md`): act only on the cited findings; smells stay advisory.
 - **Bugs outside the PR**, on either path → `python3 tools/agents/ticket.py new --title T --file <body> --from <pr>` on the bug template, never a comment.
 

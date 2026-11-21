@@ -29,6 +29,7 @@ class FakeGitHub:
         self.worktrees: list[tuple[str, str]] = []
         self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
         self.notifications: list[str] = []
+        self.notify_env: list[str] = []             # BATON_MESSAGE passed to notify_command
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
         self.delete_fails = False                 # make deleting a remote branch fail
         self.merge_conflict = False               # merging the base into a PR branch conflicts
@@ -37,6 +38,10 @@ class FakeGitHub:
         self.scratch: dict[str, dict] = {}        # scratch worktrees made by `merge`
         self.probes = 0                           # cheap `issues?sort=updated` calls answered
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
+        self.auto_close = True                    # GitHub closes 'Closes #n' on a main merge
+        self.checks_code = 0                      # gh pr checks exit code (1 failed or no checks, 8 pending)
+        self.checks_err = ""                      # stderr from a failed gh pr checks
+        self.fetch_fails = False                  # make `git fetch origin <base> <head>` fail
 
     # clock -----------------------------------------------------------------
     def iso(self) -> str:
@@ -113,6 +118,17 @@ class FakeGitHubRunner(ticket.Runner):
         super().__init__(Path("/nonexistent/demo"), dry_run)
         self.gh = gh
 
+    def run_result(self, args, input=None, env_extra=None):
+        """The runner's code/stdout/stderr view, used by failing_checks and the
+        guarded fetch in merge. The fake's run() answers, or raises, as gh/git do."""
+        g = self.gh
+        if args[:3] == ["gh", "pr", "checks"]:
+            return g.checks_code, "" if g.checks_code else self.run(args), g.checks_err
+        try:
+            return 0, self.run(args, input=input), ""
+        except ticket.ContractError as e:
+            return 1, "", str(e)
+
     def ok(self, args: list[str]) -> bool:
         if args[:2] == ["git", "rev-parse"]:
             ref = args[-1]
@@ -135,13 +151,15 @@ class FakeGitHubRunner(ticket.Runner):
             return commits(a) <= commits(b)
         raise AssertionError(f"unexpected ok() call: {args}")
 
-    def run(self, args, write=False, check=True, input=None) -> str:
+    def run(self, args, write=False, check=True, input=None, env_extra=None) -> str:
         g = self.gh
         if write and self.dry_run:
             print("DRY-RUN:", " ".join(args))
             return ""
         if args[0] == "notify-test":                  # a project's notify_command, in tests
             g.notifications.append(" ".join(args[1:]))
+            if env_extra and "BATON_MESSAGE" in env_extra:
+                g.notify_env.append(env_extra["BATON_MESSAGE"])
             return ""
         if args[0] == "sh":                           # the verify command in a scratch worktree
             if g.verify_fails:
@@ -149,6 +167,8 @@ class FakeGitHubRunner(ticket.Runner):
             return ""
         if args[0] == "git":
             if args[1] == "fetch":
+                if g.fetch_fails:
+                    raise ticket.ContractError("fatal: unable to access origin: authentication failed")
                 return ""
             if args[1] == "-C" and args[3:] == ["status", "--porcelain"]:
                 return self.gh.dirty
@@ -184,6 +204,10 @@ class FakeGitHubRunner(ticket.Runner):
                 return "".join(f"{sha}\trefs/heads/{b}\n" for b, s in g.branches.items() for sha in list(s)[:1])
             if args[1] == "log":
                 return ""
+            if args[1] == "rev-list" and args[2] == "--count":
+                base, head = (x.removeprefix("origin/") for x in args[3].split(".."))
+                ahead = g.branches.get(head, set()) - g.branches.get(base, set())
+                return f"{len(ahead)}\n"
             raise AssertionError(f"unexpected git call: {args}")
         assert args[0] == "gh", args
         group, verb, rest = args[1], args[2] if len(args) > 2 else "", args[3:]
@@ -265,7 +289,11 @@ class FakeGitHubRunner(ticket.Runner):
                 if label and label not in i["labels"]:
                     continue
                 out.append(g.issue_view(i["number"]))
-            return json.dumps(out[::-1][:int(_opt(rest, "--limit", 30))])   # gh lists 30, newest first, unless told
+            limit = int(_opt(rest, "--limit", 30))
+            if "sort:updated-desc" in (_opt(rest, "--search") or ""):
+                out.sort(key=lambda i: (i["updatedAt"], i["number"]), reverse=True)
+                return json.dumps(out[:limit])
+            return json.dumps(out[::-1][:limit])   # gh lists 30, newest first, unless told
         raise AssertionError(f"unexpected gh issue {verb}")
 
     # -- gh pr ------------------------------------------------------------
@@ -283,10 +311,13 @@ class FakeGitHubRunner(ticket.Runner):
             g.tick(); g.items[int(rest[0])]["comments"].append({"body": input, "createdAt": g.iso()})
             return ""
         if verb == "create":
+            head, base = _opt(rest, "--head"), _opt(rest, "--base")
+            if g.branches.get(head, set()) <= g.branches.get(base, set()):
+                raise ticket.ContractError(f"gh pr create: no commits between {base} and {head}")
             g.tick()
             n = g.next; g.next += 1
             g.items[n] = {"kind": "pr", "number": n, "title": _opt(rest, "--title"), "body": input,
-                          "state": "OPEN", "headRefName": _opt(rest, "--head"), "baseRefName": _opt(rest, "--base"),
+                          "state": "OPEN", "headRefName": head, "baseRefName": base,
                           "comments": [], "mergeCommit": None, "mergedAt": None, "createdAt": g.iso()}
             return f"https://github.com/o/demo/pull/{n}\n"
         if verb == "checks":
@@ -306,7 +337,7 @@ class FakeGitHubRunner(ticket.Runner):
             g.commit_time[sha] = g.iso()
             p.update(state="MERGED", mergeCommit={"oid": sha}, mergedAt=g.iso())
             # GitHub closes "Closes #n" issues only on merges into the default branch.
-            if p["baseRefName"] == "main":
+            if p["baseRefName"] == "main" and g.auto_close:
                 for r in ticket.closing_refs(p["body"]):
                     g.items[r]["state"], g.items[r]["stateReason"] = "CLOSED", "COMPLETED"
             return ""

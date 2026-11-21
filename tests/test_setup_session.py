@@ -214,6 +214,25 @@ class ProbeGuard(unittest.TestCase):
             res = setup.probe_results(Path("/x"))
         self.assertEqual(res["guarded_write_refused"][0], "ok")
 
+    def test_a_git_write_the_guard_lets_through_fails(self):
+        def run(args, cwd=None):
+            if args[:3] == ["git", "commit", "--no-verify"]:
+                return 0, ""
+            return 1, "n/a"
+        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_git_guard_shim", lambda p: True):
+            res = setup.probe_results(Path("/x"))
+        self.assertEqual(res["git_guard_on_path"][0], "ok")
+        self.assertEqual(res["git_write_refused"][0], "fail")
+
+    def test_a_git_write_the_guard_refuses_passes(self):
+        def run(args, cwd=None):
+            if args[:3] == ["git", "commit", "--no-verify"]:
+                return 1, "git guard: refused `git commit`: hooks are the contract's checks"
+            return 1, "n/a"
+        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_git_guard_shim", lambda p: True):
+            res = setup.probe_results(Path("/x"))
+        self.assertEqual(res["git_write_refused"][0], "ok")
+
 
 class BuildCommand(unittest.TestCase):
     def test_list_and_string_forms(self):
@@ -373,9 +392,10 @@ class Smoke(SmokeBase):
     def test_passes(self):
         r = self.smoke()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for name in ("guard on path", "gh read", "guarded write refused", "signature set", "viewer permission",
-                     "issues enabled", "labels creatable", "push dry run", "allowlist allows ticket.py",
-                     "allowlist refuses outside commands", "exit code meaning", "log location", "harness ran"):
+        for name in ("guard on path", "git guard on path", "gh read", "guarded write refused", "git write refused",
+                     "signature set", "viewer permission", "issues enabled", "labels creatable", "push dry run",
+                     "allowlist allows ticket.py", "allowlist refuses outside commands", "exit code meaning",
+                     "log location", "harness ran"):
             self.assertEqual(self.level(r, name + ":"), "OK", name)
         self.assertIn("exit code 0", r.stdout)
         self.assertIn(".work/smoke/fake/run.log", r.stdout)
@@ -407,7 +427,9 @@ class Smoke(SmokeBase):
         r = self.smoke(mode="noguard")
         self.assertEqual(r.returncode, 1)
         self.assertEqual(self.level(r, "guard on path:"), "FAIL")
+        self.assertEqual(self.level(r, "git guard on path:"), "FAIL")
         self.assertEqual(self.level(r, "guarded write refused:"), "FAIL")
+        self.assertEqual(self.level(r, "git write refused:"), "FAIL")
         self.assertIn("not tried", r.stdout)
         self.assertNotIn("close", self.gh_log.read_text() if self.gh_log.exists() else "", "never tried a write without the guard")
 
