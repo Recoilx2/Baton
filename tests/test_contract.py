@@ -33,8 +33,11 @@ def load(name, path):
 
 
 ticket = load("ticket", TPL / "tools/agents/ticket.py")
+mirror = sys.modules.get("mirror") or load("mirror", TPL / "tools/agents/mirror.py")
 guard = load("gh_guard", TPL / "tools/agents/guard/gh")
 setup = load("agents_setup", TPL / "tools/agents/setup.py")
+sys.path.insert(0, str(Path(__file__).parent))
+from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 LABELS = json.loads((TPL / "docs/agents/labels.json").read_text())
 SIG_CC = "orchestrator · Claude Code · Opus 5.5"
 SIG_OC = "implementer · OpenCode · Muse Contributor 1.3"
@@ -410,8 +413,7 @@ class NotifyAndSurvey(unittest.TestCase):
         self.assertEqual(calls[0][0][-1], title)                  # the old trailing-argument form still works
         self.assertEqual(calls[0][1]["env_extra"], {"BATON_MESSAGE": title})
 
-    def test_survey_reads_the_spec_issue_not_a_list_of_every_issue(self):
-        viewed = []
+    def test_survey_reads_the_spec_comments_from_the_list(self):
         tc = self
 
         class Runner:
@@ -422,16 +424,13 @@ class NotifyAndSurvey(unittest.TestCase):
                 if args[:3] == ["gh", "issue", "list"]:
                     tc.assertEqual((args[args.index("--label") + 1], args[args.index("--state") + 1]),
                                    ("spec", "all"))
-                    return [{"number": 1, "comments": [{}] * 100}]   # truncated: re-read the spec
-                if args[:3] == ["gh", "issue", "view"]:
-                    viewed.append(args[3])
-                    return {"comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}
+                    # every comment is in the copy now: no truncation re-read
+                    return [{"number": 1, "comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}]
                 raise AssertionError(f"survey made an unexpected call: {args}")
 
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
+        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1, "mirror": False}
         self.assertIsNone(ticket.survey_due(ctx))
-        self.assertEqual(viewed, ["1"])
 
 
 class Guard(unittest.TestCase):
@@ -1143,6 +1142,156 @@ class LlmCentricDocs(unittest.TestCase):
                     self.assertIn(" ".join(phrase.split()), " ".join(text.split()))
 
 
+class LocalMirror(unittest.TestCase):
+    """The disposable copy: REST deltas from the fake, gh-shaped reads for ticket.py."""
+
+    def setUp(self):
+        self.g = FakeGitHub()
+        self.root = Path(tempfile.mkdtemp()) / "workspace" / "demo"
+        (self.root / "docs/agents").mkdir(parents=True)
+        self.runner = FakeGitHubRunner(self.g)
+
+    def ctx(self, project=None):
+        c = ticket.Ctx.__new__(ticket.Ctx)
+        c.root, c.r, c.sig = self.root, self.runner, "orchestrator"
+        c.labels, c.project = LABELS, {"main_branch": "main"} if project is None else project
+        return c
+
+    def file_issue(self, title="A ticket", body=None):
+        self.runner.run(["gh", "issue", "create", "--title", title, "--body-file", "-"],
+                        input=body or SLICE)
+        return self.g.next - 1
+
+    def test_full_sync_then_delta_picks_up_a_comment_a_label_and_an_issue(self):
+        n = self.file_issue()
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual([i["number"] for i in m.issues("all")], [n])
+        self.assertEqual(m.issue(n)["comments"], [])
+        self.g.raw_comment(n, "A note")
+        self.g.raw_label(n, "in-progress")
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        issue = m.issue(n)
+        self.assertEqual([c["body"] for c in issue["comments"]], ["A note"])
+        self.assertIn("in-progress", [l["name"] for l in issue["labels"]])
+        n2 = self.file_issue("Another ticket")
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual(sorted(i["number"] for i in m.issues("all")), [n, n2])
+
+    def test_a_delta_sync_asks_github_only_for_changes(self):
+        # A delta sync must send `since=`, or it re-downloads the whole tracker each time.
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.g.raw_comment(n, "A note")
+        real, calls = self.runner.run_result, []
+
+        def spy(args, input=None, env_extra=None):
+            calls.append(" ".join(args))
+            return real(args, input, env_extra)
+        self.runner.run_result = spy
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        lists = [c for c in calls if "/issues?" in c and "per_page=1" not in c or "/issues/comments?" in c]
+        self.assertTrue(lists, calls)
+        self.assertTrue(all("since=" in c for c in lists), lists)
+
+    def test_304_means_no_delta_fetch(self):
+        self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        real = self.runner.run_result
+        calls = []
+
+        def counted(args, input=None, env_extra=None):
+            calls.append(args)
+            return real(args, input, env_extra)
+
+        self.runner.run_result = counted
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertEqual(len([c for c in calls if "gh" == c[0] and "api" in c]), 1)
+        self.assertTrue(calls[0][1:3] == ["api", "-i"])         # only the conditional probe
+        self.assertEqual(self.g.probes, 2)
+
+    def test_readers_return_gh_shaped_fields(self):
+        n = self.file_issue("Fix it")
+        self.g.raw_label(n, "in-progress")
+        self.g.raw_comment(n, "Claimed\n\n— implementer")
+        head = self.g.commit("ticket/1-fix")
+        pr = self.g.open_pr("Fix", "Closes #1\n\nPart of #1", "ticket/1-fix", "main")
+        self.g.heads["ticket/1-fix"] = head
+        m = mirror.sync(self.runner, "o/demo", root=self.root)
+        issue = m.issue(n)
+        self.assertEqual(issue["state"], "OPEN")
+        self.assertEqual(issue["createdAt"], self.g.items[n]["createdAt"])
+        self.assertEqual(issue["comments"][0]["createdAt"], self.g.items[n]["comments"][0]["createdAt"])
+        self.assertEqual(issue["labels"][0]["name"], "in-progress")
+        row = next(p for p in m.prs("all") if p["number"] == pr)
+        self.assertEqual((row["headRefName"], row["headRefOid"], row["baseRefName"]),
+                         ("ticket/1-fix", head, "main"))
+        self.assertIsNone(row["mergedAt"])
+        self.assertEqual(row["state"], "OPEN")
+
+    def test_two_syncs_at_once_do_not_corrupt_the_copy(self):
+        self.file_issue()
+        self.g.raw_comment(1, "A note")
+
+        def run():
+            return mirror.sync(FakeGitHubRunner(self.g), "o/demo", root=self.root)
+
+        with mock.patch.object(mirror, "mirror_path", return_value=mirror.mirror_path(self.root)):
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: run(), range(2)))
+        self.assertEqual(results[0].stats()["comments"], 1)
+        self.assertEqual(results[1].issues("all")[0]["comments"][0]["body"], "A note")
+
+    def test_rebuild_refetches_and_drops_deletions(self):
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        del self.g.items[n]                         # `since` cannot see a deletion
+        self.g.tick()
+        self.assertEqual(len(mirror.sync(self.runner, "o/demo", root=self.root).issues("all")), 1)
+        self.assertEqual(mirror.rebuild(self.runner, "o/demo", root=self.root).issues("all"), [])
+
+    def test_fallback_when_sync_raises(self):
+        ctx = self.ctx()
+
+        class Gh:
+            def json(self, args):
+                if args[:3] == ["gh", "repo", "view"]:
+                    return {"nameWithOwner": "o/demo"}
+                return [{"number": 7}]
+
+            def run_result(self, args, **kw):
+                raise AssertionError("no gh api calls expected on fallback")
+
+        ctx.r = Gh()
+        err = io.StringIO()
+        with mock.patch.object(mirror, "sync", side_effect=mirror.MirrorError("offline")), \
+                contextlib.redirect_stderr(err):
+            rows = ctx.mirror_or_gh(lambda m: m.issues("open"), ["gh", "issue", "list", "--state", "open"])
+        self.assertEqual(rows, [{"number": 7}])
+        self.assertIn("tracker copy unavailable", err.getvalue())
+        self.assertIn("offline", err.getvalue())
+
+    def test_baton_mirror_zero_and_project_switch_turn_the_copy_off(self):
+        ctx = self.ctx()
+        with mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}), \
+                mock.patch.object(mirror, "sync", side_effect=AssertionError("must not sync")):
+            self.assertFalse(ctx.mirror_enabled())
+            self.assertIsNone(ctx.tracker())
+        self.assertFalse(self.ctx({"mirror": False}).mirror_enabled())
+
+    def test_sync_status_and_rebuild_command(self):
+        self.file_issue()
+        ctx = self.ctx()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = ticket.cmd_sync(ctx, argparse.Namespace(rebuild=True, status=False))
+        self.assertEqual(rc, 0)
+        self.assertIn("1 issues", out.getvalue())
+        with contextlib.redirect_stdout(out):
+            ticket.cmd_sync(ctx, argparse.Namespace(rebuild=False, status=True))
+        self.assertIn("last sync", out.getvalue())
+
+
 class MaintainingNumbers(unittest.TestCase):
     def test_always_loaded_layer_stays_capped(self):
         w = lambda p: len(Path(p).read_text().split())
@@ -1720,7 +1869,7 @@ class BaseMergeWithRealGit(unittest.TestCase):
             def json(self, args):
                 return prs if args[:3] == ["gh", "pr", "list"] else []
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {}, LABELS
+        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {"mirror": False}, LABELS
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = ticket.cmd_audit(ctx, argparse.Namespace(limit=50, timeline=False))
@@ -1856,12 +2005,12 @@ class Setup(unittest.TestCase):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
         tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
             self.assertEqual(after[k], tpl[k])
             self.assertIn(f"project.json: added {k} = ", s.stdout)
 

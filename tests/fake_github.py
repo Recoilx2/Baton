@@ -39,7 +39,8 @@ class FakeGitHub:
         self.verify_fails = False                 # the verify command fails on the merged result
         self.verify_output = ""                   # what a passing verify prints (its last line is recorded)
         self.scratch: dict[str, dict] = {}        # scratch worktrees made by `merge`
-        self.probes = 0                           # cheap `issues?sort=updated` calls answered
+        self.probes = 0                           # conditional probe calls answered
+        self.list_calls = 0                       # GraphQL gh issue/pr list calls (the budget the copy saves)
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
         self.auto_close = True                    # GitHub closes 'Closes #n' on a main merge
         self.checks_code = 0                      # gh pr checks exit code (1 failed or no checks, 8 pending)
@@ -111,6 +112,42 @@ class FakeGitHub:
         times = [item.get("createdAt", ""), item.get("touched", ""), item.get("mergedAt") or ""]
         times += [c["createdAt"] for c in item["comments"]] + [e["created_at"] for e in item.get("events", [])]
         return max(times)
+
+    def etag(self) -> str:
+        """The probe's tag: every write ticks the clock and touches the item, so
+        the most recently updated issue (or PR) changes on any real change."""
+        newest = sorted(self.items.values(),
+                        key=lambda i: (self.updated_at(i), i["number"]), reverse=True)[:1]
+        seed = ",".join(f"{i['number']}:{self.updated_at(i)}" for i in newest)
+        return '"' + hashlib.sha1(seed.encode()).hexdigest()[:16] + '"'
+
+    # REST shapes (what gh api returns, before ticket.py's mirror reshapes them)
+    def rest_comment(self, n: int, c: dict) -> dict:
+        return {"id": int(hashlib.sha1(f"{n}:{c['createdAt']}:{c['body']}".encode()).hexdigest()[:12], 16),
+                "issue_url": f"https://api.github.com/repos/o/demo/issues/{n}",
+                "body": c["body"], "created_at": c["createdAt"], "updated_at": c["createdAt"],
+                "user": {"login": "o"}}
+
+    def rest_issue(self, i: dict) -> dict:
+        row = {"number": i["number"], "title": i.get("title") or "", "body": i.get("body") or "",
+               "state": i["state"].lower(),
+               "state_reason": (i.get("stateReason") or "").lower() or None,
+               "labels": [{"name": l} for l in sorted(i.get("labels") or [])],
+               "created_at": i["createdAt"], "updated_at": self.updated_at(i),
+               "user": {"login": "o"}}
+        if i["kind"] == "pr":
+            row["pull_request"] = {"url": f"https://api.github.com/repos/o/demo/pulls/{i['number']}"}
+        return row
+
+    def rest_pull(self, p: dict) -> dict:
+        return {"number": p["number"], "title": p["title"], "body": p["body"],
+                "state": p["state"].lower(),
+                "head": {"ref": p["headRefName"], "sha": self.heads.get(p["headRefName"])},
+                "base": {"ref": p["baseRefName"]},
+                "merged_at": p.get("mergedAt"),
+                "merge_commit_sha": (p.get("mergeCommit") or {}).get("oid"),
+                "created_at": p["createdAt"], "updated_at": self.updated_at(p),
+                "draft": False}
 
     def open_blockers(self, n: int) -> int:
         return sum(1 for b in self.items[n]["blocked_by"] if self.items[b]["state"] == "OPEN")
@@ -291,6 +328,7 @@ class FakeGitHubRunner(ticket.Runner):
             g.items[int(rest[0])]["state"] = "OPEN"
             return ""
         if verb == "list":
+            g.list_calls += 1
             state, label = _opt(rest, "--state", "open").upper(), _opt(rest, "--label")
             out = []
             for i in g.items.values():
@@ -357,6 +395,7 @@ class FakeGitHubRunner(ticket.Runner):
                     g.items[r]["state"], g.items[r]["stateReason"] = "CLOSED", "COMPLETED"
             return ""
         if verb == "list":
+            g.list_calls += 1
             state = _opt(rest, "--state", "open").upper()
             rows = [g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"
                     and (state == "ALL" or i["state"] == state)]
@@ -364,12 +403,52 @@ class FakeGitHubRunner(ticket.Runner):
         raise AssertionError(f"unexpected gh pr {verb}")
 
     # -- gh api -----------------------------------------------------------
+    def _page(self, rows, url):
+        """Serve one page of a REST list, as the mirror's per_page=100 asks for."""
+        q = url.split("?", 1)[1] if "?" in url else ""
+        p = dict(x.split("=", 1) for x in q.split("&") if "=" in x)
+        per, page = int(p.get("per_page", 30)), int(p.get("page", 1))
+        return rows[(page - 1) * per: page * per]
+
     def _api(self, rest):
         g = self.gh
-        if rest[0].split("?")[0].endswith("/issues") and "sort=updated" in rest[0]:
-            g.probes += 1                              # the cheap idle check `next --wait` makes
+        include = "-i" in rest
+        headers = {}
+        skip = False
+        for k, a in enumerate(rest):
+            if skip:
+                skip = False
+                continue
+            if a in ("-H", "--header") and k + 1 < len(rest):
+                name, _, value = rest[k + 1].partition(":")
+                headers[name.strip().lower()] = value.strip()
+                skip = True
+        url = next((a for a in rest if a.startswith("repos/")), "")
+        params = dict(x.split("=", 1) for x in url.split("?", 1)[1].split("&") if "=" in x) if "?" in url else {}
+        since = params.get("since", "")
+        if "/issues?" in url and "sort=updated" in url and params.get("per_page") == "1":
+            g.probes += 1                              # the conditional idle check `next --wait` makes
             newest = sorted(g.items.values(), key=lambda i: (g.updated_at(i), i["number"]), reverse=True)[:1]
-            return json.dumps([{"number": i["number"], "updated_at": g.updated_at(i)} for i in newest])
+            body = json.dumps([{"number": i["number"], "updated_at": g.updated_at(i)} for i in newest])
+            if include:
+                if headers.get("if-none-match") == g.etag():
+                    raise ticket.ContractError("gh: HTTP 304")
+                return f"HTTP/2.0 200 OK\nEtag: {g.etag()}\nContent-Type: application/json\n\n{body}"
+            return body
+        if "/issues/comments?" in url:
+            rows = [g.rest_comment(n, c) for n, i in g.items.items() for c in i["comments"]]
+            rows = [r for r in rows if not since or r["updated_at"] >= since]
+            rows.sort(key=lambda r: (r["updated_at"], r["id"]))
+            return json.dumps(self._page(rows, url))
+        if "/pulls?" in url:
+            rows = sorted((g.rest_pull(i) for i in g.items.values() if i["kind"] == "pr"),
+                          key=lambda r: (r["updated_at"], r["number"]), reverse=True)
+            return json.dumps(self._page(rows, url))
+        if "/issues?" in url:
+            rows = [g.rest_issue(i) for i in g.items.values()]
+            rows = [r for r in rows if not since or r["updated_at"] >= since]
+            rows.sort(key=lambda r: (r["updated_at"], r["number"]))
+            return json.dumps(self._page(rows, url))
         if rest[0] == "--method" and rest[1] == "POST" and rest[2].endswith("/git/refs"):
             ref = _opt(rest, "-f", "").removeprefix("ref=refs/heads/")
             sha = [x for x in rest if x.startswith("sha=")][0].removeprefix("sha=")

@@ -367,10 +367,15 @@ class Relay:
         seen, checked = None, False
         while not self.should_stop():
             stamp = ticket.latest_update(self.ctx)
-            if not checked or stamp is None or stamp != seen:
+            unchanged = stamp == ticket.mirror.UNCHANGED
+            if not checked or stamp is None or (not unchanged and stamp != seen):
                 found = gh_read(ticket.next_job, self.ctx, "implementer", relay=True)
                 seen, checked = stamp, True
-                if found and not (stamp is not None and refused.get(found) == stamp):
+                # A 304 means "same as before": do not retry a job refused at
+                # the earlier stamp just because this wait started a new poll.
+                previous = refused.get(found)
+                if found and not (previous is not None and
+                                  (stamp == previous or stamp == ticket.mirror.UNCHANGED)):
                     return found, stamp
             self.sleep(self.every)
         return None, None
