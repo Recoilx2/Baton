@@ -925,6 +925,102 @@ class Skills(unittest.TestCase):
                     self.assertIn(name, names)
 
 
+class SkillTightening(unittest.TestCase):
+    """Contract 6.0: short, load-bearing skills with reference material split out."""
+
+    def text(self, rel):
+        return (SKILLS / rel).read_text()
+
+    def test_code_review_briefs_live_in_one_file(self):
+        briefs = self.text("bt-code-review/SECTIONS.md")
+        skill = self.text("bt-code-review/SKILL.md")
+        for name, cap in (("Standards", 400), ("Spec", 400), ("Fit", 300)):
+            section = briefs.split(f"## {name}\n", 1)[1].split("\n## ", 1)[0]
+            self.assertIn(f"**Word cap:** {cap}", section, name)
+            self.assertIn("**Output format:**", section, name)
+            self.assertIn("**Example finding:**", section, name)
+            self.assertRegex(section, r"\*\*Job:\*\*.+\n", name)
+        self.assertIn("Declined to judge", briefs)
+        self.assertNotIn("Mysterious Name", skill, "the smell baseline belongs to SECTIONS.md")
+        self.assertLess(len(skill.split()), 900, "SKILL.md is a coordinator, not the briefs")
+        self.assertLess(skill.index("## Severity"), skill.index("## Process"))
+        self.assertLess(skill.index("## Modes"), skill.index("## Process"))
+        self.assertEqual(briefs.count("**Speculative Generality**:"), 1)
+
+    def test_diagnosing_bugs_is_bounded_and_diagnose_only(self):
+        text = self.text("bt-diagnosing-bugs/SKILL.md")
+        self.assertIn("## Diagnose-only mode", text)
+        self.assertLess(text.index("## Diagnose-only mode"), text.index("## Three hard rules")
+                        if "## Three hard rules" in text else len(text))
+        self.assertIn("200 words", text)
+        self.assertIn("tried.md", text)
+        self.assertIn("ticket.py tried", text)
+        self.assertNotIn("Refuse to give up", text)
+        self.assertNotIn("Spend disproportionate effort", text)
+        self.assertIn("each applicable loop type", text)
+
+    def test_tdd_allows_throwaway_tests_but_keeps_committed_seams(self):
+        text = self.text("bt-tdd/SKILL.md")
+        self.assertNotIn("No test is written at any other seam", text)
+        self.assertNotIn("Never guess a seam", text)
+        self.assertIn("Throwaway tests", text)
+        self.assertIn("deleted before commit", text)
+        self.assertIn("any seam that reaches the bug", text)
+        self.assertIn("needs-info", text)
+
+    def test_pr_evidence_pastes_real_output(self):
+        text = self.text("bt-pr/SKILL.md")
+        self.assertNotIn("using pseudocode", text)
+        self.assertIn("paste the command", text)
+        self.assertIn("trimmed real output", text)
+        self.assertIn("red then green", text)
+        self.assertIn("evidence_dir", text)
+
+    def test_to_spec_stories_and_children(self):
+        text = self.text("bt-to-spec/SKILL.md")
+        self.assertNotIn("extremely extensive", text)
+        self.assertNotIn("A LONG", text)
+        self.assertIn("one user story per distinct behaviour", text)
+        self.assertIn("filled in by `bt-to-tickets`", text)
+
+    def test_to_tickets_updates_children_and_sizes_by_limits(self):
+        text = self.text("bt-to-tickets/SKILL.md")
+        self.assertNotIn("Do NOT close or modify any parent issue.", text)
+        self.assertIn("gh issue edit <spec> --body-file", text)
+        self.assertIn("## Children", text)
+        self.assertIn("not by what fits a context window", text)
+        self.assertIn("one seam and one verify command", text)
+
+    def test_implement_order_is_self_check_verify_handoff(self):
+        text = self.text("bt-implement/SKILL.md")
+        self.assertLess(text.index("## Self-check"), text.index("## Verify"))
+        self.assertLess(text.index("## Verify"), text.index("## Handoff"))
+        self.assertIn("passing verify receipt", text)
+
+    def test_implement_spec_uses_batch_next_and_no_merger(self):
+        text = self.text("bt-implement-spec/SKILL.md")
+        self.assertNotIn("merger sub-agent", text)
+        self.assertIn("ticket.py batch next <spec>", text)
+        self.assertIn("150 words", text)
+        self.assertIn("no sub-agents", text)
+        self.assertIn("ticket.py merge <pr> --batch", text)
+
+    def test_triage_skill_is_a_procedure_with_named_references(self):
+        skill = self.text("bt-triage/SKILL.md")
+        self.assertLessEqual(len(skill.split()), 900, "the triage procedure must fit in one context")
+        for ref in ("ROLES.md", "EDGE-CASES.md"):
+            self.assertIn(ref, skill)
+            self.assertTrue((SKILLS / "bt-triage" / ref).exists(), f"{ref} missing")
+        roles = self.text("bt-triage/ROLES.md")
+        self.assertIn("needs-triage", roles)
+        self.assertIn("| Role in triage | Label", roles)
+        self.assertIn("wontfix", roles)
+        edge = self.text("bt-triage/EDGE-CASES.md")
+        self.assertIn("Quick state override", edge)
+        self.assertIn("Resuming a previous session", edge)
+        self.assertIn("This was generated by AI during triage.", skill)
+
+
 class EverySkillIsUsed(unittest.TestCase):
     """No dead skills: each one is reached from what agents load at the start."""
 

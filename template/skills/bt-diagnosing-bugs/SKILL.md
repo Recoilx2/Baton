@@ -2,11 +2,23 @@
 name: bt-diagnosing-bugs
 description: Diagnosis loop for hard bugs and performance regressions; finds the root cause, says whether the fix is a patch or a root fix, and whether the spec or rule itself is wrong. Use when asked to "diagnose" or "debug this"; when something is broken, throwing, failing or slow; at step 3 of the failure ladder (docs/agents/steps/failure-ladder.md), usually as a subagent; and at step 1 of a bug ticket (docs/agents/steps/bugs.md).
 ---
-<!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (compare with working code, condition polling). Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (compare with working code, condition polling). Regenerate when upstream changes. 2026-11-21: added a diagnose-only return contract for sub-agents, bounded loop search by the applicable types recorded in tried.md, and left attempt counting to ticket.py tried. -->
 
 # Diagnosing Bugs
 
 A discipline for hard bugs. Skip phases only when explicitly justified.
+
+## Diagnose-only mode
+
+When a caller runs this skill as a sub-agent (from `bt-triage` or a failure-ladder step, for example), diagnose and **return**; don't act. Apply no fixes, post no handoffs, file no tickets and run no `ticket.py` writes. Scratch work stays in `.work/tickets/<n>/` only when the caller gave you a ticket. Return **200 words or fewer**, in this order:
+
+1. **Reproduce:** the one command that goes red, with its redacted output showing the symptom.
+2. **Root cause:** the confirmed hypothesis and where the bad value or state starts.
+3. **Fix:** patch (stops the symptom) or root fix (removes the cause), and the change you would make.
+4. **Spec:** is the spec or rule wrong? Yes or no, with the line you checked.
+5. **Evidence:** the loop command and its output, plus the `tried.md` record of what you ruled out.
+
+Follow every phase below up to Phase 4, then stop before Phase 5's fix and Phase 6's cleanup. If the loop search is exhausted, return "stuck" with that record; the caller posts the handoff.
 
 When exploring the codebase, read `GLOSSARY.md` (if it exists) to get a clear mental model of the relevant modules, and check ADRs in the area you're touching.
 
@@ -22,7 +34,7 @@ If the redacted output is not enough to diagnose the bug, say so in a stuck hand
 
 - **No fix without a root cause.** A fix the confirmed hypothesis doesn't explain is a guess.
 - **Fix where it starts.** Trace the bad value or state back to its origin; never fix only where the error shows.
-- **Never repeat a failed fix.** Keep a tried-fixes list in `.work/tickets/<n>/tried.md`: what you changed, what you predicted, what happened. Check it before every attempt, and copy it into each `Ladder` note; `ticket.py tried <n> --file <f>` counts the attempts from the claim. After **3 failed fixes** it stops: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`).
+- **Never repeat a failed fix.** Keep a tried list in `.work/tickets/<n>/tried.md`: what you changed or tried, what you predicted, what happened. Read it before every attempt and copy it into each `Ladder` note. Post every failed fix with `python3 tools/agents/ticket.py tried <n> --file .work/tickets/<n>/tried.md`: the command numbers attempts from the claim, refuses a fourth and prints the stop message. The count comes from that command, not from you — never tally fixes yourself. On the refusal, stop: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`). In diagnose-only mode, return the list instead; no `ticket.py` writes.
 
 ## Phase 0: Keep the evidence
 
@@ -32,7 +44,7 @@ Before anything else, keep the failing logs and outputs, redacted: in the ticket
 
 **This is the skill.** Everything else is mechanical. If you have a **tight** pass/fail signal for the bug (one that goes red on _this_ bug), you will find the cause; bisection, hypothesis-testing, and instrumentation all just consume it. If you don't have one, no amount of staring at code will save you.
 
-Spend disproportionate effort here. **Be aggressive. Be creative. Refuse to give up.**
+Work through the loop types below in order. Keep building a loop until one is tight and red-capable, **or until each applicable loop type has been tried and recorded in `.work/tickets/<n>/tried.md`** — then the bug is stuck. That is the bound on effort: try each applicable type once, tighten it, record the result, and stop when they are exhausted. In diagnose-only mode, return "stuck" with that record instead of posting a handoff.
 
 ### Ways to construct one, in roughly this order
 
