@@ -15,18 +15,20 @@ read its logs: the owner is told if it halts (below), and a session over its
 
 **Implementer** (a relay session gets the job "Run the batch on spec #n"):
 
-1. Follow `bt-implement-spec`: one ticket per worktree, frontier first
-   (tickets with no open blockers). `ticket.py batch next <spec>` lists the
-   frontier and the free slots.
-2. For each ticket: `steps/build.md` steps 1–9, with the batch branch as
+1. Follow `bt-implement-spec`: one ticket per worktree, frontier first.
+   `ticket.py batch next <spec>` lists the frontier (tickets with no open
+   blockers) and the free slots; start only what it lists. `claim` enforces
+   the parallel cap, so don't estimate it yourself.
+2. For each ticket: `steps/build.md` steps 1–10, with the batch branch as
    Base and as the PR's base.
 3. When verify has passed on the PR's head (a passing `job.py` receipt), merge
    your own ticket's PR
-   (never another implementer's) with `ticket.py merge <pr> --batch`. If a
-   sibling merged first, `merge` brings the batch branch in itself (clean
-   merge, same diff, verify green). If it refuses (conflict, changed diff or
-   failing verify): `git fetch`, `git merge origin/<batch>`, resolve,
-   re-verify, push, update the PR body's `Probes:` line, and run `merge` again.
+   (never another implementer's) with `ticket.py merge <pr> --batch`.
+   `merge --batch` runs verify itself: it brings the batch branch in only when
+   the merge is clean, the diff is unchanged and verify is green. If it
+   refuses (conflict, changed diff or failing verify): `git fetch`,
+   `git merge origin/<batch>`, resolve, re-verify, push, update the PR body's
+   `Probes:` line, and run `merge` again. After any fix, verify again.
    If `merge` stops after GitHub merged the PR, run it again; it finishes the
    bookkeeping.
 4. A stuck ticket stops only its dependants; carry on with the rest. A
@@ -38,6 +40,12 @@ read its logs: the owner is told if it halts (below), and a session over its
    ticket that hit the failure ladder already has its `stuck` one. Post a
    handoff only on tickets still `in-progress`. Then tell the orchestrator with
    `ticket.py note <spec> --keyword "Batch report" --file <report>`.
+
+**No sub-agents in this harness:** build the frontier tickets one at a time,
+not in parallel. The relay starts a fresh session for each `Build #n` job it
+gets from `next`, with its own `AGENT_SIGNATURE`; each session does one ticket
+through `steps/build.md` and merges its own PR. Never carry several tickets in
+one context.
 
 **Orchestrator, at the end:**
 

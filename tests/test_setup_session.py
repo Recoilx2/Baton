@@ -782,12 +782,13 @@ class SmokeExtras(SmokeBase):
 # ---------------------------------------------------------------- docs: bt-work row, report, README, profiles
 
 class Docs(unittest.TestCase):
-    def test_bt_work_starting_any_session_row_points_at_extras(self):
-        row = next(l for l in (TPL / "skills/bt-work/SKILL.md").read_text().splitlines() if l.startswith("| Starting any session"))
-        self.assertIn("setup.py check --quick", row)
-        self.assertIn("Extras", row)
-        self.assertIn("docs/agents/project.md", row)
-        self.assertIn("your role", row)
+    def test_bt_work_session_start_points_at_extras(self):
+        text = (TPL / "skills/bt-work/SKILL.md").read_text()
+        block = " ".join(text.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
+        self.assertIn("setup.py check --quick", block)
+        self.assertIn("Extras", block)
+        self.assertIn("docs/agents/project.md", block)
+        self.assertIn("your role", block)
 
     def test_setup_report_ends_with_open_a_fresh_session(self):
         report = (TPL / "docs/agents/templates/report.md").read_text()

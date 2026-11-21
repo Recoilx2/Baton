@@ -29,7 +29,7 @@
     },
     "implementer-start": {
       "who": "implementer",
-      "doc": "AGENTS.md",
+      "doc": "skills/bt-work/SKILL.md",
       "skills": [
         "bt-work"
       ],
