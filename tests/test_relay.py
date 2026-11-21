@@ -20,6 +20,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, SIG_CC, SIG_OC, SLICE, TPL, load, ticket  # noqa: E402
@@ -38,6 +39,7 @@ import json, os, sys, time
 prompt_file, outdir = sys.argv[1], sys.argv[2]
 n = len([f for f in os.listdir(outdir) if f.startswith("run-")]) + 1
 json.dump({"env_sig": os.environ.get("AGENT_SIGNATURE"), "path": os.environ.get("PATH"),
+           "gh_log": os.environ.get("BATON_GH_LOG"),
            "prompt": open(prompt_file).read(), "cwd": os.getcwd()}, open(os.path.join(outdir, f"run-{n}.json"), "w"))
 print("CHILD-STDOUT-MARKER"); print("CHILD-STDERR-MARKER", file=sys.stderr)
 codes = os.path.join(outdir, "codes")
@@ -498,6 +500,15 @@ class RelayLoop(RelayBase):
         self.assertEqual(rec["env_sig"], "implementer#1", "old long --as is stripped to the identity")
         self.assertEqual(rec["path"].split(os.pathsep)[0], str(self.proj / "tools/agents/guard"))
         self.assertEqual(Path(rec["cwd"]).resolve(), self.proj.resolve())
+
+    def test_the_relay_passes_the_gh_log_variable_to_its_sessions(self):
+        log = str(self.tmp / "session-gh.log")
+        with mock.patch.dict(os.environ, {"BATON_GH_LOG": log}):
+            self.plan()
+            self.session(lambda n: self.say_progress())
+            self.assertEqual(self.relay("--once")[0], 0)
+        self.assertEqual(self.record()["gh_log"], log,
+                         "relay sessions must log to the pilot's gh log too")
 
     def test_the_role_table_names_the_model_and_supplies_model_args(self):
         wrapper = self.tmp / "role_harness.py"
