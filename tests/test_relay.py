@@ -1454,3 +1454,10 @@ class JobHelper(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkingDirectory(unittest.TestCase):
+    def test_child_env_points_pwd_at_the_project_root(self):
+        # OpenCode's shell tool starts in $PWD, so a session must not inherit the launcher's.
+        env = relay.child_env(Path("/ws/demo"), "implementer#1", base={"PATH": "/usr/bin", "PWD": "/elsewhere"})
+        self.assertEqual(env["PWD"], "/ws/demo")

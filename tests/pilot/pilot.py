@@ -323,6 +323,7 @@ def run(a) -> int:
     guard = str(repo / "tools/agents/guard")
     env["PATH"] = os.pathsep.join([guard] + [d for d in env.get("PATH", "").split(os.pathsep) if d])
     env["AGENT_SIGNATURE"] = "orchestrator"
+    env["PWD"] = str(repo)          # OpenCode's shell tool starts in $PWD, not the process's working dir
     env["BATON_GH_LOG"] = str(log)
     (folder / "command.txt").write_text(" ".join(shlex.quote(w) for w in argv) + "\n")
     rc, wall = run_session(argv, repo, env, folder / "session.log", parse_duration(a.timeout))
