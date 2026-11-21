@@ -34,9 +34,11 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
    repeat while it says "running"), then `job.py tail verify -n 40` and read
    the output; new warnings count as failures. Only a passing receipt for the
    PR head counts. No sleep or
-   `pgrep` loops. For a bug fix, prove the test can fail: commit the failing
-   test, run `job.py verify` on it (the failure is recorded), then commit the
-   fix and verify again; `handoff done` needs both receipts. Paste the real command output in
+   `pgrep` loops. For a bug ticket only, prove the test can fail: commit the
+   failing test, run `job.py verify` on it (the failure is recorded), then
+   commit the fix and verify again; `handoff done` needs both receipts unless
+   `--no-red-proof '<why>'` (the owner sees it in `report`). A fix needs no
+   failing receipt. Paste the real command output in
    the PR's Evidence (a signed comment if long; committed only if `evidence_dir`
    is set) and the handoff's Proof. After any fix — a self-check finding, a
    review finding or a base merge — verify again. Unexpected failure →

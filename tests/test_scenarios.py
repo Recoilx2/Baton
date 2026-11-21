@@ -2281,7 +2281,7 @@ class VerifyReceiptsAndCounters(Sim):
 
 
 class BugFixProof(Sim):
-    """Contract 6.3: a bug or fix must prove its new test can fail before handoff done."""
+    """Contract 6.3: a bug must prove its new test can fail before handoff done."""
 
     FIX = """Type: fix
 Part of: #1
@@ -2354,8 +2354,15 @@ Other stages.
         return handoff("done", pr, state=f"branch {self.g.items[pr]['headRefName']} @ "
                                         f"{self.g.heads[self.g.items[pr]['headRefName']]}")
 
-    def test_done_handoff_on_a_fix_needs_a_failing_test_receipt(self):
+    def test_done_handoff_on_a_fix_needs_no_failing_test_receipt(self):
         n = self.filed(self.FIX, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"], "a fix may be docs or config")
+
+    def test_done_handoff_on_a_bug_needs_the_same_proof(self):
+        n = self.filed(self.BUG, "Chapters regress")
         pr, branch, test_sha = self.branch_with_test_then_fix(n)
         (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
         with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof") as cm:
@@ -2363,24 +2370,15 @@ Other stages.
         msg = str(cm.exception)
         self.assertIn("Commit the failing test first, run `python3 tools/agents/job.py verify` "
                       "(it fails, and that's recorded), then commit the fix and verify again.", msg)
+        self.assertIn("--no-red-proof '<why>'; the owner sees it", msg)
         self.assertIn(branch, msg)
         self.assertEqual(self.status(n), ["in-progress"], "the refusal wrote nothing")
         self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
         self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
         self.assertEqual(self.status(n), ["needs-review"])
 
-    def test_done_handoff_on_a_bug_needs_the_same_proof(self):
-        n = self.filed(self.BUG, "Chapters regress")
-        pr, _, test_sha = self.branch_with_test_then_fix(n)
-        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
-        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
-            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
-        self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
-        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
-        self.assertEqual(self.status(n), ["needs-review"])
-
     def test_a_failing_receipt_must_change_a_test_file_after_the_base(self):
-        n = self.filed(self.FIX, "Chapters regress")
+        n = self.filed(self.BUG, "Chapters regress")
         pr, branch, test_sha = self.branch_with_test_then_fix(n)
         d = self.tmp / "workspace/demo/.git/baton/receipts"
         (d / f"{test_sha}.json").unlink()
@@ -2411,6 +2409,28 @@ Other stages.
         pr = self.claim_and_pr(2, handoff_now=False)
         self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_no_red_proof_handoff_is_recorded_and_shown_in_report(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)),
+                "--no-red-proof", "test and fix share one commit")
+        self.assertEqual(self.status(n), ["needs-review"])
+        self.assertIn("No red proof: test and fix share one commit",
+                      self.g.items[n]["comments"][-1]["body"])
+        self.cc("report")
+        self.assertIn(f"#{n} handed off without red proof: test and fix share one commit",
+                      self.last_output)
+        self.assertIn("## Waiting on you", self.last_output)
+
+    def test_no_red_proof_needs_a_reason(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        with self.assertRaisesRegex(ticket.ContractError, "--no-red-proof needs a reason"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)), "--no-red-proof", "  ")
+        self.assertEqual(self.status(n), ["in-progress"])
 
 
 class DecisionDoorsAndReports(Sim):
@@ -2480,7 +2500,12 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(src/engine.py\\)"):
             self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "OPEN")
-        self.g.raw_comment(pr, "Approved: checked the engine change")
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved: checked the engine change")   # a variant is not enough
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "APPROVED.\n\nI checked the engine change myself.")
         self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assert_clean()
@@ -2502,6 +2527,51 @@ class DecisionDoorsAndReports(Sim):
         self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
+    def test_only_the_orchestrator_may_record_the_owners_words(self):
+        self.plan()
+        self.g.commit(SPEC_BRANCH)
+        pr = self.g.open_pr("orchestrator PR", pr_body(2, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.oc("review", str(pr), "start")
+        with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator may record"):
+            self.oc("review", str(pr), "approved", "--head", self.head_of(pr),
+                    "--file", self.file("Reviewed it."), "--owner", "the owner said ship")
+        self.assertFalse(ticket.keyword_comments(self.g.items[pr]["comments"], "Approved"))
+
+    def test_a_gated_pr_does_not_jam_the_orchestrator_queue(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        decision = self.file_decision("two-way")
+        job = self.next_for(SIG_CC, "orchestrator")
+        self.assertIn(f"Decide #{decision}", job)
+        self.assertNotIn(f"Merge PR #{pr}", job)
+
+    def test_a_gated_pr_is_listed_as_waiting_on_the_owner(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        err = StringIO()
+        with redirect_stderr(err):
+            self.cc("next", "--role", "orchestrator")
+        self.assertIn(f"PR #{pr}", err.getvalue())
+
+    def test_owner_gate_refusal_says_only_the_owner_posts_the_comment(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub") as cm:
+            self.cc("merge", str(pr))
+        msg = str(cm.exception)
+        self.assertIn("a comment `Approved` on the PR page", msg)
+        self.assertIn("as the orchestrator", msg)
+        self.assertNotIn("unsigned comment starting", msg)
+
     def test_owner_review_path_applies_in_a_batch(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         self.plan()
@@ -2510,7 +2580,7 @@ class DecisionDoorsAndReports(Sim):
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = target
         self.g.items[pr]["files"] = ["src/engine.py"]
-        with self.assertRaisesRegex(ticket.ContractError, "Batches need it too"):
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
             self.oc("merge", str(pr), "--batch")
         self.assertEqual(self.g.items[pr]["state"], "OPEN")
 
@@ -2527,7 +2597,7 @@ class DecisionDoorsAndReports(Sim):
         self.assertEqual(ticket.lint_pr(body, files=["web/package.json"]), [])
         with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(web/package.json\\)"):
             self.cc("merge", str(pr))
-        self.g.raw_comment(pr, "Approved: widget exists and is maintained")
+        self.g.raw_comment(pr, "Approved.\n\nWidget exists and is maintained.")
         self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assert_clean()
@@ -2564,6 +2634,26 @@ class DecisionDoorsAndReports(Sim):
         self.assertIn(f"o/demo/pull/{pr}", out)
         self.assertIn("Verify: pass on", out)
         self.assertEqual(out.count("Verify: pass on"), 1)
+
+    def test_report_reads_lists_from_the_copy_without_graphql(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.g.list_calls = 0
+        self.cc("report")
+        self.assertEqual(self.g.list_calls, 0)
+        self.assertIn("## Merged since the last Report", self.last_output)
+
+    def test_a_corrupt_copy_does_not_stop_next(self):
+        self.plan()
+        n = self.file_decision("two-way")
+        p = self.tmp / "workspace/demo/.work/baton/mirror.sqlite3"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not a sqlite database")
+        with redirect_stderr(StringIO()):
+            job = self.next_for(SIG_CC, "orchestrator")
+        self.assertIn(f"Decide #{n}", job)
 
 
 if __name__ == "__main__":

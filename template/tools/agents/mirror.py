@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -21,6 +22,7 @@ SCHEMA = "1"             # bump to force a rebuild when the table layout changes
 INTERVAL = "&per_page=100"
 SKEW_SECONDS = 120       # re-read a little before last_sync; upserts are idempotent
 UNCHANGED = "unchanged"  # the conditional probe answered 304
+NOT_MODIFIED = re.compile(r"^HTTP/\S+ 304\b", re.M)  # only a status line, never a header value
 
 PROBE = "repos/{repo}/issues?state=all&sort=updated&direction=desc&per_page=1"
 ISSUES = "repos/{repo}/issues?state=all&sort=updated&direction=asc"
@@ -152,7 +154,7 @@ def probe(runner, repo: str, root: Path | None = None, local: bool = False) -> P
     url = PROBE.format(repo=repo)
     code, out, err = runner.run_result(["gh", "api", "-i", "-H", f"If-None-Match: {tag}", url])
     if code != 0:
-        if "304" in err or "304" in out:
+        if NOT_MODIFIED.search(out):
             return Probe(tag, tag, UNCHANGED)
         raise MirrorError(f"tracker probe failed: {err.strip() or out.strip()}")
     head, _, body = out.partition("\n\n")
@@ -171,31 +173,41 @@ def probe(runner, repo: str, root: Path | None = None, local: bool = False) -> P
 
 
 def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
-    """Refresh the shared copy under a write lock; other processes wait, then
-    read. The first run (or an empty copy) is a full fetch; later runs fetch
-    only deltas since the last sync. GitHub stays authoritative."""
+    """Refresh the shared copy. Network reads happen before the write lock, so
+    a large first fetch cannot hold other agents up; the rows are then upserted
+    under BEGIN IMMEDIATE, which is safe even if two processes fetched at once.
+    GitHub stays authoritative."""
     path = mirror_path(root or runner.cwd)
     conn = _connect(path)
     try:
-        conn.execute("BEGIN IMMEDIATE")       # one writer at a time
+        conn.execute("BEGIN IMMEDIATE")
         _schema(conn)
         empty = not conn.execute("SELECT 1 FROM issues LIMIT 1").fetchone()
-        p = probe(runner, repo, root=root)
-        if hasattr(runner, "_baton_probe"):
-            del runner._baton_probe       # a later sync must probe again, not reuse this answer
-        if p.stamp is UNCHANGED and not empty:
-            conn.commit()
-            return Mirror(path)
+        synced = _meta(conn, "synced") == "1"
         last = _meta(conn, "last_sync")
-        full = empty or not last
-        since = ""
-        if not full:
-            t = dt.datetime.fromisoformat(last.replace("Z", "+00:00")) - dt.timedelta(seconds=SKEW_SECONDS)
-            since = t.isoformat().replace("+00:00", "Z")
-        stop = since or last                  # pulls have no `since`: page until older than the last sync
-        issues = _get(runner, ISSUES.format(repo=repo), since)
-        comments = _get(runner, COMMENTS.format(repo=repo), since)
-        pulls = _get(runner, PULLS.format(repo=repo), stop_before=stop)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    p = probe(runner, repo, root=root)
+    if hasattr(runner, "_baton_probe"):
+        del runner._baton_probe           # a later sync must probe again, not reuse this answer
+    if p.stamp is UNCHANGED and (synced or not empty):
+        return Mirror(path)
+    full = empty or not last
+    since = ""
+    if not full:
+        t = dt.datetime.fromisoformat(last.replace("Z", "+00:00")) - dt.timedelta(seconds=SKEW_SECONDS)
+        since = t.isoformat().replace("+00:00", "Z")
+    stop = since or last                  # pulls have no `since`: page until older than the last sync
+    issues = _get(runner, ISSUES.format(repo=repo), since)
+    comments = _get(runner, COMMENTS.format(repo=repo), since)
+    pulls = _get(runner, PULLS.format(repo=repo), stop_before=stop)
+    conn = _connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
         for r in issues:
             conn.execute("INSERT INTO issues VALUES(?, ?, ?, ?) ON CONFLICT(number) DO UPDATE SET "
                          "data=excluded.data, updated_at=excluded.updated_at, is_pr=excluded.is_pr",
@@ -211,6 +223,7 @@ def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
                          (r["number"], json.dumps(r), r.get("updated_at") or ""))
         _set_meta(conn, "etag", p.etag)
         _set_meta(conn, "last_sync", p.stamp[1] if p.stamp not in (UNCHANGED, ()) else "")
+        _set_meta(conn, "synced", "1")
         conn.commit()
     except Exception:
         conn.rollback()
