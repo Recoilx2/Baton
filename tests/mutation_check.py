@@ -167,7 +167,7 @@ MUTATIONS = [
     ("small-fixes open to anyone", T, 'ctx.need_role("orchestrator", "set up the Small fixes spec")', "pass"),
     ("small-fixes records nothing", T, 'cfg["small_fixes_spec"] = n', 'cfg["small_fixes_spec"] = None'),
     ("small-fixes makes no branch", T, "    cmd_integration(ctx, argparse.Namespace(spec=n))\n    pj =", "    pj ="),
-    ("ship deletes the standing branch", T, "        if head != standing_branch(ctx):", "        if True:"),
+    ("ship deletes the standing branch", T, "        if head == standing_branch(ctx) or keep:", "        if keep:"),
     ("setup doesn't ask for the Small fixes spec", S, 'rep.warn("small_fixes_spec not set', 'rep.ok("small_fixes_spec not set'),
     ("evidence committed by default", P, '"evidence_dir": null', '"evidence_dir": "evidence"'),
     ("small fixes spec preset", P, '"small_fixes_spec": null', '"small_fixes_spec": 1'),

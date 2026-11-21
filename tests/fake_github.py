@@ -37,6 +37,10 @@ class FakeGitHub:
         self.scratch: dict[str, dict] = {}        # scratch worktrees made by `merge`
         self.probes = 0                           # cheap `issues?sort=updated` calls answered
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
+        self.auto_close = True                    # GitHub closes 'Closes #n' on a main merge
+        self.checks_code = 0                      # gh pr checks exit code (8 = no checks reported)
+        self.checks_err = ""                      # stderr from a failed gh pr checks
+        self.fetch_fails = False                  # make `git fetch origin <base> <head>` fail
 
     # clock -----------------------------------------------------------------
     def iso(self) -> str:
@@ -113,6 +117,17 @@ class FakeGitHubRunner(ticket.Runner):
         super().__init__(Path("/nonexistent/demo"), dry_run)
         self.gh = gh
 
+    def run_result(self, args, input=None):
+        """The runner's code/stdout/stderr view, used by failing_checks and the
+        guarded fetch in merge. The fake's run() answers, or raises, as gh/git do."""
+        g = self.gh
+        if args[:3] == ["gh", "pr", "checks"]:
+            return g.checks_code, "" if g.checks_code else self.run(args), g.checks_err
+        try:
+            return 0, self.run(args, input=input), ""
+        except ticket.ContractError as e:
+            return 1, "", str(e)
+
     def ok(self, args: list[str]) -> bool:
         if args[:2] == ["git", "rev-parse"]:
             ref = args[-1]
@@ -149,6 +164,8 @@ class FakeGitHubRunner(ticket.Runner):
             return ""
         if args[0] == "git":
             if args[1] == "fetch":
+                if g.fetch_fails:
+                    raise ticket.ContractError("fatal: unable to access origin: authentication failed")
                 return ""
             if args[1] == "-C" and args[3:] == ["status", "--porcelain"]:
                 return self.gh.dirty
@@ -306,7 +323,7 @@ class FakeGitHubRunner(ticket.Runner):
             g.commit_time[sha] = g.iso()
             p.update(state="MERGED", mergeCommit={"oid": sha}, mergedAt=g.iso())
             # GitHub closes "Closes #n" issues only on merges into the default branch.
-            if p["baseRefName"] == "main":
+            if p["baseRefName"] == "main" and g.auto_close:
                 for r in ticket.closing_refs(p["body"]):
                     g.items[r]["state"], g.items[r]["stateReason"] = "CLOSED", "COMPLETED"
             return ""

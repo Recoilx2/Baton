@@ -189,6 +189,42 @@ class Comments(unittest.TestCase):
         self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))
 
 
+class ChecksAndOutput(unittest.TestCase):
+    """CI checks fail closed, and subprocess output is decoded without crashing."""
+
+    class StubRunner:
+        def __init__(self, code, out, err=""):
+            self.code, self.out, self.err = code, out, err
+
+        def run_result(self, args, input=None):
+            return self.code, self.out, self.err
+
+    def checks(self, code, out, err=""):
+        ctx = argparse.Namespace(r=self.StubRunner(code, out, err))
+        return ticket.failing_checks(ctx, 7)
+
+    def test_no_checks_reported_is_green(self):
+        self.assertEqual(self.checks(8, ""), [])
+        self.assertEqual(self.checks(0, "[]"), [])
+        self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "pass"}]'), [])
+
+    def test_a_failed_checks_call_is_refused(self):
+        for code, out, err in ((1, "", "gh: authentication required"), (1, "", ""), (0, "", ""),
+                               (0, "<html>not json</html>", ""), (0, '"a string"', "")):
+            with self.subTest(code=code, out=out, err=err):
+                with self.assertRaisesRegex(ticket.ContractError,
+                                            r"couldn't read CI checks for PR #7: .+\. Fix gh auth or the network, then rerun\."):
+                    self.checks(code, out, err)
+
+    def test_failing_checks_are_reported(self):
+        self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])
+
+    def test_runner_replaces_non_utf8_bytes(self):
+        r = ticket.Runner(Path("."))
+        out = r.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'caf\\xe9\\n')"])
+        self.assertEqual(out, "caf\ufffd\n")
+
+
 class Guard(unittest.TestCase):
     def test_refusals(self):
         self.assertTrue(guard.refusal(["pr", "merge", "12"]))
@@ -229,6 +265,16 @@ class Fixes(unittest.TestCase):
     def test_mixed_timestamp_formats(self):
         a, b = ticket.to_time("2026-11-13T15:00:00Z"), ticket.to_time("2026-11-13T11:30:00-04:00")
         self.assertGreater(b, a, "11:30 Toronto (15:30 UTC) is later than 15:00 UTC")
+
+    def test_audit_flags_a_merge_whose_final_head_was_never_approved(self):
+        head = "a" * 40
+        pr = {"number": 9, "state": "MERGED", "mergedAt": "2026-01-02T00:00:00Z", "headRefOid": "b" * 40,
+              "baseRefName": "main", "headRefName": "ticket/2-x", "body": "", "comments": [
+                  {"body": f"Approved\n\nHead: {head}\n\n— {SIG_CC}", "createdAt": "2026-01-01T00:00:00Z"}]}
+        found = {c for c, _ in ticket.audit_pr(pr, {}, "main", "orchestrator")}
+        self.assertIn("approval-stale", found)
+        pr["headRefOid"] = head
+        self.assertNotIn("approval-stale", {c for c, _ in ticket.audit_pr(pr, {}, "main", "orchestrator")})
 
     def test_guard_bypasses_closed(self):
         for argv in (["-R", "o/r", "pr", "merge", "5"], ["--repo=o/r", "issue", "close", "5"],
@@ -690,6 +736,17 @@ class BaseMergeWithRealGit(unittest.TestCase):
         with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
             self.merge(verify="false")
         self.assertEqual(self.remote_head(), head)
+
+    def test_a_non_utf8_diff_still_compares_patch_ids(self):
+        git("checkout", "-q", "ticket/2-x", cwd=self.clone)
+        (self.clone / "latin.txt").write_bytes(b"caf\xe9\n")
+        self.commit("ticket", "latin-1 file")
+        git("push", "-q", "origin", "ticket/2-x", cwd=self.clone)
+        git("checkout", "-q", "main", cwd=self.clone)
+        self.base_moves("b.txt", "b\n", "bb\n")
+        (new, pid), old = self.merge()
+        self.assertTrue(pid, "the replacement-character diff still has a stable patch-id")
+        self.assertNotEqual(new, old)
 
     # -- the audit's base-merged-unverified check ---------------------------
     def rev(self, ref):

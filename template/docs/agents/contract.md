@@ -89,7 +89,7 @@ Allowed moves (anything else is refused):
 | Claim | `ticket.py claim <n>` |
 | Hand off (claimant only) | `ticket.py handoff <n> --file handoff.md` |
 | Other status moves | `ticket.py set <n> <status> --note "<why>" [--owner "<owner's words>"]` |
-| Review | `ticket.py review <pr> start`, then `approved` or `changes --file findings.md` |
+| Review | `ticket.py review <pr> start`, then `approved --head <sha> --file evidence.md` or `changes --file findings.md` (`--head` is the commit you read, 7+ characters) |
 | Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` |
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
@@ -178,8 +178,9 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
     brings the base in itself (below) instead of refusing;
   - every `Closes` ticket is `needs-review`, and none is a spec;
   - the latest review is `Approved`, after any `Changes requested`, for the
-    PR's current head commit (`approved` records it; a later push needs a new
-    approval).
+    PR's current head commit (`approved --head <sha>` names the commit the
+    reviewer read, 7+ characters; it refuses if the head moved, and a later
+    push needs a new approval).
 - **Approval survives a clean base merge.** When the PR's branch is behind its
   base, `merge` (any PR: into an integration branch, a batch branch or
   `main`) merges the base into the branch in a scratch worktree, never the

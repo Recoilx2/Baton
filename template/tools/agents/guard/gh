@@ -106,7 +106,7 @@ def refusal(argv: list[str]) -> str | None:
     if group == "pr" and verb == "merge":
         return "merge with `ticket.py merge <pr>` (checks approval, base and fast-forward)"
     if group == "pr" and verb == "review" and ("--approve" in rest or "-a" in rest):
-        return "review with `ticket.py review <pr> approved`; self-approval fails on one shared account"
+        return "review with `ticket.py review <pr> approved --head <sha>`; self-approval fails on one shared account"
     if group == "issue" and verb == "close":
         return "close with `ticket.py close <n>` (applies the close rule for the ticket's type)"
     if group in ("issue", "pr") and verb == "comment":
