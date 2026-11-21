@@ -27,7 +27,7 @@ Put one level on every finding:
 | Reviewer sub-agent | Fresh reviewer in `docs/agents/steps/review.md` | Base ref, diff and tickets from the orchestrator's brief | Nobody: return findings |
 | Batch / integration | Whole batch or integration branch | Target's branch point; each ticket in the batch | `.work/reviews/<pr>/` if no single ticket |
 
-A sub-agent starts fresh and never starts sub-agents. Inside one, run all three briefs inline, one after another, using SECTIONS.md; judge Spec from the ticket and diff, not memory of building it. In a reviewer sub-agent, use the brief's inputs (diff file, ticket(s) or spec, base ref, scratch worktree, scratch path) instead of `gh pr view`, `gh issue view` and `ticket.py`; make no `gh` or `ticket.py` writes and post nothing.
+A sub-agent starts fresh and never starts sub-agents. Inside one, run all three briefs inline, one after another, using SECTIONS.md; judge Spec from the ticket and diff, not memory of building it. In a reviewer sub-agent, use the brief's inputs (diff file, ticket(s) or spec, base ref, scratch worktree, scratch path) instead of `gh pr view`, `gh issue view` and `ticket.py`; make no `gh` or `ticket.py` writes and post nothing. Paste the ticket's or spec's body into the brief; a sub-agent may not be able to read GitHub.
 
 ## Process
 

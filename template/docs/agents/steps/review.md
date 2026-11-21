@@ -14,6 +14,8 @@
      aren't evidence;
    - a scratch path for findings (`.work/tickets/<n>/findings.md`;
      `.work/reviews/<pr>/` for a batch or spec review with no single ticket).
+   - Paste the ticket's or spec's body into the brief; a sub-agent may not be
+     able to read GitHub.
 
    The reviewer runs `bt-code-review` inline — Standards, Spec and Fit, one
    after the other — and returns 200 words or fewer, with verify as one line.
