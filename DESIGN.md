@@ -104,6 +104,56 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Built for how LLMs work: code enforces, counts and triggers (2026-11-21,
+  contract 6.0).** MAJOR: it changes signatures, who verifies, and how models
+  are chosen. An audit against Anthropic's agent guidance (building effective
+  agents, context engineering, long-running harnesses, prompting best
+  practices), context-rot research (Chroma, Lost in the Middle, NoLiMa, RULER)
+  and instruction-count research (IFScale) found Baton still leaning on things
+  LLMs do badly: certifying their own "done", counting, tracking effort, and
+  judging how full their context is. Current models (Opus 4.7+, Sonnet 5.5,
+  Haiku 5.5, most non-Claude models) get no token count from the API at all.
+  Owner decisions (2026-11-21):
+  - **The model never certifies, counts or keeps time.**
+    - `job.py verify` runs the project's verify command and records a receipt
+      for the commit. `handoff done` and every `merge` need a passing receipt
+      for the exact head, or `merge` runs verify itself. The `Probes` word
+      "green" is no longer a gate.
+    - `ticket.py tried` counts failed fixes from the claim and stops at three.
+    - `claim` enforces `max_parallel_implementers`; `batch next` prints the
+      frontier and free slots; `batch end` computes N/N.
+    - Lint sizes tickets (`ticket_limits`: acceptance criteria, Touches)
+      instead of "fits one context window".
+  - **Duties come from `next`, on work events.** Housekeeping after a ship or
+    batch end, a retro after a ship, and "Restart due" after
+    `restart_after_jobs` merges and verdicts since the orchestrator's last
+    Report. Context stays small by structure: fresh sub-agents with short
+    briefs and returns of 200 words or fewer, a fresh reviewer every time, and
+    restarts named by code.
+  - **Signatures carry the role only** (`— orchestrator`, `— implementer#2`).
+    Old long signatures still parse. Models live in one place, the
+    `project.json` `roles` table (harness, model, effort, `model_args`,
+    `agent_file` per role, reviewer included). `check --quick` prints them, so
+    every session tells the owner which models are in use. Effort is
+    `default` where a harness can't set it or setup couldn't prove it. An
+    unavailable model halts the relay; there is no silent fallback.
+  - **Setup is a skill that researches and proves any harness**
+    (`setup/SKILL.md`). Baton can't carry a table for every CLI, so the setup
+    session finds and tests headless launch, model, effort, sub-agent
+    definitions, model proof, guard, allowlist, signature and logs, quoting
+    evidence. `harnesses/*.md` is a cache of what earlier setups proved. A
+    trial with a free model (OpenCode, hy4-flash-free) did this from a bare
+    prompt in about three minutes, proving model, variant and sub-agent files
+    from session exports.
+  - **No outside skills.** Matt Pocock's `codebase-design`, `wait-what` and
+    `writing-for-agents` are forked as `bt-` skills. Skill references name the
+    file path instead of one harness's "Skill tool".
+  - **Shorter briefs per reader.** `bt-code-review` is a thin coordinator over
+    `SECTIONS.md`, one brief per section with a worked finding.
+    `bt-diagnosing-bugs` has a diagnose-only mode with a bounded "stuck".
+    `bt-triage` loads its reference files only when needed. Handoff, PR and
+    report templates show a filled example, and PR evidence pastes real output
+    instead of pseudocode.
 - **Fail closed, and a git guard on PATH (2026-11-21, contract 5.3).** MINOR.
   Fixes from a pre-deployment review. The rule behind them: when a check can't
   tell, it refuses.

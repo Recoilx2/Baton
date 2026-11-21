@@ -6,7 +6,7 @@ marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke -
 
 ## Launch (interactive)
 
-`AGENT_SIGNATURE="orchestrator · OpenCode · <Model>" PATH="$PWD/tools/agents/guard:$PATH" opencode`
+`AGENT_SIGNATURE=orchestrator PATH="$PWD/tools/agents/guard:$PATH" opencode`
 [verified: `opencode --help` shows `opencode <subcommand> [flags] [<directory>]`; the guard recipe is Baton's own].
 
 ## Headless command
