@@ -92,7 +92,7 @@ def gh_read(fn, *args, **kw):
 class Files:
     def __init__(self, root: Path, ident: str):
         self.root, self.ident = root, ident
-        d = job.state_dir(root, "relay")
+        d = job.state_dir(root, "relay", per_worktree=False)
         self.pid, self.stop, self.state = (d / f"{ident}.{x}" for x in ("pid", "stop", "state"))
         self.work = root / ".work" / "relay" / ident
 
@@ -217,10 +217,15 @@ class Watch:
         self.issues, self.branches = list(dict.fromkeys(issues)), list(dict.fromkeys(branches))
 
 
+def ticket_branch(n: int, issue: dict) -> str:
+    """The branch this ticket's work is on: `claim` reuses the first Claimed note's branch."""
+    return ticket.claimed_branch(issue.get("comments") or []) or f"ticket/{n}-{ticket.slug(issue['title'])}"
+
+
 def watch_for(ctx, job_text: str) -> Watch | None:
     if m := re.match(r"(?:Build|Resume) #(\d+)", job_text):
         n = int(m.group(1))
-        return Watch([n], [f"ticket/{n}-{ticket.slug(ctx.issue(n)['title'])}"])
+        return Watch([n], [ticket_branch(n, ctx.issue(n))])
     if m := re.match(r"Merge PR #(\d+) into (\S+?):", job_text):
         pr = ctx.pr(int(m.group(1)))
         return Watch(ticket.closing_refs(pr["body"]), [m.group(2).rstrip(".")])
@@ -230,7 +235,7 @@ def watch_for(ctx, job_text: str) -> Watch | None:
                              "number,title,comments"]) or []
         members = [i for i in issues if ticket.active_batch(i["comments"], ctx.orch) == target]
         return Watch([spec] + [i["number"] for i in members],
-                     [target] + [f"ticket/{i['number']}-{ticket.slug(i['title'])}" for i in members])
+                     [target] + [ticket_branch(i["number"], i) for i in members])
     return None
 
 
@@ -466,7 +471,7 @@ def cmd_start(ctx, a) -> int:
 
 
 def relay_files(root: Path) -> list[Path]:
-    return sorted(job.state_dir(root, "relay").glob("*.state"))
+    return sorted(job.state_dir(root, "relay", per_worktree=False).glob("*.state"))
 
 
 def ident_arg(a) -> str | None:

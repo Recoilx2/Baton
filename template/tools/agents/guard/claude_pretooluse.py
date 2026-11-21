@@ -20,9 +20,11 @@ guard = importlib.util.module_from_spec(spec)
 loader.exec_module(guard)
 
 SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
-WRAPPERS = {"env", "command", "exec", "sudo", "xargs", "nohup", "nice", "time", "timeout"}
+WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "nice", "time"}
 SHELLS = {"bash", "sh", "dash", "zsh"}
-WRAPPER_VALUE_FLAGS = {"-u", "--user", "-n", "-X", "-P", "-t", "-s", "--max-args", "--max-procs", "--signal"}
+WRAPPER_VALUE_FLAGS = {"-u", "--user", "-n", "-X", "-t", "--max-args", "--max-procs"}
+TIMEOUT_VALUE_FLAGS = {"-s", "-k", "--signal", "--kill-after"}
+XARGS_VALUE_FLAGS = {"-I", "-n", "-P", "-d", "-L"}
 
 
 def _tokens(command: str) -> list[str]:
@@ -37,6 +39,17 @@ def _tokens(command: str) -> list[str]:
         return text.split()
 
 
+def _skip_options(words: list[str], value_flags: set[str]) -> list[str]:
+    """Consume a wrapper's own flags and their values, leaving the tool's argv.
+    A flag taking its value after `=` has no separate word to skip."""
+    while words and words[0].startswith("-"):
+        option = words.pop(0)
+        flag, sep, _ = option.partition("=")
+        if not sep and flag in value_flags and words and not words[0].startswith("-"):
+            words.pop(0)
+    return words
+
+
 def _unwrap(words: list[str], tool: str) -> list[list[str]]:
     """The tool's argv from one segment after peeling wrappers like sudo, timeout, env and xargs."""
     words = list(words)
@@ -48,11 +61,12 @@ def _unwrap(words: list[str], tool: str) -> list[list[str]]:
             words = words[1:]
             continue
         if name == "timeout":
-            words = words[1:]
-            while words and words[0].startswith("-"):
-                words = words[1:]
+            words = _skip_options(words[1:], TIMEOUT_VALUE_FLAGS)
             if words and re.fullmatch(r"[\d.]+[smhd]?", words[0]):
                 words = words[1:]
+            continue
+        if name == "xargs":
+            words = _skip_options(words[1:], XARGS_VALUE_FLAGS)
             continue
         if name in WRAPPERS:
             words = words[1:]

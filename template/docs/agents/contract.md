@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 5.2
+Contract-Version: 5.3
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action

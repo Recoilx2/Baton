@@ -498,9 +498,13 @@ class AuditFindingsFixed(Sim):
             self.cc("stale")
         finally:
             FakeGitHubRunner.json = real
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][calls[0].index("--state") + 1], "open")
         self.assertNotIn("--label", calls[0])                     # rule (c) reads other open tickets
+        closed = calls[1]
+        self.assertEqual(closed[closed.index("--state") + 1], "closed")
+        self.assertEqual(closed[closed.index("--search") + 1], "sort:updated-desc")
+        self.assertEqual(closed[closed.index("--limit") + 1], "100")
         self.assertNotIn("no active claim", self.last_output)
         self.assertIn("No stale claims.", self.last_output)
 
@@ -1045,7 +1049,8 @@ class NextLoops(Sim):
 
     def test_batch_end_creates_the_pr_before_posting_batch_ended(self):
         self.plan()
-        self.start_batch()
+        target = self.start_batch()
+        self.g.commit(target, SPEC_BRANCH)                        # something landed, so GitHub allows a PR
         real = FakeGitHubRunner._pr
         def fail_create(runner, verb, rest, input):
             if verb == "create":
@@ -1067,12 +1072,58 @@ class NextLoops(Sim):
 
     def test_batch_end_retries_when_batch_ended_had_no_pr(self):
         self.plan()
-        self.start_batch()
+        target = self.start_batch()
+        self.g.commit(target, SPEC_BRANCH)                        # the retry can open a PR for this work
         for n in (2, 3):                                          # an older run posted the comment before the PR
             self.g.raw_comment(n, ticket.format_comment(ticket.KW_BATCH_END, "Batch run finished.", SIG_CC))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
         prs = [i for i in self.g.items.values() if i["kind"] == "pr" and i["headRefName"].startswith("batch/")]
         self.assertEqual(len(prs), 1)
+
+    def test_batch_end_with_no_commits_skips_the_pr_and_is_idempotent(self):
+        self.plan()
+        target = self.start_batch()
+        args = ("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        self.cc(*args)
+        self.assertIn("Nothing landed in the batch; no PR was opened.", self.last_output)
+        self.assertEqual([i for i in self.g.items.values() if i["kind"] == "pr" and i["headRefName"] == target], [])
+        counts = lambda: [sum(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[n]["comments"])
+                          for n in (2, 3)]
+        self.assertEqual(counts(), [1, 1])
+        self.cc(*args)
+        self.assertEqual(counts(), [1, 1], "a second end changes nothing")
+        self.assertIn("Nothing landed in the batch", self.last_output)
+
+    def test_batch_end_reuses_the_pr_after_a_partial_failure(self):
+        self.plan()
+        target = self.start_batch()
+        self.g.commit(target, SPEC_BRANCH)
+        real, calls = FakeGitHubRunner.run, [0]
+        def fail_second_note(runner, args, **kw):
+            if args[:3] == ["gh", "issue", "comment"]:
+                calls[0] += 1
+                if calls[0] == 2:
+                    raise ticket.ContractError("comment failed")
+            return real(runner, args, **kw)
+        FakeGitHubRunner.run = fail_second_note
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "comment failed"):
+                self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        finally:
+            FakeGitHubRunner.run = real
+        prs = [i for i in self.g.items.values() if i["kind"] == "pr" and i["headRefName"] == target]
+        self.assertEqual(len(prs), 1, "the PR was created before the comment failed")
+        self.assertTrue(any(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[2]["comments"]))
+        self.assertFalse(any(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[3]["comments"]))
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        self.assertIn("already exists", self.last_output)
+        self.assertEqual(len([i for i in self.g.items.values() if i["kind"] == "pr" and i["headRefName"] == target]), 1)
+        self.assertTrue(any(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[3]["comments"]),
+                        "the remaining note is posted on the retry")
+        before = [sum(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[n]["comments"]) for n in (2, 3)]
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        self.assertEqual([sum(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[n]["comments"])
+                          for n in (2, 3)], before, "a clean rerun adds no notes")
 
     def test_batch_end_comes_before_other_orchestrator_jobs(self):
         self.plan()
@@ -1702,8 +1753,9 @@ class MergeSafety(Sim):
         self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
         self.assertEqual(self.g.items[1]["state"], "CLOSED")
         self.assertEqual(self.g.items[1]["stateReason"], "COMPLETED")
-        self.assertTrue(any(c["body"].startswith("Closed") and "Completed in" in c["body"]
-                            for c in self.g.items[1]["comments"]))
+        notes = [c["body"] for c in self.g.items[1]["comments"]]
+        self.assertEqual(len([b for b in notes if b.startswith("Completed") and "Completed in" in b]), 1)
+        self.assertFalse(any(b.startswith("Closed") for b in notes), "merge already posted Completed; no second note")
         self.assert_clean()
 
     def test_shipping_a_spec_keeps_the_branch_while_children_are_open(self):
@@ -1730,6 +1782,94 @@ class MergeSafety(Sim):
         self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
         self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
         self.assertIn("open PRs still use it as their base", self.last_output)
+
+
+class ReviewFixes(Sim):
+    """Defects found on the 5.3 release."""
+
+    def run_dry(self, *argv):
+        """Run a command with a dry runner, returning its printed output."""
+        a = ticket.build_parser().parse_args(list(argv))
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.root, ctx.sig = self.tmp / "workspace" / "demo", SIG_CC
+        ctx.r = FakeGitHubRunner(self.g, dry_run=True)
+        ctx.labels, ctx.project = LABELS, PROJECT
+        out = StringIO()
+        with redirect_stdout(out):
+            rc = a.fn(ctx, a)
+        return rc, out.getvalue()
+
+    def test_dry_run_merge_into_main_says_what_it_would_close(self):
+        self.run_as(SIG_CC, "new", "--title", "Fix it", "--file", self.file(SLICE.replace("#10", "none")))
+        self.cc("check", "1", "--promote")
+        self.oc("claim", "1")
+        branch = self.branch_of(1)
+        self.oc("worktree", branch, "--create", "--base", "main")
+        self.g.commit(branch, "main")
+        pr = self.g.open_pr("fix", pr_body(1, 0), branch, "main")
+        self.oc("handoff", "1", "--file", self.file(self.done(pr)))
+        self.approve(pr)
+        rc, out = self.run_dry("--dry-run", "merge", str(pr), "--owner-go-ahead", "ship it")
+        self.assertEqual(rc, 0)
+        self.assertIn(f"DRY-RUN: would close #1 as completed", out)
+        self.assertEqual(self.g.items[1]["state"], "OPEN", "a dry run writes nothing")
+        self.assertFalse(any(c["body"].startswith("Closed") for c in self.g.items[1]["comments"]))
+
+    def test_stale_rule_c_sees_a_done_handoff_on_a_closed_ticket(self):
+        self.plan()
+        self.cc("new", "--title", "Other work", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+        self.oc("claim", "2")
+        self.claim_and_pr(4)                              # the same identity hands off done on #4
+        self.g.items[4]["state"] = "CLOSED"
+        self.g.tick()
+        self.cc("stale")
+        self.assertIn("(c) the claimant moved on", self.last_output)
+
+    def test_survey_uses_notes_on_specs_no_merged_pr_names(self):
+        self.plan()
+        self.cc("new", "--title", "Other spec", "--file", self.file(SPEC.replace("Chapters", "Pages")))
+        pr = self.g.open_pr("merged ticket", pr_body(2, 1), self.branch_of(2), SPEC_BRANCH)
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        self.cc("note", "4", "--keyword", "Survey", "--file", self.file("Looked at the architecture."))
+        a = ticket.build_parser().parse_args(["next", "--role", "orchestrator"])
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.root, ctx.sig = self.tmp / "workspace" / "demo", SIG_CC
+        ctx.r = FakeGitHubRunner(self.g)
+        ctx.labels, ctx.project = LABELS, dict(PROJECT, survey_every_merged_tickets=1)
+        out = StringIO()
+        with redirect_stdout(out):
+            a.fn(ctx, a)
+        self.assertNotIn("Architecture survey due", out.getvalue())
+
+    def test_survey_survives_a_bad_spec_number_and_a_missing_one(self):
+        self.plan()
+        pr = self.g.open_pr("merged ticket", "Part of #999\n", self.branch_of(2), SPEC_BRANCH)
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        real = FakeGitHubRunner.json
+        def rows(runner, args):
+            if args[:3] == ["gh", "issue", "list"] and "spec" in args:
+                return [{"comments": []}, {"number": None, "comments": []},
+                        {"number": 999, "comments": [{}] * 100}, {"number": 1, "comments": []}]
+            return real(runner, args)
+        FakeGitHubRunner.json = rows
+        try:
+            self.run_as(SIG_CC, "next", "--role", "orchestrator",
+                        project=dict(PROJECT, survey_every_merged_tickets=1))
+        finally:
+            FakeGitHubRunner.json = real
+        self.assertNotIn("Traceback", self.last_output)
+
+    def test_spec_head_merges_into_a_non_main_base(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        base = self.last_output.strip()
+        self.claim_and_pr(2)                              # #2 is in needs-review, cut from the batch branch
+        self.g.commit(SPEC_BRANCH)                        # a full-length head sha for the approval
+        pr = self.g.open_pr("spec into integration", pr_body(2, 1), SPEC_BRANCH, base)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
 
 
 class AuditCatchesBreaks(Sim):

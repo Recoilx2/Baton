@@ -290,13 +290,12 @@ records the upstream path and hash it came from.
   `bt-` skill here from his new version, run the tests, and release it as a
   MINOR update.
 
-## Known limits (as of 2026-11-15)
+## Known limits
 
 - **Tested on real GitHub:** the `bt-` skills were merged by three agents
   working in parallel and checked by the tests (frontmatter, references, paths,
   commands), then used in a sandbox run and a blind setup run (2026-11-15). Both
-  runs' findings are fixed in contract 3.1 and 4.0; see [DESIGN.md](DESIGN.md).
-  `ticket.py --dry-run <command>` prints every write without making it.
+  runs' findings, and a pre-deployment review's, are fixed; see [DESIGN.md](DESIGN.md).
   `ticket.py --dry-run <command>` prints every write without making it.
 - **OpenCode is unverified:** its session-start hook, how to put the guard on
   its PATH, and where its session logs live. Setup records what it finds in
@@ -304,7 +303,7 @@ records the upstream path and hash it came from.
 - **One API call is best effort:** listing the issues a landed ticket blocks.
   If it fails, `merge` prints a note to remove those edges by hand.
 - **The guard works through PATH, in any harness, with no hooks.** `tools/agents/guard`
-  first on PATH is the primary route; for Claude Code, `setup.py check --fix` writes it
+  (a `gh` shim and a `git` shim that refuses `--no-verify`) first on PATH is the primary route; for Claude Code, `setup.py check --fix` writes it
   to `.claude/settings.local.json` (empirically checked with the VS Code extension's
   binary; see DESIGN.md). Claude's PreToolUse hook is an optional second route and
   never runs under a managed-hooks-only policy. Both leave a marker in the git common
