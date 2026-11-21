@@ -1738,7 +1738,7 @@ def restart_due(ctx, issues: list[dict]) -> str | None:
     reports = [c["createdAt"] for i in spec_issues
                for c in keyword_comments(i["comments"], "Report", by=ctx.orch)]
     since = max(reports, default="")
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "300", "--json",
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
                       "number,body,comments,headRefName,baseRefName,state,mergedAt"]) or []
     events = []
     for p in prs:
