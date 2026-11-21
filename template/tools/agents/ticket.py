@@ -404,6 +404,16 @@ def batch_pr_heads(ctx) -> set[str]:
     return {p["headRefName"] for p in prs}
 
 
+def batch_branch_has_commits(ctx, head: str, base: str) -> bool:
+    """GitHub refuses a PR whose head has no commit beyond its base: an empty batch."""
+    ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
+    code, out, err = ctx.r.run_result(["git", "rev-list", "--count", f"origin/{base}..origin/{head}"])
+    if code or not out.strip().isdigit():
+        raise ContractError(f"Can't tell whether {head} has commits beyond {base}: "
+                            f"{err.strip() or out.strip()}")
+    return int(out.strip()) > 0
+
+
 def integration_branch(comments: list[dict]) -> str | None:
     found = keyword_comments(comments, KW_INTEGRATION)
     return field(found[-1]["body"], "Branch") if found else None
@@ -1155,6 +1165,9 @@ def cmd_merge(ctx, a):
             raise ContractError("PR body doesn't match the contract")
     refs = closing_refs(pr["body"])
     issues = [ctx.issue(n) for n in refs]
+    # A spec/* head may merge into an integration branch, not just main: bind it
+    # before the base-specific rules so the later bookkeeping can always use it.
+    spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
     for issue in issues:
         if "spec" in label_names(issue["labels"]):
             raise ContractError(f"PR #{a.number} would close spec #{issue['number']}; use 'Part of', never 'Closes', for a spec")
@@ -1162,7 +1175,6 @@ def cmd_merge(ctx, a):
         ctx.need_role("orchestrator", "merge into main")
         if not a.owner_go_ahead:
             raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>'")
-        spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
         if not done and head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
@@ -1343,7 +1355,8 @@ def cmd_close(ctx, a):
         if not a.note:
             raise ContractError(f"Closing as {a.reason} needs --note with the reason and what it points at")
         note = f"Closed as {a.reason}: {a.note}"
-    ctx.comment("issue", a.number, "Closed", note)
+    if not getattr(a, "skip_note", False):          # merge already posted Completed; don't say it twice
+        ctx.comment("issue", a.number, "Closed", note)
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
     return 0
@@ -1351,14 +1364,17 @@ def cmd_close(ctx, a):
 
 def close_landed_on_main(ctx, refs: list[int], sha: str):
     """Make a merge into main close its Closes tickets even where GitHub's
-    auto-close didn't. Goes through cmd_close so the note and the close are the
-    same as any other completed close; skips tickets GitHub already closed."""
+    auto-close didn't. `merge` already posted Completed, so cmd_close only does
+    the close itself here; skips tickets GitHub already closed."""
     for n in refs:
         issue = ctx.issue(n)
         if issue["state"] != "OPEN" or ticket_type(issue["body"]) not in CLOSE_ON_MAIN:
             continue
+        if ctx.r.dry_run:
+            print(f"DRY-RUN: would close #{n} as completed")
+            continue
         cmd_close(ctx, argparse.Namespace(number=n, reason="completed", commit=sha,
-                                          answer=None, findings=None, note=None))
+                                          answer=None, findings=None, note=None, skip_note=True))
 
 
 def cmd_block(ctx, a):
@@ -1509,8 +1525,8 @@ def cmd_batch(ctx, a):
     targets = {active_batch(i["comments"], ctx.orch) for i in issues} - {None}
     if not targets:
         # A rerun after Batch ended was posted but the PR couldn't be created.
-        heads = batch_pr_heads(ctx)
-        targets = {t for i in issues for t in ended_batch_targets(i["comments"], ctx.orch) if t not in heads}
+        # Keep the target even when the PR now exists, so the notes still post.
+        targets = {t for i in issues for t in ended_batch_targets(i["comments"], ctx.orch)}
     if len(targets) != 1:
         raise ContractError(f"Tickets aren't in one active batch: {targets or 'none'}")
     if not a.probes or not re.search(r"\b(green|red)\b", a.probes, re.I):
@@ -1523,11 +1539,19 @@ def cmd_batch(ctx, a):
             f"Each ticket's PR carries its own Probes line; this PR's: {a.probes}.\n\n## Merge Danger\n"
             f"Two-way door: a merge commit into {integ}, revertible. Reaches every ticket listed above.\n\n"
             f"— {ctx.need_sig()}")
-    out = ctx.r.run(["gh", "pr", "create", "--base", integ, "--head", target, "--title",
-                     f"{target}: batch for #{a.spec}", "--body-file", "-"], write=True, input=body)
-    print(out.strip() or "(dry run: batch PR not opened)")
-    for n in nums:
-        ctx.comment("issue", n, KW_BATCH_END, a.note or "Batch run finished.")
+    if target in batch_pr_heads(ctx):
+        print(f"Batch PR for {target} already exists; reusing it.")
+    elif not batch_branch_has_commits(ctx, target, integ):
+        print("Nothing landed in the batch; no PR was opened.")
+    else:
+        out = ctx.r.run(["gh", "pr", "create", "--base", integ, "--head", target, "--title",
+                         f"{target}: batch for #{a.spec}", "--body-file", "-"], write=True, input=body)
+        print(out.strip() or "(dry run: batch PR not opened)")
+    # Post only the notes this run still owes: a retry after a partial failure
+    # must finish the job without adding a second note to every ticket.
+    for i in issues:
+        if target not in ended_batch_targets(i["comments"], ctx.orch):
+            ctx.comment("issue", i["number"], KW_BATCH_END, a.note or "Batch run finished.")
     ctx.notify(f"{ctx.repo()} batch {target} ended: landed {', '.join(landed) or 'none'}; "
                f"not landed {', '.join(stuck) or 'none'}")
     return 0
@@ -1736,11 +1760,20 @@ def survey_due(ctx) -> str | None:
         return None
     prs = ctx.r.json(["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
                       "number,body,headRefName,mergedAt"]) or []
-    specs = {int(m.group(1)) for p in prs
-             if (m := re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I))}
-    # The note is posted on a spec; read that issue, since a list's comments stop at 100.
-    last = max((c["createdAt"] for n in specs for c in keyword_comments(ctx.issue(n)["comments"], KW_SURVEY,
-                                                                       by=ctx.orch)), default="")
+    # The note can be on any spec, not just one a merged PR happens to name.
+    rows = ctx.r.json(["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
+                       "--json", "number,comments"]) or []
+    notes = []
+    for row in rows:
+        n = row.get("number")
+        if not isinstance(n, int):
+            continue
+        try:
+            spec = ctx.issue(n) if comments_truncated(row) else row
+        except (ContractError, KeyError):                  # a stale list row must not break `next`
+            continue
+        notes += keyword_comments(spec.get("comments") or [], KW_SURVEY, by=ctx.orch)
+    last = max((c["createdAt"] for c in notes), default="")
     merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
     if len(merged) >= every:
         return (f"Architecture survey due: {len(merged)} ticket PRs merged since the last Survey note "
@@ -1874,12 +1907,20 @@ def stale_reason(issue: dict, claim: dict, others: list[dict], last_commit: dt.d
 
 
 def cmd_stale(ctx, a):
-    # No label filter: rule (c) reads claims and handoffs on other open tickets too.
+    # No label filter: rule (c) reads claims and handoffs on other tickets too.
     listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
                          "--json", "number,title,labels,comments,state"]) or []
+    # A done handoff may sit on a ticket that has since closed; rule (c) still
+    # needs to see it, so read the most recently updated closed tickets as well.
+    closed = ctx.r.json(["gh", "issue", "list", "--state", "closed", "--limit", "100",
+                         "--json", "number,comments", "--search", "sort:updated-desc"]) or []
     # A list's --json comments stops at 100, and claims, handoffs and batch notes
-    # can be older than that: re-read the open tickets with view before deciding.
-    issues = [ctx.issue(i["number"]) if comments_truncated(i) else i for i in listed]
+    # can be older than that: re-read only the listed tickets that need it.
+    def full(rows):
+        """Re-read only the rows whose comment list may be cut off."""
+        return [ctx.issue(i["number"]) if comments_truncated(i) else i for i in rows]
+    issues = full(listed)
+    others = issues + full(closed)
     heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
              ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
     stale = []
@@ -1896,7 +1937,7 @@ def cmd_stale(ctx, a):
             ct = ctx.r.run(["git", "log", "-1", "--format=%cI", "FETCH_HEAD"], check=False).strip()
             if ct:
                 times.append(to_time(ct))
-        why = stale_reason(i, claim, issues, max(times, default=None), ctx.orch)
+        why = stale_reason(i, claim, others, max(times, default=None), ctx.orch)
         if why:
             stale.append((i, why))
     for i, why in stale:

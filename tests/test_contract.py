@@ -281,16 +281,21 @@ class NotifyAndSurvey(unittest.TestCase):
 
     def test_survey_reads_the_spec_issue_not_a_list_of_every_issue(self):
         viewed = []
+        tc = self
 
         class Runner:
             def json(self, args):
                 if args[:3] == ["gh", "pr", "list"]:
                     return [{"number": 9, "body": "Closes #2\n\nPart of #1", "headRefName": "ticket/2-x",
                              "mergedAt": "2026-11-13T10:00:00Z"}]
+                if args[:3] == ["gh", "issue", "list"]:
+                    tc.assertEqual((args[args.index("--label") + 1], args[args.index("--state") + 1]),
+                                   ("spec", "all"))
+                    return [{"number": 1, "comments": [{}] * 100}]   # truncated: re-read the spec
                 if args[:3] == ["gh", "issue", "view"]:
                     viewed.append(args[3])
                     return {"comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}
-                self.fail(f"survey made an unexpected call: {args}")
+                raise AssertionError(f"survey made an unexpected call: {args}")
 
         ctx = ticket.Ctx.__new__(ticket.Ctx)
         ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
@@ -450,9 +455,65 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5?x=1"]))
 
     def test_guard_pr_close(self):
+        # ticket.py close works on issues, not PRs: a PR close stays allowed.
         for argv in (["pr", "close", "5"], ["pr", "close", "5", "--reason", "x"]):
             with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+        self.assertTrue(guard.refusal(["issue", "close", "5"]))
+
+    def test_guard_git_refuses_no_verify_prefixes_and_hooks_path(self):
+        hook_paths = [
+            ["-c", "core.hooksPath=/dev/null", "commit", "-m", "x"],
+            ["-c", "core.hookspath=.husky", "push", "origin", "x"],
+            ["-ccore.hooksPath=/dev/null", "commit", "-m", "x"],
+            ["--config-env", "core.hooksPath=HOOKS", "commit", "-m", "x"],
+            ["--config-env=core.hooksPath=HOOKS", "push", "origin", "x"],
+        ]
+        prefixes = [["commit", "--no-v", "-m", "x"], ["commit", "--no-ve", "-m", "x"],
+                    ["commit", "--no-verif", "-m", "x"], ["push", "--no-v", "origin", "x"],
+                    ["push", "--no-verif", "origin", "x"]]
+        globals_then_write = [
+            ["--git-dir", "d", "commit", "--no-verify", "-m", "x"],
+            ["--work-tree=d", "push", "--no-v", "origin", "x"],
+            ["--namespace", "ns", "-c", "user.name=x", "commit", "--no-verify", "-m", "x"],
+            ["-C", "d", "push", "--no-verify", "origin", "x"],
+        ]
+        for argv in hook_paths + prefixes + globals_then_write:
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.git_refusal(argv))
+        for argv in (["-c", "user.name=x", "commit", "-m", "x"], ["-C", "d", "commit", "-m", "x"],
+                     ["--git-dir", "d", "status"], ["--work-tree=d", "push", "origin", "x"],
+                     ["--namespace", "ns", "commit", "-m", "x"], ["commit", "--no-", "-m", "x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.git_refusal(argv))
+
+    def test_guard_api_comment_body_keyword_is_refused(self):
+        cases = [
+            ["api", "repos/o/r/issues/5/comments", "-f", "body=Claimed\n\nBranch: x"],
+            ["api", "--method", "POST", "repos/o/r/pulls/5/comments", "-F", "body=Approved\n\nHead: abc"],
+            ["api", "repos/o/r/issues/5/comments", "--field=body=Handoff"],
+            ["api", "repos/o/r/pulls/5/comments", "--raw-field", "body=Changes requested"],
+            ["api", "repos/o/r/issues/5/comments", "-fbody=Claimed"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertIn("written by ticket.py", guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments", "-f", "body=Pushing back"]))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments"]))
+
+    def test_guard_graphql_input_file_and_joined_fields(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        mutation = tmp / "query.graphql"
+        mutation.write_text("mutation { mergePullRequest(input: {x: 1}) { clientMutationId } }")
+        read_only = tmp / "viewer.graphql"
+        read_only.write_text("{ viewer { login } }")
+        for argv in (["api", "graphql", "--input", str(mutation)],
+                     ["api", "graphql", "--input=" + str(tmp / "missing")],
+                     ["api", "graphql", "-fquery=@" + str(mutation)]):
+            with self.subTest(argv=argv):
                 self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "graphql", "--input", str(read_only)]))
 
     def test_guard_pr_review_approve_value(self):
         for argv in (["pr", "review", "5", "--approve=true"], ["pr", "review", "5", "--approve=false"],
@@ -518,6 +579,24 @@ class Fixes(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run(cmd), 2)
         for cmd in ("sudo gh issue view 5", "env A=b git push origin ticket/2-x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 0)
+
+    def test_claude_hook_skips_timeout_and_xargs_options(self):
+        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+
+        def run(cmd):
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            return subprocess.run([sys.executable, str(hook)], input=payload, text=True,
+                                  capture_output=True).returncode
+
+        for cmd in ("timeout -s KILL 60 gh pr merge 5", "timeout --signal=KILL 60 gh pr merge 5",
+                    "timeout --kill-after=5 60 gh pr merge 5", "timeout --foreground 60 gh pr merge 5",
+                    "timeout -v 60 gh pr merge 5", "xargs -I {} gh pr merge 5", "xargs -n 1 gh pr merge 5",
+                    "xargs -0 -r -t gh pr merge 5"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 2)
+        for cmd in ("timeout -s KILL 60 gh issue view 5", "xargs -n 1 gh issue view 5"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(run(cmd), 0)
 
@@ -1473,16 +1552,18 @@ class WorkflowTest(unittest.TestCase):
     def test_fork_and_dependabot_events_lint_without_act(self):
         # A hard-coded `--act` makes gh 403 on fork/Dependabot PRs and reddens the run.
         self.assertNotIn("lint-event --act", self.text)
-        self.assertIn("github.event.pull_request.head.repo.fork", self.text)
+        self.assertNotIn("head.repo.fork", self.text)
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", self.text)
         self.assertIn("dependabot[bot]", self.text)
         self.assertIn("lint-event $CONTRACT_ACT", self.text)
         # In a GitHub expression `cond && '' || x` always yields x ('' is falsy),
         # so the empty value must be the || branch, never the && branch.
         self.assertNotIn("&& ''", self.text)
+        self.assertIn("&& '--act' || ''", self.text)
 
-    def test_concurrency_queues_runs_for_the_same_item(self):
-        self.assertIn("cancel-in-progress: false", self.text)
-        self.assertRegex(self.text, r"group:.*github\.event\.issue\.number.*github\.event\.pull_request\.number")
+    def test_no_concurrency_group_drops_event_checks(self):
+        self.assertNotIn("concurrency:", self.text)
+        self.assertNotIn("cancel-in-progress", self.text)
 
     def test_checkout_is_pinned_to_a_full_commit_sha(self):
         self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")

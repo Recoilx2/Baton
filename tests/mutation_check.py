@@ -77,7 +77,7 @@ MUTATIONS = [
     ("pre-push allows force-push", H + "pre-push", "        if git(\"merge-base\", \"--is-ancestor\", remote, local).returncode != 0:",
      "        if False:"),
     ("pre-push allows pushes to main", H + "pre-push", "    if remote_ref == f\"refs/heads/{main}\":", "    if False:"),
-    ("guard allows --no-verify", G, "    if \"--no-verify\" in args or", "    if False or"),
+    ("guard allows --no-verify", G, "    if _no_verify_long(args) or", "    if False or"),
     ("pre-commit scan disabled", H + "pre-commit", "                if re.search(pat, line):", "                if False:"),
     ("handoff commit not required on origin", T, "    if not ctx.on_branch(commit, branch):", "    if False:"),
     ("guard lets merges through", G, "    if group == \"pr\" and verb == \"merge\":", "    if False:"),
