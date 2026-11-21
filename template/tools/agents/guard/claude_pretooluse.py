@@ -9,6 +9,7 @@ PATH shim (guard/gh) is the route that works in every harness.
 import importlib.machinery
 import importlib.util
 import json
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -19,21 +20,74 @@ guard = importlib.util.module_from_spec(spec)
 loader.exec_module(guard)
 
 SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
+WRAPPERS = {"env", "command", "exec", "sudo", "nohup", "nice", "time"}
+SHELLS = {"bash", "sh", "dash", "zsh"}
+WRAPPER_VALUE_FLAGS = {"-u", "--user", "-n", "-X", "-t", "--max-args", "--max-procs"}
+TIMEOUT_VALUE_FLAGS = {"-s", "-k", "--signal", "--kill-after"}
+XARGS_VALUE_FLAGS = {"-I", "-n", "-P", "-d", "-L"}
+
+
+def _tokens(command: str) -> list[str]:
+    """Shell tokens of a command line. An unbalanced quote falls back to a plain split:
+    a parse error must never let the whole command through unchecked."""
+    text = command.replace("\n", " ; ")
+    try:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
+        lexer.whitespace_split = True
+        return list(lexer)
+    except ValueError:
+        return text.split()
+
+
+def _skip_options(words: list[str], value_flags: set[str]) -> list[str]:
+    """Consume a wrapper's own flags and their values, leaving the tool's argv.
+    A flag taking its value after `=` has no separate word to skip."""
+    while words and words[0].startswith("-"):
+        option = words.pop(0)
+        flag, sep, _ = option.partition("=")
+        if not sep and flag in value_flags and words and not words[0].startswith("-"):
+            words.pop(0)
+    return words
+
+
+def _unwrap(words: list[str], tool: str) -> list[list[str]]:
+    """The tool's argv from one segment after peeling wrappers like sudo, timeout, env and xargs."""
+    words = list(words)
+    while words:
+        raw, name = words[0], Path(words[0].strip("'\"")).name
+        if name in SHELLS and len(words) > 1 and words[1].strip("'\"") in ("-c", "-lc", "-xc"):
+            return gh_calls(words[2], tool) if len(words) > 2 else []
+        if "=" in raw and not raw.startswith("-"):
+            words = words[1:]
+            continue
+        if name == "timeout":
+            words = _skip_options(words[1:], TIMEOUT_VALUE_FLAGS)
+            if words and re.fullmatch(r"[\d.]+[smhd]?", words[0]):
+                words = words[1:]
+            continue
+        if name == "xargs":
+            words = _skip_options(words[1:], XARGS_VALUE_FLAGS)
+            continue
+        if name in WRAPPERS:
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                flag = words[0]
+                words = words[1:]
+                if flag in WRAPPER_VALUE_FLAGS and words and not words[0].startswith("-"):
+                    words = words[1:]
+            continue
+        if name == tool:
+            return [words[1:]]
+        return []
+    return []
 
 
 def gh_calls(command: str, tool: str = "gh") -> list[list[str]]:
     """Each `gh ...` (or `git ...`) invocation in a shell command line, as argv after it."""
-    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()")
-    lexer.whitespace_split = True
-    tokens, calls, seg = list(lexer), [], []
+    tokens, calls, seg = _tokens(command), [], []
     for t in tokens + [";"]:
         if t in SEPARATORS or set(t) <= set(";&|()"):
-            words = list(seg)
-            # skip leading VAR=value assignments and wrappers like `env` or `command`
-            while words and (("=" in words[0] and not words[0].startswith("-")) or words[0] in ("env", "command", "exec")):
-                words = words[1:]
-            if words and Path(words[0]).name == tool:
-                calls.append(words[1:])
+            calls.extend(_unwrap(seg, tool))
             seg = []
         else:
             seg.append(t)
@@ -53,10 +107,7 @@ def main() -> int:
     if call.get("tool_name") != "Bash":
         return 0
     command = (call.get("tool_input") or {}).get("command", "")
-    try:
-        calls, git_calls = gh_calls(command), gh_calls(command, "git")
-    except ValueError:
-        return 0
+    calls, git_calls = gh_calls(command), gh_calls(command, "git")
     for argv in calls:
         why = guard.refusal(argv)
         if why:

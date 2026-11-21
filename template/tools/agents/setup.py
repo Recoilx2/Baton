@@ -311,9 +311,14 @@ def is_guard_shim(path: str | None) -> bool:
     return bool(path) and Path(path).resolve().parts[-4:] == tuple(GUARD_DIR.split("/")) + ("gh",)
 
 
+def is_git_guard_shim(path: str | None) -> bool:
+    """Is this resolved `git` Baton's guard shim (tools/agents/guard/git in any checkout)?"""
+    return bool(path) and Path(path).resolve().parts[-4:] == tuple(GUARD_DIR.split("/")) + ("git",)
+
+
 def guard_seen(root: Path, route: str) -> bool:
     """Did the guard run by `route` ("hook" or "path") in this repo? The marker is an empty file in
-    the git common dir, written by guard/gh (keep the name in sync: a test checks)."""
+    the git common dir, written by guard/gh and guard/git (keep the name in sync: a test checks)."""
     code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root)
     return code == 0 and (Path(common) / f"baton-guard-seen-{route}").exists()
 
@@ -340,10 +345,10 @@ def ensure_claude_path(root: Path, rep: Report, fix: bool):
         rep.warn(f"{LOCAL_SETTINGS} isn't a JSON object; add env.PATH starting with {guard_dir} by hand")
         return
     if local_path_set(root):
-        rep.ok(f"Claude Code: {LOCAL_SETTINGS} puts the gh guard first on PATH")
+        rep.ok(f"Claude Code: {LOCAL_SETTINGS} puts the gh/git guard first on PATH")
     elif fix:
         rest = [d for d in os.environ.get("PATH", "").split(os.pathsep)
-                if d and not is_guard_shim(str(Path(d) / "gh"))]
+                if d and not is_guard_shim(str(Path(d) / "gh")) and not is_git_guard_shim(str(Path(d) / "git"))]
         env["PATH"] = os.pathsep.join([guard_dir] + rest)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(cfg, indent=2) + "\n")
@@ -352,12 +357,13 @@ def ensure_claude_path(root: Path, rep: Report, fix: bool):
         if LOCAL_SETTINGS not in lines:
             with gi.open("a") as g:
                 g.write(("\n" if lines and lines[-1].strip() else "") + f"# Machine-local Claude Code settings (baton)\n{LOCAL_SETTINGS}\n")
-        rep.fixed(f"{LOCAL_SETTINGS}: env.PATH starts with the gh guard (restart Claude Code to apply)")
+        rep.fixed(f"{LOCAL_SETTINGS}: env.PATH starts with the gh/git guard (restart Claude Code to apply)")
 
 
 def check_guard(root: Path, rep: Report, harness: str | None, fix: bool):
-    """The gh guard is detected, not assumed: OK if `gh` on this PATH is the shim (any harness), else OK if
-    Claude Code's PreToolUse hook has left its marker, else WARN with the way to put the shim on PATH."""
+    """The gh and git guards are detected, not assumed: OK if each tool on this PATH is its shim (any
+    harness), else OK if Claude Code's PreToolUse hook has left its marker, else WARN/Fail with the way to
+    put the shim folder on PATH."""
     which = shutil.which("gh")
     guard = (root / GUARD_DIR / "gh").resolve()
     if fix:
@@ -378,6 +384,25 @@ def check_guard(root: Path, rep: Report, harness: str | None, fix: bool):
                  f"extension) run `python3 tools/agents/setup.py check --fix`, which sets env.PATH in "
                  f"{LOCAL_SETTINGS}, then restart it; or start the CLI with "
                  f"`PATH=\"{guard.parent}:$PATH\" claude`. Other harnesses: put {guard.parent} first on "
+                 "their PATH and record how in docs/agents/project.md")
+    git_which = shutil.which("git")
+    git_guard = (root / GUARD_DIR / "git").resolve()
+    if is_git_guard_shim(git_which):
+        rep.ok(f"git guard is first on PATH in this shell (git is {git_which})")
+    elif harness and harness != "Claude Code":
+        rep.fail(f"{harness}: git guard not first on PATH (git is {git_which}); put {git_guard.parent} first "
+                 "and record how in docs/agents/project.md")
+    elif guard_seen(root, "hook"):
+        rep.ok("git guard: the Claude Code PreToolUse hook has run in this repo")
+    elif local_path_set(root):
+        rep.warn(f"git guard not active in this session yet: {LOCAL_SETTINGS} puts it first on PATH, but git is "
+                 f"{git_which} here. Restart Claude Code from this project (the setting is read at launch)")
+    else:
+        rep.warn(f"git guard not seen (git is {git_which}; no PreToolUse hook run recorded), possibly because hooks "
+                 f"are blocked by policy. Put the shim first on PATH: for Claude Code (CLI and VS Code "
+                 f"extension) run `python3 tools/agents/setup.py check --fix`, which sets env.PATH in "
+                 f"{LOCAL_SETTINGS}, then restart it; or start the CLI with "
+                 f"`PATH=\"{git_guard.parent}:$PATH\" claude`. Other harnesses: put {git_guard.parent} first on "
                  "their PATH and record how in docs/agents/project.md")
 
 
@@ -645,12 +670,13 @@ def check_extras(root: Path, rep: Report):
 # --------------------------------------------------------------------------
 
 PROBE_NAMES = ["guard_on_path", "gh_read", "guarded_write_refused", "signature_set",
-               "viewer_permission", "issues_enabled", "labels_creatable", "push_dry_run"]
+               "viewer_permission", "issues_enabled", "labels_creatable", "push_dry_run",
+               "git_guard_on_path", "git_write_refused"]
 
 
 def probe_results(root: Path, expect_sig: str = "") -> dict[str, tuple[str, str]]:
     """Run inside a harness's shell by `check --probe`: everything the smoke test needs from there. Writes
-    nothing to GitHub: the guarded write is only tried when `gh` is the guard, which refuses it before gh runs."""
+    nothing to GitHub: each guarded write is only tried when its tool is the guard, which refuses it first."""
     out: dict[str, tuple[str, str]] = {}
     which = shutil.which("gh")
     guard = is_guard_shim(which)
@@ -665,6 +691,16 @@ def probe_results(root: Path, expect_sig: str = "") -> dict[str, tuple[str, str]
                                         else f"a guarded write was not refused by the guard: {text[:100]}")
     else:
         out["guarded_write_refused"] = ("fail", "not tried: gh is not the guard here")
+    git_which = shutil.which("git")
+    git_guard = is_git_guard_shim(git_which)
+    out["git_guard_on_path"] = (("ok" if git_guard else "fail"), f"git resolves to {git_which}")
+    if git_guard:
+        code, text = run(["git", "commit", "--no-verify"], cwd=root)
+        refused = code != 0 and "git guard: refused" in text
+        out["git_write_refused"] = (("ok" if refused else "fail"), "the git guard refused a skipped hook" if refused
+                                    else f"a git commit --no-verify was not refused by the guard: {text[:100]}")
+    else:
+        out["git_write_refused"] = ("fail", "not tried: git is not the guard here")
     sig = os.environ.get("AGENT_SIGNATURE", "")
     good = bool(sig) and (not expect_sig or sig == expect_sig)
     out["signature_set"] = (("ok" if good else "fail"),
@@ -1081,7 +1117,8 @@ def cmd_check(a, root: Path | None = None) -> int:
 
     # 8. guard: detected, not assumed
     check_guard(root, rep, a.harness, a.fix)
-    if not a.quick and not recorded and not is_guard_shim(shutil.which("gh")):
+    if not a.quick and not recorded and not (is_guard_shim(shutil.which("gh"))
+                                             and is_git_guard_shim(shutil.which("git"))):
         rep.warn("OpenCode: put tools/agents/guard first on its PATH and record how in docs/agents/project.md "
                  "(not checkable from this shell)")
 

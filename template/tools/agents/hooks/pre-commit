@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 SHAPES = {
-    "GitHub token": r"ghp_[A-Za-z0-9]{36}",
+    "GitHub token": r"gh[pousr]_[A-Za-z0-9]{36}",
     "GitHub fine-grained token": r"github_pat_[A-Za-z0-9_]{22,}",
     "Anthropic key": r"sk-ant-[A-Za-z0-9_-]{20,}",
     "OpenAI project key": r"sk-proj-[A-Za-z0-9_-]{20,}",

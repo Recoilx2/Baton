@@ -23,9 +23,11 @@
    everything is Critical). Minor and advisory findings go in the review
    comment under `Carried forward` and on to the ship review.
 6. Outcome:
-   - **Clean** → `ticket.py review <pr> approved --file <evidence>`. It
-     records the head commit you approved; any later push needs a new
-     approval. Then `ticket.py merge <pr>` (into an integration branch; `main`
+   - **Clean** → `ticket.py review <pr> approved --head <sha> --file <evidence>`,
+     where `<sha>` is the commit you actually read (`git rev-parse HEAD` in the
+     scratch worktree; a prefix of 7+ characters is fine). It records the head
+     commit you approved and refuses if the PR head moved since; any later push
+     needs a new approval. Then `ticket.py merge <pr>` (into an integration branch; `main`
      also needs the owner's go-ahead). Then `steps/after.md`.
    - **Cited findings** → `ticket.py review <pr> changes --file <findings>` (all of them in one file).
      The ticket returns to `ready-for-agent`; when the round limit is reached

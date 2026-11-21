@@ -104,6 +104,47 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Fail closed, and a git guard on PATH (2026-11-21, contract 5.3).** MINOR.
+  Fixes from a pre-deployment review. The rule behind them: when a check can't
+  tell, it refuses.
+  - **Merge.** The CI read decides from gh's JSON whatever the exit code (gh
+    exits 1 when a check failed and 8 while checks are pending); only "no
+    checks reported" counts as none, and a failed read refuses. A failed
+    `git fetch` refuses instead of comparing against a stale `origin/<base>`.
+    `review approved` takes `--head <sha>`, the commit the reviewer read, and
+    refuses if the PR moved; audit flags `approval-stale`. A merge into `main`
+    closes its `Closes` tickets itself where GitHub's auto-close didn't. A
+    shipped `spec/*` branch is kept while open tickets or PRs still use it.
+    Subprocess output decodes as UTF-8 with replacement.
+  - **Claims and lists.** `claim_race_loser` and `active_claim` share one
+    window, so the earliest claim wins even without a retraction. gh lists
+    return the newest 300 issues and each issue's last 100 comments; `next`,
+    `stale` and the survey count re-read an issue only when its comments may be
+    truncated. A renamed ticket keeps its branch (the earlier `Claimed`
+    `Branch:` line; the relay watches the same branch). `batch end` is
+    idempotent and ends a batch with nothing landed without a PR.
+    `notify_command` also gets the message in `BATON_MESSAGE`, for shell
+    wrappers.
+  - **job.py and relay.py.** Job state is per worktree, so parallel
+    implementers can each run `verify`; the relay's lock stays machine-wide per
+    identity. Pid files record the process start time, so a reused pid isn't
+    taken for a live one. gh reads in the relay get three retries before a
+    halt, and every halt while a claim is held posts the `Relay halted` note.
+    At the time limit the whole process group gets SIGKILL after the grace
+    period; SIGTERM to the relay ends the session and stops. Session logs sort
+    numerically and the newest 50 are kept.
+  - **Guard.** `tools/agents/guard/git` joins `gh` on PATH, so the
+    `--no-verify` rule holds without hooks (managed-hooks-only policies block
+    the Claude hook). It also refuses `commit -n` (parsed properly, so `-uno`
+    and `-m -text` pass), `--no-verify` prefixes and `-c core.hooksPath`. The
+    gh guard now covers joined `-XPUT`, `--field=` forms, query-string paths,
+    GraphQL from files, `--approve=`, spaced labels, status labels on
+    `pr create`, and reserved keywords posted through `gh api .../comments`.
+    The Claude hook unwraps `sudo`, `timeout`, `env`, `sh -c` and `xargs`, and
+    never allows a command it can't parse. The pre-commit scan matches every
+    GitHub token prefix (`gh[pousr]_`).
+  - **Workflow.** PRs from other repos and Dependabot get a read-only token, so
+    they're linted without `--act`; `actions/checkout` is pinned to a commit.
 - **Sync re-runs itself when `setup.py` changed (2026-11-17, contract 5.2).**
   MINOR. Sync replaced `tools/agents/setup.py` but kept running the old code
   in memory, so steps new in the newer version (the 5.1 `project.json`

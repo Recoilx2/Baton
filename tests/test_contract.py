@@ -171,6 +171,34 @@ class Comments(unittest.TestCase):
         unsigned = [{"body": "Claimed", "createdAt": "2026-11-13T10:00:00Z"}]
         self.assertIsNone(ticket.active_claim(unsigned))
 
+    def test_the_earlier_claim_holds_without_a_retraction(self):
+        first = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        second = "implementer#2 · OpenCode · Muse Contributor 1.3"
+        cs = [comment("Claimed\n\nBranch: ticket/2-first", first, "2026-11-13T10:00:00Z"),
+              comment("Claimed\n\nBranch: ticket/2-second", second, "2026-11-13T10:01:00Z")]
+        holder = ticket.active_claim(cs)
+        self.assertEqual(ticket.identity_of(ticket.parse_signature(holder["body"])), "implementer#1")
+        self.assertEqual(ticket.claim_window(cs), cs)
+        self.assertEqual(ticket.claim_race_loser(cs, "implementer#2")[1], cs[0])
+        self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
+        cs.append(comment("Claim released", first, "2026-11-13T11:00:00Z"))
+        self.assertIsNone(ticket.active_claim(cs), "a release ends the window")
+        self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
+
+    def test_a_later_status_comment_ends_the_claim_window(self):
+        sig = "orchestrator · Claude Code · Opus 5.5"
+        cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),
+              comment("Status\n\nBack to ready.", sig, "2026-11-13T10:05:00Z")]
+        self.assertIsNone(ticket.active_claim(cs))
+        self.assertIsNone(ticket.claim_race_loser(cs, "implementer"))
+
+    def test_a_claimants_own_needs_info_status_keeps_its_claim(self):
+        cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),
+              comment("Status\n\n→ needs-info: a question", SIG_OC, "2026-11-13T10:05:00Z")]
+        self.assertIsNotNone(ticket.active_claim(cs), "a 'stuck' handoff must still be possible")
+        cs.append(comment("Status\n\n→ ready-for-agent: answered", SIG_CC, "2026-11-13T10:10:00Z"))
+        self.assertIsNone(ticket.active_claim(cs))
+
     def test_batch(self):
         cs = [comment("Batch\n\nTarget: ticket/40-batch", SIG_CC, "2026-11-13T10:00:00Z")]
         self.assertEqual(ticket.active_batch(cs), "ticket/40-batch")
@@ -187,6 +215,92 @@ class Comments(unittest.TestCase):
     def test_worktree_path(self):
         p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
         self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))
+
+
+class ChecksAndOutput(unittest.TestCase):
+    """CI checks fail closed, and subprocess output is decoded without crashing."""
+
+    class StubRunner:
+        def __init__(self, code, out, err=""):
+            self.code, self.out, self.err = code, out, err
+
+        def run_result(self, args, input=None):
+            return self.code, self.out, self.err
+
+    def checks(self, code, out, err=""):
+        ctx = argparse.Namespace(r=self.StubRunner(code, out, err))
+        return ticket.failing_checks(ctx, 7)
+
+    def test_no_checks_reported_is_green(self):
+        self.assertEqual(self.checks(1, "", "no checks reported on the 'ticket/7-x' branch"), [])
+        self.assertEqual(self.checks(0, "[]"), [])
+        self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "pass"}]'), [])
+
+    def test_a_failed_checks_call_is_refused(self):
+        for code, out, err in ((1, "", "gh: authentication required"), (1, "", ""), (0, "", ""),
+                               (0, "<html>not json</html>", ""), (0, '"a string"', "")):
+            with self.subTest(code=code, out=out, err=err):
+                with self.assertRaisesRegex(ticket.ContractError,
+                                            r"couldn't read CI checks for PR #7: .+\. Fix gh auth or the network, then rerun\."):
+                    self.checks(code, out, err)
+
+    def test_pending_and_failed_exits_still_read_the_json(self):
+        # gh exits 8 while checks are pending and 1 when one failed, printing the JSON both times.
+        self.assertEqual(self.checks(8, '[{"name": "tests", "bucket": "pending"}]'), ["tests (pending)"])
+        self.assertEqual(self.checks(1, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])
+        with self.assertRaises(ticket.ContractError):
+            self.checks(8, "")
+
+    def test_failing_checks_are_reported(self):
+        self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])
+
+    def test_runner_replaces_non_utf8_bytes(self):
+        r = ticket.Runner(Path("."))
+        out = r.run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'caf\\xe9\\n')"])
+        self.assertEqual(out, "caf\ufffd\n")
+
+
+class NotifyAndSurvey(unittest.TestCase):
+    def test_notify_passes_the_message_in_an_environment_variable(self):
+        calls = []
+
+        class Runner:
+            def run(self, args, **kwargs):
+                calls.append((args, kwargs))
+
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.project = {"notify_command": "sh -c 'say \"$BATON_MESSAGE\"'"}
+        ctx.r = Runner()
+        title = "Fix $(touch /tmp/should-not-run)"
+        ctx.notify(title)
+        self.assertEqual(calls[0][0][:2], ["sh", "-c"])
+        self.assertEqual(calls[0][0][2], 'say "$BATON_MESSAGE"')
+        self.assertNotIn(title, calls[0][0][2], "a title must not become shell code")
+        self.assertEqual(calls[0][0][-1], title)                  # the old trailing-argument form still works
+        self.assertEqual(calls[0][1]["env_extra"], {"BATON_MESSAGE": title})
+
+    def test_survey_reads_the_spec_issue_not_a_list_of_every_issue(self):
+        viewed = []
+        tc = self
+
+        class Runner:
+            def json(self, args):
+                if args[:3] == ["gh", "pr", "list"]:
+                    return [{"number": 9, "body": "Closes #2\n\nPart of #1", "headRefName": "ticket/2-x",
+                             "mergedAt": "2026-11-13T10:00:00Z"}]
+                if args[:3] == ["gh", "issue", "list"]:
+                    tc.assertEqual((args[args.index("--label") + 1], args[args.index("--state") + 1]),
+                                   ("spec", "all"))
+                    return [{"number": 1, "comments": [{}] * 100}]   # truncated: re-read the spec
+                if args[:3] == ["gh", "issue", "view"]:
+                    viewed.append(args[3])
+                    return {"comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}
+                raise AssertionError(f"survey made an unexpected call: {args}")
+
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
+        self.assertIsNone(ticket.survey_due(ctx))
+        self.assertEqual(viewed, ["1"])
 
 
 class Guard(unittest.TestCase):
@@ -230,6 +344,16 @@ class Fixes(unittest.TestCase):
         a, b = ticket.to_time("2026-11-13T15:00:00Z"), ticket.to_time("2026-11-13T11:30:00-04:00")
         self.assertGreater(b, a, "11:30 Toronto (15:30 UTC) is later than 15:00 UTC")
 
+    def test_audit_flags_a_merge_whose_final_head_was_never_approved(self):
+        head = "a" * 40
+        pr = {"number": 9, "state": "MERGED", "mergedAt": "2026-01-02T00:00:00Z", "headRefOid": "b" * 40,
+              "baseRefName": "main", "headRefName": "ticket/2-x", "body": "", "comments": [
+                  {"body": f"Approved\n\nHead: {head}\n\n— {SIG_CC}", "createdAt": "2026-01-01T00:00:00Z"}]}
+        found = {c for c, _ in ticket.audit_pr(pr, {}, "main", "orchestrator")}
+        self.assertIn("approval-stale", found)
+        pr["headRefOid"] = head
+        self.assertNotIn("approval-stale", {c for c, _ in ticket.audit_pr(pr, {}, "main", "orchestrator")})
+
     def test_guard_bypasses_closed(self):
         for argv in (["-R", "o/r", "pr", "merge", "5"], ["--repo=o/r", "issue", "close", "5"],
                      ["issue", "create", "-l", "in-progress", "-t", "x"], ["issue", "create", "--label=needs-review"],
@@ -269,6 +393,212 @@ class Fixes(unittest.TestCase):
                      ["push", "origin", "ticket/2-x"], ["status"], ["log", "-n", "3"]):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.git_refusal(argv))
+
+    def test_git_guard_parses_short_flag_clusters(self):
+        for argv in (["commit", "-n", "-m", "x"], ["commit", "-an"], ["commit", "-nm", "x"],
+                     ["commit", "-m", "x", "-n"], ["-C", "d", "commit", "-an"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.git_refusal(argv))
+        for argv in (["commit", "-uno", "-m", "x"], ["commit", "-u", "no", "-m", "x"],
+                     ["commit", "-m", "-nothing"], ["commit", "-Fmsg"], ["commit", "-am", "x"],
+                     ["commit", "-m", "x", "--", "-n"], ["push", "-n", "origin", "x"],
+                     ["push", "-an", "origin", "x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.git_refusal(argv))
+
+    def test_git_shim_refuses_and_passes_through(self):
+        guard_dir = TPL / "tools/agents/guard"
+        self.assertTrue(os.access(guard_dir / "git", os.X_OK), "guard/git must be executable")
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        repo = tmp / "repo"
+        repo.mkdir()
+        git("init", "-q", cwd=repo)
+        real = tmp / "bin"
+        real.mkdir()
+        (real / "git").write_text("#!/bin/sh\necho real-git \"$@\"\n")
+        (real / "git").chmod(0o755)
+        env = dict(os.environ, PATH=f"{guard_dir}{os.pathsep}{real}{os.pathsep}{os.environ['PATH']}")
+        env.pop("TICKET_CONTRACT_CALL", None)
+
+        def run(*argv):
+            return subprocess.run([sys.executable, str(guard_dir / "git"), *argv], cwd=repo, env=env,
+                                  capture_output=True, text=True)
+
+        r = run("commit", "--no-verify", "-m", "x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("git guard: refused", r.stderr)
+        self.assertIn("hooks are the contract's checks", r.stderr)
+        r = run("status", "--short")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-git status --short"))
+        self.assertTrue((repo / ".git/baton-guard-seen-path").exists())
+
+    def test_guard_api_joined_method(self):
+        for argv in (["api", "-XPUT", "repos/o/r/pulls/5/merge"],
+                     ["api", "--method=PUT", "repos/o/r/pulls/5/merge"],
+                     ["api", "-XPATCH", "repos/o/r/issues/5/labels"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "-XGET", "repos/o/r/issues/5"]))
+
+    def test_guard_api_field_forms_mean_post(self):
+        for argv in (["api", "repos/o/r/issues/5/labels", "--field=labels[]=in-progress"],
+                     ["api", "repos/o/r/issues/5/labels", "--raw-field=labels[]=x"],
+                     ["api", "repos/o/r/issues/5/labels", "-f", "labels[]=x"],
+                     ["api", "repos/o/r/issues/5/labels", "-F", "labels[]=x"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+
+    def test_guard_api_path_query_string(self):
+        self.assertTrue(guard.refusal(["api", "repos/o/r/issues/5?x=1", "-X", "PATCH"]))
+        self.assertTrue(guard.refusal(["api", "repos/o/r/pulls/5/merge?x=1", "-XPUT"]))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5?x=1"]))
+
+    def test_guard_pr_close(self):
+        # ticket.py close works on issues, not PRs: a PR close stays allowed.
+        for argv in (["pr", "close", "5"], ["pr", "close", "5", "--reason", "x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+        self.assertTrue(guard.refusal(["issue", "close", "5"]))
+
+    def test_guard_git_refuses_no_verify_prefixes_and_hooks_path(self):
+        hook_paths = [
+            ["-c", "core.hooksPath=/dev/null", "commit", "-m", "x"],
+            ["-c", "core.hookspath=.husky", "push", "origin", "x"],
+            ["-ccore.hooksPath=/dev/null", "commit", "-m", "x"],
+            ["--config-env", "core.hooksPath=HOOKS", "commit", "-m", "x"],
+            ["--config-env=core.hooksPath=HOOKS", "push", "origin", "x"],
+        ]
+        prefixes = [["commit", "--no-v", "-m", "x"], ["commit", "--no-ve", "-m", "x"],
+                    ["commit", "--no-verif", "-m", "x"], ["push", "--no-v", "origin", "x"],
+                    ["push", "--no-verif", "origin", "x"]]
+        globals_then_write = [
+            ["--git-dir", "d", "commit", "--no-verify", "-m", "x"],
+            ["--work-tree=d", "push", "--no-v", "origin", "x"],
+            ["--namespace", "ns", "-c", "user.name=x", "commit", "--no-verify", "-m", "x"],
+            ["-C", "d", "push", "--no-verify", "origin", "x"],
+        ]
+        for argv in hook_paths + prefixes + globals_then_write:
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.git_refusal(argv))
+        for argv in (["-c", "user.name=x", "commit", "-m", "x"], ["-C", "d", "commit", "-m", "x"],
+                     ["--git-dir", "d", "status"], ["--work-tree=d", "push", "origin", "x"],
+                     ["--namespace", "ns", "commit", "-m", "x"], ["commit", "--no-", "-m", "x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.git_refusal(argv))
+
+    def test_guard_api_comment_body_keyword_is_refused(self):
+        cases = [
+            ["api", "repos/o/r/issues/5/comments", "-f", "body=Claimed\n\nBranch: x"],
+            ["api", "--method", "POST", "repos/o/r/pulls/5/comments", "-F", "body=Approved\n\nHead: abc"],
+            ["api", "repos/o/r/issues/5/comments", "--field=body=Handoff"],
+            ["api", "repos/o/r/pulls/5/comments", "--raw-field", "body=Changes requested"],
+            ["api", "repos/o/r/issues/5/comments", "-fbody=Claimed"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertIn("written by ticket.py", guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments", "-f", "body=Pushing back"]))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments"]))
+
+    def test_guard_graphql_input_file_and_joined_fields(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        mutation = tmp / "query.graphql"
+        mutation.write_text("mutation { mergePullRequest(input: {x: 1}) { clientMutationId } }")
+        read_only = tmp / "viewer.graphql"
+        read_only.write_text("{ viewer { login } }")
+        for argv in (["api", "graphql", "--input", str(mutation)],
+                     ["api", "graphql", "--input=" + str(tmp / "missing")],
+                     ["api", "graphql", "-fquery=@" + str(mutation)]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["api", "graphql", "--input", str(read_only)]))
+
+    def test_guard_pr_review_approve_value(self):
+        for argv in (["pr", "review", "5", "--approve=true"], ["pr", "review", "5", "--approve=false"],
+                     ["pr", "review", "5", "--approve"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+
+    def test_guard_label_whitespace(self):
+        for argv in (["issue", "edit", "5", "--add-label", "needs-review ,bug"],
+                     ["issue", "create", "--label= in-progress , bug"],
+                     ["pr", "create", "--label", "bug , needs-review"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["issue", "edit", "5", "--add-label", "bug , docs"]))
+
+    def test_guard_graphql_query_file(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        mutation = tmp / "query.graphql"
+        mutation.write_text("mutation { mergePullRequest(input: {x: 1}) { clientMutationId } }")
+        read_only = tmp / "viewer.graphql"
+        read_only.write_text("{ viewer { login } }")
+        self.assertTrue(guard.refusal(["api", "graphql", "-F", "query=@" + str(mutation)]))
+        self.assertTrue(guard.refusal(["api", "graphql", "--field=query=@" + str(mutation)]))
+        self.assertTrue(guard.refusal(["api", "graphql", "-F", "query=@" + str(tmp / "missing")]))
+        self.assertIsNone(guard.refusal(["api", "graphql", "-F", "query=@" + str(read_only)]))
+        cwd = os.getcwd()
+        try:
+            os.chdir(tmp)
+            self.assertTrue(guard.refusal(["api", "graphql", "-F", "query=@query.graphql"]))
+        finally:
+            os.chdir(cwd)
+
+    def test_guard_body_file_value_form(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        body = tmp / "body.md"
+        body.write_text("\nApproved\n\nHead: abc\n")
+        self.assertTrue(guard.refusal(["pr", "comment", "5", "--body-file=" + str(body)]))
+        self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body-file=" + str(tmp / "missing")]))
+
+    def test_guard_pr_create_status_label(self):
+        for argv in (["pr", "create", "--label", "in-progress"], ["pr", "create", "--label=needs-review"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        self.assertIsNone(guard.refusal(["pr", "create", "--label", "bug"]))
+
+    def test_claude_hook_unwraps_wrappers_and_checks_unbalanced_quotes(self):
+        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+
+        def run(cmd):
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            return subprocess.run([sys.executable, str(hook)], input=payload, text=True,
+                                  capture_output=True).returncode
+
+        for cmd in ("sudo gh pr merge 5", "timeout 60 gh pr merge 5", "env -u X gh pr merge 5",
+                    "env A=b gh pr merge 5", "bash -c 'gh pr merge 5'", "sh -c 'gh pr merge 5'",
+                    "xargs gh pr merge 5", "gh pr merge 5 'unbalanced"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 2)
+        for cmd in ("sudo git commit --no-verify -m x", "bash -c 'git commit -n -m x'",
+                    "env A=b git push --no-verify origin x", "git commit --no-verify 'unbalanced"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 2)
+        for cmd in ("sudo gh issue view 5", "env A=b git push origin ticket/2-x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 0)
+
+    def test_claude_hook_skips_timeout_and_xargs_options(self):
+        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+
+        def run(cmd):
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            return subprocess.run([sys.executable, str(hook)], input=payload, text=True,
+                                  capture_output=True).returncode
+
+        for cmd in ("timeout -s KILL 60 gh pr merge 5", "timeout --signal=KILL 60 gh pr merge 5",
+                    "timeout --kill-after=5 60 gh pr merge 5", "timeout --foreground 60 gh pr merge 5",
+                    "timeout -v 60 gh pr merge 5", "xargs -I {} gh pr merge 5", "xargs -n 1 gh pr merge 5",
+                    "xargs -0 -r -t gh pr merge 5"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 2)
+        for cmd in ("timeout -s KILL 60 gh issue view 5", "xargs -n 1 gh issue view 5"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run(cmd), 0)
 
     def test_claude_hook_blocks_raw_merges(self):
         hook = TPL / "tools/agents/guard/claude_pretooluse.py"
@@ -602,6 +932,15 @@ class Hooks(unittest.TestCase):
         self.assertEqual(self.stage("token = " + "ghp_" + "a" * 36 + "  # not-a-secret").returncode, 0)
         self.assertEqual(self.stage("ghp_ is a prefix").returncode, 0)
 
+    def test_pre_commit_refuses_other_github_token_prefixes(self):
+        self.commit()
+        for secret in ("gho_" + "o" * 36, "ghs_" + "s" * 36, "ghu_" + "u" * 36, "ghr_" + "r" * 36):
+            with self.subTest(prefix=secret[:4]):
+                r = self.stage("token = " + secret)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("GitHub token", r.stderr)
+                self.assertNotIn(secret, r.stderr + r.stdout)
+
 
 class Defaults(unittest.TestCase):
     def test_evidence_stays_in_the_pr_unless_a_folder_is_set(self):
@@ -690,6 +1029,17 @@ class BaseMergeWithRealGit(unittest.TestCase):
         with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
             self.merge(verify="false")
         self.assertEqual(self.remote_head(), head)
+
+    def test_a_non_utf8_diff_still_compares_patch_ids(self):
+        git("checkout", "-q", "ticket/2-x", cwd=self.clone)
+        (self.clone / "latin.txt").write_bytes(b"caf\xe9\n")
+        self.commit("ticket", "latin-1 file")
+        git("push", "-q", "origin", "ticket/2-x", cwd=self.clone)
+        git("checkout", "-q", "main", cwd=self.clone)
+        self.base_moves("b.txt", "b\n", "bb\n")
+        (new, pid), old = self.merge()
+        self.assertTrue(pid, "the replacement-character diff still has a stable patch-id")
+        self.assertNotEqual(new, old)
 
     # -- the audit's base-merged-unverified check ---------------------------
     def rev(self, ref):
@@ -1106,44 +1456,55 @@ class Setup(unittest.TestCase):
         shutil.copy2(self.proj / "tools/agents/guard/gh", bindir / "gh")
         guard_dir = self.proj / "tools/agents/guard"
         lines = self.guard_report([guard_dir, bindir])
-        self.assertEqual([l for l, _ in lines], ["OK"])
+        self.assertEqual([l for l, _ in lines], ["OK", "OK"])
         self.assertIn("gh guard is first on PATH", lines[0][1])
+        self.assertIn("git guard is first on PATH", lines[1][1])
         self.assertTrue(setup.is_guard_shim(str(guard_dir / "gh")))
+        self.assertTrue(setup.is_git_guard_shim(str(guard_dir / "git")))
         self.assertFalse(setup.is_guard_shim(str(bindir / "gh")), "a copy outside tools/agents/guard isn't the shim")
+        self.assertFalse(setup.is_git_guard_shim(str(bindir / "git")))
         self.assertFalse(setup.is_guard_shim(None))
-        self.assertEqual([l for l, _ in self.guard_report([guard_dir], harness="OpenCode")], ["OK"])
+        self.assertFalse(setup.is_git_guard_shim(None))
+        self.assertEqual([l for l, _ in self.guard_report([guard_dir], harness="OpenCode")], ["OK", "OK"])
 
     def test_check_guard_ok_when_the_hook_has_run(self):
         self.installed().unlink()                                   # as if the PATH setting weren't there
-        self.assertEqual([l for l, _ in self.guard_report()], ["WARN"])
+        self.assertEqual([l for l, _ in self.guard_report()], ["WARN", "WARN"])
         (self.proj / ".git/baton-guard-seen-hook").touch()
         lines = self.guard_report()
-        self.assertEqual([l for l, _ in lines], ["OK"])
+        self.assertEqual([l for l, _ in lines], ["OK", "OK"])
         self.assertIn("PreToolUse hook has run", lines[0][1])
-        self.assertEqual([l for l, _ in self.guard_report(harness="OpenCode")], ["FAIL"], "the hook is Claude's only")
+        self.assertIn("PreToolUse hook has run", lines[1][1])
+        self.assertEqual([l for l, _ in self.guard_report(harness="OpenCode")], ["FAIL", "FAIL"],
+                         "the hook is Claude's only")
         (self.proj / ".git/baton-guard-seen-hook").unlink()
         (self.proj / ".git/baton-guard-seen-path").touch()
-        self.assertEqual([l for l, _ in self.guard_report()], ["WARN"], "the PATH marker doesn't prove the hook ran")
+        self.assertEqual([l for l, _ in self.guard_report()], ["WARN", "WARN"],
+                         "the PATH marker doesn't prove the hook ran")
 
     def test_check_guard_warns_with_the_exact_fix_when_neither_route_is_seen(self):
         self.installed().unlink()
-        (level, msg), = self.guard_report(harness="Claude Code")
-        self.assertEqual(level, "WARN")
-        self.assertIn("gh guard not seen", msg)
-        self.assertIn("blocked by policy", msg)
-        self.assertIn("setup.py check --fix", msg)
-        self.assertIn(f'PATH="{(self.proj / "tools/agents/guard").resolve()}:$PATH" claude', msg)
+        lines = self.guard_report(harness="Claude Code")
+        self.assertEqual([level for level, _ in lines], ["WARN", "WARN"])
+        self.assertIn("gh guard not seen", lines[0][1])
+        self.assertIn("git guard not seen", lines[1][1])
+        for _, msg in lines:
+            self.assertIn("blocked by policy", msg)
+            self.assertIn("setup.py check --fix", msg)
+            self.assertIn(f'PATH="{(self.proj / "tools/agents/guard").resolve()}:$PATH" claude', msg)
 
     def test_check_guard_says_restart_when_the_setting_is_written_but_not_loaded(self):
         self.installed()
-        (level, msg), = self.guard_report()
-        self.assertEqual(level, "WARN")
-        self.assertIn("not active in this session yet", msg)
+        lines = self.guard_report()
+        self.assertEqual([level for level, _ in lines], ["WARN", "WARN"])
+        self.assertIn("not active in this session yet", lines[0][1])
+        self.assertIn("not active in this session yet", lines[1][1])
 
     def test_install_and_fix_write_the_claude_path_setting_and_it_is_not_committed(self):
         f = self.installed()
         guard_dir = str(self.proj / "tools/agents/guard")
         self.assertEqual(json.loads(f.read_text())["env"]["PATH"].split(os.pathsep)[0], guard_dir, "install writes it")
+        self.assertTrue(os.access(self.proj / "tools/agents/guard/git", os.X_OK), "the installed git shim is executable")
         self.assertIn(".claude/settings.local.json", (self.proj / ".gitignore").read_text().splitlines())
         f.write_text(json.dumps({"env": {"FOO": "1"}, "permissions": {"allow": ["Bash(ls)"]}}))
         self.guard_report([guard_dir], fix=True)
@@ -1179,6 +1540,33 @@ class Setup(unittest.TestCase):
         resolved = json.loads((self.proj / ".work/skills.json").read_text())
         self.assertTrue(set(cfg["required"]) <= set(resolved))
         self.assertTrue(resolved["codebase-design"].startswith(str(skills)))
+
+
+class WorkflowTest(unittest.TestCase):
+    """The Action must stay green for read-only events and avoid racing comments."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (TPL / ".github/workflows/agents-contract.yml").read_text()
+
+    def test_fork_and_dependabot_events_lint_without_act(self):
+        # A hard-coded `--act` makes gh 403 on fork/Dependabot PRs and reddens the run.
+        self.assertNotIn("lint-event --act", self.text)
+        self.assertNotIn("head.repo.fork", self.text)
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", self.text)
+        self.assertIn("dependabot[bot]", self.text)
+        self.assertIn("lint-event $CONTRACT_ACT", self.text)
+        # In a GitHub expression `cond && '' || x` always yields x ('' is falsy),
+        # so the empty value must be the || branch, never the && branch.
+        self.assertNotIn("&& ''", self.text)
+        self.assertIn("&& '--act' || ''", self.text)
+
+    def test_no_concurrency_group_drops_event_checks(self):
+        self.assertNotIn("concurrency:", self.text)
+        self.assertNotIn("cancel-in-progress", self.text)
+
+    def test_checkout_is_pinned_to_a_full_commit_sha(self):
+        self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")
 
 
 if __name__ == "__main__":
