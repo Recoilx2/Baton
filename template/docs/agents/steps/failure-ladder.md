@@ -1,8 +1,9 @@
 # Failure ladder
 
 **Start when** `ticket.py tried <n> --file <f>` prints "Three fixes have failed
-on #<n>: stop fixing." The command counts attempts from the claim, not from
-what the model remembers. A failing test during TDD doesn't start the ladder.
+since the last ladder: climb the failure ladder." The command counts attempts
+from the claim, or the latest `Ladder` note, not from what the model remembers.
+A failing test during TDD doesn't start the ladder.
 A failure caused by your fix, in the same ticket, is the same failure, not a
 new ladder.
 
@@ -19,7 +20,8 @@ new ladder.
    this harness → run those phases inline and write the same four answers.
 3. **Fix:** the claimant makes the fix, not the diagnosing sub-agent, and
    records every attempt with `ticket.py tried <n> --file <f>` (hypothesis and
-   result). Re-run the exact check that failed — a long one through
+   result); the count restarts after each `Ladder` note, so record these fixes
+   with `tried` too. Re-run the exact check that failed — a long one through
    `tools/agents/job.py`, as in `steps/build.md` step 7 — then verify again
    after any fix. Fixed means that check passes, with its output shown.
 4. **Still failing** → stuck handoff (`needs-info`). Stop.
@@ -30,4 +32,4 @@ Stop and hand off stuck at once if:
   it;
 - no loop that reproduces the failure can be built;
 - the code has no sensible place to test → also see `steps/architecture.md`;
-- `ticket.py note --keyword Ladder` refuses: the ticket has used its ladders.
+- `ticket.py note <n> --keyword Ladder --file <f>` refuses: the ticket has used its ladders.

@@ -1,8 +1,8 @@
 # Review (a fresh reviewer, every round, in both modes)
 
 1. `ticket.py review <pr> start`. It refuses if the other role is already
-   reviewing, or if you opened the PR (except an integration or batch PR,
-   which the orchestrator reviews itself).
+   reviewing, or if you opened the PR (except an integration or batch PR, where
+   the orchestrator posts the verdict from a fresh reviewer sub-agent's findings).
 2. **Use a fresh reviewer sub-agent every time**, in single-session mode and in
    two-harness mode. The orchestrator never reviews in its own context: it
    briefed the work, so it can't be the fresh check. Brief the reviewer (use

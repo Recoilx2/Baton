@@ -7,8 +7,9 @@
    (`merge` also does this itself for a clean merge, but the final review
    should see the merged result.)
 2. Final review, for problems that only appear when tickets interact:
-   - run `bt-code-review` over the whole integration branch against the spec,
-     on the most capable model the harness offers;
+   - run `bt-code-review` in a fresh reviewer sub-agent over the whole
+     integration branch against the spec, on the most capable model the harness
+     offers; the orchestrator posts the verdict from its findings;
    - its Fit section covers the whole spec: reuse, drift, and code the spec
      superseded and left behind;
    - feed it every Minor and advisory finding carried forward in the spec's

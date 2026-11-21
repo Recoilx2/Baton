@@ -16,7 +16,9 @@ Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` first. It is
 read-only: one `OK`, `MISSING` or `WARN` line per item, with the platform package
 manager's install hint. It installs nothing. Shape the questions below by what
 it found, and ask before any machine-wide install. Keep the findings for the
-report's **Machine** line.
+report's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
+remote exists (`git remote get-url origin`); the survey reports both. If either
+is missing, stop and ask the owner.
 
 ## 2. Ask the owner one round of questions
 
@@ -76,6 +78,9 @@ in the master copy.
 8. **Signature:** how `AGENT_SIGNATURE` reaches the harness's shell, per session
    and per sub-agent. It is role-only: `AGENT_SIGNATURE=orchestrator`.
 9. **Logs:** where a headless run's output and session transcript go.
+10. **Interactive launch:** the exact argv that starts an interactive session with
+    the guard first on PATH and `AGENT_SIGNATURE=orchestrator`. This is the line
+    the report ends with.
 
 ## 5. Record the results
 
@@ -86,7 +91,9 @@ in the master copy.
   definition file.
 - Write the implementer's and reviewer's agent definition files in the
   harness's own format, with their model, effort and a one-line purpose that
-  points at `bt-work`.
+  points at `bt-work`. If the harness has no sub-agent definition files, say so
+  in `project.md`, give the model and effort in each sub-agent brief instead,
+  and leave `agent_file` unset.
 - `harness_commands[<Harness>]`: the headless command from step 4, with
   `{prompt}` and `{model_args}` as separate words and a narrow allowlist.
 - `docs/agents/project.md`: one Harness locations line per harness (rules,
@@ -100,18 +107,19 @@ in the master copy.
   each headless role; it must pass. It checks the guard, signature, allowlist,
   gh reads and guarded writes, logs and enabled extras from inside the
   harness's shell. Fix and re-run until it passes; a FAILED line is not proof.
-- Apply the labels with `python3 tools/agents/setup.py check --fix`, then run
-  `python3 tools/agents/ticket.py small-fixes`. It files the standing Small
-  fixes spec and records its number as `small_fixes_spec` in `project.json`. It
-  needs `main` on GitHub: in a new repo run it after the first push and commit
-  `project.json` through a later PR.
+- Apply the labels with `python3 tools/agents/setup.py check --fix`. In a new
+  repo, commit and push the first commit on `main` before running
+  `python3 tools/agents/ticket.py small-fixes` (it needs `main` on GitHub).
+  `small-fixes` files the standing Small fixes spec and records its number as
+  `small_fixes_spec` in `project.json`.
 - Enable chosen extras with `python3 tools/agents/setup.py extras enable <Extra>
   [--roles a,b]` in project-scope config only. Nothing goes global without the
   owner's OK; say so in the report. The Context7 key stays outside the repo.
-- Commit: a brand-new repo gets the first commit on `main`; an existing repo
-  gets a `setup/baton` branch and a PR from
-  `docs/agents/templates/setup-pr.md`. The owner merges it; the contract
-  applies once merged.
+- Commit: in a brand-new repo the first commit is already pushed on `main`;
+  commit `project.json` (with `small_fixes_spec`) in a `setup/small-fixes` PR in
+  this same session, before the report. An existing repo gets a `setup/baton`
+  branch and a PR from `docs/agents/templates/setup-pr.md`. The owner merges
+  it; the contract applies once merged.
 
 ## 7. Report, then stop
 
@@ -124,4 +132,4 @@ in the master copy.
 - End the report with this last line, using the launch line proved in step 4,
   then end this session: don't carry on as orchestrator in it.
 
-open a fresh session as orchestrator: AGENT_SIGNATURE=orchestrator <launch line>
+open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>
