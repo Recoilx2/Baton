@@ -1090,6 +1090,22 @@ class LocalMirror(unittest.TestCase):
         m = mirror.sync(self.runner, "o/demo", root=self.root)
         self.assertEqual(sorted(i["number"] for i in m.issues("all")), [n, n2])
 
+    def test_a_delta_sync_asks_github_only_for_changes(self):
+        # A delta sync must send `since=`, or it re-downloads the whole tracker each time.
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.g.raw_comment(n, "A note")
+        real, calls = self.runner.run_result, []
+
+        def spy(args, input=None, env_extra=None):
+            calls.append(" ".join(args))
+            return real(args, input, env_extra)
+        self.runner.run_result = spy
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        lists = [c for c in calls if "/issues?" in c and "per_page=1" not in c or "/issues/comments?" in c]
+        self.assertTrue(lists, calls)
+        self.assertTrue(all("since=" in c for c in lists), lists)
+
     def test_304_means_no_delta_fetch(self):
         self.file_issue()
         mirror.sync(self.runner, "o/demo", root=self.root)
