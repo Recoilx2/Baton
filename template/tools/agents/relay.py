@@ -204,7 +204,8 @@ def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[st
 
 
 def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
-    """AGENT_SIGNATURE, and the gh guard first on PATH: the hook-free guard, enforced here."""
+    """AGENT_SIGNATURE, and the gh guard first on PATH: the hook-free guard, enforced here.
+    BATON_GH_LOG is deliberately kept so a pilot's sessions write to the same gh call log."""
     env = dict(base if base is not None else os.environ)
     guard = str(root / "tools" / "agents" / "guard")
     rest = [d for d in env.get("PATH", "").split(os.pathsep) if d and d != guard]

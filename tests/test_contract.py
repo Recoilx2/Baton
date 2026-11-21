@@ -720,7 +720,7 @@ class Fixes(unittest.TestCase):
         git("init", "-q", cwd=repo)
         return tmp, repo
 
-    def run_shim(self, repo, *argv):
+    def run_shim(self, repo, *argv, extra_env=None):
         """Run the real shim with a stand-in `gh` after it on PATH; returns the process."""
         real = repo.parent / "bin"
         real.mkdir(exist_ok=True)
@@ -728,6 +728,8 @@ class Fixes(unittest.TestCase):
         (real / "gh").chmod(0o755)
         env = dict(os.environ, PATH=f"{TPL / 'tools/agents/guard'}{os.pathsep}{real}{os.pathsep}{os.environ['PATH']}")
         env.pop("TICKET_CONTRACT_CALL", None)
+        env.pop("BATON_GH_LOG", None)
+        env.update(extra_env or {})
         return subprocess.run([sys.executable, str(TPL / "tools/agents/guard/gh"), *argv], cwd=repo, env=env,
                               capture_output=True, text=True)
 
@@ -748,6 +750,61 @@ class Fixes(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("gh guard: refused", r.stderr)
         self.assertTrue((repo / ".git/baton-guard-seen-path").exists())
+
+    def test_shim_logs_one_line_with_the_right_fields(self):
+        _, repo = self.make_repo()
+        log = repo / "gh.log"
+        env = {"BATON_GH_LOG": str(log), "TICKET_CONTRACT_CALL": "1"}
+        r = self.run_shim(repo, "issue", "view", "5", "--json", "number", extra_env=env)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5 --json number"))
+        lines = log.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertIsInstance(entry["t"], float)
+        self.assertGreater(entry["t"], 1_000_000_000)
+        self.assertEqual(entry["api"], "graphql")
+        self.assertEqual(entry["cmd"], "issue view 5")
+        self.assertIsInstance(entry["pid"], int)
+        self.assertGreater(entry["pid"], 0)
+        self.assertEqual(entry["caller"], "ticket.py")
+
+    def test_shim_logs_the_agent_caller_and_rest_api(self):
+        _, repo = self.make_repo()
+        log = repo / "gh.log"
+        r = self.run_shim(repo, "api", "repos/o/r/issues", extra_env={"BATON_GH_LOG": str(log)})
+        self.assertEqual(r.returncode, 0)
+        entry = json.loads(log.read_text().splitlines()[0])
+        self.assertEqual(entry["api"], "rest")
+        self.assertEqual(entry["caller"], "agent")
+        self.assertEqual(entry["cmd"], "api repos/o/r/issues")
+
+    def test_shim_writes_nothing_when_the_log_variable_is_unset(self):
+        _, repo = self.make_repo()
+        self.assertEqual(self.run_shim(repo, "issue", "view", "5").returncode, 0)
+        self.assertFalse((repo / "gh.log").exists())
+
+    def test_gh_log_api_classification(self):
+        cases = [
+            (["api", "repos/o/r/issues"], "rest"),
+            (["api", "-H", "Accept: application/vnd.github+json", "repos/o/r/issues/5"], "rest"),
+            (["-R", "o/r", "api", "repos/o/r/issues"], "rest"),
+            (["api", "graphql", "-f", "query={viewer{login}}"], "graphql"),
+            (["api", "-H", "Accept: x", "graphql", "-f", "query={viewer{login}}"], "graphql"),
+            (["issue", "view", "5"], "graphql"),
+            (["pr", "list", "--state", "all"], "graphql"),
+            (["repo", "view"], "graphql"),
+            (["label", "list"], "graphql"),
+        ]
+        for argv, want in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(guard.gh_api_kind(argv), want)
+
+    def test_a_failed_log_write_never_fails_the_command(self):
+        _, repo = self.make_repo()
+        directory = repo / "nowhere"
+        directory.mkdir()
+        r = self.run_shim(repo, "issue", "view", "5", extra_env={"BATON_GH_LOG": str(directory)})
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5"))
 
     def test_hook_records_the_hook_route_from_the_payload_cwd(self):
         _, repo = self.make_repo()
