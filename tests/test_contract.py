@@ -185,6 +185,17 @@ class Comments(unittest.TestCase):
         self.assertIsNone(ticket.active_claim(cs), "a release ends the window")
         self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
 
+    def test_a_retracted_claim_no_longer_blocks_another_implementer(self):
+        sig = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        at = "2026-11-13T10:00:00Z"
+        claimed = comment("Claimed\n\nBranch: ticket/2-x", sig, at)
+        retracted = comment(f"Claim retracted\n\nClaim: {at}\nClaimed first by another implementer",
+                            sig, "2026-11-13T10:02:00Z")
+        self.assertEqual(ticket.live_claims([claimed]), [claimed])
+        self.assertEqual(ticket.live_claims([claimed, retracted]), [])
+        self.assertIsNone(ticket.active_claim([claimed, retracted]),
+                          "a retracted claim must leave the ticket claimable")
+
     def test_a_later_status_comment_ends_the_claim_window(self):
         sig = "orchestrator · Claude Code · Opus 5.5"
         cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),

@@ -1297,10 +1297,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
     after the merge (patch-id of merge-base..head before and after), or if the project's
     verify command fails on the merged result. Returns (new head, patch-id)."""
     n, base, head, old = pr["number"], pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
-    verify = (ctx.project.get("verify_command") or "").strip()
-    if not verify:
-        raise ContractError(f"PR #{n} is behind '{base}', and merge can't check the merged result: "
-                            "set verify_command in docs/agents/project.json")
+    verify = (ctx.project.get("verify_command") or "").strip()   # cmd_merge refuses an empty one
     r = ctx.r
     wt = ctx.root / ".work" / "tmp" / f"merge-pr{n}"
     wt.parent.mkdir(parents=True, exist_ok=True)
