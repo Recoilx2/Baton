@@ -4,4 +4,4 @@ description: Relentlessly interview the owner to sharpen a fuzzy idea, plan or d
 ---
 <!-- Derived from mattpocock/skills skills/engineering/grill-with-docs/SKILL.md (computedHash 02e258f41d21), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 
-Call the Skill tool twice, for "bt-grilling" and "bt-domain-modeling".
+Use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`). Use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`).
