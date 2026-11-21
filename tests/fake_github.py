@@ -38,7 +38,7 @@ class FakeGitHub:
         self.probes = 0                           # cheap `issues?sort=updated` calls answered
         self.dirty = ""                           # what `git -C <worktree> status --porcelain` prints
         self.auto_close = True                    # GitHub closes 'Closes #n' on a main merge
-        self.checks_code = 0                      # gh pr checks exit code (8 = no checks reported)
+        self.checks_code = 0                      # gh pr checks exit code (1 failed or no checks, 8 pending)
         self.checks_err = ""                      # stderr from a failed gh pr checks
         self.fetch_fails = False                  # make `git fetch origin <base> <head>` fail
 

@@ -204,7 +204,7 @@ class ChecksAndOutput(unittest.TestCase):
         return ticket.failing_checks(ctx, 7)
 
     def test_no_checks_reported_is_green(self):
-        self.assertEqual(self.checks(8, ""), [])
+        self.assertEqual(self.checks(1, "", "no checks reported on the 'ticket/7-x' branch"), [])
         self.assertEqual(self.checks(0, "[]"), [])
         self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "pass"}]'), [])
 
@@ -215,6 +215,13 @@ class ChecksAndOutput(unittest.TestCase):
                 with self.assertRaisesRegex(ticket.ContractError,
                                             r"couldn't read CI checks for PR #7: .+\. Fix gh auth or the network, then rerun\."):
                     self.checks(code, out, err)
+
+    def test_pending_and_failed_exits_still_read_the_json(self):
+        # gh exits 8 while checks are pending and 1 when one failed, printing the JSON both times.
+        self.assertEqual(self.checks(8, '[{"name": "tests", "bucket": "pending"}]'), ["tests (pending)"])
+        self.assertEqual(self.checks(1, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])
+        with self.assertRaises(ticket.ContractError):
+            self.checks(8, "")
 
     def test_failing_checks_are_reported(self):
         self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])

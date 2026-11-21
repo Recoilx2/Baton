@@ -1241,26 +1241,22 @@ def cmd_merge(ctx, a):
 
 def failing_checks(ctx, n: int) -> list[str]:
     """CI checks on the PR that failed, were cancelled or are still running.
-    Only gh's 'no checks reported' exit counts as no checks: a failed call or
+    gh exits 1 when a check failed and 8 while checks are pending, still
+    printing the JSON, so the JSON decides whatever the exit code. Only gh's
+    'no checks reported' message counts as no checks: a failed call or
     unreadable output must never be mistaken for green."""
     code, out, err = ctx.r.run_result(["gh", "pr", "checks", str(n), "--json", "name,bucket"])
-    if code == 8:                       # gh's own "no checks reported" exit
+    try:
+        checks = json.loads(out) if out.strip() else None
+    except ValueError:
+        checks = None
+    if isinstance(checks, list):
+        return [f"{c.get('name')} ({c.get('bucket')})" for c in checks
+                if c.get("bucket") in ("fail", "pending", "cancel")]
+    if "no checks reported" in f"{err} {out}".lower():
         return []
-    reason = ""
-    if code != 0:
-        reason = err.strip() or out.strip() or f"gh exited {code}"
-    else:
-        try:
-            checks = json.loads(out)
-        except ValueError as e:
-            reason = f"bad JSON ({e})"
-        else:
-            if not isinstance(checks, list):
-                reason = "output isn't a list of checks"
-    if reason:
-        raise ContractError(f"couldn't read CI checks for PR #{n}: {reason}. Fix gh auth or the network, then rerun.")
-    return [f"{c.get('name')} ({c.get('bucket')})" for c in checks
-            if c.get("bucket") in ("fail", "pending", "cancel")]
+    reason = err.strip() or out.strip() or f"gh exited {code}"
+    raise ContractError(f"couldn't read CI checks for PR #{n}: {reason}. Fix gh auth or the network, then rerun.")
 
 
 def unblock_dependants(ctx, n: int):
@@ -2100,7 +2096,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
         if not good and not batch:
             out.append(("merged-without-approval", f"PR #{n} merged without a valid signed Approved "
                         "and not in an orchestrator's batch run"))
-        if not batch:
+        if approvals and good and not batch:
             covered = set()
             for ap in approvals:
                 covered |= approved_heads(ap, pr.get("comments"))
