@@ -509,17 +509,23 @@ class Runner:
     def __init__(self, cwd: Path, dry_run: bool = False):
         self.cwd, self.dry_run = cwd, dry_run
 
+    def run_result(self, args: list[str], input: str | None = None) -> tuple[int, str, str]:
+        """Run a command without raising, returning (exit code, stdout, stderr).
+        Some checks need the failure detail that `run` turns into an exception."""
+        env = dict(os.environ, TICKET_CONTRACT_CALL="1")
+        r = subprocess.run(args, cwd=self.cwd, encoding="utf-8", errors="replace",
+                           capture_output=True, input=input, env=env)
+        return r.returncode, r.stdout, r.stderr
+
     def run(self, args: list[str], write: bool = False, check: bool = True,
             input: str | None = None) -> str:
         if write and self.dry_run:
             print("DRY-RUN:", shlex.join(args))
             return ""
-        env = dict(os.environ, TICKET_CONTRACT_CALL="1")
-        r = subprocess.run(args, cwd=self.cwd, text=True, capture_output=True,
-                           input=input, env=env)
-        if check and r.returncode != 0:
-            raise ContractError(f"`{shlex.join(args[:3])} …` failed: {r.stderr.strip() or r.stdout.strip()}")
-        return r.stdout
+        code, out, err = self.run_result(args, input)
+        if check and code != 0:
+            raise ContractError(f"`{shlex.join(args[:3])} …` failed: {err.strip() or out.strip()}")
+        return out
 
     def json(self, args: list[str]):
         out = self.run(args)
@@ -995,6 +1001,12 @@ def cmd_review(ctx, a):
     if not [c for c in reviewing if role_of(parse_signature(c["body"])) == me]:
         raise ContractError("Post `review <pr> start` first")
     if a.action == "approved":
+        given = a.head
+        if not given or len(given) < 7:
+            raise ContractError("`review <pr> approved` needs --head <sha>: the commit you read (7+ characters)")
+        if not pr["headRefOid"].startswith(given):
+            raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
+                                "review the new commit")
         same = model_of(ctx.sig) == model_of(parse_signature(pr.get("body", "")))
         note = "\nSame harness and model as the author: review independence is by role only." if same else ""
         ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}{note}\n\n{read_file(a.file)}")
@@ -1032,6 +1044,19 @@ def delete_remote_head(ctx, head: str):
         ctx.r.run(["gh", "api", "--method", "DELETE", f"repos/{ctx.repo()}/git/refs/heads/{head}"], write=True)
     except (ContractError, OSError) as e:
         print(f"note: couldn't delete the remote branch '{head}' ({e}); delete it on GitHub if it's still there")
+
+
+def spec_branch_in_use(ctx, branch: str, spec: int | None) -> str:
+    """Why a just-merged spec branch is still needed, or '' if it can go. An
+    open PR may still target it, and open children are still cut from it."""
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"]) or []
+    if any(p.get("baseRefName") == branch for p in prs):
+        return "open PRs still use it as their base"
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                          "--json", "number,body,comments"]) or []
+    if any(ctx.spec_branch(i) == branch for i in issues):
+        return f"spec #{spec} still has open tickets" if spec else "open tickets still use it"
+    return ""
 
 
 def patch_id(r, wt: Path, a: str, b: str) -> str:
@@ -1151,7 +1176,11 @@ def cmd_merge(ctx, a):
         failing = failing_checks(ctx, a.number)
         if failing:
             raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
-        ctx.r.run(["git", "fetch", "--quiet", "origin", base, head], check=False)
+        code, _, err = ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])
+        if code:
+            detail = err.strip() or f"git exited {code}"
+            raise ContractError(f"PR #{a.number}: fetching '{base}' and '{head}' from origin failed: {detail}. "
+                                "Fix git credentials and rerun.")
         if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{head}"]):
             if ctx.r.dry_run:
                 print(f"DRY-RUN: would merge origin/{base} into {head}, compare patch-ids, verify, push")
@@ -1182,7 +1211,12 @@ def cmd_merge(ctx, a):
                                     f"then retry. ({e})")
             raise
         merged = {"mergeCommit": {"oid": "<merge-commit>"}} if ctx.r.dry_run else ctx.pr(a.number)
-        if head != standing_branch(ctx):
+        keep = (spec_branch_in_use(ctx, head, int(spec.group(1)) if spec else None)
+                if head.startswith("spec/") else "")
+        if head == standing_branch(ctx) or keep:
+            if keep:
+                print(f"note: kept remote branch '{head}': {keep}")
+        else:
             delete_remote_head(ctx, head)
     else:
         merged = pr
@@ -1200,20 +1234,29 @@ def cmd_merge(ctx, a):
             unblock_dependants(ctx, issue["number"])
     if base == ctx.main:
         close_landed(ctx)
+        close_landed_on_main(ctx, refs, sha)
     print(note)
     return 0
 
 
 def failing_checks(ctx, n: int) -> list[str]:
-    """CI checks on the PR that failed, were cancelled or are still running. A
-    repo with no checks has none to fail."""
-    out = ctx.r.run(["gh", "pr", "checks", str(n), "--json", "name,bucket"], check=False)
+    """CI checks on the PR that failed, were cancelled or are still running.
+    gh exits 1 when a check failed and 8 while checks are pending, still
+    printing the JSON, so the JSON decides whatever the exit code. Only gh's
+    'no checks reported' message counts as no checks: a failed call or
+    unreadable output must never be mistaken for green."""
+    code, out, err = ctx.r.run_result(["gh", "pr", "checks", str(n), "--json", "name,bucket"])
     try:
-        checks = json.loads(out) if out.strip() else []
+        checks = json.loads(out) if out.strip() else None
     except ValueError:
+        checks = None
+    if isinstance(checks, list):
+        return [f"{c.get('name')} ({c.get('bucket')})" for c in checks
+                if c.get("bucket") in ("fail", "pending", "cancel")]
+    if "no checks reported" in f"{err} {out}".lower():
         return []
-    return [f"{c.get('name')} ({c.get('bucket')})" for c in checks
-            if c.get("bucket") in ("fail", "pending", "cancel")]
+    reason = err.strip() or out.strip() or f"gh exited {code}"
+    raise ContractError(f"couldn't read CI checks for PR #{n}: {reason}. Fix gh auth or the network, then rerun.")
 
 
 def unblock_dependants(ctx, n: int):
@@ -1276,6 +1319,18 @@ def cmd_close(ctx, a):
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
     return 0
+
+
+def close_landed_on_main(ctx, refs: list[int], sha: str):
+    """Make a merge into main close its Closes tickets even where GitHub's
+    auto-close didn't. Goes through cmd_close so the note and the close are the
+    same as any other completed close; skips tickets GitHub already closed."""
+    for n in refs:
+        issue = ctx.issue(n)
+        if issue["state"] != "OPEN" or ticket_type(issue["body"]) not in CLOSE_ON_MAIN:
+            continue
+        cmd_close(ctx, argparse.Namespace(number=n, reason="completed", commit=sha,
+                                          answer=None, findings=None, note=None))
 
 
 def cmd_block(ctx, a):
@@ -2041,6 +2096,14 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
         if not good and not batch:
             out.append(("merged-without-approval", f"PR #{n} merged without a valid signed Approved "
                         "and not in an orchestrator's batch run"))
+        if approvals and good and not batch:
+            covered = set()
+            for ap in approvals:
+                covered |= approved_heads(ap, pr.get("comments"))
+            final = pr.get("headRefOid") or "?"
+            if final not in covered:
+                out.append(("approval-stale", f"PR #{n} merged with final head {final[:7]}, "
+                            "not among its approved heads"))
     return out + audit_base_merged(pr, runner)
 
 
@@ -2055,7 +2118,7 @@ def cmd_audit(ctx, a):
     issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
                          "number,title,body,labels,comments,state,stateReason,createdAt"]) or []
     prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
-                      "number,body,comments,state,baseRefName,headRefName,mergedAt"]) or []
+                      "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt"]) or []
     by_number = {i["number"]: i for i in issues}
     at = now()
     found = []
@@ -2140,7 +2203,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("review", help="review a PR: start, approved, or changes")
     s.add_argument("number", type=int); s.add_argument("action", choices=["start", "approved", "changes"])
-    s.add_argument("--file"); s.set_defaults(fn=cmd_review)
+    s.add_argument("--file")
+    s.add_argument("--head", help="for approved: the commit SHA you read (7+ characters)")
+    s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("merge", help="merge a PR under the contract's rules")
     s.add_argument("number", type=int); s.add_argument("--batch", action="store_true")

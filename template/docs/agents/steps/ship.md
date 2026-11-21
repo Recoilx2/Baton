@@ -27,7 +27,7 @@
 4. Open the PR to `main` with `Part of #<spec>` (never `Closes` a spec) and
    Merge Danger filled in: can it be undone, and how far does it reach.
 5. Post the final review on the PR: `ticket.py review <pr> start`, then
-   `approved --file <review>`.
+   `approved --head <sha> --file <review>` (the commit you read).
 6. Owner says go → `ticket.py merge <pr> --owner-go-ahead "<their words>"`.
    This closes the landed tickets now on `main`.
 7. Propose an architecture survey of the areas the spec touched
