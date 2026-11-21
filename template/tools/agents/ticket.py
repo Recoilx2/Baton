@@ -16,14 +16,19 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mirror  # noqa: E402  (the disposable local tracker copy)
 
 # --------------------------------------------------------------------------
 # Data: templates and keywords
@@ -35,7 +40,7 @@ TYPES = {
     "bug": ["Effect", "Reproduce", "Expected vs actual", "Evidence",
             "Where found", "Root cause", "Acceptance criteria", "Out of scope"],
     "decision": ["The decision", "Options", "Recommendation", "What it blocks",
-                 "Acceptance criteria", "Out of scope"],
+                 "Door check", "Acceptance criteria", "Out of scope"],
     "spec": ["Problem Statement", "Solution", "User Stories",
              "Implementation Decisions", "Testing Decisions", "Children",
              "Acceptance criteria", "Out of scope"],
@@ -94,6 +99,15 @@ DEFAULT_TICKET_LIMITS = {"acceptance_criteria": 8, "touches": 10}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
 SETUP_PREFIX = "setup/"                     # the owner merges the setup PR on GitHub themselves
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
+# Dependency manifests are owner-review files even when owner_review_paths is empty.
+DEPENDENCY_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+                        "requirements*.txt", "pyproject.toml", "poetry.lock", "Pipfile*",
+                        "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "Gemfile*",
+                        "composer.json", "*.csproj", "pom.xml", "build.gradle*")
+COMMENT_URL = re.compile(r"#(?:issuecomment|discussion_r|pullrequestreview)-\d+")
+LIST_COMMENTS_CAP = 100       # a gh list's `--json comments` holds at most the last 100
+TEST_NAME_PATTERNS = ("test_*", "*_test.*", "*.test.*", "*.spec.*")
+TEST_PATH_PARTS = {"test", "tests", "spec", "__tests__"}
 
 
 class ContractError(Exception):
@@ -123,7 +137,7 @@ def parse_body(text: str) -> dict:
             sections[current].append(line)
     header = {}
     for line in head:
-        m = re.match(r"^\s*(Type|Part of|Blocked by)\s*:\s*(.*?)\s*$", line, re.I)
+        m = re.match(r"^\s*(Type|Part of|Blocked by|Door)\s*:\s*(.*?)\s*$", line, re.I)
         if m:
             header[m.group(1).lower()] = m.group(2)
     return {"header": header,
@@ -190,6 +204,23 @@ def blocked_by_line(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
 
 
+def door_field(text: str) -> str:
+    """The decision's stated door: 'one-way' (owner) or 'two-way' (orchestrator)."""
+    return (parse_body(text)["header"].get("door") or "").strip().lower()
+
+
+def one_way_ticks(text: str) -> list[str]:
+    """Ticked boxes in a decision's Door check list; any one makes the door one-way."""
+    section = parse_body(text)["sections"].get("door check", "")
+    return [l for l in section.splitlines() if re.match(r"^\s*-\s*\[[xX]\]", l)]
+
+
+def decision_note_problems(text: str) -> list[str]:
+    """A two-way decision's note must say the choice, its evidence and how to undo it."""
+    return [f"Decided note needs '{name}: ...'" for name in ("Choice", "Evidence", "Undo")
+            if not re.search(rf"^\s*{name}:\s*\S", text or "", re.M | re.I)]
+
+
 def touch_entries(text: str) -> list[str]:
     """Every entry in a ticket's optional `## Touches` section, duplicates included.
 
@@ -248,6 +279,16 @@ def lint_ticket(text: str, limits: dict | None = None) -> list[str]:
         problems.append("Blocked by line missing (use 'none' or '#<n>, #<n>')")
     elif not re.match(r"^(none|#\d+(\s*,\s*#\d+)*)\b", blocked.strip(), re.I):
         problems.append(f"Blocked by must start with 'none' or '#<n>', got '{blocked}'")
+    if ttype == "decision":
+        door = door_field(text)
+        if not door:
+            problems.append("Decision needs 'Door: one-way' or 'Door: two-way'")
+        elif door not in ("one-way", "two-way"):
+            problems.append(f"Door must be 'one-way' or 'two-way', got '{door}'")
+        ticks = one_way_ticks(text)
+        if ticks and door == "two-way":
+            problems.append(f"Door is two-way but {len(ticks)} one-way box(es) are ticked; "
+                            "tick none or set 'Door: one-way'")
     for name in TYPES[ttype]:
         key = name.lower()
         if key not in sections:
@@ -287,9 +328,35 @@ def is_aggregate(head: str | None) -> bool:
     return bool(head) and head.startswith(AGGREGATE_PREFIXES)
 
 
-def lint_pr(text: str, head: str | None = None) -> list[str]:
+def path_matches(path: str, pattern: str) -> bool:
+    """A glob matches the path or its file name, so 'package.json' catches a
+    manifest in a subdirectory without listing every directory."""
+    return fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path.rsplit("/", 1)[-1], pattern)
+
+
+def is_test_path(path: str) -> bool:
+    """A test path has a test directory segment or a test-shaped file name. A
+    bare 'test' inside a word (latest.md, attestation.py) proves nothing."""
+    parts = [p for p in re.split(r"[/\\]", path.strip()) if p]
+    if any(p.lower() in TEST_PATH_PARTS for p in parts):
+        return True
+    name = parts[-1].lower() if parts else ""
+    return any(fnmatch.fnmatchcase(name, pat) for pat in TEST_NAME_PATTERNS)
+
+
+def review_file_groups(ctx, files: list[str]) -> tuple[list[str], list[str]]:
+    """(owner-path matches, dependency manifests) among a PR's changed files.
+    Manifests are returned apart, but merge treats both groups as owner-review."""
+    patterns = [p for p in (ctx.project.get("owner_review_paths") or []) if isinstance(p, str)]
+    matched = [f for f in files if any(path_matches(f, p) for p in patterns)]
+    manifests = [f for f in files if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
+    return sorted(set(matched)), sorted(set(manifests))
+
+
+def lint_pr(text: str, head: str | None = None, files: list[str] | None = None) -> list[str]:
     """PR body problems. A PR of one ticket must close it; an aggregate
-    (spec/* or batch/* head) names its spec with 'Part of'."""
+    (spec/* or batch/* head) names its spec with 'Part of'. A manifest change
+    lists its new dependencies, with registry URLs, under '## Dependencies'."""
     if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket
         return []
     text = strip_comments(text or "")
@@ -310,6 +377,14 @@ def lint_pr(text: str, head: str | None = None) -> list[str]:
             problems.append(f"PR body section missing: ## {h}")
         elif not SIG_LINE.sub("", body).strip():
             problems.append(f"PR body section empty: ## {h}")
+    if any(path_matches(f, p) for f in files or [] for p in DEPENDENCY_MANIFESTS):
+        deps = sections.get("dependencies", "")
+        entries = [l.strip() for l in deps.splitlines()
+                   if l.strip() and not SIG_LINE.match(l)]
+        if not entries:
+            problems.append("PR body needs a filled-in '## Dependencies' section for a manifest change")
+        elif not all(re.search(r"https?://\S+", e) for e in entries):
+            problems.append("Each line in '## Dependencies' needs the new dependency's registry URL")
     sig = parse_signature(text)
     if not sig or INLINE_PLACEHOLDER.search(sig):
         problems.append("PR body needs a signature line: — <role>")
@@ -458,7 +533,8 @@ def ended_batch_targets(comments: list[dict], orchestrator: str | None) -> set[s
 
 def batch_pr_heads(ctx) -> set[str]:
     """Branches that already have a PR, so a retry doesn't open a second one."""
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", "headRefName"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=300),
+                           ["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", "headRefName"])
     return {p["headRefName"] for p in prs}
 
 
@@ -587,6 +663,68 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     return last
 
 
+def pr_head_time(ctx, pr: dict) -> str:
+    """When the PR's current head was committed, so an owner approval must follow it.
+
+    A failed read refuses: returning '' here would skip the time check and let
+    an approval from before the head count as one after it.
+    """
+    sha = pr.get("headRefOid") or ""
+    if not sha:
+        raise ContractError("couldn't read the head commit's time; retry")
+    try:
+        at = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/commits/{sha}",
+                        "--jq", ".commit.committer.date"]).strip()
+    except (ContractError, KeyError, TypeError) as e:
+        raise ContractError("couldn't read the head commit's time; retry") from e
+    if not at:
+        raise ContractError("couldn't read the head commit's time; retry")
+    return at
+
+
+def owner_approval(pr: dict, head_at: str = "") -> dict | None:
+    """An owner approval of the PR's current head: an unsigned 'Approved' line
+    posted after that commit, or an orchestrator's Approved note quoting --owner."""
+    comments = pr.get("comments") or []
+    changes = keyword_comments(comments, KW_CHANGES)
+    for c in comments:
+        if parse_signature(c.get("body")):
+            continue
+        if first_line(c.get("body", "")).lower() not in ("approved", "approved."):
+            continue
+        if (head_at and c["createdAt"] <= head_at) or changes and changes[-1]["createdAt"] > c["createdAt"]:
+            continue
+        return c
+    note = valid_approval(pr, author_may_approve=False)
+    if not note or role_of(parse_signature(note["body"])) != "orchestrator":
+        return None
+    return note if re.search(r"^Owner:\s*\S", note["body"], re.M | re.I) else None
+
+
+def pr_files(ctx, pr: dict) -> list[str]:
+    """Every changed path: `gh pr diff --name-only` has no 100-file cap, unlike
+    `pr view`'s files field, which can hide an owner-review file."""
+    out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
+    """Owner-review files and whether the head is approved for them. Used by
+    merge and by `next`, so a PR the merge would refuse is never offered."""
+    matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
+    if not (matched or manifests):
+        return matched, manifests, True
+    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))
+
+
+def owner_gate_refusal(n: int, matched: list[str], manifests: list[str]) -> str:
+    """Where the owner, not an agent, must supply an approval."""
+    names = ", ".join(sorted(set(matched + manifests)))
+    return (f"PR #{n} changes owner-review files ({names}): ask the owner to approve it on GitHub "
+            "(a comment `Approved` on the PR page), or record their words with "
+            "`ticket.py review <pr> approved --head <sha> --owner '<their words>'` as the orchestrator.")
+
+
 def probes_green(pr_body: str) -> bool:
     m = re.search(r"^\s*Probes:\s*(.+)$", pr_body or "", re.M | re.I)
     return bool(m and re.search(r"\bgreen\b", m.group(1), re.I) and not re.search(r"\bred\b", m.group(1), re.I))
@@ -661,6 +799,45 @@ class Ctx:
         if self.role() != role:
             raise ContractError(f"Only the {role} may {what}")
 
+    def mirror_enabled(self) -> bool:
+        """project.json's `mirror` is on by default; BATON_MIRROR=0 is the escape hatch."""
+        return (self.project.get("mirror", True) is not False
+                and os.environ.get("BATON_MIRROR", "1") != "0")
+
+    def tracker(self):
+        """The local tracker copy, synced once per process. None means read
+        GitHub directly: switched off, or a failed sync (never fail on a cache)."""
+        if hasattr(self, "_tracker"):
+            return self._tracker
+        self._tracker = None
+        if self.mirror_enabled():
+            try:
+                self._tracker = mirror.sync(self.r, self.repo(), root=self.root)
+            except (mirror.MirrorError, ContractError, sqlite3.Error, OSError, ValueError) as e:
+                print(f"note: tracker copy unavailable ({e}); reading GitHub directly", file=sys.stderr)
+        return self._tracker
+
+    def refresh_tracker(self):
+        """A change in GitHub means this process's copy must be read again on
+        its next full check (a long `next --wait` keeps the same Ctx)."""
+        self._tracker = None
+
+    def using_copy(self) -> bool:
+        """Whether list reads come from the copy, whose comments are complete."""
+        return self.tracker() is not None
+
+    def mirror_or_gh(self, getter, args: list[str]) -> list[dict]:
+        """Lists come from the copy when it works; the original gh list call is
+        the fallback, with exactly the fields and limits that call expected.
+        A broken cache falls back too: a cache must never fail a contract read."""
+        m = self.tracker()
+        if m is not None:
+            try:
+                return getter(m)
+            except (mirror.MirrorError, ContractError, sqlite3.Error, OSError, ValueError) as e:
+                print(f"note: tracker copy unreadable ({e}); reading GitHub directly", file=sys.stderr)
+        return self.r.json(args) or []
+
     @property
     def main(self) -> str:
         return self.project.get("main_branch", "main")
@@ -681,7 +858,7 @@ class Ctx:
 
     def pr(self, n: int) -> dict:
         return self.r.json(["gh", "pr", "view", str(n), "--json",
-                            "number,title,body,comments,headRefName,headRefOid,baseRefName,state,mergeCommit"])
+                            "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit"])
 
     def comment(self, kind: str, n: int, keyword: str, body: str = ""):
         text = format_comment(keyword, body, self.need_sig())
@@ -957,8 +1134,9 @@ def cmd_claim(ctx, a):
     batch = active_batch(issue["comments"], ctx.orch)
     if batch:
         cap = int(ctx.project.get("max_parallel_implementers", 3))
-        listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                             "--json", "number,body,labels,comments,state"]) or []
+        listed = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                  ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                                   "--json", "number,body,labels,comments,state"])
         active = batch_active(ctx, batch, listed)
         if active >= cap:
             raise ContractError(f"Batch #{parent_of(issue['body'])} is at its parallel cap ({active}/{cap}). "
@@ -994,6 +1172,9 @@ def cmd_handoff(ctx, a):
     if problems:
         report(problems, a.file)
         raise ContractError("Handoff incomplete; not posted")
+    no_red = getattr(a, "no_red_proof", None)
+    if no_red is not None and not no_red.strip():
+        raise ContractError("--no-red-proof needs a reason: --no-red-proof '<why>'")
     status = handoff_fields(text)["Status"].lower()
     issue = ctx.issue(a.number)
     claim = active_claim(issue["comments"])
@@ -1038,6 +1219,12 @@ def cmd_handoff(ctx, a):
             else:
                 why = f"verify failed on {short}: {rec.get('last_line') or '(no output)'}"
             raise ContractError(f"#{a.number}: {why}.\n{verify_hint()}")
+        if ticket_type(issue["body"]) == "bug" and not no_red:
+            missing = failing_test_proof(ctx, a.number, pr, claim)
+            if missing:
+                base = field(claim["body"], "Base") or pr["baseRefName"]
+                raise ContractError(f"#{a.number}: no failing-test proof on {pr['headRefName']} after {base}. "
+                                    f"{missing}\n{verify_hint()}")
     # The handed-off commit must be on GitHub, where the next agent starts from.
     st = re.search(r"branch\s+(\S+)\s+@\s+([0-9a-f]{7,40})", handoff_fields(text).get("State", ""))
     if not st:
@@ -1056,6 +1243,8 @@ def cmd_handoff(ctx, a):
         print("Note: " + "; ".join(problems))
     elif problems:
         raise ContractError("; ".join(problems))
+    if no_red:
+        text += f"\nNo red proof: {no_red}\n"
     ctx.transition(issue, HANDOFF_LABEL[status], KW_HANDOFF, text)
     return 0
 
@@ -1178,7 +1367,11 @@ def cmd_review(ctx, a):
         if not pr["headRefOid"].startswith(given):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
-        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{read_file(a.file)}")
+        body = read_file(a.file)
+        if a.owner:
+            ctx.need_role("orchestrator", "record the owner's words on a review")
+            body = f"{body}\n\nOwner: \"{a.owner}\""
+        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{body}")
         print(f"Approved PR #{a.number} at {pr['headRefOid'][:7]}")
         return 0
     body = read_file(a.file)
@@ -1218,11 +1411,13 @@ def delete_remote_head(ctx, head: str):
 def spec_branch_in_use(ctx, branch: str, spec: int | None) -> str:
     """Why a just-merged spec branch is still needed, or '' if it can go. An
     open PR may still target it, and open children are still cut from it."""
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"])
     if any(p.get("baseRefName") == branch for p in prs):
         return "open PRs still use it as their base"
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                          "--json", "number,body,comments"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,body,comments"])
     if any(ctx.spec_branch(i) == branch for i in issues):
         return f"spec #{spec} still has open tickets" if spec else "open tickets still use it"
     return ""
@@ -1303,6 +1498,45 @@ def passing_receipt(root: Path, sha: str | None) -> dict | None:
     return rec if got == want else None
 
 
+def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
+    """Bug tickets need a failing receipt on an earlier, test-changing commit.
+
+    A passing receipt on the head only proves the final state. The earlier
+    commit must sit on this branch, after its base, and its diff must touch a
+    test path: that is proof the new test can fail. The return value is None
+    when proved, else the exact instruction for the implementer.
+    """
+    instruction = ("Commit the failing test first, run `python3 tools/agents/job.py verify` "
+                   "(it fails, and that's recorded), then commit the fix and verify again. "
+                   "If the test and fix already share a commit, either split them (commit the "
+                   "test alone first), or hand off with --no-red-proof '<why>'; the owner sees it.")
+    root, r = ctx.root, ctx.r
+    head = pr.get("headRefOid") or ""
+    if not head:
+        return instruction
+    verify = " ".join(verify_command(root).split())
+    base = field(claim["body"], "Base") or pr["baseRefName"]
+    r.run(["git", "fetch", "--quiet", "origin", base, pr["headRefName"]], check=False)
+    for p in sorted(receipts_dir(root).glob("*.json")):
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        sha = rec.get("sha") or ""
+        if not sha or sha == head or rec.get("exit") in (None, 0) or rec.get("dirty") is not False:
+            continue
+        if " ".join(str(rec.get("command") or "").split()) != verify:
+            continue
+        if not r.ok(["git", "merge-base", "--is-ancestor", sha, head]):
+            continue
+        if r.ok(["git", "merge-base", "--is-ancestor", sha, f"origin/{base}"]):
+            continue                            # already on the base: not this branch's work
+        changed = r.run(["git", "diff", "--name-only", f"{sha}^", sha], check=False)
+        if any(is_test_path(line) for line in changed.splitlines()):
+            return None
+    return instruction
+
+
 def verify_at_head(ctx, head: str) -> str:
     """Run verify at `head` in a scratch worktree; record the result and return its last line."""
     verify = (ctx.project.get("verify_command") or "").strip()
@@ -1379,8 +1613,9 @@ def cmd_merge(ctx, a):
     done = pr["state"] == "MERGED"
     base_merged = ""
     base, head = pr["baseRefName"], pr["headRefName"]
+    files = pr_files(ctx, pr)
     if not done:
-        problems = lint_pr(pr["body"], head)
+        problems = lint_pr(pr["body"], head, files)
         if problems:
             report(problems, f"PR #{a.number}")
             raise ContractError("PR body doesn't match the contract")
@@ -1400,6 +1635,10 @@ def cmd_merge(ctx, a):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
                                 "tickets filed, or 'none found'")
+    if not done:
+        matched, manifests, approved = owner_gate(ctx, pr)
+        if not approved:
+            raise ContractError(owner_gate_refusal(a.number, matched, manifests))
     if a.batch:
         if not base.startswith("batch/"):
             raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
@@ -1542,8 +1781,9 @@ def unblock_dependants(ctx, n: int):
 
 def close_landed(ctx):
     """After a merge into main, close landed tickets whose commit is now on main."""
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label",
-                         "landed-on-integration", "--json", "number,comments", "--limit", "200"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", label="landed-on-integration", limit=200),
+                              ["gh", "issue", "list", "--state", "open", "--label",
+                               "landed-on-integration", "--json", "number,comments", "--limit", "200"])
     for i in issues:
         landed = keyword_comments(i["comments"], KW_LANDED)
         m = re.search(r"as ([0-9a-f]{7,40})", landed[-1]["body"]) if landed else None
@@ -1571,7 +1811,11 @@ def cmd_close(ctx, a):
         elif ttype == "decision":
             if not a.answer:
                 raise ContractError("A decision closes on the owner's answer: --answer <comment URL>")
-            note = f"Decided: {a.answer}"
+            words = getattr(a, "owner", None)
+            if door_field(issue["body"]) == "one-way" and not owner_answer_ok(a.answer, issue["comments"], words):
+                raise ContractError("A one-way decision needs the owner's answer: --answer <comment URL> "
+                                    "for an unsigned comment, or --owner \"<their words>\"")
+            note = f"Decided: {a.answer}" + (f"\nOwner: \"{words}\"" if words else "")
         elif ttype == "research":
             if not a.findings:
                 raise ContractError("Research closes on its findings: --findings <link>")
@@ -1586,6 +1830,29 @@ def cmd_close(ctx, a):
         ctx.comment("issue", a.number, "Closed", note)
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
+    return 0
+
+
+def cmd_decide(ctx, a):
+    """A two-way decision: the orchestrator records its reasoning and closes the ticket."""
+    ctx.need_role("orchestrator", "decide")
+    issue = ctx.issue(a.number)
+    if issue["state"] != "OPEN":
+        raise ContractError(f"#{a.number} isn't open")
+    if ticket_type(issue["body"]) != "decision":
+        raise ContractError(f"#{a.number} isn't a decision ticket")
+    if door_field(issue["body"]) != "two-way":
+        raise ContractError(f"#{a.number} is one-way: only the owner's answer closes it")
+    body = read_file(a.file)
+    problems = decision_note_problems(body)
+    if problems:
+        report(problems, f"Decided note for #{a.number}")
+        raise ContractError("A two-way decision needs its choice, evidence and how to undo it")
+    ctx.comment("issue", a.number, KW_DECIDED, body)
+    cmd_close(ctx, argparse.Namespace(number=a.number, reason="completed", commit=None,
+                                      answer="Decided note above", findings=None, note=None,
+                                      owner=None, skip_note=False))
+    print(f"Decided #{a.number} and closed it")
     return 0
 
 
@@ -1721,8 +1988,9 @@ def cmd_batch_next(ctx, a):
     spec = a.spec or a.spec_pos
     if spec is None:
         raise ContractError("batch next needs a spec number: `ticket.py batch next <spec>`")
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,body,labels,comments,state"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,title,body,labels,comments,state"])
     members = [i for i in issues if parent_of(i["body"]) == spec and active_batch(i["comments"], ctx.orch)]
     if not members:
         raise ContractError(f"#{spec} has no active batch")
@@ -1818,7 +2086,12 @@ def owner_answered(comments: list[dict]) -> bool:
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
 
 
-LIST_COMMENTS_CAP = 100     # a gh list's `--json comments` holds at most the last 100
+def owner_answer_ok(answer: str, comments: list[dict], words: str | None = None) -> bool:
+    """A one-way decision's --answer is a comment URL for the owner's word: the
+    comment is unsigned, or the orchestrator quotes the owner with --owner."""
+    if not COMMENT_URL.search(answer or ""):
+        return False
+    return bool(words and words.strip()) or owner_answered(comments)
 
 
 def comments_truncated(issue: dict) -> bool:
@@ -1826,9 +2099,10 @@ def comments_truncated(issue: dict) -> bool:
     return len(issue.get("comments") or []) >= LIST_COMMENTS_CAP
 
 
-def full_comment_issues(ctx, issues: list[dict], by_n: dict) -> list[dict]:
-    """Re-read only the issues whose comments decide a job. A gh list's
-    `--json comments` holds the last 100, which can hide a claim or a Batch."""
+def full_comment_issues(ctx, issues: list[dict], by_n: dict | None = None) -> list[dict]:
+    """Re-read only the listed issues whose comments decide a job. A gh list's
+    `--json comments` holds the last 100, which can hide a claim or a Batch;
+    the copy holds every comment, so this is for the fallback path only."""
     out = []
     for i in issues:
         statuses = status_of(i.get("labels"), ctx.labels)
@@ -1836,7 +2110,13 @@ def full_comment_issues(ctx, issues: list[dict], by_n: dict) -> list[dict]:
             s in OWNER_STATES or s in ("in-progress", "needs-review", "landed-on-integration")
             for s in statuses)
         if relevant and comments_truncated(i):
-            i = by_n[i["number"]] = ctx.issue(i["number"])
+            try:
+                i = ctx.issue(i["number"])
+            except (ContractError, KeyError):        # a stale list row must not break `next`
+                pass
+            else:
+                if by_n is not None:
+                    by_n[i["number"]] = i
         out.append(i)
     return out
 
@@ -1849,11 +2129,13 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     never offered to it as separate jobs. Interactive implementers keep being
     offered each ready batch ticket, and the batch job only while nobody holds
     a claim in it."""
-    issues = sorted(ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
-                                "number,title,body,labels,comments,state,createdAt"]) or [],
+    issues = sorted(ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                     ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                                      "number,title,body,labels,comments,state,createdAt"]),
                     key=lambda i: i["number"])
     by_n = {i["number"]: i for i in issues}
-    issues = full_comment_issues(ctx, issues, by_n)
+    if not ctx.using_copy():
+        issues = full_comment_issues(ctx, issues, by_n)
 
     def st(i):
         s = status_of(i.get("labels"), ctx.labels)
@@ -1862,8 +2144,9 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     if role == "owner":
         waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
         return "\n".join(waiting) or None
-    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
-                             "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]) or [],
+    prs = sorted(ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                                  ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),
                  key=lambda p: p["number"])
 
     def ready_for_review(p):
@@ -1925,9 +2208,21 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             continue                                    # main waits for "ship it"; batch/* is the implementer's
         if not (is_aggregate(p["headRefName"]) or ready_for_review(p)):
             continue
+        try:
+            _, _, approved = owner_gate(ctx, p)
+        except ContractError:                       # an unreadable gate is not a merge job
+            approved = False
+        if not approved:
+            if info is not None:
+                info["owner"] = sorted(set(info["owner"] + [f"PR #{p['number']}"]))
+            continue                                 # only the owner can approve it; do the next job
         if valid_approval(p, author_may_approve=is_aggregate(p["headRefName"])):
             return f"Merge PR #{p['number']}: `ticket.py merge {p['number']}` (steps/review.md)."
         return f"Review PR #{p['number']} ({p['title']}): steps/review.md."
+    for i in issues:
+        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
+            return (f"Decide #{i['number']} ({i['title']}): steps/decisions.md, then "
+                    f"`ticket.py decide {i['number']} --file <choice, evidence, undo>`.")
     for i in issues:
         if st(i) in OWNER_STATES and owner_answered(i["comments"]):
             return f"#{i['number']} has an unsigned reply, likely the owner's: steps/decisions.md."
@@ -1992,8 +2287,9 @@ def restart_due(ctx, issues: list[dict]) -> str | None:
     reports = [c["createdAt"] for i in spec_issues
                for c in keyword_comments(i["comments"], "Report", by=ctx.orch)]
     since = max(reports, default="")
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
-                      "number,body,comments,headRefName,baseRefName,state,mergedAt"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=100),
+                           ["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
+                            "number,body,comments,headRefName,baseRefName,state,mergedAt"])
     events = []
     for p in prs:
         m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I)
@@ -2068,6 +2364,9 @@ def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
             owner.append(f"#{i['number']}")
         elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
             flight.append(f"#{i['number']} {s or 'in a batch'}")
+    for i in issues:
+        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
+            owner.append(f"#{i['number']}")
     owner += [f"PR #{p['number']} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
     return {"flight": flight, "owner": sorted(set(owner))}
 
@@ -2076,7 +2375,9 @@ def idle_note(info: dict) -> str:
     """The sentence after "Nothing for the orchestrator": keep going, or stop."""
     if info["flight"]:
         return (f" Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
-                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can.")
+                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can."
+                + (f" Only the owner can unblock what is left: {', '.join(info['owner'])}."
+                   if info["owner"] else ""))
     if info["owner"]:
         return f" Only the owner can unblock what is left: {', '.join(info['owner'])}. Report and stop."
     return " Nothing is left."
@@ -2088,21 +2389,14 @@ def survey_due(ctx) -> str | None:
     every = int(ctx.project.get("survey_every_merged_tickets", 10))
     if every < 1:
         return None
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
-                      "number,body,headRefName,mergedAt"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("merged", limit=300),
+                           ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
+                            "number,body,headRefName,mergedAt"])
     # The note can be on any spec, not just one a merged PR happens to name.
-    rows = ctx.r.json(["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
-                       "--json", "number,comments"]) or []
-    notes = []
-    for row in rows:
-        n = row.get("number")
-        if not isinstance(n, int):
-            continue
-        try:
-            spec = ctx.issue(n) if comments_truncated(row) else row
-        except (ContractError, KeyError):                  # a stale list row must not break `next`
-            continue
-        notes += keyword_comments(spec.get("comments") or [], KW_SURVEY, by=ctx.orch)
+    rows = ctx.mirror_or_gh(lambda m: m.issues("all", label="spec", limit=100),
+                            ["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
+                             "--json", "number,comments"])
+    notes = [c for row in rows for c in keyword_comments(row.get("comments"), KW_SURVEY, by=ctx.orch)]
     last = max((c["createdAt"] for c in notes), default="")
     merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
     if len(merged) >= every:
@@ -2119,14 +2413,18 @@ def parse_duration(text: str) -> float:
 
 
 def latest_update(ctx):
-    """(number, updated_at) of the repo's most recently updated issue or PR: one
-    cheap call that changes whenever anything `next` reads changes. None if
-    that can't be told."""
+    """(number, updated_at) of the repo's most recently updated issue or PR,
+    mirror.UNCHANGED on a 304, or None if the probe can't be read. One conditional
+    request, shared with `sync`'s stored tag, keeps idle polls free of GraphQL."""
     try:
-        rows = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues?state=all&sort=updated&direction=desc&per_page=1"])
-    except ContractError:
+        p = mirror.probe(ctx.r, ctx.repo(), root=ctx.root, local=True)
+        if p.stamp != mirror.UNCHANGED:
+            ctx.refresh_tracker()          # the copy is stale: re-sync on the full check
+        return p.stamp
+    except (mirror.MirrorError, ContractError, sqlite3.Error, OSError, ValueError) as e:
+        print(f"note: tracker probe failed ({e}); checking in full", file=sys.stderr)
+        ctx.refresh_tracker()              # a failed probe must never reuse an old snapshot
         return None
-    return (rows[0]["number"], rows[0]["updated_at"]) if rows else ()
 
 
 def cmd_next(ctx, a):
@@ -2137,7 +2435,7 @@ def cmd_next(ctx, a):
     seen, checked, info = None, False, {}
     while True:
         stamp = latest_update(ctx) if deadline else None
-        if not checked or stamp is None or stamp != seen:
+        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):
             info = {}
             job = next_job(ctx, a.role, info)
             seen, checked = stamp, True
@@ -2158,8 +2456,9 @@ def cmd_next(ctx, a):
 
 
 def cmd_status(ctx, a):
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,body,labels,comments,updatedAt"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,title,body,labels,comments,updatedAt"])
     holding = {i["number"] for i in issues if "landed-on-integration" not in label_names(i["labels"])}
     groups: dict[str, list] = {}
     for i in issues:
@@ -2183,6 +2482,154 @@ def cmd_status(ctx, a):
             if waiting:
                 extra += " (blocked by " + ", ".join(f"#{b}" for b in waiting) + ")"
             print(f"  #{i['number']} {i['title']}{extra}")
+    return 0
+
+
+def full_listed_issues(ctx, rows: list[dict], copy: bool) -> list[dict]:
+    """On the gh-list fallback, re-read only rows whose comments may be cut off.
+    The copy holds every comment, so it never needs this safety net."""
+    if copy:
+        return rows
+    out = []
+    for row in rows:
+        if comments_truncated(row):
+            try:
+                row = ctx.issue(row["number"])
+            except (ContractError, KeyError):    # a stale list row must not break a report
+                pass
+        out.append(row)
+    return out
+
+
+def report_last(ctx, spec: int | None) -> str:
+    """Time of the orchestrator's last Report note, on the spec or anywhere."""
+    copy = ctx.using_copy()
+    rows = ctx.mirror_or_gh(lambda m: m.issues("all", limit=300),
+                            ["gh", "issue", "list", "--state", "all", "--limit", "300",
+                             "--json", "number,comments"])
+    rows = full_listed_issues(ctx, rows, copy)
+    times = []
+    for row in rows:
+        n = row.get("number")
+        if not isinstance(n, int) or spec and n != spec:
+            continue
+        times += [c["createdAt"] for c in keyword_comments(row.get("comments"), "Report", by=ctx.orch)]
+    return max(times, default="")
+
+
+def verify_receipt_line(body: str) -> str:
+    """The verify line a Landed or Completed note carries, if any."""
+    m = re.search(r"(Verify: pass[^\n]*|verify passed with[^\n]*)", body or "")
+    return m.group(1).strip() if m else ""
+
+
+def report_merged(ctx, since: str, spec: int | None, repo: str):
+    """Merged PRs since the last Report, with each verify receipt from its ticket."""
+    print("## Merged since the last Report")
+    copy = ctx.using_copy()
+    prs = ctx.mirror_or_gh(lambda m: m.prs("merged", limit=300),
+                           ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
+                            "number,title,body,comments,headRefName,mergedAt"])
+    issues = full_listed_issues(ctx, ctx.mirror_or_gh(
+        lambda m: m.issues("all", limit=300),
+        ["gh", "issue", "list", "--state", "all", "--limit", "300", "--json", "number,comments"]), copy)
+    receipts = {}
+    for i in issues:
+        for kw in (KW_LANDED, "Completed"):
+            for c in keyword_comments(i["comments"], kw):
+                m = re.search(r"PR #(\d+) merged", c["body"])
+                line = verify_receipt_line(c["body"])
+                if m and line:
+                    receipts[int(m.group(1))] = line
+    for p in sorted(prs, key=lambda p: p.get("mergedAt") or ""):
+        if (p.get("mergedAt") or "") <= since or spec and not re.search(
+                rf"^\s*Part of\s+#{spec}\b", strip_comments(p.get("body") or ""), re.M | re.I):
+            continue
+        print(f"- PR #{p['number']} {p['title']} — {repo}/pull/{p['number']}")
+        line = verify_receipt_line(" ".join(c["body"] for c in p.get("comments") or [])) \
+            or receipts.get(p["number"], "")
+        if line:
+            print(f"  {line}")
+
+
+def report_open(ctx, spec: int | None) -> list[dict]:
+    """Open work grouped by status; the same list feeds 'waiting on you'."""
+    copy = ctx.using_copy()
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                               "number,title,body,labels,comments,state,createdAt"])
+    issues = full_listed_issues(ctx, issues, copy)
+    if spec:
+        issues = [i for i in issues if i["number"] == spec or parent_of(i["body"]) == spec]
+    print("\n## Open work")
+    groups: dict[str, list[str]] = {}
+    for i in issues:
+        names = label_names(i["labels"])
+        key = "spec" if "spec" in names else (status_of(names, ctx.labels) or ["no status"])[0]
+        groups.setdefault(key, []).append(f"#{i['number']}")
+    for key in sorted(groups):
+        print(f"{key} ({len(groups[key])}): {', '.join(groups[key])}")
+    return issues
+
+
+def report_waiting(ctx, issues: list[dict]):
+    """One-way decisions, owner-review PRs and stuck tickets: only the owner moves them."""
+    print("\n## Waiting on you")
+    waiting = []
+    for i in issues:
+        statuses = status_of(i["labels"], ctx.labels)
+        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
+            waiting.append(f"#{i['number']} one-way decision: {i['title']}")
+        elif any(s in OWNER_STATES for s in statuses):
+            waiting.append(f"#{i['number']} stuck ({statuses[0]}): {i['title']}")
+        for c in keyword_comments(i.get("comments"), KW_HANDOFF):
+            m = re.search(r"^No red proof:\s*(.+)$", c["body"], re.M | re.I)
+            if m:
+                waiting.append(f"#{i['number']} handed off without red proof: {m.group(1).strip()}")
+    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                            "number,title,body,comments,headRefName,headRefOid,baseRefName,state"])
+    for p in prs:
+        try:
+            matched, manifests, approved = owner_gate(ctx, p)
+        except ContractError:                   # an unreadable gate is reported, not silently passed
+            matched, manifests, approved = [], [], False
+        if (matched or manifests) and not approved:
+            waiting.append(f"PR #{p['number']} waits on approval: {', '.join(matched + manifests)}")
+    print("\n".join(f"- {w}" for w in waiting) or "- none")
+
+
+def report_decided(ctx, since: str, spec: int | None, repo: str):
+    """Two-way decisions the orchestrator made since the last Report."""
+    print("\n## Decided without you")
+    copy = ctx.using_copy()
+    listed = full_listed_issues(ctx, ctx.mirror_or_gh(
+        lambda m: m.issues("all", limit=300),
+        ["gh", "issue", "list", "--state", "all", "--limit", "300", "--json",
+         "number,body,comments"]), copy)
+    rows = []
+    for i in listed:
+        if spec and parent_of(i["body"]) != spec or door_field(i["body"]) != "two-way":
+            continue
+        for c in keyword_comments(i["comments"], KW_DECIDED, by=ctx.orch):
+            if c["createdAt"] <= since:
+                continue
+            choice = next((l.strip() for l in c["body"].splitlines()
+                           if re.match(r"^\s*Choice:\s*\S", l, re.I)), first_line(c["body"]))
+            rows.append((c["createdAt"], f"- {choice} — {repo}/issues/{i['number']}"))
+    for _, line in sorted(rows):
+        print(line)
+    if not rows:
+        print("- none")
+
+
+def cmd_report(ctx, a):
+    """The factual part of a report from GitHub; the agent adds only the narrative."""
+    ctx.need_role("orchestrator", "report")
+    spec, since, repo = a.spec, report_last(ctx, a.spec), ctx.repo()
+    report_merged(ctx, since, spec, repo)
+    report_waiting(ctx, report_open(ctx, spec))
+    report_decided(ctx, since, spec, repo)
     return 0
 
 
@@ -2238,19 +2685,16 @@ def stale_reason(issue: dict, claim: dict, others: list[dict], last_commit: dt.d
 
 def cmd_stale(ctx, a):
     # No label filter: rule (c) reads claims and handoffs on other tickets too.
-    listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,labels,comments,state"]) or []
+    listed = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,title,labels,comments,state"])
     # A done handoff may sit on a ticket that has since closed; rule (c) still
     # needs to see it, so read the most recently updated closed tickets as well.
-    closed = ctx.r.json(["gh", "issue", "list", "--state", "closed", "--limit", "100",
-                         "--json", "number,comments", "--search", "sort:updated-desc"]) or []
-    # A list's --json comments stops at 100, and claims, handoffs and batch notes
-    # can be older than that: re-read only the listed tickets that need it.
-    def full(rows):
-        """Re-read only the rows whose comment list may be cut off."""
-        return [ctx.issue(i["number"]) if comments_truncated(i) else i for i in rows]
-    issues = full(listed)
-    others = issues + full(closed)
+    closed = ctx.mirror_or_gh(lambda m: m.issues("closed", order="updated", limit=100),
+                              ["gh", "issue", "list", "--state", "closed", "--limit", "100",
+                               "--json", "number,comments", "--search", "sort:updated-desc"])
+    issues = listed
+    others = issues + closed
     heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
              ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
     stale = []
@@ -2547,10 +2991,12 @@ def summarise(violations: list[tuple[str, str]]) -> dict[str, int]:
 
 
 def cmd_audit(ctx, a):
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
-                         "number,title,body,labels,comments,state,stateReason,createdAt"]) or []
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
-                      "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("all", limit=a.limit),
+                              ["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
+                               "number,title,body,labels,comments,state,stateReason,createdAt"])
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=a.limit),
+                           ["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
+                            "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt"])
     by_number = {i["number"]: i for i in issues}
     at = now()
     found = []
@@ -2572,6 +3018,19 @@ def cmd_audit(ctx, a):
         print("  (label-without-comment not checked; add --timeline)")
     print("  (stale claims: see `ticket.py stale`, which also reads branch commits)")
     return 1 if found else 0
+
+
+def cmd_sync(ctx, a):
+    """Refresh, rebuild or describe the disposable local tracker copy."""
+    if a.status:
+        mirror.print_status(ctx.root)
+        return 0
+    m = mirror.rebuild(ctx.r, ctx.repo(), root=ctx.root) if a.rebuild \
+        else mirror.sync(ctx.r, ctx.repo(), root=ctx.root)
+    s = m.stats()
+    print(f"Tracker: {s['issues']} issues, {s['comments']} comments, {s['pulls']} PRs; "
+          f"last sync {s['last_sync']}")
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -2622,6 +3081,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("handoff", help="post a handoff (claimant only) and set the label from its Status")
     s.add_argument("number", type=int); s.add_argument("--file", required=True)
+    s.add_argument("--no-red-proof", help="bug handoff whose test and fix share a commit; the owner sees why")
     s.set_defaults(fn=cmd_handoff)
 
     s = sub.add_parser("release", help="release a stale claim (orchestrator)")
@@ -2637,6 +3097,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int); s.add_argument("action", choices=["start", "approved", "changes"])
     s.add_argument("--file")
     s.add_argument("--head", help="for approved: the commit SHA you read (7+ characters)")
+    s.add_argument("--owner", help="for approved on an owner-review PR: the owner's words")
     s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("merge", help="merge a PR under the contract's rules")
@@ -2647,7 +3108,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int)
     s.add_argument("--reason", required=True, choices=["completed", "not-planned", "duplicate", "wontfix"])
     s.add_argument("--commit"); s.add_argument("--answer"); s.add_argument("--findings"); s.add_argument("--note")
+    s.add_argument("--owner", help="the owner's words, when closing a one-way decision")
     s.set_defaults(fn=cmd_close)
+
+    s = sub.add_parser("decide", help="orchestrator decides a two-way ticket and closes it")
+    s.add_argument("number", type=int); s.add_argument("--file", required=True)
+    s.set_defaults(fn=cmd_decide)
 
     s = sub.add_parser("note", help="post a signed note (reports, decisions, ladder starts)")
     s.add_argument("number", type=int); s.add_argument("--keyword", default="Note")
@@ -2674,6 +3140,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
 
+    s = sub.add_parser("report", help="print the factual part of a report from GitHub")
+    s.add_argument("--spec", type=int, help="limit to one spec's tickets and PRs")
+    s.set_defaults(fn=cmd_report)
+
     s = sub.add_parser("next", help="the one job that is this role's turn (prints nothing if none)")
     s.add_argument("--role", required=True, choices=["implementer", "orchestrator", "owner"])
     s.add_argument("--wait", help="keep checking for this long (90s, 30m, 4h or seconds)")
@@ -2690,6 +3160,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("worktree", help="print (or create) the worktree path for a branch")
     s.add_argument("branch"); s.add_argument("--create", action="store_true"); s.add_argument("--base")
     s.set_defaults(fn=cmd_worktree)
+
+    s = sub.add_parser("sync", help="refresh the local tracker copy (a disposable GitHub cache)")
+    s.add_argument("--rebuild", action="store_true", help="delete the copy and fetch everything again")
+    s.add_argument("--status", action="store_true", help="print counts, last sync and file size; no network")
+    s.set_defaults(fn=cmd_sync)
 
     s = sub.add_parser("audit", help="count contract violations in this repo's history")
     s.add_argument("--limit", type=int, default=200)

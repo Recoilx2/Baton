@@ -193,6 +193,28 @@ def model_args_of(role: dict) -> list[str]:
     return shlex.split(raw) if isinstance(raw, str) else list(raw)
 
 
+def hard_config(role: dict) -> dict:
+    """The optional stronger role for a ticket that has climbed the ladder."""
+    hard = (role or {}).get("hard") or {}
+    return hard if isinstance(hard, dict) else {}
+
+
+def hard_ticket(ctx, job_text: str) -> int | None:
+    """The ticket number when this job is a ladder or 'hard' ticket, else None."""
+    m = re.match(r"(?:Build|Resume) #(\d+)", job_text)
+    if not m:
+        return None
+    n = int(m.group(1))
+    try:
+        issue = ctx.issue(n)
+    except ticket.ContractError:
+        return None
+    if "hard" in ticket.label_names(issue["labels"]) or \
+            ticket.keyword_comments(issue["comments"], ticket.KW_LADDER):
+        return n
+    return None
+
+
 def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[str]:
     """The child's argv: the bare identity, plus --harness when no role table can name it."""
     argv = [sys.executable, str(Path(__file__).resolve()), "start", "--as", sig, "--every", str(a.every),
@@ -204,12 +226,14 @@ def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[st
 
 
 def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
-    """AGENT_SIGNATURE, and the gh guard first on PATH: the hook-free guard, enforced here."""
+    """AGENT_SIGNATURE, and the gh guard first on PATH: the hook-free guard, enforced here.
+    BATON_GH_LOG is deliberately kept so a pilot's sessions write to the same gh call log."""
     env = dict(base if base is not None else os.environ)
     guard = str(root / "tools" / "agents" / "guard")
     rest = [d for d in env.get("PATH", "").split(os.pathsep) if d and d != guard]
     env["PATH"] = os.pathsep.join([guard] + rest)
     env["AGENT_SIGNATURE"] = sig
+    env["PWD"] = str(root)          # OpenCode's shell tool starts in $PWD, not the process's working dir
     env.pop("BATON_SMOKE_MARK", None)                       # only the smoke test sets it
     return env
 
@@ -344,10 +368,15 @@ class Relay:
         seen, checked = None, False
         while not self.should_stop():
             stamp = ticket.latest_update(self.ctx)
-            if not checked or stamp is None or stamp != seen:
+            unchanged = stamp == ticket.mirror.UNCHANGED
+            if not checked or stamp is None or (not unchanged and stamp != seen):
                 found = gh_read(ticket.next_job, self.ctx, "implementer", relay=True)
                 seen, checked = stamp, True
-                if found and not (stamp is not None and refused.get(found) == stamp):
+                # A 304 means "same as before": do not retry a job refused at
+                # the earlier stamp just because this wait started a new poll.
+                previous = refused.get(found)
+                if found and not (previous is not None and
+                                  (stamp == previous or stamp == ticket.mirror.UNCHANGED)):
                     return found, stamp
             self.sleep(self.every)
         return None, None
@@ -422,7 +451,14 @@ class Relay:
             seq = files.next_seq()
             prompt_file = write_prompt(files, self.sig, job_text, seq)
             log = files.work / f"{seq}.log"
-            model_args = model_args_of(self.role)
+            hard = hard_config(self.role)
+            hard_n = hard_ticket(ctx, job_text) if hard else None
+            if hard_n:
+                model_args = model_args_of(hard)
+                say(f"relay {files.ident}: hard ticket #{hard_n}: {hard.get('model', '?')}, "
+                    f"effort {hard.get('effort', '?')}")
+            else:
+                model_args = model_args_of(self.role)
             argv = project_setup.build_command(command_template(ctx, self.role.get("harness", ""), model_args),
                                                prompt_file.read_text(), str(prompt_file), model_args)
             files.update(state="running", job=job.clip(job_text, 80), seq=seq, started=time.time(), log=files.rel(log))
@@ -474,7 +510,7 @@ def preflight(ctx, sig: str | None, harness: str | None = None) -> tuple[str, Fi
     harness = (harness or "").strip() or harness_of(ctx)
     if not harness:
         raise Refused(NO_HARNESS)
-    argv = command_template(ctx, harness, model_args_of(role))
+    argv = command_template(ctx, harness, model_args_of(role) or model_args_of(hard_config(role)))
     smoke_line_needed(ctx.root, harness)
     path = child_env(ctx.root, sig)["PATH"]
     if not shutil.which(argv[0], path=path):

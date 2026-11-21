@@ -24,8 +24,11 @@ is missing, stop and ask the owner.
 
 Ask everything at once, each question with a recommended answer:
 
-1. **Verify command:** how do we prove this project's code works? Recommend its
-   existing test command.
+1. **Verify command:** how do we prove this project's code works? Recommend
+   chaining the existing linters, type checker and tests found in the config
+   files, for example `ruff check . && mypy . && pytest`, not tests alone. With
+   the owner's OK, seed `CODING_STANDARDS.md` from those tools' configured
+   rules as a short list; rules they don't enforce stay in `project.md`.
 2. **Notifications:** a command (for example `curl -d {message} ntfy.sh/<topic>`),
    or none? Recommend none unless they already use one.
 3. **Sessions:** one session with sub-agents, or a separate implementer harness?
@@ -130,6 +133,11 @@ reset it names before the next call.
 - Enable chosen extras with `python3 tools/agents/setup.py extras enable <Extra>
   [--roles a,b]` in project-scope config only. Nothing goes global without the
   owner's OK; say so in the report. The Context7 key stays outside the repo.
+- Offer CI to the owner (recommended): a `pull_request` workflow runs verify on
+  every PR, so the remote run is independent proof. If they accept, run
+  `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
+  step>"` for language setup (for example `actions/setup-python` pinned to a
+  commit SHA), then commit the workflow.
 - Commit: in a brand-new repo the first commit is already pushed on `main`;
   commit `project.json` (with `small_fixes_spec`) in a `setup/small-fixes` PR in
   this same session, before the report. An existing repo gets a `setup/baton`

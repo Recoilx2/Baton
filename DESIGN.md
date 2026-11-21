@@ -104,6 +104,51 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **A local tracker copy, decisions by reversibility, and the engineering gaps
+  (2026-11-21, contract 6.3).** MINOR: no role or signature change; the owner
+  gates grow. Owner decisions (2026-11-21):
+  - **Local tracker copy (`tools/agents/mirror.py`).** A 6.2 lane pilot made
+    513 GitHub calls in about an hour, 415 of them GraphQL, mostly
+    `ticket.py` re-listing the whole tracker. GraphQL ran out while REST sat
+    idle.
+    - A SQLite copy of issues, comments and PRs in the git common dir is
+      shared by every agent on the machine and kept current with REST deltas
+      (`since=`).
+    - A conditional probe of the most recently updated issue makes "nothing
+      changed" a free 304.
+    - Reads that guard a write (claim, handoff, review, merge, close) stay
+      fresh.
+    - A failure falls back to gh lists.
+    - The copy is disposable: `ticket.py sync --rebuild`, also run in
+      housekeeping, corrects deletions.
+  - **Decisions by reversibility.**
+    - A decision ticket states its door from a checklist that lint enforces
+      (data, public interfaces, dependencies, spending, security, owner-only
+      areas).
+    - One-way doors need the owner. Two-way doors are settled with
+      `ticket.py decide` and listed as "Decided without you" in
+      `ticket.py report`, which writes a report's facts from GitHub data.
+    - `owner_review_paths`, plus every dependency manifest, gates merges
+      (batches too) until the owner approves the current head. A
+      `## Dependencies` section lists each new package for the reviewer to
+      check exists, because LLMs invent package names.
+    - On a shared account the owner's approval is an unsigned `Approved`. The
+      guard refuses any raw comment starting with "approved", so agents can't
+      post one; beyond that it rests on trust.
+  - **Engineering gaps.**
+    - CI runs verify (`setup.py ci --write`).
+    - A bug's handoff needs a failing receipt on an earlier commit that added
+      a test, then a passing one. `--no-red-proof` is visible to the owner.
+    - `roles.implementer.hard` runs ladder or `hard` tickets at more effort.
+    - Setup proposes a verify command that chains lint, types and tests, and
+      seeds the standards.
+    - The README says Baton stops at the merge to `main`.
+    - A test caps the always-loaded docs.
+  - **Measured, not assumed.** The guard logs gh calls to `$BATON_GH_LOG`, and
+    `tests/pilot/pilot.py` replays scripted owner scenarios and reports call
+    counts, audit and verify.
+  - **OpenCode's shell tool starts in `$PWD`,** not the process's working
+    directory. Launchers set `PWD`.
 - **Lane pilot fixes and a full mutation pass (2026-11-21, contract 6.2).**
   MINOR. A full pilot ran in baton-sandbox with hy4-flash-free (OpenCode Go)
   as both orchestrator and relay implementer. It covered a spec with three

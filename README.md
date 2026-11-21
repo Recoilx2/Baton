@@ -13,7 +13,12 @@ only the big questions.
   evidence, and stop and ask instead of repeating a failed fix.
 - **Enforced rules:** `ticket.py` makes every write follow one contract.
 - **Review by a fresh reviewer,** running the code.
-- **Few interruptions:** you're asked only for architect-level decisions.
+- **You decide what can't be undone:** one-way decisions (data, public
+  interfaces, new dependencies, spending, security) and the paths you choose
+  to review come to you. Agents decide what can be undone and list it under
+  "Decided without you" in every report.
+- **Where it stops:** at a merge to `main`. Deploying and running the software
+  is yours.
 
 ## What you need
 
@@ -189,7 +194,8 @@ records the upstream path and hash it came from.
   having run; otherwise it warns and prints how to fix it. Nothing is assumed.
 - **Owner approvals are typed text.** `--owner` and `--owner-go-ahead` record
   the owner's words as the agent typed them. On one shared account nothing can
-  check that the owner said them.
+  check that the owner said them. Owner approvals rest on trust; the guard
+  keeps agents from posting them.
 - **How the relay works, and where it stops.** `ticket.py next --role …` names
   each role's next job; in two-harness mode `tools/agents/relay.py` starts the
   implementer's session for it. It is plain Python, not an agent: it waits for a

@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 6.2
+Contract-Version: 6.3
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -259,6 +259,8 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 
 - `merge` also refuses a ticket PR whose base isn't the ticket's Base, and a
   PR with failing or pending CI checks, and merges only the head it checked.
+  A `.github/workflows/verify.yml` runs the verify command on every PR; with it
+  present, that remote run is the independent proof of the head the receipt backs.
 - Entering `needs-info` or `ready-for-human`, and `batch end`, run
   `notify_command` from `project.json`, whichever role made the move. It runs
   without a shell; `{message}` is replaced in one argument and the message is

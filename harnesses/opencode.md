@@ -103,6 +103,14 @@ On a shared account GraphQL can still refuse `gh pr create` with "API rate limit
 while REST has quota; `gh api repos/<owner>/<repo>/pulls --method POST -f title=… -f head=… -f base=…
 -F body=@file` creates the same PR and the guard permits it [verified: setup run, 2026-11-21].
 
+## Working directory
+
+OpenCode's shell tool starts in the inherited `$PWD`, not the launching process's working
+directory: launched with `cwd=/repo` but `PWD=/elsewhere`, its `pwd` printed `/elsewhere`; with
+`PWD=/repo` it printed `/repo` [verified: two `opencode-bin run --standalone` runs, 2026-11-21].
+Config discovery follows the real working directory (`opencode debug config`). So every launcher
+sets `PWD` to the directory it runs the session in: `relay.py` and `setup.py smoke` do.
+
 ## Guard on PATH
 
 Launch with `PATH="$PWD/tools/agents/guard:$PATH"` (interactive recipe above); the relay and the smoke test
