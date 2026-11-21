@@ -765,6 +765,14 @@ class DocsSayIt(unittest.TestCase):
                        "exits 3", "fresh sub-agent reads"):
             self.assertIn(phrase, text)
 
+    def test_batch_without_sub_agents_uses_one_relay_session_per_ticket(self):
+        text = self.doc("docs/agents/steps/batch.md")
+        for phrase in ("No sub-agents in this harness", "one at a time",
+                       "The relay starts a fresh session for each `Build #n` job",
+                       "one ticket", "`merge --batch` runs verify itself"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
     def test_long_commands_go_through_job_py(self):
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md"):
             self.assertIn("job.py", self.doc(rel))

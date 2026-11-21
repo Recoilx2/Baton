@@ -70,6 +70,11 @@ class Inventory(unittest.TestCase):
                 stack += edges(n) - seen
         self.assertEqual(sorted(set(LOOPS) - seen), [])
 
+    def test_implementer_start_lives_in_the_router(self):
+        """Both roles' numbered session start is in one place, so the inventory points there."""
+        self.assertEqual(LOOPS["implementer-start"]["doc"], "skills/bt-work/SKILL.md")
+        self.assertIn("## Session start", (TPL / LOOPS["implementer-start"]["doc"]).read_text())
+
     def test_session_start_names_the_next_duties(self):
         """`next` names housekeeping, retro and restart; the inventory must route them."""
         exits = LOOPS["session-start"]["exits"]
