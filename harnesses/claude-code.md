@@ -11,7 +11,7 @@ that need a hook are marked "needs a hook" and are unavailable under that policy
 
 ## Launch (interactive)
 
-`AGENT_SIGNATURE="orchestrator · Claude Code · Opus 5.5" claude`
+`AGENT_SIGNATURE=orchestrator claude`
 [verified: README, used since 3.x]
 
 VS Code only, no `claude` on PATH: the bundled binary is

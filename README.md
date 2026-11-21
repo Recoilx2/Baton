@@ -198,7 +198,7 @@ records the upstream path and hash it came from.
   that the session left a signed comment or a commit. For an approved batch it
   runs one session for the whole batch ("Run the batch on spec #n"); the
   implementer's own sub-agents build the tickets. Each relay is one identity
-  (`implementer#1 · <Harness> · <Model>`), the orchestrator starts it after you
+  (`implementer#1`; its harness, model and effort come from `roles.implementer`), the orchestrator starts it after you
   approve a batch (`relay.py start --detach`), and that approval is the
   go-ahead for the spend. The method is the loop: the session follows `bt-work`,
   and a failure goes up the failure ladder and ends in a stuck handoff.
