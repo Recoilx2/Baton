@@ -105,8 +105,8 @@ class Inventory(unittest.TestCase):
     def test_every_skill_belongs_to_a_loop(self):
         used = {s for l in LOOPS.values() for s in l.get("skills", [])}
         # bt-grilling and bt-domain-modeling are parts of bt-grill-with-docs;
-        # codebase-design is read by bt-tdd and bt-improve-codebase-architecture.
-        parts = {"bt-grilling", "bt-domain-modeling", "codebase-design", "bt-work"}
+        # bt-codebase-design is read by bt-tdd and bt-improve-codebase-architecture.
+        parts = {"bt-grilling", "bt-domain-modeling", "bt-codebase-design", "bt-work"}
         missing = set(SKILLS_CFG["ours"] + SKILLS_CFG["required"]) - used - parts
         self.assertEqual(sorted(missing), [])
 

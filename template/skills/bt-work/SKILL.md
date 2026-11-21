@@ -7,9 +7,8 @@ description: Router for all ticket and project work in a repo set up with baton.
 # Work router
 
 Find the situation, read that one step file in `docs/agents/steps/`, and use
-the skills it names. Our skills are the `bt-` ones. Matt Pocock's unmodified
-skills (`codebase-design`, `wait-what`, `writing-for-agents`) are called by
-name; their paths are in `.work/skills.json` if a harness can't find them.
+the `bt-` skills it names. No outside skills: Baton owns all of them. If your
+tool can't load skills, read `.agents/skills/<name>/SKILL.md` and follow it.
 
 | Situation | Step file |
 |---|---|
@@ -31,9 +30,9 @@ name; their paths are in `.work/skills.json` if a harness can't find them.
 | Starting a session with no task given | Run `python3 tools/agents/ticket.py next --role <your role>` and do what it prints; nothing printed means nothing to do for an implementer (the orchestrator reads `docs/agents/orchestrator.md` step 3 instead). To wait for your turn: `ticket.py next --role <role> --wait 4h` (run it in the background, because tool calls time out; it wakes when a job appears) |
 | A small change that needs no spec ("fix this", "change that") | `python3 tools/agents/ticket.py quick --title … --what … --verify "<command>"`, then the normal build and review |
 | "Where are we?" | Run `python3 tools/agents/ticket.py status`, then answer in the status format in `docs/agents/templates/report.md` |
-| "I don't follow" | `wait-what` |
+| "I don't follow" | use the `bt-wait-what` skill (if your tool can't load skills, read `.agents/skills/bt-wait-what/SKILL.md`) |
 | A step only a human can do (API keys, a dashboard, an account) | `bt-wizard` |
-| Writing or changing rules, templates or skills (orchestrator) | `writing-for-agents` |
+| Writing or changing rules, templates or skills (orchestrator) | use the `bt-writing-for-agents` skill (if your tool can't load skills, read `.agents/skills/bt-writing-for-agents/SKILL.md`) |
 
 ## Always
 

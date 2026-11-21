@@ -23,8 +23,8 @@ prove "done", and stop and ask rather than repeat a fix that failed.
 - **All work** starts with `python3 tools/agents/setup.py check --quick`
   (hooks may not run it), then the `bt-work` skill (the router); load only the
   step file it points to. Use the `bt-` skills, not Matt Pocock's originals.
-  If a skill can't be invoked, read `.claude/skills/<name>/SKILL.md` (or
-  `.agents/skills/<name>/SKILL.md`) and follow it.
+  If your tool can't load skills, read `.agents/skills/<name>/SKILL.md` (or
+  `.claude/skills/<name>/SKILL.md`) and follow it.
 - **Writing to the owner:** `docs/agents/reporting.md`.
 - **Temp files** go in `.work/` (gitignored); a ticket's `.work/tickets/<n>/`
   is in its worktree. Worktrees go where `ticket.py worktree` says. Name

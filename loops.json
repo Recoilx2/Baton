@@ -39,8 +39,8 @@
       "doc": "skills/bt-work/SKILL.md",
       "skills": [
         "bt-wizard",
-        "wait-what",
-        "writing-for-agents"
+        "bt-wait-what",
+        "bt-writing-for-agents"
       ],
       "commands": [
         "status",
