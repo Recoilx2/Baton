@@ -77,6 +77,7 @@ KW_LANDED = "Landed"
 KW_CLEANUP = "Cleanup"
 KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 KW_SURVEY = "Survey"
+KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED = "Housekeeping", "Retro", "Shipped"
 KW_BASE_MERGED = "Base merged"      # ticket.py merged the base into a PR branch; the approval carries over
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
@@ -84,7 +85,10 @@ RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
+                 KW_HOUSEKEEPING: "orchestrator", KW_RETRO: "orchestrator", KW_SHIPPED: "orchestrator",
                  KW_CLEANUP: "orchestrator", KW_SURVEY: "orchestrator"}
+# Ticket-size limits from project.json, used when linting without a project (offline, audit).
+DEFAULT_TICKET_LIMITS = {"acceptance_criteria": 8, "touches": 10}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
 SETUP_PREFIX = "setup/"                     # the owner merges the setup PR on GitHub themselves
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
@@ -154,12 +158,20 @@ def blocked_by_line(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
 
 
-def touches_of(text: str) -> set[str]:
-    """Entries in a ticket's optional `## Touches` section (modules or shared files)."""
+def touch_entries(text: str) -> list[str]:
+    """Every entry in a ticket's optional `## Touches` section, duplicates included.
+
+    The size lint counts entries, not distinct modules: listing one file ten
+    times is still ten lines a reader has to keep in their head."""
     body = parse_body(text)["sections"].get("touches", "")
     items = (re.sub(r"^[-*]\s*", "", p.strip()).strip("` ").lower()
              for line in body.splitlines() for p in line.split(","))
-    return {i for i in items if i and i != "none"}
+    return [i for i in items if i and i != "none"]
+
+
+def touches_of(text: str) -> set[str]:
+    """Distinct entries in a ticket's optional `## Touches` section (modules or shared files)."""
+    return set(touch_entries(text))
 
 
 def touch_clashes(tickets: dict[int, str]) -> list[tuple[int, int, set[str]]]:
@@ -184,8 +196,11 @@ def touch_clashes(tickets: dict[int, str]) -> list[tuple[int, int, set[str]]]:
             if touches[a] & touches[b] and not gated(a, b) and not gated(b, a)]
 
 
-def lint_ticket(text: str) -> list[str]:
-    """Problems with a ticket body; empty list means it matches its template."""
+def lint_ticket(text: str, limits: dict | None = None) -> list[str]:
+    """Problems with a ticket body; empty list means it matches its template.
+
+    `limits` is project.json's ticket_limits; offline callers get the defaults.
+    Sizing is observable, so a model never has to judge what fits one session."""
     parsed = parse_body(text)
     header, sections, problems = parsed["header"], parsed["sections"], []
     ttype = (header.get("type") or "").strip().lower()
@@ -222,6 +237,17 @@ def lint_ticket(text: str) -> list[str]:
     for item in items:
         if not (PROOF.search(item) or (extra and extra.search(item))):
             problems.append(f"Criterion names no proof (a `command`, test or probe): {item.strip()}")
+    if ttype in ("slice", "bug"):
+        lim = limits or DEFAULT_TICKET_LIMITS
+        max_criteria = int(lim.get("acceptance_criteria", DEFAULT_TICKET_LIMITS["acceptance_criteria"]))
+        if len(items) > max_criteria:
+            problems.append(f"{len(items)} acceptance criteria (max {max_criteria}); "
+                            "split the ticket into thinner slices")
+        max_touches = int(lim.get("touches", DEFAULT_TICKET_LIMITS["touches"]))
+        entries = touch_entries(text)
+        if len(entries) > max_touches:
+            problems.append(f"{len(entries)} Touches entries (max {max_touches}); "
+                            "split the ticket into thinner slices")
     return problems
 
 
@@ -730,8 +756,10 @@ def cmd_lint(ctx, a):
     text = read_file(a.file)
     if a.kind == "pr":
         problems = lint_pr(text, a.head)
+    elif a.kind == "ticket":
+        problems = lint_ticket(text, ctx.project.get("ticket_limits") if ctx else None)
     else:
-        problems = {"ticket": lint_ticket, "handoff": lint_handoff}[a.kind](text)
+        problems = lint_handoff(text)
     report(problems, f"{a.kind} {a.file}")
     return 1 if problems else 0
 
@@ -759,7 +787,7 @@ def cmd_new(ctx, a):
     body = read_file(a.file)
     if a.label and not a.label.startswith("wayfinder:"):
         raise ContractError("--label is only for wayfinder:* labels; statuses come from check --promote")
-    problems = [] if a.label else lint_ticket(body)
+    problems = [] if a.label else lint_ticket(body, ctx.project.get("ticket_limits"))
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
@@ -789,7 +817,7 @@ def cmd_quick(ctx, a):
             f"## What and why\n{a.what.strip()}\n\n## Verify\n`{verify}`\n\n"
             f"## Acceptance criteria\n- [ ] `{verify}` passes\n{criteria}\n"
             f"## Out of scope\n{scope}{touches}")
-    problems = lint_ticket(body)
+    problems = lint_ticket(body, ctx.project.get("ticket_limits"))
     if problems:
         report(problems, "quick ticket")
         raise ContractError("The quick ticket doesn't match its template; not filed")
@@ -839,7 +867,7 @@ def cmd_check(ctx, a):
     problems = label_problems(names, ctx.labels, issue["state"], require_status=False)
     exempt = "needs-triage" in names or is_wayfinder(names)
     if not exempt:
-        problems = lint_ticket(issue["body"]) + blocked_mismatch(ctx, issue) + problems
+        problems = lint_ticket(issue["body"], ctx.project.get("ticket_limits")) + blocked_mismatch(ctx, issue) + problems
     report(problems, f"#{a.number}")
     if problems or not a.promote:
         return 1 if problems else 0
@@ -1499,7 +1527,7 @@ def cmd_batch(ctx, a):
     issues = [ctx.issue(n) for n in nums]
     if a.action == "start":
         for i in issues:
-            problems = lint_ticket(i["body"])
+            problems = lint_ticket(i["body"], ctx.project.get("ticket_limits"))
             if problems:
                 report(problems, f"#{i['number']}")
                 raise ContractError(f"#{i['number']} isn't batch-ready")
@@ -1656,6 +1684,9 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         return None
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
+    duty = housekeeping_due(ctx, issues)
+    if duty:                                        # first: it unblocks stale claims
+        return duty
     job = batch_end_job(ctx, issues, by_n)
     if job:                                             # ends the batch, which opens the PR to review
         return job
@@ -1675,9 +1706,78 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         if "needs-triage" in names:
             return f"Triage #{i['number']} ({i['title']}): steps/bugs.md."
         if not st(i) and "spec" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
-                and not lint_ticket(i["body"]):
+                and not lint_ticket(i["body"], ctx.project.get("ticket_limits")):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
-    return survey_due(ctx)
+    survey = survey_due(ctx)
+    if survey:
+        return survey
+    return retro_due(ctx, issues) or restart_due(ctx, issues)
+
+
+def housekeeping_due(ctx, issues: list[dict]) -> str | None:
+    """A Shipped note or an ended batch with no later Housekeeping note on the
+    Small fixes spec (or the open spec) leaves stale claims to clear. With no
+    note at all, housekeeping is due once there is a spec to record it on."""
+    specs = [i for i in issues if "spec" in label_names(i["labels"])]
+    if not specs:
+        return None
+    want = ctx.project.get("small_fixes_spec")
+    target = next((i for i in specs if i["number"] == want), specs[0])
+    notes = keyword_comments(target["comments"], KW_HOUSEKEEPING, by=ctx.orch)
+    activity = [c["createdAt"] for i in issues for c in i["comments"]
+                if first_line(c["body"]) in (KW_SHIPPED, KW_BATCH_END)]
+    if not notes or (activity and max(n["createdAt"] for n in notes) <= max(activity)):
+        return (f"Housekeeping due: docs/agents/steps/housekeeping.md, then "
+                f"ticket.py note {target['number']} --keyword Housekeeping")
+    return None
+
+
+def retro_due(ctx, issues: list[dict]) -> str | None:
+    """A spec that shipped with no Retro note since it names the retro job."""
+    for i in issues:
+        if "spec" not in label_names(i["labels"]):
+            continue
+        shipped = keyword_comments(i["comments"], KW_SHIPPED)
+        if not shipped:
+            continue
+        retros = keyword_comments(i["comments"], KW_RETRO)
+        if retros and retros[-1]["createdAt"] > shipped[-1]["createdAt"]:
+            continue
+        return (f"Retro due on spec #{i['number']}: run bt-retro in a fresh sub-agent, "
+                f"then ticket.py note {i['number']} --keyword Retro")
+    return None
+
+
+def restart_due(ctx, issues: list[dict]) -> str | None:
+    """After this many merges and review verdicts on open specs since the
+    orchestrator's last Report note, start a fresh session. Counted from GitHub
+    activity, not from a model's guess at how full its context is."""
+    every = int(ctx.project.get("restart_after_jobs", 8))
+    if every < 1:
+        return None
+    spec_issues = [i for i in issues if "spec" in label_names(i["labels"])]
+    if not spec_issues:
+        return None
+    specs = {i["number"] for i in spec_issues}
+    reports = [c["createdAt"] for i in spec_issues
+               for c in keyword_comments(i["comments"], "Report", by=ctx.orch)]
+    since = max(reports, default="")
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
+                      "number,body,comments,headRefName,baseRefName,state,mergedAt"]) or []
+    events = []
+    for p in prs:
+        m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I)
+        if not m or int(m.group(1)) not in specs:
+            continue
+        if (p.get("mergedAt") or "") > since and not (p.get("baseRefName") or "").startswith("batch/"):
+            events.append(p["mergedAt"])            # the orchestrator's merge
+        for kw in (KW_APPROVED, KW_CHANGES):
+            events += [c["createdAt"] for c in keyword_comments(p.get("comments"), kw, by=ctx.orch)
+                       if c["createdAt"] > since]
+    if len(events) >= every:
+        return ("Restart due: post your Report (docs/agents/templates/report.md), "
+                "tell the owner, and continue in a fresh session")
+    return None
 
 
 def batch_runs(ctx, issues: list[dict], by_n: dict) -> list[dict]:

@@ -30,7 +30,7 @@ Break the work into **tracer bullet** tickets.
 
 - Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI, tests): vertical, NOT a horizontal slice of one layer
 - A completed slice is demoable or verifiable on its own
-- Each slice is sized to fit in a single fresh context window
+- Each slice stays within the observable limits: `lint` enforces at most 8 acceptance criteria and 10 Touches entries; one seam; one verify command
 - Any prefactoring should be done first
 
 </vertical-slice-rules>
