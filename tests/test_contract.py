@@ -171,6 +171,34 @@ class Comments(unittest.TestCase):
         unsigned = [{"body": "Claimed", "createdAt": "2026-11-13T10:00:00Z"}]
         self.assertIsNone(ticket.active_claim(unsigned))
 
+    def test_the_earlier_claim_holds_without_a_retraction(self):
+        first = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        second = "implementer#2 · OpenCode · Muse Contributor 1.3"
+        cs = [comment("Claimed\n\nBranch: ticket/2-first", first, "2026-11-13T10:00:00Z"),
+              comment("Claimed\n\nBranch: ticket/2-second", second, "2026-11-13T10:01:00Z")]
+        holder = ticket.active_claim(cs)
+        self.assertEqual(ticket.identity_of(ticket.parse_signature(holder["body"])), "implementer#1")
+        self.assertEqual(ticket.claim_window(cs), cs)
+        self.assertEqual(ticket.claim_race_loser(cs, "implementer#2")[1], cs[0])
+        self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
+        cs.append(comment("Claim released", first, "2026-11-13T11:00:00Z"))
+        self.assertIsNone(ticket.active_claim(cs), "a release ends the window")
+        self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
+
+    def test_a_later_status_comment_ends_the_claim_window(self):
+        sig = "orchestrator · Claude Code · Opus 5.5"
+        cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),
+              comment("Status\n\nBack to ready.", sig, "2026-11-13T10:05:00Z")]
+        self.assertIsNone(ticket.active_claim(cs))
+        self.assertIsNone(ticket.claim_race_loser(cs, "implementer"))
+
+    def test_a_claimants_own_needs_info_status_keeps_its_claim(self):
+        cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),
+              comment("Status\n\n→ needs-info: a question", SIG_OC, "2026-11-13T10:05:00Z")]
+        self.assertIsNotNone(ticket.active_claim(cs), "a 'stuck' handoff must still be possible")
+        cs.append(comment("Status\n\n→ ready-for-agent: answered", SIG_CC, "2026-11-13T10:10:00Z"))
+        self.assertIsNone(ticket.active_claim(cs))
+
     def test_batch(self):
         cs = [comment("Batch\n\nTarget: ticket/40-batch", SIG_CC, "2026-11-13T10:00:00Z")]
         self.assertEqual(ticket.active_batch(cs), "ticket/40-batch")
@@ -187,6 +215,44 @@ class Comments(unittest.TestCase):
     def test_worktree_path(self):
         p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
         self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))
+
+
+class NotifyAndSurvey(unittest.TestCase):
+    def test_notify_passes_the_message_in_an_environment_variable(self):
+        calls = []
+
+        class Runner:
+            def run(self, args, **kwargs):
+                calls.append((args, kwargs))
+
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.project = {"notify_command": "sh -c 'say \"$BATON_MESSAGE\"'"}
+        ctx.r = Runner()
+        title = "Fix $(touch /tmp/should-not-run)"
+        ctx.notify(title)
+        self.assertEqual(calls[0][0][:2], ["sh", "-c"])
+        self.assertEqual(calls[0][0][2], 'say "$BATON_MESSAGE"')
+        self.assertNotIn(title, calls[0][0][2], "a title must not become shell code")
+        self.assertEqual(calls[0][0][-1], title)                  # the old trailing-argument form still works
+        self.assertEqual(calls[0][1]["env_extra"], {"BATON_MESSAGE": title})
+
+    def test_survey_reads_the_spec_issue_not_a_list_of_every_issue(self):
+        viewed = []
+
+        class Runner:
+            def json(self, args):
+                if args[:3] == ["gh", "pr", "list"]:
+                    return [{"number": 9, "body": "Closes #2\n\nPart of #1", "headRefName": "ticket/2-x",
+                             "mergedAt": "2026-11-13T10:00:00Z"}]
+                if args[:3] == ["gh", "issue", "view"]:
+                    viewed.append(args[3])
+                    return {"comments": [comment("Survey", SIG_CC, "2026-11-13T11:00:00Z")]}
+                self.fail(f"survey made an unexpected call: {args}")
+
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
+        self.assertIsNone(ticket.survey_due(ctx))
+        self.assertEqual(viewed, ["1"])
 
 
 class Guard(unittest.TestCase):

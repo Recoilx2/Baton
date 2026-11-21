@@ -243,7 +243,10 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 - `merge` also refuses a ticket PR whose base isn't the ticket's Base, and a
   PR with failing or pending CI checks, and merges only the head it checked.
 - Entering `needs-info` or `ready-for-human`, and `batch end`, run
-  `notify_command` from `project.json`, whichever role made the move.
+  `notify_command` from `project.json`, whichever role made the move. It runs
+  without a shell; `{message}` is replaced in one argument and the message is
+  also passed as `BATON_MESSAGE`. A shell wrapper should read `$BATON_MESSAGE`
+  instead of using `{message}`, so a ticket title can't run as shell code.
 - Editing a ticket's body and adding `needs-triage` are plain `gh issue edit`.
 - Git hooks (`core.hooksPath=tools/agents/hooks`, enabled by setup) refuse
   pushes to `main`, force-pushes, deleting `main`, `spec/*` or `batch/*`, and

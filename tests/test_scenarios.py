@@ -479,6 +479,48 @@ class AuditFindingsFixed(Sim):
         self.assertIn("no active claim (skipped", self.last_output)
         self.assertEqual(self.status(2), ["in-progress"])
 
+    def test_stale_lists_only_open_tickets_and_rereads_their_comments(self):
+        self.plan()
+        self.oc("claim", "2")
+        for _ in range(101):                                      # push the Claimed note out of list's last 100
+            self.g.raw_comment(2, "Note\n\nunrelated activity")
+        real, calls = FakeGitHubRunner.json, []
+        def record(runner, args):
+            if args[1:3] == ["issue", "list"]:
+                calls.append(args)
+            return real(runner, args)
+        FakeGitHubRunner.json = record
+        try:
+            self.cc("stale")
+        finally:
+            FakeGitHubRunner.json = real
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][calls[0].index("--state") + 1], "open")
+        self.assertNotIn("--label", calls[0])                     # rule (c) reads other open tickets
+        self.assertNotIn("no active claim", self.last_output)
+        self.assertIn("No stale claims.", self.last_output)
+
+    def test_renamed_ticket_keeps_the_branch_from_its_first_claim(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.assertIn("ticket/2-cut-chapters", self.last_output)
+        self.cc("release", "2")
+        self.g.items[2]["title"] = "Cut chapters from units again"
+        self.oc("claim", "2")
+        self.assertIn("ticket/2-cut-chapters", self.last_output)
+        self.assertNotIn("ticket/2-cut-chapters-from-units-again", self.last_output)
+        self.assert_clean()
+
+    def test_notify_gives_a_shell_wrapper_the_message_in_its_environment(self):
+        project = dict(PROJECT, notify_command="notify-test {message}")
+        self.plan()
+        self.run_as(SIG_OC, "claim", "2", project=project)
+        self.run_as(SIG_OC, "set", "2", "needs-info", "--note", "Which API?", project=project)
+        self.assertEqual(len(self.g.notifications), 1)
+        self.assertEqual(len(self.g.notify_env), 1)
+        self.assertIn("#2 waits on you (needs-info)", self.g.notify_env[0])
+        self.assertEqual(self.g.notifications[0], self.g.notify_env[0])
+
     def test_stuck_then_owner_answers(self):
         self.plan()
         self.oc("claim", "2")
@@ -981,6 +1023,52 @@ class NextLoops(Sim):
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.assertIn("--tickets 2,3 --spec 1", self.next_for(SIG_CC, "orchestrator"))
 
+    def test_next_resumes_a_claim_hidden_by_the_comment_list_limit(self):
+        self.plan()
+        self.oc("claim", "2")
+        for _ in range(101):                                      # the list's last 100 comments have no claim
+            self.g.raw_comment(2, "Note\n\nunrelated activity")
+        self.assertIn("Resume #2", self.next_for(SIG_OC, "implementer"))
+
+    def test_next_still_sees_a_batch_hidden_by_the_comment_list_limit(self):
+        self.plan()
+        self.start_batch()
+        for _ in range(101):                                      # the Batch note is no longer in the last 100
+            self.g.raw_comment(2, "Note\n\nunrelated activity")
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
+        self.assertIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_batch_end_creates_the_pr_before_posting_batch_ended(self):
+        self.plan()
+        self.start_batch()
+        real = FakeGitHubRunner._pr
+        def fail_create(runner, verb, rest, input):
+            if verb == "create":
+                raise ticket.ContractError("gh pr create failed")
+            return real(runner, verb, rest, input)
+        FakeGitHubRunner._pr = fail_create
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "pr create failed"):
+                self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        finally:
+            FakeGitHubRunner._pr = real
+        self.assertFalse(any(c["body"].startswith(ticket.KW_BATCH_END)
+                             for c in self.g.items[2]["comments"]))
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        self.assertEqual(len([i for i in self.g.items.values() if i["kind"] == "pr"]), 1)
+        self.assertTrue(any(c["body"].startswith(ticket.KW_BATCH_END)
+                            for c in self.g.items[2]["comments"]))
+        self.assert_clean()
+
+    def test_batch_end_retries_when_batch_ended_had_no_pr(self):
+        self.plan()
+        self.start_batch()
+        for n in (2, 3):                                          # an older run posted the comment before the PR
+            self.g.raw_comment(n, ticket.format_comment(ticket.KW_BATCH_END, "Batch run finished.", SIG_CC))
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
+        prs = [i for i in self.g.items.values() if i["kind"] == "pr" and i["headRefName"].startswith("batch/")]
+        self.assertEqual(len(prs), 1)
+
     def test_batch_end_comes_before_other_orchestrator_jobs(self):
         self.plan()
         self.start_batch()
@@ -1132,6 +1220,17 @@ class Survey(Sim):
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
         self.assertIn("Architecture survey due: 2 ticket PRs", self.last_output)
         self.cc("note", "1", "--keyword", "Survey", "--file", self.file("Surveyed the cut-chapters area."))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("survey", self.last_output.lower())
+
+    def test_a_survey_note_older_than_the_comment_list_limit_still_counts(self):
+        project = dict(PROJECT, survey_every_merged_tickets=2)
+        self.plan()
+        self.land(2)
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("Surveyed the cut-chapters area."))
+        for _ in range(101):                                      # push the Survey note out of list's last 100
+            self.g.raw_comment(1, "Note\n\nunrelated activity")
+        self.land(3)
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
         self.assertNotIn("survey", self.last_output.lower())
 
@@ -1336,6 +1435,22 @@ class RealRunFindings(Sim):
         self.assertIn("Resume #2", self.next_for(self.I1, "implementer"))
         self.assertNotIn("Resume", self.next_for(self.I2, "implementer"))
         self.assert_clean()
+
+    def test_two_unretracted_claims_let_the_first_claimant_hand_off(self):
+        self.plan()
+        self.run_as(self.I1, "claim", "2")
+        self.g.tick()
+        self.g.items[2]["comments"].append(
+            {"body": ticket.format_comment(ticket.KW_CLAIMED, "Branch: ticket/2-rival", self.I2),
+             "createdAt": self.g.iso()})
+        comments = self.g.items[2]["comments"]
+        self.assertEqual(ticket.keyword_comments(comments, ticket.KW_RETRACTED), [])
+        holder = ticket.active_claim(comments)
+        self.assertEqual(ticket.identity_of(ticket.parse_signature(holder["body"])), "implementer#1")
+        self.run_as(self.I1, "handoff", "2", "--file", self.file(handoff("stuck")))
+        self.assertEqual(self.status(2), ["needs-info"])
+        with self.assertRaisesRegex(ticket.ContractError, "no active claim"):
+            self.run_as(self.I2, "handoff", "2", "--file", self.file(handoff("stuck")))
 
     def test_P2_the_earlier_claim_proceeds_when_a_later_one_lands_before_its_re_read(self):
         self.plan()
