@@ -3,6 +3,15 @@
 Use this when the owner answers a decision request or a stuck halt, in a
 session or on a ticket.
 
+**Door:** every decision ticket states `Door: one-way` or `two-way` and ticks
+its `## Door check` boxes. A tick (data migration, public API/CLI/file format,
+external dependency, money, security or an owner-only spec area) makes it
+one-way. Only the owner's answer counts; close with `--answer <comment URL>`
+for an unsigned comment, or `--owner "<their words>"`. `next` names these as
+waiting on the owner. A two-way door is the orchestrator's job: `ticket.py
+decide <n> --file <f>` with `Choice:`, `Evidence:` and `Undo:` lines posts a
+signed Decided note and closes the ticket as completed.
+
 1. Record the answer where it was asked: `ticket.py note <n> --keyword
    Decided --file <answer>` on the decision ticket or the stuck ticket. Quote
    the owner's words.

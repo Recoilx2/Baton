@@ -58,6 +58,7 @@ A section reviewer reads this file and nothing else from bt-code-review. The coo
 - **Reuse**: anything the change re-implements that already exists. Search by domain concept, not only by name, and record where you looked; cite the existing code (`file:line`).
 - **Drift**: where the change departs from an established pattern in the surrounding code (naming, error handling, structure, tests); cite a working example (`file:line`).
 - **Leftovers**: code the change made dead (superseded code, unused parameters, `[DEBUG-` lines), plus **Speculative Generality**: abstraction, parameters or hooks added for needs the spec doesn't have. Overbuilding beyond the ticket is a finding, not advisory: cite its Behaviour or Out of scope. → delete it; inline back until a real need shows.
+- **Dependencies**: when the PR changes a manifest, open each URL under `## Dependencies` and confirm the package exists and is maintained; a made-up name is a Critical finding.
 
 **Word cap:** 300.
 
