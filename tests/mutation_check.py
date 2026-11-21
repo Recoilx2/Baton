@@ -310,7 +310,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.4", "Contract-Version: 6.3"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.5", "Contract-Version: 6.4"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -455,6 +455,9 @@ MUTATIONS += [
     ("Claude profile calls RTK available", HC, "- needs: a hook. Unavailable where hooks are managed-only (project hooks never run).", "- needs: a hook."),
     ("OpenCode profile drops Serena's session-start line", HO, '- session-start: "Activate the project in Serena and use it for symbol search and edits." OpenCode will not use it unless told.', "- session-start: none"),
     ("OpenCode profile drops an extra's verify field", HO, "- verify: the smoke test has the harness call `resolve-library-id` [verified: smoke test 2026-11-16]: answered with no key set.\n", ""),
+    ("Serena deny never required", S, '    if not serena:\n        return\n', '    if True:\n        return\n'),
+    ("any deny counts as the Serena deny", S, 'str(p.get("action", "")).startswith("serena") and p.get("effect") == "deny"', 'p.get("effect") == "deny"'),
+    ("AGENTS.md drops the refusal rule", "template/AGENTS.md", "- **Refused?** Follow the message; never run that command another way.\n", ""),
 ]
 
 

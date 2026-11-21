@@ -1278,3 +1278,43 @@ class SetupSkill(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenCodeShellBypass(unittest.TestCase):
+    """Serena's shell runs commands the shell allowlist never sees (6.4 single-session pilot: 64 of them)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root, self.home = self.tmp / "proj", self.tmp / "home"
+        self.root.mkdir(), self.home.mkdir()
+        self.managed = self.tmp / "managed.json"
+        self.managed.write_text(json.dumps({"mcp": {"servers": {"serena": {"type": "local"}}}}))
+        p = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        p.start(), self.addCleanup(p.stop)
+
+    def run_check(self, perms, shared=None):
+        (self.root / "opencode.json").write_text(json.dumps({"permissions": perms}))
+        rep = setup.Report()
+        setup.check_opencode_shell_bypass(self.root, rep, [self.managed] if shared is None else shared)
+        return rep.lines
+
+    DENY = {"action": "shell", "resource": "*", "effect": "deny"}
+
+    def test_allowlist_with_managed_serena_and_no_deny_fails(self):
+        lines = self.run_check([self.DENY])
+        self.assertEqual(lines[0][0], "FAIL")
+        self.assertIn('"serena_*"', lines[0][1])
+
+    def test_serena_deny_passes(self):
+        lines = self.run_check([self.DENY, {"action": "serena_*", "resource": "*", "effect": "deny"}])
+        self.assertEqual([l[0] for l in lines], ["OK"])
+
+    def test_quiet_without_an_allowlist_or_without_serena(self):
+        self.assertEqual(self.run_check([]), [])
+        self.assertEqual(self.run_check([self.DENY], shared=[]), [])
+
+    def test_serena_in_the_global_config_counts(self):
+        (self.home / ".config/opencode").mkdir(parents=True)
+        (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"serena": {"type": "local"}}}))
+        self.assertEqual(self.run_check([self.DENY], shared=[])[0][0], "FAIL")
