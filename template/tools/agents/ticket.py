@@ -848,8 +848,13 @@ class Ctx:
 
     # GitHub ---------------------------------------------------------------
     def repo(self) -> str:
+        """owner/name from the origin remote's URL: no API call. gh is the fallback
+        for a remote it can't parse (an SSH alias, say)."""
         if not hasattr(self, "_repo"):
-            self._repo = self.r.json(["gh", "repo", "view", "--json", "nameWithOwner"])["nameWithOwner"]
+            url = self.r.run(["git", "remote", "get-url", "origin"], check=False).strip()
+            m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url)
+            self._repo = (f"{m.group(1)}/{m.group(2)}" if m else
+                          self.r.json(["gh", "repo", "view", "--json", "nameWithOwner"])["nameWithOwner"])
         return self._repo
 
     def issue(self, n: int) -> dict:

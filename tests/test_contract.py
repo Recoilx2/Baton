@@ -1260,6 +1260,9 @@ class LocalMirror(unittest.TestCase):
                     return {"nameWithOwner": "o/demo"}
                 return [{"number": 7}]
 
+            def run(self, args, check=True, **kw):
+                return "https://github.com/o/demo.git\n"   # git remote get-url origin
+
             def run_result(self, args, **kw):
                 raise AssertionError("no gh api calls expected on fallback")
 
@@ -2531,3 +2534,35 @@ class ReviewFindings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepoName(unittest.TestCase):
+    def test_repo_comes_from_the_origin_url_without_an_api_call(self):
+        for url, want in (("git@github.com:o/demo.git", "o/demo"), ("https://github.com/o/demo", "o/demo"),
+                          ("https://github.com/o/demo.git/", "o/demo")):
+            calls = []
+
+            class R:
+                def run(self, args, check=True, **k):
+                    calls.append(args)
+                    return url + "\n"
+
+                def json(self, args):
+                    raise AssertionError("no gh call expected")
+            ctx = ticket.Ctx.__new__(ticket.Ctx)
+            ctx.r = R()
+            self.assertEqual(ctx.repo(), want)
+            self.assertEqual(calls, [["git", "remote", "get-url", "origin"]])
+
+    def test_rebuild_clears_in_place_so_open_connections_survive(self):
+        g, root = FakeGitHub(), Path(tempfile.mkdtemp()) / "demo"
+        (root / "docs/agents").mkdir(parents=True)
+        runner = FakeGitHubRunner(g)
+        runner.run(["gh", "issue", "create", "--title", "A", "--body-file", "-"], input=SLICE)
+        m = mirror.sync(runner, "o/demo", root=root)
+        held = sqlite3.connect(str(m.path))              # another agent's open connection
+        inode = m.path.stat().st_ino
+        mirror.rebuild(runner, "o/demo", root=root)
+        self.assertEqual(m.path.stat().st_ino, inode)     # same file, cleared and refilled
+        self.assertEqual(held.execute("SELECT count(*) FROM issues").fetchone()[0], 1)
+        held.close()
