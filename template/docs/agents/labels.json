@@ -53,6 +53,11 @@
       "description": "Triage category: something is broken"
     },
     {
+      "name": "hard",
+      "color": "b60205",
+      "description": "Hard ticket: run at the implementer's hard role"
+    },
+    {
       "name": "enhancement",
       "color": "a2eeef",
       "description": "Triage category: new behaviour requested"

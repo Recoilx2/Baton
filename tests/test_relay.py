@@ -1114,6 +1114,65 @@ class RelayWorktrees(RelayBase):
 
 # ---------------------------------------------------------------------------
 
+class HardTickets(RelayBase):
+    """Contract 6.3: a ladder or 'hard' ticket runs the session at roles.implementer.hard."""
+
+    def setup_hard(self):
+        wrapper = self.tmp / "hard_harness.py"
+        log = self.tmp / "hard-argv.json"
+        wrapper.write_text(
+            "import json, sys\n"
+            f"json.dump(sys.argv[1:-2], open({str(log)!r}, 'w'))\n"
+            "sys.argv = [sys.argv[0]] + sys.argv[-2:]\n"
+            f"exec(open({str(self.tmp / 'fake_harness.py')!r}).read())\n")
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["harness_commands"]["Fake"] = [sys.executable, str(wrapper), "{model_args}", "{prompt_file}", str(self.out)]
+        pj["roles"] = {"implementer": {
+            "harness": "Fake", "model": "m-fake", "effort": "high", "model_args": ["-m", "m-fake#high"],
+            "hard": {"model": "m-hard", "effort": "xhigh", "model_args": ["-m", "m-hard#xhigh"]}}}
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        return log
+
+    def run_one(self):
+        self.session(lambda n: self.say_progress())
+        return self.relay("--once", sig="implementer#1")
+
+    def test_a_ladder_ticket_uses_the_hard_model_and_logs_it(self):
+        log = self.setup_hard()
+        self.plan()
+        self.g.raw_comment(2, ticket.format_comment("Ladder", "first ladder", SIG_CC))
+        rc, out = self.run_one()
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertIn("relay implementer#1: hard ticket #2: m-hard, effort xhigh", out)
+        self.assertEqual(json.loads(log.read_text()), ["-m", "m-hard#xhigh"])
+
+    def test_a_hard_label_uses_the_hard_model(self):
+        log = self.setup_hard()
+        self.plan()
+        self.g.raw_label(2, "hard")
+        rc, out = self.run_one()
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertIn("relay implementer#1: hard ticket #2: m-hard, effort xhigh", out)
+        self.assertEqual(json.loads(log.read_text()), ["-m", "m-hard#xhigh"])
+
+    def test_an_ordinary_ticket_keeps_the_base_role(self):
+        log = self.setup_hard()
+        self.plan()
+        rc, out = self.run_one()
+        self.assertEqual(rc, 0, out + self.relay_err)
+        self.assertNotIn("hard ticket", out)
+        self.assertEqual(json.loads(log.read_text()), ["-m", "m-fake#high"])
+
+    def test_hard_model_args_still_need_a_command_placeholder(self):
+        self.setup_hard()
+        pj = json.loads((self.proj / "docs/agents/project.json").read_text())
+        pj["roles"]["implementer"]["model_args"] = []          # only the hard role has argv words
+        pj["harness_commands"]["Fake"] = [sys.executable, str(self.tmp / "fake_harness.py"), "{prompt_file}", str(self.out)]
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(pj))
+        self.assertEqual(self.relay()[0], 2)
+        self.assertIn("{model_args}", self.relay_err)
+
+
 class JobHelper(unittest.TestCase):
     """job.py against a real temporary git repo and real child processes."""
 

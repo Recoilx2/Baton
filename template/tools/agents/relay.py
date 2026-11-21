@@ -193,6 +193,28 @@ def model_args_of(role: dict) -> list[str]:
     return shlex.split(raw) if isinstance(raw, str) else list(raw)
 
 
+def hard_config(role: dict) -> dict:
+    """The optional stronger role for a ticket that has climbed the ladder."""
+    hard = (role or {}).get("hard") or {}
+    return hard if isinstance(hard, dict) else {}
+
+
+def hard_ticket(ctx, job_text: str) -> int | None:
+    """The ticket number when this job is a ladder or 'hard' ticket, else None."""
+    m = re.match(r"(?:Build|Resume) #(\d+)", job_text)
+    if not m:
+        return None
+    n = int(m.group(1))
+    try:
+        issue = ctx.issue(n)
+    except ticket.ContractError:
+        return None
+    if "hard" in ticket.label_names(issue["labels"]) or \
+            ticket.keyword_comments(issue["comments"], ticket.KW_LADDER):
+        return n
+    return None
+
+
 def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[str]:
     """The child's argv: the bare identity, plus --harness when no role table can name it."""
     argv = [sys.executable, str(Path(__file__).resolve()), "start", "--as", sig, "--every", str(a.every),
@@ -423,7 +445,14 @@ class Relay:
             seq = files.next_seq()
             prompt_file = write_prompt(files, self.sig, job_text, seq)
             log = files.work / f"{seq}.log"
-            model_args = model_args_of(self.role)
+            hard = hard_config(self.role)
+            hard_n = hard_ticket(ctx, job_text) if hard else None
+            if hard_n:
+                model_args = model_args_of(hard)
+                say(f"relay {files.ident}: hard ticket #{hard_n}: {hard.get('model', '?')}, "
+                    f"effort {hard.get('effort', '?')}")
+            else:
+                model_args = model_args_of(self.role)
             argv = project_setup.build_command(command_template(ctx, self.role.get("harness", ""), model_args),
                                                prompt_file.read_text(), str(prompt_file), model_args)
             files.update(state="running", job=job.clip(job_text, 80), seq=seq, started=time.time(), log=files.rel(log))
@@ -475,7 +504,7 @@ def preflight(ctx, sig: str | None, harness: str | None = None) -> tuple[str, Fi
     harness = (harness or "").strip() or harness_of(ctx)
     if not harness:
         raise Refused(NO_HARNESS)
-    argv = command_template(ctx, harness, model_args_of(role))
+    argv = command_template(ctx, harness, model_args_of(role) or model_args_of(hard_config(role)))
     smoke_line_needed(ctx.root, harness)
     path = child_env(ctx.root, sig)["PATH"]
     if not shutil.which(argv[0], path=path):
