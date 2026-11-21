@@ -326,14 +326,26 @@ def git_refusal(argv: list[str]) -> str | None:
     return None
 
 
+def is_guard(path: Path) -> bool:
+    """Is `path` a Baton guard (any repo's or worktree's copy, any version)? Read from its first line
+    after the shebang, without running it."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(200)
+    except OSError:
+        return False
+    return b'"""gh guard:' in head or b'"""git guard:' in head
+
+
 def real_exe(name: str) -> str:
-    """First executable `name` on PATH after this guard's folder, without running anything."""
-    here = Path(__file__).resolve().parent
+    """First executable `name` on PATH that isn't a guard, without running anything. Skipping every
+    guard, not only this folder, matters: two guard folders on PATH (two repos, or a checkout and its
+    worktree) would otherwise exec each other forever under one pid."""
     for d in os.environ.get("PATH", "").split(os.pathsep):
-        if not d or Path(d).resolve() == here:
+        if not d:
             continue
         cand = Path(d) / name
-        if cand.is_file() and os.access(cand, os.X_OK):
+        if cand.is_file() and os.access(cand, os.X_OK) and not is_guard(cand):
             return str(cand)
     sys.exit(f"{name} guard: no real {name} found on PATH after the guard")
 
