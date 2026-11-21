@@ -6,9 +6,9 @@ contract routes through tools/agents/ticket.py (merges, closes, native
 approvals, status-label edits, label definitions). Calls made by ticket.py
 itself carry TICKET_CONTRACT_CALL=1 and pass straight through.
 
-It also holds the git rule used by the Claude hook: no `--no-verify` or
-commit `-n`, which would skip the git hooks (tools/agents/hooks) that enforce
-the branch rules.
+It also holds the git rule used by the `guard/git` shim and the Claude hook:
+no `--no-verify` or commit `-n`, which would skip the git hooks
+(tools/agents/hooks) that enforce the branch rules.
 
 Whenever it runs (this shim, or the Claude hook), it records which route ran
 as an empty marker file in the repo's git common dir (never committed, shared
@@ -63,11 +63,41 @@ def _labels_in(args: list[str], flags: tuple[str, ...]) -> set[str]:
     found = set()
     for i, a in enumerate(args):
         if a in flags and i + 1 < len(args):
-            found |= set(args[i + 1].split(","))
+            found |= {label.strip() for label in args[i + 1].split(",")}
         for f in flags:
             if f.startswith("--") and a.startswith(f + "="):
-                found |= set(a.split("=", 1)[1].split(","))
+                found |= {label.strip() for label in a.split("=", 1)[1].split(",")}
     return found
+
+
+def _flag_present(args: list[str], flag: str) -> bool:
+    """Is a flag present, including its `--flag=value` form?"""
+    return any(a == flag or a.startswith(flag + "=") for a in args)
+
+
+def _query_values(args: list[str]) -> list[str]:
+    """Values of `gh api graphql` query fields (`-f`, `-F`, `--field`, `--raw-field`)."""
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(args):
+            out.append(args[i + 1])
+        for f in ("--field=", "--raw-field="):
+            if a.startswith(f):
+                out.append(a.split("=", 1)[1])
+    return out
+
+
+def _graphql_file_write(value: str) -> bool:
+    """Is this query field a mutation? `@file` is read from the current directory; an
+    unreadable query file counts as a write, so it can't hide a mutation from the check."""
+    body = value.split("=", 1)[1] if "=" in value else value
+    if not body.startswith("@"):
+        return bool(GRAPHQL_WRITES.search(body))
+    try:
+        text = Path(body[1:]).read_text()
+    except (OSError, UnicodeError):
+        return True
+    return bool(GRAPHQL_WRITES.search(text))
 
 
 def refusal(argv: list[str]) -> str | None:
@@ -85,7 +115,11 @@ def refusal(argv: list[str]) -> str | None:
                 method = args[i + 1].upper()
             elif a.startswith("--method="):
                 method = a.split("=", 1)[1].upper()
-        if method == "GET" and any(a in ("-f", "-F", "--field", "--raw-field", "--input") for a in args):
+            elif a.startswith("-X") and len(a) > 2:
+                method = a[2:].upper()
+        if method == "GET" and any(a in ("-f", "-F", "--field", "--raw-field", "--input")
+                                   or a.startswith(("--field=", "--raw-field=", "--input="))
+                                   for a in args):
             method = "POST"
         positional, skip = [], False
         for a in args:
@@ -95,19 +129,23 @@ def refusal(argv: list[str]) -> str | None:
                 skip = True
             elif not a.startswith("-"):
                 positional.append(a)
-        path = positional[0] if positional else ""
-        if path == "graphql" and any(GRAPHQL_WRITES.search(a) for a in args):
+        path = positional[0].split("?", 1)[0] if positional else ""
+        if path == "graphql" and any(GRAPHQL_WRITES.search(a) for a in args if "@" not in a):
+            return "contract actions go through ticket.py, not raw GraphQL mutations"
+        if path == "graphql" and any(_graphql_file_write(v) for v in _query_values(args) if "@" in v):
             return "contract actions go through ticket.py, not raw GraphQL mutations"
         if method != "GET" and API_WRITE_PATHS.search(path):
             return "contract actions go through ticket.py, not raw `gh api` writes"
         return None
     if group == "issue" and verb == "create" and _labels_in(rest, ("-l", "--label")) & STATUS:
         return "file tickets with `ticket.py new`; statuses come from `check --promote`"
+    if group == "pr" and verb == "create" and _labels_in(rest, ("-l", "--label")) & STATUS:
+        return "status labels go through ticket.py (claim|handoff|set); don't set them on `pr create`"
     if group == "pr" and verb == "merge":
         return "merge with `ticket.py merge <pr>` (checks approval, base and fast-forward)"
-    if group == "pr" and verb == "review" and ("--approve" in rest or "-a" in rest):
+    if group == "pr" and verb == "review" and (_flag_present(rest, "--approve") or _flag_present(rest, "-a")):
         return "review with `ticket.py review <pr> approved`; self-approval fails on one shared account"
-    if group == "issue" and verb == "close":
+    if group in ("issue", "pr") and verb == "close":
         return "close with `ticket.py close <n>` (applies the close rule for the ticket's type)"
     if group in ("issue", "pr") and verb == "comment":
         first = _first_line(_comment_body(rest))
@@ -130,13 +168,42 @@ def _comment_body(args: list[str]) -> str:
         if a in ("-F", "--body-file") and i + 1 < len(args) and args[i + 1] != "-":
             try:
                 return Path(args[i + 1]).read_text()
-            except OSError:
+            except (OSError, UnicodeError):
+                return ""
+        if a.startswith("--body-file=") and a.split("=", 1)[1] != "-":
+            try:
+                return Path(a.split("=", 1)[1]).read_text()
+            except (OSError, UnicodeError):
                 return ""
     return ""
 
 
 def _first_line(text: str) -> str:
     return next((l.strip() for l in text.splitlines() if l.strip()), "")
+
+
+def _commit_has_no_verify_short(args: list[str]) -> bool:
+    """Does a `git commit` short-flag cluster include -n? A flag that takes a value ends
+    the cluster: its attached remainder (or the next argv) is data, never more flags."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            break
+        if not re.fullmatch(r"-[A-Za-z]+", a):
+            continue
+        j = 1
+        while j < len(a):
+            flag = a[j]
+            j += 1
+            if flag == "n":
+                return True
+            if flag in "mFCctu":                 # value flags; -u's attached mode is optional
+                if j == len(a) and flag != "u" and i < len(args):
+                    i += 1                       # the value is the next argument
+                break
+    return False
 
 
 def git_refusal(argv: list[str]) -> str | None:
@@ -148,10 +215,21 @@ def git_refusal(argv: list[str]) -> str | None:
     if i >= len(argv) or argv[i] not in ("commit", "push"):
         return None
     args = argv[i + 1:]
-    short = "".join(a[1:] for a in args if re.fullmatch(r"-[A-Za-z]+", a))
-    if "--no-verify" in args or (argv[i] == "commit" and "n" in short):
-        return "hooks enforce the branch rules; don't skip them"
+    if "--no-verify" in args or (argv[i] == "commit" and _commit_has_no_verify_short(args)):
+        return "hooks are the contract's checks; fix what they report instead of skipping them"
     return None
+
+
+def real_exe(name: str) -> str:
+    """First executable `name` on PATH after this guard's folder, without running anything."""
+    here = Path(__file__).resolve().parent
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not d or Path(d).resolve() == here:
+            continue
+        cand = Path(d) / name
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    sys.exit(f"{name} guard: no real {name} found on PATH after the guard")
 
 
 def common_git_dir(start: str | None = None) -> Path | None:
@@ -186,14 +264,11 @@ def record_seen(route: str, start: str | None = None) -> None:
 
 
 def real_gh() -> str:
-    here = Path(__file__).resolve().parent
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        if not d or Path(d).resolve() == here:
-            continue
-        cand = Path(d) / "gh"
-        if cand.is_file() and os.access(cand, os.X_OK):
-            return str(cand)
-    sys.exit("gh guard: no real gh found on PATH after the guard")
+    return real_exe("gh")
+
+
+def real_git() -> str:
+    return real_exe("git")
 
 
 def main() -> None:
