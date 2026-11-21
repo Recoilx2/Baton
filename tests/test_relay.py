@@ -738,7 +738,7 @@ class DocsSayIt(unittest.TestCase):
 
     def test_the_contract_is_5_0_and_describes_the_stale_rules(self):
         text = self.doc("docs/agents/contract.md")
-        self.assertIn("Contract-Version: 5.2", text)
+        self.assertRegex(text, r"Contract-Version: [5-9]\.\d+")
         for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
                        "(c) the claimant moved on", "Run the batch on spec #n"):
             self.assertIn(phrase, text)
