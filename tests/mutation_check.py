@@ -310,7 +310,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.2", "Contract-Version: 6.1"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.3", "Contract-Version: 6.2"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -362,6 +362,12 @@ MUTATIONS = [
     ("session killed at its limit counts as success", R, "        return 124\n", "        return 0\n"),
     ("limit not passed to the detached relay", R, '"--every", str(a.every),\n                "--limit", a.limit]', '"--every", str(a.every)]'),
     ("session limit default changed", R, 'SESSION_LIMIT = "8h"', 'SESSION_LIMIT = "2h"'),
+    ("owner review gate ignores approval", T, "    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))", "    return matched, manifests, True"),
+    ("decision door not required", T, "        door = door_field(text)\n", "        door = door_field(text) or \"two-way\"\n"),
+    ("two-way door with one-way ticks allowed", T, "        if ticks and door == \"two-way\":", "        if False:"),
+    ("bug handoff skips red proof", T, "        if ticket_type(issue[\"body\"]) == \"bug\" and not no_red:", "        if False:"),
+    ("mirror delta ignores since", "template/tools/agents/mirror.py", "    since_q = f\"&since={since}\" if since else \"\"", "    since_q = \"\""),
+    ("guard allows approval-prefixed comments", G, "            if first.lower().startswith(\"approved\") else None)", "            if False else None)"),
 ]
 
 
