@@ -178,7 +178,12 @@ class Sim(unittest.TestCase):
         base = [l.split(": ", 1)[1] for l in self.last_output.splitlines() if l.startswith("Base:")][0]
         branch = self.branch_of(n)
         self.oc("worktree", branch, "--create", "--base", base)
-        self.g.commit(branch, base)
+        if ticket.ticket_type(self.g.items[n]["body"]) in ("bug", "fix"):
+            self.g.commit(branch, base, files=["tests/test_typo.py"])  # the failing test, committed first
+            self.receipt(self.g.heads[branch], exit=3, last_line="1 failed, 40 passed")
+            self.g.commit(branch)                                       # then the fix
+        else:
+            self.g.commit(branch, base)
         pr = self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, base)
         if handoff_now:
             self.oc("handoff", str(n), "--file", self.file(self.done(pr)))
@@ -2216,6 +2221,139 @@ class VerifyReceiptsAndCounters(Sim):
         self.assertNotIn("green 41/41", self.g.items[pr]["body"])
         offered = self.next_for(SIG_OC, "implementer")
         self.assertIn(f"Merge PR #{pr} into {target}", offered)
+
+
+class BugFixProof(Sim):
+    """Contract 6.3: a bug or fix must prove its new test can fail before handoff done."""
+
+    FIX = """Type: fix
+Part of: #1
+Blocked by: none
+
+## What and why
+Chapters regress after the last change.
+
+## Verify
+`pytest -q tests/test_chapters.py`
+
+## Acceptance criteria
+- [ ] `pytest -q tests/test_chapters.py` passes
+
+## Out of scope
+Other stages.
+"""
+
+    BUG = """Type: bug
+Part of: #1
+Blocked by: none
+
+## Effect
+Chapters regress.
+
+## Reproduce
+Run the gate.
+
+## Expected vs actual
+55, not 42.
+
+## Evidence
+`pytest -q tests/test_chapters.py` fails.
+
+## Where found
+The gate.
+
+## Root cause
+Off by one.
+
+## Acceptance criteria
+- [ ] `pytest -q tests/test_chapters.py` passes
+
+## Out of scope
+Other stages.
+"""
+
+    def filed(self, body, title):
+        self.plan()                                      # spec #1 and its integration branch
+        self.cc("new", "--title", title, "--file", self.file(body), "--parent", "1")
+        n = max(self.g.items)
+        self.cc("check", str(n), "--promote")
+        self.assertEqual(self.status(n), ["ready-for-agent"])
+        return n
+
+    def branch_with_test_then_fix(self, n):
+        self.oc("claim", str(n))
+        base = [l.split(": ", 1)[1] for l in self.last_output.splitlines() if l.startswith("Base:")][0]
+        branch = f"ticket/{n}-{ticket.slug(self.g.items[n]['title'])}"
+        self.oc("worktree", branch, "--create", "--base", base)
+        self.g.commit(branch, base, files=["tests/test_chapters.py"])
+        test_sha = self.g.heads[branch]
+        self.g.commit(branch, files=["src/chapters.py"])
+        pr = self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, base)
+        self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
+        self.receipt(self.g.heads[branch], last_line="41 passed")
+        return pr, branch, test_sha
+
+    def text(self, pr):
+        return handoff("done", pr, state=f"branch {self.g.items[pr]['headRefName']} @ "
+                                        f"{self.g.heads[self.g.items[pr]['headRefName']]}")
+
+    def test_done_handoff_on_a_fix_needs_a_failing_test_receipt(self):
+        n = self.filed(self.FIX, "Chapters regress")
+        pr, branch, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof") as cm:
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        msg = str(cm.exception)
+        self.assertIn("Commit the failing test first, run `python3 tools/agents/job.py verify` "
+                      "(it fails, and that's recorded), then commit the fix and verify again.", msg)
+        self.assertIn(branch, msg)
+        self.assertEqual(self.status(n), ["in-progress"], "the refusal wrote nothing")
+        self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"])
+
+    def test_done_handoff_on_a_bug_needs_the_same_proof(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, _, test_sha = self.branch_with_test_then_fix(n)
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{test_sha}.json").unlink()
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.receipt(test_sha, exit=3, last_line="1 failed, 40 passed")
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"])
+
+    def test_a_failing_receipt_must_change_a_test_file_after_the_base(self):
+        n = self.filed(self.FIX, "Chapters regress")
+        pr, branch, test_sha = self.branch_with_test_then_fix(n)
+        d = self.tmp / "workspace/demo/.git/baton/receipts"
+        (d / f"{test_sha}.json").unlink()
+        # A failing commit that only changes product code is not proof.
+        self.g.commit_files[test_sha] = ["src/chapters.py"]
+        self.receipt(test_sha, exit=3)
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        # A passing receipt on the test commit is not proof either.
+        self.g.commit_files[test_sha] = ["tests/test_chapters.py"]
+        self.receipt(test_sha, exit=0)
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        # Nor is a failing receipt for another verify command.
+        self.receipt(test_sha, exit=3)
+        rec_file = d / f"{test_sha}.json"
+        rec = json.loads(rec_file.read_text())
+        rec["command"] = "echo unrelated"
+        rec_file.write_text(json.dumps(rec))
+        with self.assertRaisesRegex(ticket.ContractError, "no failing-test proof"):
+            self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.receipt(test_sha, exit=3)
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)))
+        self.assertEqual(self.status(n), ["needs-review"])
+
+    def test_a_slices_handoff_does_not_need_a_failing_test_receipt(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
 
 
 if __name__ == "__main__":

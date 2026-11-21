@@ -5,7 +5,9 @@ since the last ladder: climb the failure ladder." The command counts attempts
 from the claim, or the latest `Ladder` note, not from what the model remembers.
 A failing test during TDD doesn't start the ladder.
 A failure caused by your fix, in the same ticket, is the same failure, not a
-new ladder.
+new ladder. From the first ladder on, the ticket runs at the hard role
+(`roles.implementer.hard`): the relay uses that role's model, effort and
+`model_args` for every later session on it.
 
 1. **Evidence:** keep the outputs, secrets redacted, in the `Ladder` note that
    starts the ladder (`ticket.py note <n> --keyword Ladder --file <what failed
@@ -15,7 +17,9 @@ new ladder.
    the ticket has used `ladders_per_ticket` (default 2): hand off `stuck`.
 2. **Diagnose in a fresh sub-agent** following `bt-diagnosing-bugs`. Paste the
    ticket's or spec's body into the brief; a sub-agent may not be able to read
-   GitHub. It only diagnoses; it makes no fix. It returns 200 words or fewer
+   GitHub. In single-session mode, give the sub-agent the hard role's model and
+   effort in its brief, not in `AGENTS.md`. It only diagnoses; it makes no fix.
+   It returns 200 words or fewer
    with: the command that reproduces the bug, the root cause, whether the fix
    is a patch or a root fix, and whether the spec or rule itself is wrong. No
    sub-agents in this harness → run those phases inline and write the same four

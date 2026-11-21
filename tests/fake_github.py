@@ -28,6 +28,8 @@ class FakeGitHub:
         self.local_branches: set[str] = set()
         self.worktrees: list[tuple[str, str]] = []
         self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
+        self.ancestors: dict[str, set[str]] = {"c0": {"c0"}}  # commit → all its ancestors, itself included
+        self.commit_files: dict[str, list[str]] = {}         # commit → paths it adds or changes
         self.notifications: list[str] = []
         self.notify_env: list[str] = []             # BATON_MESSAGE passed to notify_command
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
@@ -52,11 +54,14 @@ class FakeGitHub:
         self.now += dt.timedelta(minutes=minutes)
 
     # helpers used by scenarios -------------------------------------------
-    def commit(self, branch: str, base: str | None = None) -> str:
+    def commit(self, branch: str, base: str | None = None, files: list[str] | None = None) -> str:
         self.tick()
         if branch not in self.branches:
             self.branches[branch] = set(self.branches[base or "main"])
         sha = hashlib.sha1(f"{branch}{self.now}".encode()).hexdigest()[:12]
+        self.ancestors[sha] = set(self.branches[branch]) | {sha}
+        if files:
+            self.commit_files[sha] = list(files)
         self.branches[branch].add(sha)
         self.heads[branch] = sha
         self.commit_time[sha] = self.iso()
@@ -146,9 +151,10 @@ class FakeGitHubRunner(ticket.Runner):
             return True
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             a, b = args[3], args[4]
+            g = self.gh
             def commits(ref):
                 ref = ref.removeprefix("origin/")
-                return self.gh.branches.get(ref, {ref})
+                return g.ancestors.get(ref) or g.branches.get(ref, {ref})
             return commits(a) <= commits(b)
         raise AssertionError(f"unexpected ok() call: {args}")
 
@@ -191,6 +197,8 @@ class FakeGitHubRunner(ticket.Runner):
             if args[1] == "-C" and args[3] == "diff":
                 w = g.scratch[args[2]]
                 return "altered" if g.merge_alters_patch and args[4].endswith(w["new"] or "-") else "the diff"
+            if args[1] == "diff" and args[2] == "--name-only":
+                return "\n".join(g.commit_files.get(args[4], []))
             if args[1] == "patch-id":
                 return f"{hashlib.sha1(input.encode()).hexdigest()[:12]} 0\n" if input else ""
             if args[1] == "-C" and args[3] == "push":
@@ -335,6 +343,7 @@ class FakeGitHubRunner(ticket.Runner):
             if match is not None and match != g.heads.get(p["headRefName"]):
                 raise ticket.ContractError("gh pr merge: head branch was modified")
             sha = hashlib.sha1(f"merge{n}{g.now}".encode()).hexdigest()[:12]
+            g.ancestors[sha] = set(g.branches[p["baseRefName"]]) | set(g.branches[p["headRefName"]]) | {sha}
             g.branches[p["baseRefName"]] |= g.branches[p["headRefName"]] | {sha}
             g.heads[p["baseRefName"]] = sha
             g.commit_time[sha] = g.iso()

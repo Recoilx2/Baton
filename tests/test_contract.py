@@ -161,6 +161,11 @@ class Labels(unittest.TestCase):
         colours = [l["color"].lower() for l in LABELS["status"]]
         self.assertEqual(len(colours), len(set(colours)))
 
+    def test_hard_is_a_non_status_label(self):
+        self.assertIn("hard", [l["name"] for l in LABELS["other"]])
+        self.assertNotIn("hard", [l["name"] for l in LABELS["status"]])
+        self.assertEqual(ticket.label_problems(["hard", "ready-for-agent"], LABELS), [])
+
 
 class Comments(unittest.TestCase):
     def test_claims(self):
@@ -935,6 +940,15 @@ class LlmCentricDocs(unittest.TestCase):
             with self.subTest(doc=rel):
                 self.assertIn(line, self.doc(rel))
 
+    def test_failure_ladder_switches_to_the_hard_role(self):
+        text = self.doc("docs/agents/steps/failure-ladder.md")
+        for phrase in ("From the first ladder on, the ticket runs at the hard role",
+                       "`roles.implementer.hard`", "single-session mode", "hard role's model and effort",
+                       "not in `AGENTS.md`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+        self.assertNotIn("hard", self.doc("AGENTS.md").lower())
+
     def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
         ladder = self.doc("docs/agents/steps/failure-ladder.md")
         bugs = self.doc("docs/agents/steps/bugs.md")
@@ -1057,6 +1071,12 @@ class LlmCentricDocs(unittest.TestCase):
 
 
 class MaintainingNumbers(unittest.TestCase):
+    def test_always_loaded_layer_stays_capped(self):
+        w = lambda p: len(Path(p).read_text().split())
+        # 680 is bt-work's count at 6.3 (660) plus the allowed 20-word headroom.
+        self.assertLessEqual(w(TPL / "AGENTS.md") + w(TPL / "CLAUDE.md"), 340)
+        self.assertLessEqual(w(TPL / "skills/bt-work/SKILL.md"), 680)
+
     def test_word_counts_are_current(self):
         w = lambda p: len(Path(p).read_text().split())
         table = (MASTER / "MAINTAINING.md").read_text()

@@ -1,6 +1,7 @@
 {
   "main_branch": "main",
   "verify_command": "",
+  "ci_setup_steps": [],
   "evidence_dir": null,
   "paid_run_switch": "PAID_RUN",
   "job_limit": "2h",

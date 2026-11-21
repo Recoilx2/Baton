@@ -19,9 +19,11 @@ Then, as a ticket (`steps/build.md`):
    diagnosing sub-agent doesn't. Don't run `bt-tdd` again. Record every
    attempt with `ticket.py tried <n> --file <f>` (hypothesis and result); when
    it says three fixes have failed, follow `steps/failure-ladder.md`.
-3. Verify → review → merge, as usual. The failing output and the revert proof
-   go in the PR's Evidence section (a signed comment if long); nothing is
-   committed unless `evidence_dir` is set.
+3. Verify → review → merge, as usual. Commit the failing test first and run
+   `python3 tools/agents/job.py verify` on it (the failure is recorded), then
+   commit the fix and verify again: `handoff done` needs both receipts. The two
+   outputs go in the PR's Evidence section (a signed comment if long); nothing
+   is committed unless `evidence_dir` is set.
 4. Tell the owner, in plain words: why it broke, why the fix works, and how
    to spot this kind of bug next time.
 5. Retro asks what kind of bug this was and what check would catch that kind
