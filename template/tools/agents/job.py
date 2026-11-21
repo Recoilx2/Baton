@@ -11,11 +11,12 @@ here; the waiting is Python, not an agent.
   job.py status                                          one line per job
 
 Every output is one line or a capped tail; there is no full-log command. The
-log is .work/jobs/<n>.log. State (pid, exit status) lives under the git common
-dir in a folder keyed by this worktree, never committed: parallel implementers
-in sibling worktrees can share the name `verify`. `--limit` is a safety timeout
-that kills a hung job (default: project.json `job_limit`); it is plumbing, not
-a process rule. relay.py reuses the helpers here.
+log is .work/jobs/<n>.log. Job state (pid, exit status) lives under the git
+common dir in a folder keyed by this worktree, never committed: parallel
+implementers in sibling worktrees can share the name `verify`. Relay state
+stays machine-wide per identity, so a relay survives a switch of worktree. `--limit` is a safety timeout that kills a
+hung job (default: project.json `job_limit`); it is plumbing, not a process rule.
+relay.py reuses the helpers here.
 """
 from __future__ import annotations
 
@@ -87,12 +88,14 @@ def common_dir(root: Path) -> Path:
 
 def worktree_key(root: Path) -> str:
     """A short stable id for this worktree: the git common dir is shared, so
-    state kept there must say which checkout it belongs to."""
-    return hashlib.sha1(str(root.resolve()).encode()).hexdigest()[:8]
+    job state kept there must say which checkout it belongs to."""
+    return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:8]
 
 
-def state_dir(root: Path, kind: str) -> Path:
-    d = common_dir(root) / "baton" / worktree_key(root) / kind
+def state_dir(root: Path, kind: str, per_worktree: bool = True) -> Path:
+    """Only job state is keyed by worktree; a relay is one machine-wide identity."""
+    base = common_dir(root) / "baton"
+    d = (base / worktree_key(root) / kind) if per_worktree else (base / kind)
     d.mkdir(parents=True, exist_ok=True)
     return d
 

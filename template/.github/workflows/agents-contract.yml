@@ -13,12 +13,6 @@ permissions:
   issues: write
   pull-requests: write
 
-# A label move fires unlabeled then labeled in quick succession. Queue runs for
-# the same item so their comments can't race; different items still run in parallel.
-concurrency:
-  group: agents-contract-${{ github.event.issue.number || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
-
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -32,5 +26,5 @@ jobs:
           # Fork PRs and Dependabot always get a read-only token whatever the
           # permissions block says. Lint them without --act so gh writes aren't
           # attempted; cmd_lint_event still exits 1 on a broken contract.
-          CONTRACT_ACT: ${{ !(github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && '--act' || '' }}
+          CONTRACT_ACT: ${{ !(github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') && '--act' || '' }}
         run: python3 tools/agents/ticket.py lint-event $CONTRACT_ACT
