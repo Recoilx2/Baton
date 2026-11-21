@@ -295,7 +295,7 @@ MUTATIONS = [
     ("job done line omits the exit code", J, 'f"done, exit {s[\'exit\']}{why}, {age}, {last}"', 'f"done{why}, {age}, {last}"'),
     ("lost jobs look like running ones", J, '        s["phase"] = "lost"', '        s["phase"] = "running"'),
     ("a running job name can be reused", J, '    if old and old["phase"] == "running":', "    if False:"),
-    ("build.md drops job.py", "template/docs/agents/steps/build.md", "suite) runs as `python3 tools/agents/job.py run --name verify", "suite) runs as `python3 tools/agents/run.py --name verify"),
+    ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
     ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.0", "Contract-Version: 5.3"),
