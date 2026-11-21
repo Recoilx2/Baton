@@ -8,8 +8,8 @@ When a ticket merges, or before a session ends:
    no candidates". A candidate about Baton itself (not this project) goes to
    the master copy's issue tracker: `master_repo` in
    `.contract-manifest.json`; if that's null, tell the owner.
-2. Long or messy session → run retro in a fresh session on the old session's
-   log.
+2. When `next` says Restart due → run retro in a fresh session on the old
+   session's log.
 3. Remove worktrees whose branches have merged (`git worktree remove`, no
    force; then `git worktree prune`). Clean `.work/tickets/<n>/` for closed
    tickets.

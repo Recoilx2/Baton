@@ -21,6 +21,9 @@
       ],
       "exits": {
         "routed": "router",
+        "housekeeping": "housekeeping",
+        "retro": "after",
+        "restart": "end",
         "owner-only": "end"
       }
     },
@@ -261,7 +264,8 @@
       "doc": "docs/agents/steps/housekeeping.md",
       "commands": [
         "stale",
-        "audit"
+        "audit",
+        "note"
       ],
       "exits": {
         "done": "end",
