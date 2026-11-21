@@ -769,9 +769,34 @@ class SessionStart(unittest.TestCase):
         for p in (TPL / "AGENTS.md", TPL / "skills/bt-work/SKILL.md", TPL / "docs/agents/orchestrator.md"):
             with self.subTest(file=p.name):
                 self.assertIn(self.CMD, p.read_text())
-        row = next(l for l in (TPL / "skills/bt-work/SKILL.md").read_text().splitlines()
-                   if l.startswith("| Starting any session"))
-        self.assertIn(self.CMD, row)
+        router = (TPL / "skills/bt-work/SKILL.md").read_text()
+        block = router.split("## Session start", 1)[1].split("| Situation", 1)[0]
+        self.assertIn(self.CMD, block)
+
+    def test_router_has_one_numbered_session_start_for_both_roles(self):
+        router = (TPL / "skills/bt-work/SKILL.md").read_text()
+        block = " ".join(router.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
+        for phrase in ("1. **Both roles:** run", "2. **Orchestrator:**", "3. **Implementer:**",
+                       "Roles:", "Report", "housekeeping.md", "ticket.py next --role orchestrator",
+                       "ticket.py next --role implementer", "ticket.py claim <n>"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, block)
+        table = router.split("| Situation", 1)[1]
+        self.assertNotIn("Starting any session", table)
+        self.assertEqual(table.lower().count("small change"), 1)
+        situations = [l.split("|")[1].strip() for l in table.splitlines() if l.startswith("|")][2:]
+        self.assertEqual(len(situations), len(set(situations)), "a situation appears twice in the router")
+
+    def test_agents_points_to_the_block_and_stays_short(self):
+        text = (TPL / "AGENTS.md").read_text()
+        self.assertNotIn("Don't add rules here", text)
+        self.assertIn("**Session start** block", text)
+        self.assertIn("Hand reading, searching, building and reviewing to fresh", text)
+        self.assertIn("200 words or fewer", text)
+        self.assertIn("Restart when `next` says Restart due", " ".join(text.split()))
+        self.assertIn("state your role, model and effort", " ".join(text.split()).lower())
+        self.assertIn("`Roles:`", text)
+        self.assertLess(len(text.split()), 330)
 
     def test_docs_do_not_claim_the_hook_alone_protects_claude_code(self):
         readme = (MASTER / "README.md").read_text()
@@ -780,6 +805,91 @@ class SessionStart(unittest.TestCase):
         project_md = (TPL / "docs/agents/project.md").read_text()
         self.assertIn("settings.local.json", project_md)
         self.assertIn("PATH", project_md)
+
+
+class LlmCentricDocs(unittest.TestCase):
+    """What is always enforced lives in code; judgement goes to a fresh, short-briefed context."""
+
+    def doc(self, rel):
+        return " ".join((TPL / rel).read_text().split())
+
+    def test_orchestrator_reviews_in_a_fresh_context_in_both_modes(self):
+        text = self.doc("docs/agents/orchestrator.md")
+        for phrase in ("Every PR is reviewed by a fresh reviewer sub-agent",
+                       "in single-session mode and in two-harness mode alike",
+                       "Never review in your own context",
+                       "roles.reviewer.agent_file",
+                       "returns 200 words or fewer, with verify as one line",
+                       "use the role's `agent_file` from `project.json` when set"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+        self.assertLess(text.index("Housekeeping before the loop"),
+                        text.index("Loop on `ticket.py next --role orchestrator`"))
+
+    def test_build_leads_with_the_receipt_and_self_checks_before_verify(self):
+        text = (TPL / "docs/agents/steps/build.md").read_text()
+        first = next(l for l in text.splitlines()[1:] if l.strip())
+        self.assertEqual(first, "Done means a passing verify receipt on the pushed head; "
+                                "`handoff done` refuses without one.")
+        self.assertLess(text.index("**self-check**"), text.index("**Verify:**"))
+        self.assertIn("After any fix", text)
+        self.assertIn("Paste the real command output", text)
+
+    def test_review_uses_a_fresh_reviewer_and_approves_a_head(self):
+        text = self.doc("docs/agents/steps/review.md")
+        for phrase in ("Use a fresh reviewer sub-agent every time",
+                       "in single-session mode and in two-harness mode",
+                       "reads the diff and runs the product code on its own inputs",
+                       "returns 200 words or fewer, with verify as one line",
+                       "approved --head <sha> --file <evidence>"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
+        ladder = self.doc("docs/agents/steps/failure-ladder.md")
+        bugs = self.doc("docs/agents/steps/bugs.md")
+        for text in (ladder, bugs):
+            for phrase in ("It only diagnoses", "returns 200 words or fewer",
+                           "the command that reproduces the bug", "root fix",
+                           "No sub-agents in this harness", "`ticket.py tried <n> --file <f>`"):
+                with self.subTest(phrase=phrase):
+                    self.assertIn(phrase, text)
+        for phrase in ("Start when", "counts attempts from the claim",
+                       "the claimant makes the fix", "records every attempt"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ladder)
+        self.assertIn("the claimant writes the failing test", bugs)
+
+    def test_batch_uses_the_frontier_and_its_own_merge(self):
+        text = self.doc("docs/agents/steps/batch.md")
+        for phrase in ("`merge --batch` runs verify itself", "ticket.py batch next <spec>",
+                       "your own ticket's PR", "No sub-agents in this harness",
+                       "one at a time", "fresh session for each `Build #n` job"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_no_merger_subagent_wording_anywhere(self):
+        for p in TPL.rglob("*.md"):
+            with self.subTest(file=str(p.relative_to(TPL))):
+                self.assertNotIn("merger subagent", p.read_text().lower())
+
+    def test_templates_show_a_filled_example_that_lint_still_ignores(self):
+        handoff = (TPL / "docs/agents/templates/handoff.md").read_text()
+        pr = (TPL / "docs/agents/templates/pr.md").read_text()
+        report = (TPL / "docs/agents/templates/report.md").read_text()
+        for name, text in (("handoff", handoff), ("pr", pr), ("report", report)):
+            with self.subTest(name=name):
+                self.assertIn("## Filled example", text)
+                self.assertIn("```", text)
+        self.assertIn("**Next:** Review PR #42", handoff)
+        self.assertIn("FAILED (failures=1)", pr)
+        self.assertIn("Ran 41 tests in 0.31s", pr)
+        self.assertTrue(ticket.lint_pr(pr), "the blank PR template must still fail lint")
+        self.assertTrue(ticket.lint_handoff(handoff), "the blank handoff must still fail lint")
+
+    def test_reporting_hands_off_to_a_fresh_context(self):
+        self.assertIn("A Report is the hand-off to a fresh context",
+                      self.doc("docs/agents/reporting.md"))
 
 
 class MaintainingNumbers(unittest.TestCase):

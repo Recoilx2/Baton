@@ -50,3 +50,16 @@ Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
 **Extras:** <each extra enabled, for which roles, and its smoke-test result; "none" if none. Say if anything was installed globally (only with the owner's OK) or the Context7 key is unset>
 **Needs you:** <the owner merges the setup PR on GitHub; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
 **Next:** open a fresh session as orchestrator: <launch line from the harness profile, e.g. `AGENT_SIGNATURE="orchestrator" claude`>. This setup session ends here; don't continue as orchestrator in it.
+
+## Filled example
+
+```
+Outcome: done; the planner emits one chapter per story unit.
+What changed: chapter counts are now derived from the unit list, so no stage-3
+gate run can be short by a fixed count.
+Proof: python3 -m unittest tests/test_chapters.py → Ran 41 tests in 0.31s; OK
+Problems hit: the first cut used the draft unit count; fixed by reading the
+committed list (attempts recorded with `ticket.py tried 42`).
+Decisions needed: none.
+Next: review PR #42; no owner action until the batch lands.
+```
