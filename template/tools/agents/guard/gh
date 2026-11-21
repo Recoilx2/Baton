@@ -140,6 +140,14 @@ def _keyword_note(first: str) -> str | None:
             if first in KEYWORDS else None)
 
 
+def _approval_note(first: str) -> str | None:
+    """On a shared account an agent can't sign as the owner, so even a variant
+    of 'Approved' may only be posted on the GitHub website by the owner."""
+    return ("an 'Approved' comment may only be posted by the owner on GitHub; agents record "
+            "their words with `ticket.py review <pr> approved --owner '<their words>'`"
+            if first.lower().startswith("approved") else None)
+
+
 def _graphql_file_write(value: str) -> bool:
     """Is this query field a mutation? `@file` is read from the current directory; an
     unreadable query file counts as a write, so it can't hide a mutation from the check."""
@@ -192,6 +200,8 @@ def refusal(argv: list[str]) -> str | None:
             for first in (_first_line(b) for b in _api_body_values(args)):
                 if why := _keyword_note(first):
                     return why
+                if why := _approval_note(first):
+                    return why
         if method != "GET" and API_WRITE_PATHS.search(path):
             return "contract actions go through ticket.py, not raw `gh api` writes"
         return None
@@ -209,6 +219,8 @@ def refusal(argv: list[str]) -> str | None:
         first = _first_line(_comment_body(rest))
         if first in KEYWORDS:
             return _keyword_note(first)
+        if why := _approval_note(first):
+            return why
     if group in ("issue", "pr") and verb == "edit":
         if _labels_in(rest, ("--add-label", "--remove-label")) & STATUS:
             return "change status with `ticket.py claim|handoff|set` (label and comment together)"
