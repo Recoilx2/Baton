@@ -332,12 +332,21 @@ def live_claims(comments: list[dict]) -> list[dict]:
             if (identity_of(parse_signature(c["body"])), c["createdAt"]) not in gone]
 
 
+def claim_window(comments: list[dict]) -> list[dict]:
+    """Live claims after the last release, handoff or orchestrator Status note.
+    The race check and the holder check share this window so they name the same
+    winner. A claimant's own `set needs-info` Status note keeps its claim: it
+    must still be able to hand off 'stuck' while the owner answers."""
+    ends = [c["createdAt"] for kw in (KW_RELEASED, KW_HANDOFF) for c in keyword_comments(comments, kw)]
+    ends += [c["createdAt"] for c in keyword_comments(comments, "Status", by="orchestrator")]
+    return [c for c in live_claims(comments) if not ends or c["createdAt"] > max(ends)]
+
+
 def claim_race_loser(comments: list[dict], me: str) -> tuple[dict, dict] | None:
     """(my claim, the earlier claim by someone else) when two claimants raced:
     both claims sit after the last release, handoff or status change, and
     theirs came first. None when mine is first or there is no claim of mine."""
-    ends = [c["createdAt"] for kw in (KW_RELEASED, KW_HANDOFF, "Status") for c in keyword_comments(comments, kw)]
-    window = [c for c in live_claims(comments) if not ends or c["createdAt"] > max(ends)]
+    window = claim_window(comments)
     mine = [c for c in window if identity_of(parse_signature(c["body"])) == me]
     if not mine:
         return None
@@ -348,19 +357,21 @@ def claim_race_loser(comments: list[dict], me: str) -> tuple[dict, dict] | None:
 
 
 def active_claim(comments: list[dict]) -> dict | None:
-    """The latest Claimed comment not ended by a later handoff or Claim released.
+    """The earliest live claim in the current window: if two agents raced, the
+    first claimant holds the ticket even when the loser never retracted.
 
-    A handoff means the claimant stopped, so after changes are requested or a
-    stuck ticket is resumed, the ticket can be claimed again.
+    A release, handoff or orchestrator Status note ends the window, so the
+    ticket can be claimed again after changes are requested or a stuck
+    ticket is resumed.
     """
-    claims = live_claims(comments)
-    if not claims:
-        return None
-    last = claims[-1]
-    ends = keyword_comments(comments, KW_RELEASED) + keyword_comments(comments, KW_HANDOFF)
-    if any(e["createdAt"] > last["createdAt"] for e in ends):
-        return None
-    return last
+    claims = claim_window(comments)
+    return claims[0] if claims else None
+
+
+def claimed_branch(comments: list[dict]) -> str | None:
+    """The branch an earlier Claimed note named, so a rename keeps its work."""
+    return next((b for c in keyword_comments(comments, KW_CLAIMED)
+                 if (b := field(c["body"], "Branch"))), None)
 
 
 def active_batch(comments: list[dict], orchestrator: str | None = None) -> str | None:
@@ -377,6 +388,20 @@ def batch_target_before(comments: list[dict], orchestrator: str | None, at: str)
     """Every batch target the orchestrator set on this ticket before `at`."""
     return {field(c["body"], "Target") for c in keyword_comments(comments, KW_BATCH, by=orchestrator)
             if c["createdAt"] <= at} - {None}
+
+
+def ended_batch_targets(comments: list[dict], orchestrator: str | None) -> set[str]:
+    """Batch targets whose Batch ended was posted after the start: a run that
+    may still need its PR (the comment used to come before `gh pr create`)."""
+    ends = keyword_comments(comments, KW_BATCH_END, by=orchestrator)
+    return {field(c["body"], "Target") for c in keyword_comments(comments, KW_BATCH, by=orchestrator)
+            if field(c["body"], "Target") and any(e["createdAt"] > c["createdAt"] for e in ends)}
+
+
+def batch_pr_heads(ctx) -> set[str]:
+    """Branches that already have a PR, so a retry doesn't open a second one."""
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", "headRefName"]) or []
+    return {p["headRefName"] for p in prs}
 
 
 def integration_branch(comments: list[dict]) -> str | None:
@@ -509,20 +534,21 @@ class Runner:
     def __init__(self, cwd: Path, dry_run: bool = False):
         self.cwd, self.dry_run = cwd, dry_run
 
-    def run_result(self, args: list[str], input: str | None = None) -> tuple[int, str, str]:
+    def run_result(self, args: list[str], input: str | None = None,
+                   env_extra: dict | None = None) -> tuple[int, str, str]:
         """Run a command without raising, returning (exit code, stdout, stderr).
         Some checks need the failure detail that `run` turns into an exception."""
-        env = dict(os.environ, TICKET_CONTRACT_CALL="1")
+        env = dict(os.environ, TICKET_CONTRACT_CALL="1", **(env_extra or {}))
         r = subprocess.run(args, cwd=self.cwd, encoding="utf-8", errors="replace",
                            capture_output=True, input=input, env=env)
         return r.returncode, r.stdout, r.stderr
 
     def run(self, args: list[str], write: bool = False, check: bool = True,
-            input: str | None = None) -> str:
+            input: str | None = None, env_extra: dict[str, str] | None = None) -> str:
         if write and self.dry_run:
             print("DRY-RUN:", shlex.join(args))
             return ""
-        code, out, err = self.run_result(args, input)
+        code, out, err = self.run_result(args, input, env_extra)
         if check and code != 0:
             raise ContractError(f"`{shlex.join(args[:3])} …` failed: {err.strip() or out.strip()}")
         return out
@@ -619,7 +645,9 @@ class Ctx:
 
     def notify(self, message: str):
         """Tell the owner through project.json's notify_command, whichever harness
-        made the move. `{message}` in the command is replaced; no command, no-op."""
+        made the move. `{message}` in the command is replaced, and the message is
+        also in BATON_MESSAGE: a shell wrapper must read that, not interpolate a
+        title into its code. No command, no-op."""
         cmd = self.project.get("notify_command") or ""
         if not cmd.strip():
             return
@@ -627,7 +655,7 @@ class Ctx:
         if "{message}" not in cmd:
             args.append(message)
         try:
-            self.r.run(args, write=True, check=False)
+            self.r.run(args, write=True, check=False, env_extra={"BATON_MESSAGE": message})
         except OSError as e:
             print(f"note: notify_command failed ({e}); the owner wasn't notified")
 
@@ -836,7 +864,7 @@ def cmd_claim(ctx, a):
     blockers = ctx.open_blockers(issue)
     if blockers:
         raise ContractError(f"#{a.number} has {blockers} open blocker(s)")
-    branch = f"ticket/{a.number}-{slug(issue['title'])}"
+    branch = claimed_branch(issue["comments"]) or f"ticket/{a.number}-{slug(issue['title'])}"
     base = ctx.spec_branch(issue)
     lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}"]
     if ctx.project.get("verify_command"):
@@ -1479,6 +1507,10 @@ def cmd_batch(ctx, a):
         print(f"Run at most {cap} implementers at once (max_parallel_implementers).", file=sys.stderr)
         return 0
     targets = {active_batch(i["comments"], ctx.orch) for i in issues} - {None}
+    if not targets:
+        # A rerun after Batch ended was posted but the PR couldn't be created.
+        heads = batch_pr_heads(ctx)
+        targets = {t for i in issues for t in ended_batch_targets(i["comments"], ctx.orch) if t not in heads}
     if len(targets) != 1:
         raise ContractError(f"Tickets aren't in one active batch: {targets or 'none'}")
     if not a.probes or not re.search(r"\b(green|red)\b", a.probes, re.I):
@@ -1486,8 +1518,6 @@ def cmd_batch(ctx, a):
     target = targets.pop()
     landed = [f"#{i['number']}" for i in issues if ctx.status(i) == "landed-on-integration"]
     stuck = [f"#{i['number']}" for i in issues if ctx.status(i) != "landed-on-integration"]
-    for n in nums:
-        ctx.comment("issue", n, KW_BATCH_END, a.note or "Batch run finished.")
     body = (f"Part of #{a.spec}\nProbes: {a.probes}\n\n## Summary\nBatch {target}: landed "
             f"{', '.join(landed) or 'none'}; not landed {', '.join(stuck) or 'none'}.\n\n## Evidence\n"
             f"Each ticket's PR carries its own Probes line; this PR's: {a.probes}.\n\n## Merge Danger\n"
@@ -1496,6 +1526,8 @@ def cmd_batch(ctx, a):
     out = ctx.r.run(["gh", "pr", "create", "--base", integ, "--head", target, "--title",
                      f"{target}: batch for #{a.spec}", "--body-file", "-"], write=True, input=body)
     print(out.strip() or "(dry run: batch PR not opened)")
+    for n in nums:
+        ctx.comment("issue", n, KW_BATCH_END, a.note or "Batch run finished.")
     ctx.notify(f"{ctx.repo()} batch {target} ended: landed {', '.join(landed) or 'none'}; "
                f"not landed {', '.join(stuck) or 'none'}")
     return 0
@@ -1506,6 +1538,29 @@ def owner_answered(comments: list[dict]) -> bool:
     (ticket.py does it), so on one shared account that's the owner."""
     last = max((c["createdAt"] for c in comments or [] if parse_signature(c.get("body"))), default="")
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
+
+
+LIST_COMMENTS_CAP = 100     # a gh list's `--json comments` holds at most the last 100
+
+
+def comments_truncated(issue: dict) -> bool:
+    """Might a listed issue's comments be cut off? Only then is a `view` worth it."""
+    return len(issue.get("comments") or []) >= LIST_COMMENTS_CAP
+
+
+def full_comment_issues(ctx, issues: list[dict], by_n: dict) -> list[dict]:
+    """Re-read only the issues whose comments decide a job. A gh list's
+    `--json comments` holds the last 100, which can hide a claim or a Batch."""
+    out = []
+    for i in issues:
+        statuses = status_of(i.get("labels"), ctx.labels)
+        relevant = "spec" in label_names(i["labels"]) or any(
+            s in OWNER_STATES or s in ("in-progress", "needs-review", "landed-on-integration")
+            for s in statuses)
+        if relevant and comments_truncated(i):
+            i = by_n[i["number"]] = ctx.issue(i["number"])
+        out.append(i)
+    return out
 
 
 def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> str | None:
@@ -1520,6 +1575,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                                 "number,title,body,labels,comments,state,createdAt"]) or [],
                     key=lambda i: i["number"])
     by_n = {i["number"]: i for i in issues}
+    issues = full_comment_issues(ctx, issues, by_n)
 
     def st(i):
         s = status_of(i.get("labels"), ctx.labels)
@@ -1678,12 +1734,13 @@ def survey_due(ctx) -> str | None:
     every = int(ctx.project.get("survey_every_merged_tickets", 10))
     if every < 1:
         return None
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300", "--json",
-                         "number,comments"]) or []
     prs = ctx.r.json(["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
-                      "number,headRefName,mergedAt"]) or []
-    last = max((c["createdAt"] for i in issues for c in keyword_comments(i["comments"], KW_SURVEY, by=ctx.orch)),
-               default="")
+                      "number,body,headRefName,mergedAt"]) or []
+    specs = {int(m.group(1)) for p in prs
+             if (m := re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I))}
+    # The note is posted on a spec; read that issue, since a list's comments stop at 100.
+    last = max((c["createdAt"] for n in specs for c in keyword_comments(ctx.issue(n)["comments"], KW_SURVEY,
+                                                                       by=ctx.orch)), default="")
     merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
     if len(merged) >= every:
         return (f"Architecture survey due: {len(merged)} ticket PRs merged since the last Survey note "
@@ -1817,8 +1874,12 @@ def stale_reason(issue: dict, claim: dict, others: list[dict], last_commit: dt.d
 
 
 def cmd_stale(ctx, a):
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300", "--json",
-                         "number,title,labels,comments,state"]) or []
+    # No label filter: rule (c) reads claims and handoffs on other open tickets too.
+    listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                         "--json", "number,title,labels,comments,state"]) or []
+    # A list's --json comments stops at 100, and claims, handoffs and batch notes
+    # can be older than that: re-read the open tickets with view before deciding.
+    issues = [ctx.issue(i["number"]) if comments_truncated(i) else i for i in listed]
     heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
              ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
     stale = []
