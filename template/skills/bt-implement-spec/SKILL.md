@@ -39,7 +39,7 @@ With no sub-agents available, build the frontier tickets one at a time in your o
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
-4. Once verify has passed on the PR's head (a passing `job.py` receipt; `Probes:` stays optional), the **implementer merges its own PR**: `python3 tools/agents/ticket.py merge <pr> --batch`. In a batch the code skips the orchestrator-role and separate-approval checks, so there is no merger subagent. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
+4. Once verify has passed on the PR's head (a passing `job.py` receipt; `Probes:` stays optional), the **implementer merges its own PR**: `python3 tools/agents/ticket.py merge <pr> --batch`. In a batch the code skips the orchestrator-role and separate-approval checks. It brings the target's latest commit in itself when the merge is clean, the diff unchanged and verify green; if it refuses, merge the target in (`git merge origin/<target>`, never a rebase), re-verify, push, update the PR's `Probes:` line and run it again.
 
 5. Run `ticket.py batch next <spec>` again. If it shows new **frontier** tickets, kick off more **implementer subagents** while free slots remain. A stuck ticket stops only the tickets that depend on it; carry on with the rest.
 

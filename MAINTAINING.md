@@ -9,7 +9,7 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 327 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 329 |
 | `bt-work` (the router skill) | Starting any work | 652 |
 | One step file | At that step | 144–642 each (12 files) |
 | One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,302 (bt-wayfinder) |
