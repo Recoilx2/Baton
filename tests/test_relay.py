@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -828,9 +829,15 @@ class DocsSayIt(unittest.TestCase):
         for phrase in ("job.py verify", "job.py wait verify --max 9m", "job.py tail verify"):
             self.assertIn(phrase, self.doc("docs/agents/steps/build.md"))
 
-    def test_the_contract_is_5_0_and_describes_the_stale_rules(self):
+    def test_the_contract_version_matches_the_newest_design_entry(self):
         text = self.doc("docs/agents/contract.md")
-        self.assertRegex(text, r"Contract-Version: [5-9]\.\d+")
+        design = (TPL.parent / "DESIGN.md").read_text()
+        entries = re.findall(r"(?ms)^- \*\*.*?(?=^- \*\*|^## |\Z)", design)
+        newest = next((m for e in entries
+                       if (m := re.search(r"\(\d{4}-\d{2}-\d{2}, contract (\d+\.\d+)\)",
+                                          " ".join(e.split())))), None)
+        self.assertIsNotNone(newest, "DESIGN.md has no dated, versioned changelog entry")
+        self.assertIn(f"Contract-Version: {newest.group(1)}", text)
         for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
                        "(c) the claimant moved on", "Run the batch on spec #n"):
             self.assertIn(phrase, text)
