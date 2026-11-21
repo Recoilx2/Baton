@@ -809,6 +809,8 @@ class Receipts(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "docs/agents").mkdir(parents=True)
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"verify_command": "pytest -q"}))
         self.sha = "a" * 40
 
     def put(self, **overrides):
@@ -834,6 +836,18 @@ class Receipts(unittest.TestCase):
         self.assertIsNone(ticket.passing_receipt(self.root, "b" * 40))
         (ticket.receipts_dir(self.root) / "c.json").write_text("not json")
         self.assertIsNone(ticket.read_receipt(self.root, "c"))
+
+    def test_a_receipt_for_another_command_does_not_pass(self):
+        self.put(command="echo unrelated")
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha),
+                          "a passing receipt only proves the command it ran")
+        self.put(command="  pytest   -q  ")
+        self.assertIsNotNone(ticket.passing_receipt(self.root, self.sha), "whitespace is normalised")
+
+    def test_no_verify_command_means_no_receipt_can_pass(self):
+        self.put()
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"verify_command": ""}))
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
 
 
 # ---------------------------------------------------------------- skills
