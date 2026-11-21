@@ -5,11 +5,14 @@
   "paid_run_switch": "PAID_RUN",
   "job_limit": "2h",
   "survey_every_merged_tickets": 10,
+  "restart_after_jobs": 8,
+  "ticket_limits": {"acceptance_criteria": 8, "touches": 10},
   "review_rounds": 2,
   "ladders_per_ticket": 2,
   "max_parallel_implementers": 3,
   "notify_command": "",
   "small_fixes_spec": null,
   "harness_commands": {},
+  "roles": {},
   "extras": {}
 }

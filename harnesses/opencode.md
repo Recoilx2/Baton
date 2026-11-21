@@ -6,7 +6,7 @@ marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke -
 
 ## Launch (interactive)
 
-`AGENT_SIGNATURE="orchestrator · OpenCode · <Model>" PATH="$PWD/tools/agents/guard:$PATH" opencode`
+`AGENT_SIGNATURE=orchestrator PATH="$PWD/tools/agents/guard:$PATH" opencode`
 [verified: `opencode --help` shows `opencode <subcommand> [flags] [<directory>]`; the guard recipe is Baton's own].
 
 ## Headless command
@@ -36,7 +36,31 @@ opencode run --standalone [--model <provider/model>] "{prompt}"
 
 Sandbox machine exception [verified: smoke test 2026-11-16]: `/usr/local/bin/opencode` is a wrapper that adds `--server http://127.0.0.1:4096`, so `opencode run --standalone` exits 1 with "--server and --standalone cannot be combined". Use the real binary: `["/usr/local/bin/opencode-bin", "run", "--standalone", "{prompt}"]`. Without `--standalone` the service (running as user `syscode`, not the launcher) ran the shell with no guard on PATH, and the probe failed (`git`: "detected dubious ownership" so `setup.py` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
 
+## Model and effort
+
+`--model provider/model#variant`, short `-m`, chooses the model [verified: hy4-flash-free trial, 2026-11-21].
+There is no separate effort flag: the variant carries it. Valid variants are per model; read them with
+`opencode api model.list` [verified: hy4-flash-free trial, 2026-11-21]. hy4-flash-free has only `none`
+and `high`; an invalid one fails with "Variant unavailable for <model>: <v>" [verified: hy4-flash-free
+trial, 2026-11-21]. Where a model has no variant to set, record effort as `default` in `project.json`.
+
+To confirm which model actually ran: run with `--format json`, take the session ID, then
+`opencode session export <sessionID>` and read `"model":{"id":…,"variant":…}` [verified: hy4-flash-free
+trial, 2026-11-21]. Quote that output as the role's Model proof line in `project.md`.
+
+## Sub-agent definitions
+
+Agent definition files live in `.opencode/agents/<name>.md` (project) or `~/.config/opencode/agents/`
+(user), with frontmatter `model: provider/model#variant` and `mode: subagent`; alternatively set
+`agent.<name>.model` in `opencode.json` [verified: hy4-flash-free trial, 2026-11-21]. `opencode debug
+agents` shows the resolved model [verified: hy4-flash-free trial, 2026-11-21]. Write Baton's
+project-scope implementer and reviewer files there, each with a one-line purpose pointing at `bt-work`.
+
 ## Permission allowlist
+
+Permissions go in `opencode.json` `permissions`: a list of `{action, resource, effect}` rules
+[verified: hy4-flash-free trial, 2026-11-21]. `--auto` approves whatever isn't explicitly denied
+[verified: hy4-flash-free trial, 2026-11-21]; that is a blanket mode, not for real work.
 
 Rules live in the project's `opencode.json`, an ordered `permissions` array, **the last matching
 rule wins**, so put the broad deny first, then the specific allows. `*` matches any characters

@@ -1,37 +1,44 @@
-# Review (the other role, fresh context)
+# Review (a fresh reviewer, every round, in both modes)
 
 1. `ticket.py review <pr> start`. It refuses if the other role is already
-   reviewing, or if you opened the PR (except an integration or batch PR,
-   which the orchestrator reviews itself).
-2. `bt-code-review`: Standards, Spec and Fit (does it fit the codebase), on every ticket.
-   **One session in both roles:** don't review work you briefed in your own
-   context. Dispatch a fresh reviewer sub-agent and have it run
-   `bt-code-review` inline (all three sections, one after the other). Its brief:
+   reviewing, or if you opened the PR (except an integration or batch PR, where
+   the orchestrator posts the verdict from a fresh reviewer sub-agent's findings).
+2. **Use a fresh reviewer sub-agent every time**, in single-session mode and in
+   two-harness mode. The orchestrator never reviews in its own context: it
+   briefed the work, so it can't be the fresh check. Brief the reviewer (use
+   `roles.reviewer.agent_file` from `project.json` when set; otherwise name the
+   reviewer model and effort) with:
    - the diff file, the ticket(s) or spec, and the base ref by name;
-   - a scratch worktree of the PR head, for step 3;
-   - a scratch path to write its findings (`.work/tickets/<n>/findings.md`;
+   - a scratch worktree of the PR head, where the reviewer reads the diff and
+     runs the product code on its own inputs — the implementer's probes alone
+     aren't evidence;
+   - a scratch path for findings (`.work/tickets/<n>/findings.md`;
      `.work/reviews/<pr>/` for a batch or spec review with no single ticket).
 
-   It runs no `gh` or `ticket.py` writes and posts nothing: it returns its
-   findings. You rule on them, then post the review with `ticket.py`.
-3. **Run the product code on your own inputs.** The implementer's probes alone
-   aren't evidence. (A reviewer sub-agent does this in the scratch worktree.)
-4. Every round reviews the latest commit in full, not just earlier findings.
-5. Count only findings that cite a rule, a spec line or a reproduced failure
+   The reviewer runs `bt-code-review` inline — Standards, Spec and Fit, one
+   after the other — and returns 200 words or fewer, with verify as one line.
+   It runs no `gh` or `ticket.py` writes and posts nothing. You rule on its
+   findings and post the review with `ticket.py`. If this harness has no
+   sub-agents, give the same brief to a fresh session with no memory of the
+   work; never reuse the session that briefed the implementer.
+3. Every round reviews the latest commit in full, not just earlier findings.
+4. Count only findings that cite a rule, a spec line or a reproduced failure
    (the exact command and its output, in the review); smells are advisory.
    Mark each Critical, Important or Minor (defined in `bt-code-review`; not
    everything is Critical). Minor and advisory findings go in the review
    comment under `Carried forward` and on to the ship review.
-6. Outcome:
+5. Outcome:
    - **Clean** → `ticket.py review <pr> approved --head <sha> --file <evidence>`,
-     where `<sha>` is the commit you actually read (`git rev-parse HEAD` in the
-     scratch worktree; a prefix of 7+ characters is fine). It records the head
-     commit you approved and refuses if the PR head moved since; any later push
-     needs a new approval. Then `ticket.py merge <pr>` (into an integration branch; `main`
-     also needs the owner's go-ahead). Then `steps/after.md`.
-   - **Cited findings** → `ticket.py review <pr> changes --file <findings>` (all of them in one file).
-     The ticket returns to `ready-for-agent`; when the round limit is reached
-     (counted since the owner last decided) it goes to `needs-info`.
+     where `<sha>` is the commit the reviewer actually read (`git rev-parse
+     HEAD` in the scratch worktree; a prefix of 7+ characters is fine). It
+     records the head commit you approved and refuses if the PR head moved
+     since; any later push needs a new approval. Then `ticket.py merge <pr>`
+     (into an integration branch; `main` also needs the owner's go-ahead).
+     Then `steps/after.md`.
+   - **Cited findings** → `ticket.py review <pr> changes --file <findings>` (all
+     of them in one file). The ticket returns to `ready-for-agent`; when the
+     round limit is reached (counted since the owner last decided) it goes to
+     `needs-info`.
    - **Bugs outside the PR** → `ticket.py new --from <pr>` on the bug
      template.
    - **The branch is behind its base** (another ticket landed first): review
@@ -42,7 +49,8 @@
      base in, re-verifies and updates the PR body's `Probes:` line, and the
      new head needs a new approval.
    - **Findings on an integration or batch PR** (it closes no tickets, so
-     nobody would hear about changes) → file one fix ticket for the whole review, listing every finding
+     nobody would hear about changes) → file one fix ticket for the whole
+     review, listing every finding
      (`ticket.py new --from <pr> --parent <spec>`). Merge once it lands.
 
 **Implementer, receiving a review:** `ticket.py claim <n>` again, then check
@@ -53,6 +61,6 @@ each finding against the code before changing anything.
 2. A finding that conflicts with an ADR or a recorded owner decision isn't
    yours to settle: `ticket.py set <n> needs-info` with the conflict.
 3. Fix one finding at a time and test after each. Push back with evidence on
-   what doesn't hold up. Never reply with bare agreement ("you're right"); say what
-you checked. Push to the same PR, verify, and hand off
-`done`.
+   what doesn't hold up. Never reply with bare agreement ("you're right"); say
+   what you checked. Push to the same PR, verify, and hand off
+   `done`.

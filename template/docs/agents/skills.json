@@ -18,13 +18,12 @@
     "bt-research",
     "bt-prototype",
     "bt-improve-codebase-architecture",
-    "bt-wizard"
+    "bt-wizard",
+    "bt-codebase-design",
+    "bt-wait-what",
+    "bt-writing-for-agents"
   ],
-  "required": [
-    "codebase-design",
-    "wait-what",
-    "writing-for-agents"
-  ],
+  "required": [],
   "superseded": [
     "to-spec",
     "to-tickets",
@@ -43,7 +42,10 @@
     "research",
     "prototype",
     "improve-codebase-architecture",
-    "wizard"
+    "wizard",
+    "codebase-design",
+    "wait-what",
+    "writing-for-agents"
   ],
   "excluded": [
     "chief-of-staff",

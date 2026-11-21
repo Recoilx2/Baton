@@ -29,6 +29,11 @@ are in `project.json`.
 - `survey_every_merged_tickets` (default 10, 0 turns it off): once this many
   ticket PRs have merged since the last signed `Survey` note, `ticket.py next
   --role orchestrator` reports "Architecture survey due". Activity, not time.
+- `restart_after_jobs` (default 8): after this many merges and review verdicts
+  on open specs since the orchestrator's last `Report` note, `next` says
+  "Restart due". A session-length rule counted from GitHub, not a guess.
+- `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`
+  refuses bigger slices and bugs, telling the planner to split them thinner.
 
 ## Harness locations
 
@@ -41,11 +46,19 @@ in `.claude/settings.local.json` (machine-local, gitignored; verified to put
 the shim first for the Bash tool); alternatively launch the CLI as
 `PATH="$PWD/tools/agents/guard:$PATH" claude`. `CLAUDE_ENV_FILE` is for
 hooks only, so it fails under a managed-hooks-only policy.
-AGENT_SIGNATURE (`<role> · <harness> · <model>`, `<model>` a short display
-name such as "Opus 5.5") is per session and per sub-agent, set at launch or
+AGENT_SIGNATURE (`<role>`, e.g. `implementer#2`) is per session and per
+sub-agent, set at launch or
 passed as `--as`: record how this harness sets it for a sub-agent. Shell state
 doesn't persist between tool calls, so a sub-agent exports it in every shell
 command. -->
+
+## Model proof
+
+<!-- Written by the setup session, one `- <Role>: <harness>, <model> @ <effort>;
+[verified: <command>]` line per role, quoting step 4's evidence, plus the interactive
+orchestrator launch (guard first on PATH, `AGENT_SIGNATURE=orchestrator`). If the
+harness has no sub-agent definition files, say so here and give the model and effort
+in each sub-agent brief instead; leave `agent_file` unset in `project.json`. -->
 
 ## Extras
 

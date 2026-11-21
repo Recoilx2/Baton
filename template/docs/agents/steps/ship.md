@@ -7,8 +7,9 @@
    (`merge` also does this itself for a clean merge, but the final review
    should see the merged result.)
 2. Final review, for problems that only appear when tickets interact:
-   - run `bt-code-review` over the whole integration branch against the spec,
-     on the most capable model the harness offers;
+   - run `bt-code-review` in a fresh reviewer sub-agent over the whole
+     integration branch against the spec, on the most capable model the harness
+     offers; the orchestrator posts the verdict from its findings;
    - its Fit section covers the whole spec: reuse, drift, and code the spec
      superseded and left behind;
    - feed it every Minor and advisory finding carried forward in the spec's
@@ -29,7 +30,9 @@
 5. Post the final review on the PR: `ticket.py review <pr> start`, then
    `approved --head <sha> --file <review>` (the commit you read).
 6. Owner says go → `ticket.py merge <pr> --owner-go-ahead "<their words>"`.
-   This closes the landed tickets now on `main`.
+   This closes the landed tickets now on `main`. Then post
+   `ticket.py note <spec> --keyword Shipped --file <report>` on the spec; it
+   starts the housekeeping and retro duties `next` names when due.
 7. Propose an architecture survey of the areas the spec touched
    (`steps/architecture.md`), delivered as the HTML report, not an
    interruption. The owner picks a candidate before any grilling. When you

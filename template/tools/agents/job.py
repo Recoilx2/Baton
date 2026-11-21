@@ -5,6 +5,7 @@ An agent's tool calls time out, and polling in a shell loop burns tokens (or
 hangs: a self-matching `pgrep -f` loop did). Start the command here, then wait
 here; the waiting is Python, not an agent.
 
+  job.py verify [--limit 2h]                             run project.json's verify command as a job
   job.py run --name <n> [--limit 2h] -- <command ...>   start it, return at once
   job.py wait <n> --max 9m                               block up to --max; one line
   job.py tail <n> -n 20                                  the last lines of the log (capped)
@@ -21,6 +22,7 @@ relay.py reuses the helpers here.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import os
@@ -92,12 +94,99 @@ def worktree_key(root: Path) -> str:
     return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:8]
 
 
+def baton_dir(root: Path) -> Path:
+    """The shared folder under the git common dir: every worktree reads the same receipts."""
+    return common_dir(root) / "baton"
+
+
 def state_dir(root: Path, kind: str, per_worktree: bool = True) -> Path:
     """Only job state is keyed by worktree; a relay is one machine-wide identity."""
-    base = common_dir(root) / "baton"
+    base = baton_dir(root)
     d = (base / worktree_key(root) / kind) if per_worktree else (base / kind)
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def receipts_dir(root: Path) -> Path:
+    d = baton_dir(root) / "receipts"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def git_output(root: Path, *args: str) -> str:
+    r = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+    # rstrip only: `git status --porcelain` starts each line with a status letter
+    # and a space; strip() would eat the first line's space and shift every path.
+    return r.stdout.rstrip() if r.returncode == 0 else ""
+
+
+def head_sha(root: Path) -> str:
+    """The commit the worktree was on when the job started."""
+    return git_output(root, "rev-parse", "HEAD")
+
+
+def dirty_files(root: Path) -> list[str]:
+    """The first 10 uncommitted paths, ignoring .work/ (our own scratch files)."""
+    lines = [l[3:] for l in git_output(root, "status", "--porcelain").splitlines()
+             if l.strip() and not l[3:].startswith(".work/")]
+    return lines[:10]
+
+
+def worktree_dirty(root: Path) -> bool:
+    """Uncommitted changes at start, ignoring .work/ (our own scratch files)."""
+    return bool(dirty_files(root))
+
+
+def is_verify_job(root: Path, name: str, cmd: list[str], receipt_command: str | None = None) -> bool:
+    """Only a job running the project's verify command earns a receipt.
+
+    `name` alone is never proof: `run --name verify -- <other command>` is just
+    a job. `verify` passes the exact config string, which runs through a shell.
+    """
+    if receipt_command is not None:
+        return True
+    verify = " ".join(str(read_json(root / "docs/agents/project.json").get("verify_command") or "").split())
+    return bool(verify) and " ".join(cmd).split() == verify.split()
+
+
+def write_receipt(root: Path, st: dict, log: Path, exit_code: int):
+    info = st.get("verify") or {}
+    if not info.get("sha"):
+        return
+    rec = {"sha": info["sha"], "command": info.get("command", ""), "exit": exit_code,
+           "dirty": bool(info.get("dirty")), "dirty_files": info.get("dirty_files", []),
+           "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
+           "last_line": last_line(log), "worktree": str(root)}
+    write_json(receipts_dir(root) / f"{info['sha']}.json", rec)
+
+
+def read_receipt(root: Path, sha: str | None) -> dict | None:
+    """The raw receipt for a (possibly short) sha, regardless of its result."""
+    if not sha:
+        return None
+    for p in sorted(receipts_dir(root).glob("*.json")):
+        rec = read_json(p)
+        if rec.get("sha", "").startswith(sha):
+            return rec
+    return None
+
+
+def passing_receipt(root: Path, sha: str | None) -> dict | None:
+    """The receipt for sha only when the current verify passed on a clean worktree."""
+    rec = read_receipt(root, sha)
+    if not rec or rec.get("exit") != 0 or rec.get("dirty") is not False:
+        return None
+    verify = " ".join(str(read_json(root / "docs/agents/project.json").get("verify_command") or "").split())
+    command = " ".join(str(rec.get("command") or "").split())
+    return rec if command == verify else None
+
+
+def receipt_line(root: Path, state: dict) -> str | None:
+    rec = read_receipt(root, (state.get("verify") or {}).get("sha"))
+    if not rec:
+        return None
+    status = "dirty" if rec.get("dirty") else ("pass" if rec.get("exit") == 0 else "fail")
+    return f"receipt: {rec['sha'][:7]} {status}"
 
 
 def read_json(path: Path) -> dict:
@@ -244,8 +333,13 @@ def cmd_run(a) -> int:
         raise JobError("no command; use: job.py run --name <n> -- <command ...>")
     limit = parse_duration(a.limit or default_limit(root))
     log.write_text("")
-    write_json(sp, {"name": a.name, "cmd": cmd, "limit": limit, "started": time.time(), "log": str(log),
-                    "cwd": str(root)})
+    state = {"name": a.name, "cmd": cmd, "limit": limit, "started": time.time(), "log": str(log),
+             "cwd": str(root)}
+    receipt_command = getattr(a, "receipt_command", None)
+    if is_verify_job(root, a.name, cmd, receipt_command):
+        state["verify"] = {"sha": head_sha(root), "dirty": worktree_dirty(root),
+                           "dirty_files": dirty_files(root), "command": receipt_command or " ".join(cmd)}
+    write_json(sp, state)
     runner = detach([sys.executable, str(Path(__file__).resolve()), "_runner", a.name, str(root)], None, root)
     for _ in range(100):                                    # the runner records its pid at once
         st = read_json(sp)
@@ -255,6 +349,21 @@ def cmd_run(a) -> int:
     print(clip(f"started {a.name} (pid {read_json(sp).get('runner', runner.pid)}, limit {fmt_age(limit)}, "
                f"log {os.path.relpath(log, root)})"))
     return 0
+
+
+def cmd_verify(a) -> int:
+    """Run the project's verify_command as a job named verify, through sh -c.
+
+    Shell words matter: project.json may use `&&` or a pipe. The receipt's
+    command is the config string itself, so a receipt from another command
+    never counts as proof of this project's verify.
+    """
+    root = project_root()
+    verify = str(read_json(root / "docs/agents/project.json").get("verify_command") or "")
+    if not verify.strip():
+        raise JobError("set verify_command in docs/agents/project.json; job.py verify needs it to prove the head")
+    a.name, a.command, a.receipt_command = "verify", ["--", "sh", "-c", verify], verify
+    return cmd_run(a)
 
 
 def cmd_runner(a) -> int:
@@ -273,6 +382,7 @@ def cmd_runner(a) -> int:
         out.write(f"could not start: {e}\n".encode())
         st.update(exit=127, finished=time.time())
         write_json(sp, st)
+        write_receipt(root, st, log, 127)
         return 0
     st["child"] = proc.pid
     st["child_start"] = process_start(proc.pid)
@@ -298,6 +408,7 @@ def cmd_runner(a) -> int:
     st = read_json(sp)
     st.update(exit=rc, finished=time.time(), **({"killed": True} if killed else {}))
     write_json(sp, st)
+    write_receipt(root, st, log, rc)
     return 0
 
 
@@ -319,6 +430,10 @@ def cmd_wait(a) -> int:
             break
         time.sleep(min(0.5, max(0.0, deadline - time.time())))
     print(finish_line(root, a.name, state, log))
+    if state.get("verify"):
+        line = receipt_line(root, state)
+        if line:
+            print(line)
     return 0
 
 
@@ -339,7 +454,10 @@ def cmd_status(a) -> int:
         v = view(s)
         age = fmt_age((s.get("finished") or time.time()) - s.get("started", time.time()))
         res = f"exit {s['exit']}" if v["phase"] == "done" else v["phase"]
-        rows.append((s.get("started", 0), clip(f"{s.get('name', sp.stem)} {res} {age} · {' '.join(s.get('cmd', []))}", 120)))
+        line = clip(f"{s.get('name', sp.stem)} {res} {age} · {' '.join(s.get('cmd', []))}", 120)
+        if s.get("verify") and (rline := receipt_line(root, s)):
+            line = clip(f"{line} · {rline}", LINE_CAP)
+        rows.append((s.get("started", 0), line))
     if not rows:
         print("no jobs")
     for _, line in sorted(rows, reverse=True)[:STATUS_CAP]:
@@ -350,6 +468,9 @@ def cmd_status(a) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="job.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("verify", help="run project.json's verify_command as a job named verify")
+    s.add_argument("--limit", help="kill the job after this long (default project.json job_limit)")
+    s.set_defaults(fn=cmd_verify)
     s = sub.add_parser("run", help="start a command detached; returns at once")
     s.add_argument("--name", required=True)
     s.add_argument("--limit", help="kill the job after this long (90s, 30m, 2h); default project.json job_limit")
@@ -362,6 +483,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name"); s.add_argument("-n", type=int, default=20)
     s.set_defaults(fn=cmd_tail)
     s = sub.add_parser("status", help="one line per job"); s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("list", help="one line per job (alias of status)"); s.set_defaults(fn=cmd_status)
     s = sub.add_parser("_runner"); s.add_argument("name"); s.add_argument("root"); s.set_defaults(fn=cmd_runner)
     return p
 

@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Read by Matt Pocock's skills. Generated from `docs/agents/contract.md`; the
+Read by the bt- skills. Generated from `docs/agents/contract.md`; the
 contract wins where they differ. Use `python3 tools/agents/ticket.py` for every
 write below; `gh` for reads.
 
@@ -18,7 +18,7 @@ write below; `gh` for reads.
 - **Count open blockers:**
   `gh api repos/{owner}/{repo}/issues/<n> --jq .issue_dependencies_summary.blocked_by`
   (0 means startable).
-- **Comment:** `gh issue comment <n> --body "..."`, signed `— <role> · <harness> · <model>`.
+- **Comment:** `gh issue comment <n> --body "..."`, signed `— <role>`.
 - **Labels and status:** `ticket.py claim | handoff | set`, never `gh issue edit --add-label`.
 - **Close:** `ticket.py close <n> --reason ...` (the close rule for its type).
 

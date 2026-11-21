@@ -76,7 +76,7 @@ Before: 7 chapters. After: 55, from `pytest -k chapters`.
 ## Merge Danger
 Two-way door; touches the planner only.
 
-— OpenCode · Muse Contributor 1.3
+— implementer
 """
 
 HANDOFF = """**Status:** done
@@ -136,7 +136,7 @@ class Lint(unittest.TestCase):
 
     def test_pr_and_handoff_problems(self):
         self.assertTrue(any("Probes" in x for x in ticket.lint_pr(PR.replace("green 41/41", "<green|red>"))))
-        self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— OpenCode · Muse Contributor 1.3", ""))))
+        self.assertTrue(any("signature" in x for x in ticket.lint_pr(PR.replace("— implementer", ""))))
         self.assertTrue(any("Status must be" in x for x in ticket.lint_handoff(HANDOFF.replace("done", "finished", 1))))
 
 
@@ -206,15 +206,57 @@ class Comments(unittest.TestCase):
         self.assertIsNone(ticket.active_batch(cs))
 
     def test_signature_and_format(self):
-        text = ticket.format_comment("Approved", "Ran it on my own inputs.", SIG_CC)
+        text = ticket.format_comment("Approved", "Ran it on my own inputs.", "implementer#2")
         self.assertEqual(ticket.first_line(text), "Approved")
-        self.assertEqual(ticket.parse_signature(text), SIG_CC)
+        self.assertEqual(ticket.parse_signature(text), "implementer#2")
         self.assertEqual(ticket.role_of(SIG_OC), "implementer")
-        self.assertEqual(ticket.model_of(SIG_OC), "OpenCode · Muse Contributor 1.3")
+        self.assertEqual(ticket.identity_of(SIG_OC), "implementer")
+
+    def test_an_old_long_form_comment_still_parses(self):
+        body = "Claimed\n\nBranch: ticket/2-first\n\n— implementer#1 · OpenCode · Muse Contributor 1.3"
+        sig = ticket.parse_signature(body)
+        self.assertEqual(sig, "implementer#1 · OpenCode · Muse Contributor 1.3")
+        self.assertEqual(ticket.identity_of(sig), "implementer#1")
+        self.assertEqual(ticket.role_of(sig), "implementer")
+
+    def test_only_a_role_starts_a_signature(self):
+        # An em-dash line in prose is not a signature; the last real one is.
+        self.assertEqual(ticket.parse_signature("Report\n\n— implementer#2\n— note: done"), "implementer#2")
+        self.assertIsNone(ticket.parse_signature("— reviewer"))
+        self.assertIsNone(ticket.parse_signature("— orchestrator is great"))
 
     def test_worktree_path(self):
         p = ticket.worktree_path(Path("/ws/demo"), "ticket/191-stays-at")
         self.assertEqual(p, Path("/ws/.worktrees/demo/ticket-191-stays-at"))
+
+
+class Signatures(unittest.TestCase):
+    """What ticket.py writes: the identity only, whether it was given a bare or an old long form."""
+
+    def ctx(self, sig):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "docs/agents").mkdir(parents=True)
+        (root / "docs/agents/labels.json").write_text(json.dumps(LABELS))
+        (root / "docs/agents/project.json").write_text("{}")
+        return ticket.Ctx(root, ticket.Runner(root), sig)
+
+    def test_writing_strips_an_old_long_form_to_the_identity(self):
+        for given, want in ((SIG_OC, "implementer"),
+                            ("implementer#2 · Claude Code · Sonnet 5.5", "implementer#2"),
+                            ("orchestrator", "orchestrator"),
+                            ("implementer#1", "implementer#1")):
+            with self.subTest(given=given):
+                ctx = self.ctx(given)
+                self.assertEqual(ctx.need_sig(), want)
+                self.assertEqual(ctx.identity(), want)
+                self.assertEqual(ctx.role(), want.split("#", 1)[0])
+                self.assertTrue(ticket.format_comment("Claimed", "", ctx.need_sig()).endswith(f"— {want}"))
+
+    def test_a_signature_without_a_role_shows_the_new_form(self):
+        for given in ("OpenCode · Muse", "Fake · M", "implementer#", "implementer#1#2", ""):
+            with self.subTest(given=given), self.assertRaisesRegex(ticket.ContractError, "— implementer#2"):
+                self.ctx(given).need_sig()
 
 
 class ChecksAndOutput(unittest.TestCase):
@@ -321,6 +363,37 @@ class Guard(unittest.TestCase):
 
 class Fixes(unittest.TestCase):
     """Unit checks for minor audit findings."""
+
+    def sized_slice(self, criteria=1, touches=0) -> str:
+        """A valid slice with a given number of criteria and Touches entries."""
+        head = SLICE.split("## Acceptance criteria")[0]
+        entries = "".join(f"- src/mod{k}.py\n" for k in range(touches))
+        extra = f"## Touches\n{entries}\n" if touches else ""
+        items = "".join(f"- [ ] `pytest -q` case {k}\n" for k in range(criteria))
+        return head + extra + "## Acceptance criteria\n" + items + "\n## Out of scope\nStage 4 prose.\n"
+
+    def test_lint_ticket_size_limits(self):
+        self.assertEqual(ticket.lint_ticket(self.sized_slice(criteria=8, touches=10)), [])
+        big = ticket.lint_ticket(self.sized_slice(criteria=9))
+        self.assertTrue(any("acceptance criteria" in p and "thinner slices" in p for p in big), big)
+        wide = ticket.lint_ticket(self.sized_slice(touches=11))
+        self.assertTrue(any("Touches entries" in p and "thinner slices" in p for p in wide), wide)
+        custom = {"acceptance_criteria": 1, "touches": 1}
+        self.assertTrue(ticket.lint_ticket(self.sized_slice(criteria=2), custom))
+        self.assertTrue(ticket.lint_ticket(self.sized_slice(touches=2), custom))
+        bug = self.sized_slice(criteria=9).replace("Type: slice", "Type: bug")
+        bug = bug.replace("## What to build\nChapters are cut from story units, one per unit.\n", "## Effect\nBroken chapters.\n") \
+                 .replace("## Behaviour\nA plan with 55 units yields 55 chapters.\n", "## Reproduce\nRun the gate.\n") \
+                 .replace("## Approach constraints\nADR 0009: Python derives the value.\n", "## Expected vs actual\n55, not 42.\n") \
+                 .replace("## Verify\n`python3 -m pytest tests/test_chapters.py`\n\n", "## Evidence\n`pytest -q` fails.\n\n## Where found\nGate.\n\n## Root cause\nOff by one.\n\n")
+        self.assertEqual(ticket.ticket_type(bug), "bug")
+        self.assertTrue(any("thinner slices" in p for p in ticket.lint_ticket(bug)), "bug tickets have the section too")
+
+    def test_new_note_keywords_are_orchestrator_only(self):
+        for kw in ("Housekeeping", "Retro", "Shipped"):
+            with self.subTest(keyword=kw):
+                self.assertEqual(ticket.NOTE_KEYWORDS[kw], "orchestrator")
+                self.assertIn(kw, guard.KEYWORDS)
 
     def test_lint_todo_and_proof_words(self):
         cleanup = SLICE.replace("Type: slice", "Type: cleanup")
@@ -696,9 +769,34 @@ class SessionStart(unittest.TestCase):
         for p in (TPL / "AGENTS.md", TPL / "skills/bt-work/SKILL.md", TPL / "docs/agents/orchestrator.md"):
             with self.subTest(file=p.name):
                 self.assertIn(self.CMD, p.read_text())
-        row = next(l for l in (TPL / "skills/bt-work/SKILL.md").read_text().splitlines()
-                   if l.startswith("| Starting any session"))
-        self.assertIn(self.CMD, row)
+        router = (TPL / "skills/bt-work/SKILL.md").read_text()
+        block = router.split("## Session start", 1)[1].split("| Situation", 1)[0]
+        self.assertIn(self.CMD, block)
+
+    def test_router_has_one_numbered_session_start_for_both_roles(self):
+        router = (TPL / "skills/bt-work/SKILL.md").read_text()
+        block = " ".join(router.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
+        for phrase in ("1. **Both roles:** run", "2. **Orchestrator:**", "3. **Implementer:**",
+                       "Roles:", "Report", "housekeeping.md", "ticket.py next --role orchestrator",
+                       "ticket.py next --role implementer", "ticket.py claim <n>"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, block)
+        table = router.split("| Situation", 1)[1]
+        self.assertNotIn("Starting any session", table)
+        self.assertEqual(table.lower().count("small change"), 1)
+        situations = [l.split("|")[1].strip() for l in table.splitlines() if l.startswith("|")][2:]
+        self.assertEqual(len(situations), len(set(situations)), "a situation appears twice in the router")
+
+    def test_agents_points_to_the_block_and_stays_short(self):
+        text = (TPL / "AGENTS.md").read_text()
+        self.assertNotIn("Don't add rules here", text)
+        self.assertIn("**Session start** block", text)
+        self.assertIn("Hand reading, searching, building and reviewing to fresh", text)
+        self.assertIn("200 words or fewer", text)
+        self.assertIn("Restart when `next` says Restart due", " ".join(text.split()))
+        self.assertIn("state your role, model and effort", " ".join(text.split()).lower())
+        self.assertIn("`Roles:`", text)
+        self.assertLess(len(text.split()), 330)
 
     def test_docs_do_not_claim_the_hook_alone_protects_claude_code(self):
         readme = (MASTER / "README.md").read_text()
@@ -707,6 +805,165 @@ class SessionStart(unittest.TestCase):
         project_md = (TPL / "docs/agents/project.md").read_text()
         self.assertIn("settings.local.json", project_md)
         self.assertIn("PATH", project_md)
+
+
+class LlmCentricDocs(unittest.TestCase):
+    """What is always enforced lives in code; judgement goes to a fresh, short-briefed context."""
+
+    def doc(self, rel):
+        return " ".join((TPL / rel).read_text().split())
+
+    def test_orchestrator_reviews_in_a_fresh_context_in_both_modes(self):
+        text = self.doc("docs/agents/orchestrator.md")
+        for phrase in ("Every PR is reviewed by a fresh reviewer sub-agent",
+                       "in single-session mode and in two-harness mode alike",
+                       "Never review in your own context",
+                       "roles.reviewer.agent_file",
+                       "returns 200 words or fewer, with verify as one line",
+                       "use the role's `agent_file` from `project.json` when set"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+        self.assertLess(text.index("Housekeeping before the loop"),
+                        text.index("Loop on `ticket.py next --role orchestrator`"))
+
+    def test_build_leads_with_the_receipt_and_self_checks_before_verify(self):
+        text = (TPL / "docs/agents/steps/build.md").read_text()
+        first = next(l for l in text.splitlines()[1:] if l.strip())
+        self.assertEqual(first, "Done means a passing verify receipt on the pushed head; "
+                                "`handoff done` refuses without one.")
+        self.assertLess(text.index("**self-check**"), text.index("**Verify:**"))
+        self.assertIn("After any fix", text)
+        self.assertIn("Paste the real command output", text)
+
+    def test_review_uses_a_fresh_reviewer_and_approves_a_head(self):
+        text = self.doc("docs/agents/steps/review.md")
+        for phrase in ("Use a fresh reviewer sub-agent every time",
+                       "in single-session mode and in two-harness mode",
+                       "reads the diff and runs the product code on its own inputs",
+                       "returns 200 words or fewer, with verify as one line",
+                       "approved --head <sha> --file <evidence>"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
+        ladder = self.doc("docs/agents/steps/failure-ladder.md")
+        bugs = self.doc("docs/agents/steps/bugs.md")
+        for text in (ladder, bugs):
+            for phrase in ("It only diagnoses", "returns 200 words or fewer",
+                           "the command that reproduces the bug", "root fix",
+                           "No sub-agents in this harness", "`ticket.py tried <n> --file <f>`"):
+                with self.subTest(phrase=phrase):
+                    self.assertIn(phrase, text)
+        for phrase in ("Start when", "counts attempts from the claim",
+                       "the claimant makes the fix", "records every attempt"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ladder)
+        self.assertIn("the claimant writes the failing test", bugs)
+
+    def test_batch_uses_the_frontier_and_its_own_merge(self):
+        text = self.doc("docs/agents/steps/batch.md")
+        for phrase in ("`merge --batch` runs verify itself", "ticket.py batch next <spec>",
+                       "your own ticket's PR", "No sub-agents in this harness",
+                       "one at a time", "fresh session for each `Build #n` job"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_no_merger_subagent_wording_anywhere(self):
+        for p in TPL.rglob("*.md"):
+            with self.subTest(file=str(p.relative_to(TPL))):
+                text = re.sub(r"<!--.*?-->", "", p.read_text(), flags=re.S)   # provenance notes may say what was dropped
+                self.assertNotIn("merger subagent", text.lower())
+
+    def test_templates_show_a_filled_example_that_lint_still_ignores(self):
+        handoff = (TPL / "docs/agents/templates/handoff.md").read_text()
+        pr = (TPL / "docs/agents/templates/pr.md").read_text()
+        report = (TPL / "docs/agents/templates/report.md").read_text()
+        for name, text in (("handoff", handoff), ("pr", pr), ("report", report)):
+            with self.subTest(name=name):
+                self.assertIn("## Filled example", text)
+                self.assertIn("```", text)
+        self.assertIn("**Next:** Review PR #42", handoff)
+        self.assertIn("FAILED (failures=1)", pr)
+        self.assertIn("Ran 41 tests in 0.31s", pr)
+        self.assertTrue(ticket.lint_pr(pr), "the blank PR template must still fail lint")
+        self.assertTrue(ticket.lint_handoff(handoff), "the blank handoff must still fail lint")
+
+    def test_reporting_hands_off_to_a_fresh_context(self):
+        self.assertIn("A Report is the hand-off to a fresh context",
+                      self.doc("docs/agents/reporting.md"))
+
+    def test_audit_doc_rules_agree_with_the_code(self):
+        """The audit's wrong rules and cross-references, each fixed in one place."""
+        cases = {
+            "docs/agents/steps/failure-ladder.md": [
+                "the count restarts after each `Ladder` note",
+                "ticket.py note <n> --keyword Ladder --file <f>",
+            ],
+            "docs/agents/steps/after.md": [
+                'When `next` says "Retro due"', "run `bt-retro` in a fresh sub-agent",
+                'When `next` says "Restart due"', "tell the owner, and continue in a fresh session",
+            ],
+            "docs/agents/steps/batch.md": [
+                "`orchestrator.md` step 4", "failure-ladder step 2",
+                "hands the batch to one implementer", "signed `implementer#1`",
+                "A sub-agent never starts sub-agents",
+            ],
+            "docs/agents/contract.md": [
+                "| Tried (claimant only) | `ticket.py tried <n> --file <f>`",
+                "| Batch frontier | `ticket.py batch next <spec>`",
+                "| Verify receipt | `job.py verify`",
+                "| Wait for verify | `job.py wait verify --max 9m`",
+                "the head has a passing verify receipt, or `merge` runs verify itself",
+                "no `Approved` needed in a batch",
+                "a fresh reviewer sub-agent's findings",
+                "(in a batch, the implementer merges its own PR)",
+            ],
+            "docs/agents/steps/review.md": [
+                "the orchestrator posts the verdict from a fresh reviewer sub-agent's findings",
+            ],
+            "docs/agents/steps/ship.md": [
+                "run `bt-code-review` in a fresh reviewer sub-agent",
+            ],
+            "docs/agents/steps/planning.md": [
+                "More than one spec's worth of decisions",
+                "the lint limits apply to slice and bug tickets",
+            ],
+            "docs/agents/steps/housekeeping.md": [
+                'at session start, and again whenever `next` says "Housekeeping due"',
+            ],
+            "docs/agents/orchestrator.md": [
+                "Merge: `ticket.py merge` (in a batch, the implementer merges its own PR)",
+            ],
+            "docs/agents/issue-tracker.md": ["Read by the bt- skills"],
+            "docs/agents/templates/handoff.md": [".work/tickets/42/findings.md"],
+            "skills/bt-implement-spec/SKILL.md": [
+                "`Probes:` is required by lint, not a merge gate",
+                "in a fresh sub-agent when the harness allows one, inline otherwise",
+                "then verify, then one PR",
+            ],
+            "skills/bt-implement/SKILL.md": [
+                "in a fresh sub-agent when the harness allows one, inline otherwise",
+                "Merge the base in only if needed", "step 8",
+            ],
+            "skills/bt-diagnosing-bugs/SKILL.md": [
+                "On the third failure, climb the failure ladder",
+            ],
+            "skills/bt-pr/SKILL.md": ["build.md step 8"],
+            "skills/bt-wayfinder/SKILL.md": [
+                "more than one spec's worth of decisions",
+                "ticket.py new --title <title> --file <file> --label wayfinder:map",
+            ],
+            "skills/bt-work/SKILL.md": ['`next` says "Housekeeping due"'],
+            "docs/agents/templates/report.md": [
+                "open a fresh interactive session as orchestrator",
+                'PATH="<guard dir>:$PATH" <interactive launch line>',
+            ],
+        }
+        for rel, phrases in cases.items():
+            text = self.doc(rel)
+            for phrase in phrases:
+                with self.subTest(file=rel, phrase=phrase):
+                    self.assertIn(" ".join(phrase.split()), " ".join(text.split()))
 
 
 class MaintainingNumbers(unittest.TestCase):
@@ -730,9 +987,55 @@ class MaintainingNumbers(unittest.TestCase):
                 self.assertIn(e, table, "MAINTAINING.md word counts are stale; recompute them")
 
 
+class Receipts(unittest.TestCase):
+    """ticket.py reads the same receipts job.py writes; only a clean pass counts."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "docs/agents").mkdir(parents=True)
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"verify_command": "pytest -q"}))
+        self.sha = "a" * 40
+
+    def put(self, **overrides):
+        rec = {"sha": self.sha, "command": "pytest -q", "exit": 0, "dirty": False,
+               "finished": "2026-11-21T00:00:00+00:00", "last_line": "41 passed", "worktree": str(self.root)}
+        rec.update(overrides)
+        ticket.write_receipt(self.root, rec)
+        return rec
+
+    def test_only_a_clean_zero_exit_passes(self):
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+        self.put()
+        self.assertEqual(ticket.passing_receipt(self.root, self.sha[:7])["last_line"], "41 passed")
+        self.put(exit=3)
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+        self.put(exit=0, dirty=True)
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+        self.put(exit=0, dirty=False)
+        self.assertIsNotNone(ticket.passing_receipt(self.root, self.sha))
+
+    def test_a_missing_or_unreadable_receipt_is_none(self):
+        self.assertIsNone(ticket.passing_receipt(self.root, None))
+        self.assertIsNone(ticket.passing_receipt(self.root, "b" * 40))
+        (ticket.receipts_dir(self.root) / "c.json").write_text("not json")
+        self.assertIsNone(ticket.read_receipt(self.root, "c"))
+
+    def test_a_receipt_for_another_command_does_not_pass(self):
+        self.put(command="echo unrelated")
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha),
+                          "a passing receipt only proves the command it ran")
+        self.put(command="  pytest   -q  ")
+        self.assertIsNotNone(ticket.passing_receipt(self.root, self.sha), "whitespace is normalised")
+
+    def test_no_verify_command_means_no_receipt_can_pass(self):
+        self.put()
+        (self.root / "docs/agents/project.json").write_text(json.dumps({"verify_command": ""}))
+        self.assertIsNone(ticket.passing_receipt(self.root, self.sha))
+
+
 # ---------------------------------------------------------------- skills
 
-import re
 
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
@@ -756,7 +1059,10 @@ class Skills(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertEqual(fm.get("name"), name)
                 self.assertTrue(fm.get("description"))
-                self.assertNotIn("disable-model-invocation", text)
+                if name == "bt-wait-what":
+                    self.assertEqual(fm.get("disable-model-invocation"), "true")
+                else:
+                    self.assertNotIn("disable-model-invocation", text)
                 if name != "bt-work":
                     self.assertRegex(text, r"Derived from mattpocock/skills .* \(computedHash [0-9a-f]{12}\)")
 
@@ -796,6 +1102,120 @@ class Skills(unittest.TestCase):
             for cmd in re.findall(r"ticket\.py\s+([a-z][a-z-]+)", text):
                 with self.subTest(file=str(p.relative_to(TPL)), cmd=cmd):
                     self.assertIn(cmd, COMMANDS | {"py"})
+
+    def test_no_skill_tool_wording_in_template(self):
+        """Other CLIs load skills differently, so references give a path instead."""
+        for p in TPL.rglob("*"):
+            if p.is_file():
+                with self.subTest(file=str(p.relative_to(TPL))):
+                    self.assertNotIn("Skill tool", p.read_bytes().decode("utf-8", "ignore"))
+
+    def test_named_bt_skills_all_have_folders(self):
+        """A bt- skill named in the template is one the template ships."""
+        names = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+        for p in TPL.rglob("*"):
+            if not p.is_file():
+                continue
+            for name in re.findall(r"bt-[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
+                                    p.read_bytes().decode("utf-8", "ignore")):
+                with self.subTest(file=str(p.relative_to(TPL)), skill=name):
+                    self.assertIn(name, names)
+
+
+class SkillTightening(unittest.TestCase):
+    """Contract 6.0: short, load-bearing skills with reference material split out."""
+
+    def text(self, rel):
+        return (SKILLS / rel).read_text()
+
+    def test_code_review_briefs_live_in_one_file(self):
+        briefs = self.text("bt-code-review/SECTIONS.md")
+        skill = self.text("bt-code-review/SKILL.md")
+        for name, cap in (("Standards", 400), ("Spec", 400), ("Fit", 300)):
+            section = briefs.split(f"## {name}\n", 1)[1].split("\n## ", 1)[0]
+            self.assertIn(f"**Word cap:** {cap}", section, name)
+            self.assertIn("**Output format:**", section, name)
+            self.assertIn("**Example finding:**", section, name)
+            self.assertRegex(section, r"\*\*Job:\*\*.+\n", name)
+        self.assertIn("Declined to judge", briefs)
+        self.assertNotIn("Mysterious Name", skill, "the smell baseline belongs to SECTIONS.md")
+        self.assertLess(len(skill.split()), 900, "SKILL.md is a coordinator, not the briefs")
+        self.assertLess(skill.index("## Severity"), skill.index("## Process"))
+        self.assertLess(skill.index("## Modes"), skill.index("## Process"))
+        self.assertEqual(briefs.count("**Speculative Generality**:"), 1)
+
+    def test_diagnosing_bugs_is_bounded_and_diagnose_only(self):
+        text = self.text("bt-diagnosing-bugs/SKILL.md")
+        self.assertIn("## Diagnose-only mode", text)
+        self.assertLess(text.index("## Diagnose-only mode"), text.index("## Three hard rules")
+                        if "## Three hard rules" in text else len(text))
+        self.assertIn("200 words", text)
+        self.assertIn("tried.md", text)
+        self.assertIn("ticket.py tried", text)
+        self.assertNotIn("Refuse to give up", text)
+        self.assertNotIn("Spend disproportionate effort", text)
+        self.assertIn("each applicable loop type", text)
+
+    def test_tdd_allows_throwaway_tests_but_keeps_committed_seams(self):
+        text = self.text("bt-tdd/SKILL.md")
+        self.assertNotIn("No test is written at any other seam", text)
+        self.assertNotIn("Never guess a seam", text)
+        self.assertIn("Throwaway tests", text)
+        self.assertIn("deleted before commit", text)
+        self.assertIn("any seam that reaches the bug", text)
+        self.assertIn("needs-info", text)
+
+    def test_pr_evidence_pastes_real_output(self):
+        text = self.text("bt-pr/SKILL.md")
+        self.assertNotIn("using pseudocode", text)
+        self.assertIn("paste the command", text)
+        self.assertIn("trimmed real output", text)
+        self.assertIn("red then green", text)
+        self.assertIn("evidence_dir", text)
+
+    def test_to_spec_stories_and_children(self):
+        text = self.text("bt-to-spec/SKILL.md")
+        self.assertNotIn("extremely extensive", text)
+        self.assertNotIn("A LONG", text)
+        self.assertIn("one user story per distinct behaviour", text)
+        self.assertIn("filled in by `bt-to-tickets`", text)
+
+    def test_to_tickets_updates_children_and_sizes_by_limits(self):
+        text = self.text("bt-to-tickets/SKILL.md")
+        self.assertNotIn("Do NOT close or modify any parent issue.", text)
+        self.assertIn("gh issue edit <spec> --body-file", text)
+        self.assertIn("## Children", text)
+        self.assertIn("not by what fits a context window", text)
+        self.assertIn("one seam and one verify command", text)
+
+    def test_implement_order_is_self_check_verify_handoff(self):
+        text = self.text("bt-implement/SKILL.md")
+        self.assertLess(text.index("## Self-check"), text.index("## Verify"))
+        self.assertLess(text.index("## Verify"), text.index("## Handoff"))
+        self.assertIn("passing verify receipt", text)
+
+    def test_implement_spec_uses_batch_next_and_no_merger(self):
+        text = self.text("bt-implement-spec/SKILL.md")
+        self.assertNotIn("merger sub-agent", text)
+        self.assertIn("ticket.py batch next <spec>", text)
+        self.assertIn("200 words", text)
+        self.assertIn("no sub-agents", text)
+        self.assertIn("ticket.py merge <pr> --batch", text)
+
+    def test_triage_skill_is_a_procedure_with_named_references(self):
+        skill = self.text("bt-triage/SKILL.md")
+        self.assertLessEqual(len(skill.split()), 900, "the triage procedure must fit in one context")
+        for ref in ("ROLES.md", "EDGE-CASES.md"):
+            self.assertIn(ref, skill)
+            self.assertTrue((SKILLS / "bt-triage" / ref).exists(), f"{ref} missing")
+        roles = self.text("bt-triage/ROLES.md")
+        self.assertIn("needs-triage", roles)
+        self.assertIn("| Role in triage | Label", roles)
+        self.assertIn("wontfix", roles)
+        edge = self.text("bt-triage/EDGE-CASES.md")
+        self.assertIn("Quick state override", edge)
+        self.assertIn("Resuming a previous session", edge)
+        self.assertIn("This was generated by AI during triage.", skill)
 
 
 class EverySkillIsUsed(unittest.TestCase):
@@ -947,6 +1367,8 @@ class Defaults(unittest.TestCase):
         cfg = json.loads((TPL / "docs/agents/project.json").read_text())
         self.assertIsNone(cfg["evidence_dir"])
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
+        self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
+        self.assertEqual(cfg["restart_after_jobs"], 8)
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/bugs.md", "docs/agents/steps/failure-ladder.md",
                     "skills/bt-diagnosing-bugs/SKILL.md", "skills/bt-pr/SKILL.md", "docs/agents/contract.md"):
             with self.subTest(rel=rel):
@@ -1250,12 +1672,12 @@ class Setup(unittest.TestCase):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
         tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
-        for k in ("job_limit", "harness_commands", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        for k in ("job_limit", "harness_commands", "extras"):
+        for k in ("job_limit", "harness_commands", "roles", "extras"):
             self.assertEqual(after[k], tpl[k])
             self.assertIn(f"project.json: added {k} = ", s.stdout)
 
@@ -1530,16 +1952,38 @@ class Setup(unittest.TestCase):
             self.assertTrue(setup.guard_seen(self.proj, route), route)
 
     def test_skills_resolved_by_path(self):
-
-        skills = self.ws / ".agents/skills"
         cfg = json.loads((TPL / "docs/agents/skills.json").read_text())
-        for name in cfg["required"]:
-            (skills / name).mkdir(parents=True)
-            (skills / name / "SKILL.md").write_text(f"# {name}\n")
+        self.assertEqual(cfg["required"], [], "no Matt skill is required")
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         resolved = json.loads((self.proj / ".work/skills.json").read_text())
-        self.assertTrue(set(cfg["required"]) <= set(resolved))
-        self.assertTrue(resolved["codebase-design"].startswith(str(skills)))
+        self.assertEqual(resolved, {}, "no outside skill is resolved")
+        for name in ("bt-codebase-design", "bt-wait-what", "bt-writing-for-agents"):
+            for d in (".claude", ".agents"):
+                with self.subTest(skill=name, dest=d):
+                    self.assertTrue((self.proj / d / "skills" / name / "SKILL.md").exists())
+
+        # Path resolution still works for an optional skill, without requiring it.
+        skills = self.ws / ".agents/skills"
+        (skills / "helper").mkdir(parents=True)
+        (skills / "helper" / "SKILL.md").write_text("# helper\n")
+        cfg_path = self.proj / "docs/agents/skills.json"
+        local = json.loads(cfg_path.read_text())
+        local["optional"] = ["helper"]
+        cfg_path.write_text(json.dumps(local))
+        self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        resolved = json.loads((self.proj / ".work/skills.json").read_text())
+        self.assertTrue(resolved["helper"].startswith(str(skills)))
+
+    def test_check_skills_never_requires_an_outside_skill(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        cfg_path = self.proj / "docs/agents/skills.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg["required"] = ["matt-skill-not-installed"]
+        cfg_path.write_text(json.dumps(cfg))
+        rep = setup.Report()
+        setup.check_skills(self.proj, rep)
+        self.assertFalse(rep.failed, [m for level, m in rep.lines if level == "FAIL"])
+        self.assertNotIn("matt-skill-not-installed", (self.proj / ".work/skills.json").read_text())
 
 
 class WorkflowTest(unittest.TestCase):

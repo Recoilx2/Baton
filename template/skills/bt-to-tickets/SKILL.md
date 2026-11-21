@@ -2,7 +2,7 @@
 name: bt-to-tickets
 description: Break a spec, plan, or the current conversation into tracer-bullet slice tickets with native blocking edges, shaped for an unattended batch run, and publish them on GitHub after the owner approves the breakdown. Use right after bt-to-spec, when the owner says "plan it" or "break this into tickets", or when steps/planning.md reaches its tickets step.
 ---
-<!-- Derived from mattpocock/skills skills/engineering/to-tickets/SKILL.md (computedHash 17496514c929), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/to-tickets/SKILL.md (computedHash 17496514c929), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: publishing now fills the parent spec's Children list (the only allowed parent edit), and slices are sized by lint limits, one seam and one verify command, not by a model's context window. -->
 
 # To Tickets
 
@@ -30,7 +30,7 @@ Break the work into **tracer bullet** tickets.
 
 - Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI, tests): vertical, NOT a horizontal slice of one layer
 - A completed slice is demoable or verifiable on its own
-- Each slice is sized to fit in a single fresh context window
+- Size each slice by the observable limits, **not by what fits a context window**: `lint` enforces at most 8 acceptance criteria and 10 Touches entries; use one seam and one verify command. A model can't measure its own context, but it can run `lint` and name the seam and command
 - Any prefactoring should be done first
 
 </vertical-slice-rules>
@@ -75,9 +75,9 @@ Publish the approved tickets one issue per ticket, in dependency order (blockers
 
 Once every ticket is filed, promote each with `python3 tools/agents/ticket.py check <n> --promote`, then, once the spec has its integration branch (`python3 tools/agents/ticket.py integration --spec <spec>`), start the approved batch with `python3 tools/agents/ticket.py batch start --tickets N,M,… --spec <spec>`. It creates the `batch/<spec>-<time>` branch.
 
-Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
+Now update the parent spec's `## Children` section: replace `Pending to-tickets.` with the filed tickets, one `#<n> <title>` per line in dependency order. Fetch the body with `gh issue view <spec> --json body`, write the edited body into `.work/`, then push it with `gh issue edit <spec> --body-file <file>`. This is the **only** edit allowed to a parent: don't close the spec or change any other part of it. Recording the list here is what lets the next reader find the tickets without re-reading the whole plan.
 
-Do NOT close or modify any parent issue.
+Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom; `ticket.py batch next <spec>` prints it and the free slots.
 
 <ticket-guidance>
 

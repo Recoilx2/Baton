@@ -93,7 +93,8 @@ def handoff(status: str, pr: int | None = None, nxt: str = "Review the PR.",
 
 
 def pr_body(closes: int | None, part_of: int, sig: str = SIG_OC) -> str:
-    body = PR.replace("Part of #10", f"Part of #{part_of}").replace("— OpenCode · Muse Contributor 1.3", f"— {sig}")
+    body = PR.replace("Part of #10", f"Part of #{part_of}").replace(
+        "— implementer", f"— {ticket.identity_of(sig) or sig}")
     return body.replace("Closes #12", f"Closes #{closes}") if closes else body.replace("Closes #12\n", "")
 
 
@@ -117,6 +118,9 @@ class Sim(unittest.TestCase):
         ctx = ticket.Ctx.__new__(ticket.Ctx)
         ctx.root, ctx.r, ctx.sig = self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
         ctx.labels, ctx.project = LABELS, project or PROJECT
+        cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps(ctx.project))
         out = StringIO()
         with redirect_stdout(out):
             rc = a.fn(ctx, a)
@@ -144,6 +148,10 @@ class Sim(unittest.TestCase):
         self.assertEqual(self.audit(), [], "audit found contract violations")
 
     # building blocks ------------------------------------------------------
+    def housekeep(self, n: int = 1):
+        """The session-start duty: housekeeping done and recorded on the spec."""
+        self.cc("note", str(n), "--keyword", "Housekeeping", "--file", self.file("Housekeeping done."))
+
     def plan(self):
         """Orchestrator: spec with its integration branch, two slices (#3 blocked by #2), promoted."""
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
@@ -155,6 +163,7 @@ class Sim(unittest.TestCase):
                 "--parent", "1", "--blocked-by", "2")
         self.cc("check", "2", "--promote")
         self.cc("check", "3", "--promote")
+        self.housekeep()                                    # a session starts with housekeeping
 
     def next_for(self, sig, role):
         self.run_as(sig, "next", "--role", role)
@@ -175,9 +184,20 @@ class Sim(unittest.TestCase):
             self.oc("handoff", str(n), "--file", self.file(self.done(pr)))
         return pr
 
+    def receipt(self, sha: str, exit: int = 0, dirty: bool = False,
+                last_line: str = "pytest -q: 41 passed"):
+        """The verify receipt job.py would have left for a clean, passing run at sha."""
+        root = self.tmp / "workspace" / "demo"
+        d = root / ".git" / "baton" / "receipts"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{sha}.json").write_text(json.dumps({
+            "sha": sha, "command": "pytest -q", "exit": exit, "dirty": dirty,
+            "finished": "2026-11-21T00:00:00+00:00", "last_line": last_line, "worktree": str(root)}))
+
     def done(self, pr: int, commit: str | None = None) -> str:
         """A done handoff whose State names the PR's branch and, by default, its pushed head."""
         branch = self.g.items[pr]["headRefName"]
+        self.receipt(self.g.heads[branch])          # code-side proof verify ran at this head
         return handoff("done", pr, state=f"branch {branch} @ {commit or self.g.heads[branch]}")
 
     def head_of(self, pr: int) -> str:
@@ -589,6 +609,7 @@ class ReviewFindingsFixed(Sim):
         self.plan()
         pr = self.claim_and_pr(2, handoff_now=False)
         branch = self.branch_of(2)
+        self.receipt(self.g.heads[branch])                         # the gate is about receipts, not State's shape
         with self.assertRaisesRegex(ticket.ContractError, "State must name"):
             self.oc("handoff", "2", "--file", self.file(handoff("done", pr, state="no branch here")))
         with self.assertRaisesRegex(ticket.ContractError, "isn't on origin"):
@@ -681,7 +702,10 @@ class ReviewFindingsFixed(Sim):
         self.run_as(same_model, "review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Ran it."))
         approved = [c for c in self.g.items[pr]["comments"] if c["body"].startswith("Approved")][-1]
-        self.assertIn("Same harness and model as the author", approved["body"])
+        self.assertNotIn("Same harness and model as the author", approved["body"],
+                         "review independence is by role, not by model")
+        self.assertNotIn(" · ", ticket.parse_signature(approved["body"]),
+                         "ticket.py writes the role alone, not the long form it was given")
         self.run_as(same_model, "merge", str(pr))
         self.assertEqual(self.status(2), ["landed-on-integration"])
 
@@ -834,15 +858,23 @@ class RulesHold(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "isn't an allowed move"):
             self.cc("set", "2", "ready-for-agent", "--note", "reopen it")
 
-    def test_batch_merge_needs_green_probes(self):
+    def test_batch_merge_needs_a_verify_receipt_not_a_green_probes_line(self):
         self.plan()
         self.cc("batch", "start", "--tickets", "2", "--spec", "1")
         target = self.last_output.strip()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = target
         self.g.items[pr]["body"] = self.g.items[pr]["body"].replace("green 41/41", "red: 2 failing")
-        with self.assertRaisesRegex(ticket.ContractError, "green Probes"):
+        for p in (self.tmp / "workspace/demo/.git/baton/receipts").glob("*.json"):
+            p.unlink()                                            # no code-side proof verify ran
+        self.g.verify_fails = True
+        with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
             self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.g.items[pr]["state"], "OPEN", "a red Probes line alone doesn't decide a merge")
+        self.g.verify_fails = False
+        self.g.verify_output = "pytest -q: 41 passed"
+        self.oc("merge", str(pr), "--batch")                      # ticket.py verifies the head itself
+        self.assertIn(f"Verify: pass on {self.head_of(pr)[:7]} (pytest -q: 41 passed)", self.last_output)
 
     def touching(self, title, touches, blocked=""):
         body = SLICE.replace("#10", "#1").replace("## Verify", f"## Touches\n{touches}\n\n## Verify")
@@ -1020,6 +1052,7 @@ class NextLoops(Sim):
         self.start_batch()
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("First run."))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/1")
+        self.housekeep()                                # clear the duty the batch end raised
         self.start_batch("2")                           # a second run: the old report doesn't count
         self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Second run."))
@@ -1306,6 +1339,86 @@ class Survey(Sim):
             self.oc("note", "1", "--keyword", "Survey", "--file", self.file("x"))
 
 
+class Duties(Sim):
+    """`next` names the duties a model would skip: activity, never a time guess."""
+
+    def next_with(self, project, sig=SIG_CC):
+        self.run_as(sig, "next", "--role", "orchestrator", project=project)
+        return self.last_output.strip()
+
+    def start_batch(self, tickets="2,3"):
+        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+
+    def test_housekeeping_due_after_a_batch_end_until_the_note(self):
+        self.plan()                                     # posts the session-start Housekeeping note
+        self.start_batch()
+        self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
+                         "Housekeeping due: docs/agents/steps/housekeeping.md, then "
+                         "ticket.py note 1 --keyword Housekeeping")
+        self.housekeep()
+        self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_housekeeping_due_with_no_note_and_targets_small_fixes_spec(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.assertIn("ticket.py note 1 --keyword Housekeeping", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("new", "--title", "Another spec", "--file", self.file(SPEC))
+        project = dict(PROJECT, small_fixes_spec=2)
+        self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
+        self.assertIn("ticket.py note 2 --keyword Housekeeping", self.next_with(project))
+        self.cc("note", "2", "--keyword", "Housekeeping", "--file", self.file("done"))
+        self.assertNotIn("Housekeeping due", self.next_with(project))
+
+    def test_retro_due_after_ship_until_the_retro_note(self):
+        self.plan()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.assertIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+        self.housekeep()
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
+                         "Retro due on spec #1: run bt-retro in a fresh sub-agent, "
+                         "then ticket.py note 1 --keyword Retro")
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: no candidates"))
+        self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_restart_due_counts_merges_and_verdicts_since_the_report(self):
+        project = dict(PROJECT, restart_after_jobs=3)
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertNotIn("Restart due", self.next_with(project))    # one merge and one verdict
+        pr2 = self.claim_and_pr(3)
+        self.approve(pr2)
+        self.cc("merge", str(pr2))
+        self.assertIn("Restart due: post your Report (docs/agents/templates/report.md), "
+                      "tell the owner, and continue in a fresh session", self.next_with(project))
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
+        self.assertNotIn("Restart due", self.next_with(project))
+
+    def test_restart_counts_only_orchestrator_verdicts_and_zero_turns_it_off(self):
+        self.plan()
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
+        self.assertIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=1)))
+        other = self.g.open_pr("another", pr_body(None, 1, SIG_OC), "ticket/x", "main")
+        self.g.raw_comment(other, ticket.format_comment(ticket.KW_APPROVED, "Head: bbbbbbb", SIG_OC))
+        self.assertNotIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=2)))
+        self.assertNotIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=0)))
+
+    def test_duties_are_ordered_housekeeping_then_retro_then_restart(self):
+        project = dict(PROJECT, restart_after_jobs=1)
+        self.plan()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("shipped"))
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
+        self.assertTrue(self.next_with(project).startswith("Housekeeping due"))
+        self.housekeep()
+        self.assertTrue(self.next_with(project).startswith("Retro due"))
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("done"))
+        self.assertTrue(self.next_with(project).startswith("Restart due"))
+
+
 class ActionAndCli(Sim):
     def event(self, name: str, payload: dict) -> int:
         path = self.tmp / "event.json"
@@ -1479,7 +1592,7 @@ class RealRunFindings(Sim):
         ticket.Ctx.issue = stale_first
         try:
             with self.assertRaisesRegex(ticket.ContractError,
-                                        r"#2 was claimed first by implementer#1 · .*; run `ticket.py next` for another job"):
+                                        r"#2 was claimed first by implementer#1; run `ticket.py next` for another job"):
                 self.run_as(self.I2, "claim", "2")
         finally:
             ticket.Ctx.issue = real
@@ -1891,6 +2004,207 @@ class AuditCatchesBreaks(Sim):
             with self.subTest(check=check):
                 self.assertIn(check, found)
         del pr2
+
+
+class VerifyReceiptsAndCounters(Sim):
+    """Contract 6.0: code, not the model, certifies 'done' and counts attempts."""
+
+    I1 = "implementer#1 · Claude Code · Sonnet 5.5"
+    I2 = "implementer#2 · Claude Code · Sonnet 5.5"
+    I3 = "implementer#3 · Claude Code · Sonnet 5.5"
+
+    def done_text(self, pr: int) -> str:
+        branch = self.g.items[pr]["headRefName"]
+        return handoff("done", pr, state=f"branch {branch} @ {self.g.heads[branch]}")
+
+    def three_unblocked(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.cc("integration", "--spec", "1")
+        for title in ("One", "Two", "Three"):
+            self.cc("new", "--title", title, "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+            n = max(self.g.items)
+            self.cc("check", str(n), "--promote")
+
+    def test_done_handoff_needs_a_receipt_for_the_pr_head(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        with self.assertRaisesRegex(ticket.ContractError, r"python3 tools/agents/job\.py verify") as cm:
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        msg = str(cm.exception)
+        self.assertIn(f"no receipt for {self.head_of(pr)[:7]}", msg)
+        self.assertIn("python3 tools/agents/job.py wait verify", msg)
+        self.assertIn("PR's worktree at its head commit", msg)
+        self.assertEqual(self.status(2), ["in-progress"], "the refusal wrote nothing")
+        self.receipt(self.head_of(pr), last_line="41 passed")
+        self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_done_handoff_with_no_verify_command_is_refused(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "set verify_command in docs/agents/project.json; merge needs it to prove the head"):
+            self.run_as(SIG_OC, "handoff", "2", "--file", self.file(self.done_text(pr)),
+                        project=dict(PROJECT, verify_command=""))
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_done_handoff_refusal_names_a_failed_verify_and_its_last_line(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.receipt(self.head_of(pr), exit=3, last_line="2 failed, 39 passed")
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    rf"verify failed on {self.head_of(pr)[:7]}: 2 failed, 39 passed") as cm:
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertIn("python3 tools/agents/job.py verify", str(cm.exception))
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_done_handoff_refusal_lists_the_dirty_files(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.receipt(self.head_of(pr), dirty=True, last_line="41 passed")
+        rec_file = self.tmp / "workspace/demo/.git/baton/receipts" / f"{self.head_of(pr)}.json"
+        rec = json.loads(rec_file.read_text())
+        rec["dirty_files"] = ["src/a.py", "tests/b_test.py"]
+        rec_file.write_text(json.dumps(rec))
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    rf"worktree was dirty on {self.head_of(pr)[:7]} \(src/a.py, tests/b_test.py\)") as cm:
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertIn("commit them, delete them or add them to .gitignore, then run `job.py verify` again",
+                      str(cm.exception))
+
+    def test_tried_is_counted_from_the_claim_and_stops_after_three(self):
+        self.plan()
+        self.oc("claim", "2")
+        for n in (1, 2, 3):
+            self.oc("tried", "2", "--file", self.file(f"hypothesis {n}; result {n}"))
+            last = self.g.items[2]["comments"][-1]
+            self.assertIn(f"Attempt {n}.", last["body"])
+            self.assertEqual(ticket.identity_of(ticket.parse_signature(last["body"])), ticket.identity_of(SIG_OC))
+            self.assertEqual(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")[-1], last)
+        self.assertEqual(self.last_output.strip(),
+                         "Three fixes have failed since the last ladder: climb the failure ladder "
+                         "(docs/agents/steps/failure-ladder.md).")
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "Three fixes have failed since the last ladder: climb the failure ladder"):
+            self.oc("tried", "2", "--file", self.file("one too many"))
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
+
+    def test_tried_starts_again_at_one_after_a_handoff(self):
+        self.plan()
+        self.oc("claim", "2")
+        for n in (1, 2):
+            self.oc("tried", "2", "--file", self.file(f"try {n}"))
+        self.cc("release", "2")
+        self.oc("claim", "2")
+        self.oc("tried", "2", "--file", self.file("after the handoff"))
+        self.assertIn("Attempt 1.", self.g.items[2]["comments"][-1]["body"])
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
+
+    def test_tried_restarts_at_one_after_a_ladder_note(self):
+        self.plan()
+        self.oc("claim", "2")
+        for n in (1, 2, 3):
+            self.oc("tried", "2", "--file", self.file(f"try {n}"))
+        with self.assertRaisesRegex(ticket.ContractError, "Three fixes have failed since the last ladder"):
+            self.oc("tried", "2", "--file", self.file("one too many"))
+        self.oc("note", "2", "--keyword", "Ladder", "--file", self.file("four diagnosis answers"))
+        self.oc("tried", "2", "--file", self.file("after the ladder"))
+        self.assertIn("Attempt 1.", self.g.items[2]["comments"][-1]["body"])
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 4)
+
+    def test_tried_is_only_for_the_claimant(self):
+        self.plan()
+        self.oc("claim", "2")
+        with self.assertRaisesRegex(ticket.ContractError, "only the claimant"):
+            self.cc("tried", "2", "--file", self.file("not mine"))
+        with self.assertRaisesRegex(ticket.ContractError, "no active claim"):
+            self.oc("tried", "3", "--file", self.file("not claimed"))
+
+    def test_claim_refuses_at_the_batches_parallel_cap(self):
+        self.three_unblocked()
+        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        project = dict(PROJECT, max_parallel_implementers=2)
+        self.run_as(self.I1, "claim", "2", project=project)
+        self.run_as(self.I2, "claim", "3", project=project)
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    r"Batch #1 is at its parallel cap \(2/2\)\. Next: wait for a ticket to land "
+                                    r"\(ticket\.py next --role implementer --wait 4h\)"):
+            self.run_as(self.I3, "claim", "4", project=project)
+        self.assertEqual(self.status(4), ["ready-for-agent"])
+
+    def test_batch_next_names_the_free_frontier_and_writes_nothing(self):
+        self.three_unblocked()
+        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.oc("claim", "2")
+        before = len(self.g.items[2]["comments"])
+        self.oc("batch", "next", "1")
+        lines = self.last_output.strip().splitlines()
+        self.assertEqual([l.split()[0] for l in lines[:-1]], ["#3", "#4"])
+        self.assertEqual(lines[-1], "free slots: 2")
+        self.assertEqual(len(self.g.items[2]["comments"]), before, "batch next is read-only")
+        self.oc("batch", "next", "--spec", "1")
+        self.assertIn("free slots: 2", self.last_output)
+
+    def test_batch_end_computes_the_landed_count_into_its_note(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        pr = self.claim_and_pr(2)
+        self.oc("merge", str(pr), "--batch")
+        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 99/99")
+        self.assertIn("Probes count is now computed by ticket.py: 1/1", self.last_output)
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.assertIn("Probes: pytest -q green 1/1", self.g.items[bpr]["body"])
+        note = [c for c in self.g.items[2]["comments"] if c["body"].startswith("Batch ended")][-1]["body"]
+        self.assertIn("Landed 1/1.", note)
+
+    def test_merge_note_records_the_receipt_head_and_last_line(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        landed = [c["body"] for c in self.g.items[2]["comments"] if c["body"].startswith("Landed")][-1]
+        self.assertIn(f"Verify: pass on {self.g.heads[self.branch_of(2)][:7]} (pytest -q: 41 passed)", landed)
+
+    def test_bookkeeping_on_an_already_merged_pr_does_not_rerun_verify(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        FakeGitHubRunner(self.g).run(["gh", "pr", "merge", str(pr), "--merge"], write=True)
+        self.g.verify_fails = True
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        self.assertNotIn("Verify: pass", self.last_output)
+
+    def test_merge_refuses_an_empty_verify_command(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "set verify_command in docs/agents/project.json; merge needs it to prove the head"):
+            self.run_as(SIG_CC, "merge", str(pr), project=dict(PROJECT, verify_command=""))
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+
+    def test_batch_next_excludes_tickets_already_handed_off_or_landed(self):
+        self.three_unblocked()
+        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.claim_and_pr(3)                                # a done handoff leaves #3 needs-review
+        self.assertEqual(self.status(3), ["needs-review"])
+        self.g.items[4]["labels"].discard("ready-for-agent")
+        self.g.raw_label(4, "landed-on-integration")
+        self.oc("batch", "next", "1")
+        lines = self.last_output.strip().splitlines()
+        self.assertEqual([l.split()[0] for l in lines[:-1]], ["#2"])
+        self.assertEqual(lines[-1], "free slots: 3")
+
+    def test_interactive_implementer_is_offered_a_batch_merge_after_a_done_handoff(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = self.last_output.strip()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["baseRefName"] = target
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace("green 41/41", "red: 2 failing")
+        self.assertNotIn("green 41/41", self.g.items[pr]["body"])
+        offered = self.next_for(SIG_OC, "implementer")
+        self.assertIn(f"Merge PR #{pr} into {target}", offered)
 
 
 if __name__ == "__main__":
