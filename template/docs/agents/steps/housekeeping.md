@@ -9,8 +9,10 @@
    `spec/*` and `batch/*` branch, so worktrees cut from them read the new
    rules; worktrees cut before the sync keep the old rules until their branch
    merges the base in.
-2. `ticket.py stale --release`: claims whose batch ended, whose relay halted,
-   or whose claimant moved on (contract, Claims). Branch and work are kept.
+2. `ticket.py sync --rebuild` refreshes the local tracker copy: `since` cannot
+   see deletions, so a full read corrects them. Then `ticket.py stale --release`:
+   claims whose batch ended, whose relay halted, or whose claimant moved on
+   (contract, Claims). Branch and work are kept.
 3. Promote tickets that pass their template but have no status yet (filed by
    agents or retro): `ticket.py check <n> --promote`. The audit lists them as
    `unpromoted`.

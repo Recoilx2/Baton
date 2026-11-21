@@ -26,6 +26,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mirror  # noqa: E402  (the disposable local tracker copy)
+
 # --------------------------------------------------------------------------
 # Data: templates and keywords
 # --------------------------------------------------------------------------
@@ -516,7 +519,8 @@ def ended_batch_targets(comments: list[dict], orchestrator: str | None) -> set[s
 
 def batch_pr_heads(ctx) -> set[str]:
     """Branches that already have a PR, so a retry doesn't open a second one."""
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", "headRefName"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=300),
+                           ["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", "headRefName"])
     return {p["headRefName"] for p in prs}
 
 
@@ -755,6 +759,35 @@ class Ctx:
     def need_role(self, role: str, what: str):
         if self.role() != role:
             raise ContractError(f"Only the {role} may {what}")
+
+    def mirror_enabled(self) -> bool:
+        """project.json's `mirror` is on by default; BATON_MIRROR=0 is the escape hatch."""
+        return (self.project.get("mirror", True) is not False
+                and os.environ.get("BATON_MIRROR", "1") != "0")
+
+    def tracker(self):
+        """The local tracker copy, synced once per process. None means read
+        GitHub directly: switched off, or a failed sync (never fail on a cache)."""
+        if hasattr(self, "_tracker"):
+            return self._tracker
+        self._tracker = None
+        if self.mirror_enabled():
+            try:
+                self._tracker = mirror.sync(self.r, self.repo(), root=self.root)
+            except (mirror.MirrorError, ContractError, OSError, ValueError) as e:
+                print(f"note: tracker copy unavailable ({e}); reading GitHub directly", file=sys.stderr)
+        return self._tracker
+
+    def refresh_tracker(self):
+        """A change in GitHub means this process's copy must be read again on
+        its next full check (a long `next --wait` keeps the same Ctx)."""
+        self._tracker = None
+
+    def mirror_or_gh(self, getter, args: list[str]) -> list[dict]:
+        """Lists come from the copy when it works; the original gh list call is
+        the fallback, with exactly the fields and limits that call expected."""
+        m = self.tracker()
+        return getter(m) if m is not None else (self.r.json(args) or [])
 
     @property
     def main(self) -> str:
@@ -1052,8 +1085,9 @@ def cmd_claim(ctx, a):
     batch = active_batch(issue["comments"], ctx.orch)
     if batch:
         cap = int(ctx.project.get("max_parallel_implementers", 3))
-        listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                             "--json", "number,body,labels,comments,state"]) or []
+        listed = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                  ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                                   "--json", "number,body,labels,comments,state"])
         active = batch_active(ctx, batch, listed)
         if active >= cap:
             raise ContractError(f"Batch #{parent_of(issue['body'])} is at its parallel cap ({active}/{cap}). "
@@ -1322,11 +1356,13 @@ def delete_remote_head(ctx, head: str):
 def spec_branch_in_use(ctx, branch: str, spec: int | None) -> str:
     """Why a just-merged spec branch is still needed, or '' if it can go. An
     open PR may still target it, and open children are still cut from it."""
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"])
     if any(p.get("baseRefName") == branch for p in prs):
         return "open PRs still use it as their base"
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                          "--json", "number,body,comments"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,body,comments"])
     if any(ctx.spec_branch(i) == branch for i in issues):
         return f"spec #{spec} still has open tickets" if spec else "open tickets still use it"
     return ""
@@ -1694,8 +1730,9 @@ def unblock_dependants(ctx, n: int):
 
 def close_landed(ctx):
     """After a merge into main, close landed tickets whose commit is now on main."""
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--label",
-                         "landed-on-integration", "--json", "number,comments", "--limit", "200"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", label="landed-on-integration", limit=200),
+                              ["gh", "issue", "list", "--state", "open", "--label",
+                               "landed-on-integration", "--json", "number,comments", "--limit", "200"])
     for i in issues:
         landed = keyword_comments(i["comments"], KW_LANDED)
         m = re.search(r"as ([0-9a-f]{7,40})", landed[-1]["body"]) if landed else None
@@ -1900,8 +1937,9 @@ def cmd_batch_next(ctx, a):
     spec = a.spec or a.spec_pos
     if spec is None:
         raise ContractError("batch next needs a spec number: `ticket.py batch next <spec>`")
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,body,labels,comments,state"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,title,body,labels,comments,state"])
     members = [i for i in issues if parent_of(i["body"]) == spec and active_batch(i["comments"], ctx.orch)]
     if not members:
         raise ContractError(f"#{spec} has no active batch")
@@ -2005,29 +2043,6 @@ def owner_answer_ok(answer: str, comments: list[dict], words: str | None = None)
     return bool(words and words.strip()) or owner_answered(comments)
 
 
-LIST_COMMENTS_CAP = 100     # a gh list's `--json comments` holds at most the last 100
-
-
-def comments_truncated(issue: dict) -> bool:
-    """Might a listed issue's comments be cut off? Only then is a `view` worth it."""
-    return len(issue.get("comments") or []) >= LIST_COMMENTS_CAP
-
-
-def full_comment_issues(ctx, issues: list[dict], by_n: dict) -> list[dict]:
-    """Re-read only the issues whose comments decide a job. A gh list's
-    `--json comments` holds the last 100, which can hide a claim or a Batch."""
-    out = []
-    for i in issues:
-        statuses = status_of(i.get("labels"), ctx.labels)
-        relevant = "spec" in label_names(i["labels"]) or any(
-            s in OWNER_STATES or s in ("in-progress", "needs-review", "landed-on-integration")
-            for s in statuses)
-        if relevant and comments_truncated(i):
-            i = by_n[i["number"]] = ctx.issue(i["number"])
-        out.append(i)
-    return out
-
-
 def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> str | None:
     """The one job that is `role`'s turn, as an instruction any agent can follow.
     `info`, if given, is filled in for the orchestrator with what is still in
@@ -2036,11 +2051,11 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     never offered to it as separate jobs. Interactive implementers keep being
     offered each ready batch ticket, and the batch job only while nobody holds
     a claim in it."""
-    issues = sorted(ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
-                                "number,title,body,labels,comments,state,createdAt"]) or [],
+    issues = sorted(ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                     ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                                      "number,title,body,labels,comments,state,createdAt"]),
                     key=lambda i: i["number"])
     by_n = {i["number"]: i for i in issues}
-    issues = full_comment_issues(ctx, issues, by_n)
 
     def st(i):
         s = status_of(i.get("labels"), ctx.labels)
@@ -2049,8 +2064,9 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     if role == "owner":
         waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
         return "\n".join(waiting) or None
-    prs = sorted(ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
-                             "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]) or [],
+    prs = sorted(ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                                  ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),
                  key=lambda p: p["number"])
 
     def ready_for_review(p):
@@ -2183,8 +2199,9 @@ def restart_due(ctx, issues: list[dict]) -> str | None:
     reports = [c["createdAt"] for i in spec_issues
                for c in keyword_comments(i["comments"], "Report", by=ctx.orch)]
     since = max(reports, default="")
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
-                      "number,body,comments,headRefName,baseRefName,state,mergedAt"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=100),
+                           ["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
+                            "number,body,comments,headRefName,baseRefName,state,mergedAt"])
     events = []
     for p in prs:
         m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I)
@@ -2282,21 +2299,14 @@ def survey_due(ctx) -> str | None:
     every = int(ctx.project.get("survey_every_merged_tickets", 10))
     if every < 1:
         return None
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
-                      "number,body,headRefName,mergedAt"]) or []
+    prs = ctx.mirror_or_gh(lambda m: m.prs("merged", limit=300),
+                           ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
+                            "number,body,headRefName,mergedAt"])
     # The note can be on any spec, not just one a merged PR happens to name.
-    rows = ctx.r.json(["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
-                       "--json", "number,comments"]) or []
-    notes = []
-    for row in rows:
-        n = row.get("number")
-        if not isinstance(n, int):
-            continue
-        try:
-            spec = ctx.issue(n) if comments_truncated(row) else row
-        except (ContractError, KeyError):                  # a stale list row must not break `next`
-            continue
-        notes += keyword_comments(spec.get("comments") or [], KW_SURVEY, by=ctx.orch)
+    rows = ctx.mirror_or_gh(lambda m: m.issues("all", label="spec", limit=100),
+                            ["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
+                             "--json", "number,comments"])
+    notes = [c for row in rows for c in keyword_comments(row.get("comments"), KW_SURVEY, by=ctx.orch)]
     last = max((c["createdAt"] for c in notes), default="")
     merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
     if len(merged) >= every:
@@ -2313,14 +2323,17 @@ def parse_duration(text: str) -> float:
 
 
 def latest_update(ctx):
-    """(number, updated_at) of the repo's most recently updated issue or PR: one
-    cheap call that changes whenever anything `next` reads changes. None if
-    that can't be told."""
+    """(number, updated_at) of the repo's most recently updated issue or PR,
+    mirror.UNCHANGED on a 304, or None if the probe can't be read. One conditional
+    request, shared with `sync`'s stored tag, keeps idle polls free of GraphQL."""
     try:
-        rows = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues?state=all&sort=updated&direction=desc&per_page=1"])
-    except ContractError:
+        p = mirror.probe(ctx.r, ctx.repo(), root=ctx.root, local=True)
+        if p.stamp != mirror.UNCHANGED:
+            ctx.refresh_tracker()          # the copy is stale: re-sync on the full check
+        return p.stamp
+    except (mirror.MirrorError, ContractError, OSError, ValueError) as e:
+        print(f"note: tracker probe failed ({e}); checking in full", file=sys.stderr)
         return None
-    return (rows[0]["number"], rows[0]["updated_at"]) if rows else ()
 
 
 def cmd_next(ctx, a):
@@ -2331,7 +2344,7 @@ def cmd_next(ctx, a):
     seen, checked, info = None, False, {}
     while True:
         stamp = latest_update(ctx) if deadline else None
-        if not checked or stamp is None or stamp != seen:
+        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):
             info = {}
             job = next_job(ctx, a.role, info)
             seen, checked = stamp, True
@@ -2352,8 +2365,9 @@ def cmd_next(ctx, a):
 
 
 def cmd_status(ctx, a):
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,body,labels,comments,updatedAt"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,title,body,labels,comments,updatedAt"])
     holding = {i["number"] for i in issues if "landed-on-integration" not in label_names(i["labels"])}
     groups: dict[str, list] = {}
     for i in issues:
@@ -2389,7 +2403,7 @@ def report_last(ctx, spec: int | None) -> str:
         n = row.get("number")
         if not isinstance(n, int) or spec and n != spec:
             continue
-        full = ctx.issue(n) if comments_truncated(row) else row
+        full = row                              # the local copy holds every comment
         times += [c["createdAt"] for c in keyword_comments(full.get("comments"), "Report", by=ctx.orch)]
     return max(times, default="")
 
@@ -2543,19 +2557,16 @@ def stale_reason(issue: dict, claim: dict, others: list[dict], last_commit: dt.d
 
 def cmd_stale(ctx, a):
     # No label filter: rule (c) reads claims and handoffs on other tickets too.
-    listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                         "--json", "number,title,labels,comments,state"]) or []
+    listed = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                               "--json", "number,title,labels,comments,state"])
     # A done handoff may sit on a ticket that has since closed; rule (c) still
     # needs to see it, so read the most recently updated closed tickets as well.
-    closed = ctx.r.json(["gh", "issue", "list", "--state", "closed", "--limit", "100",
-                         "--json", "number,comments", "--search", "sort:updated-desc"]) or []
-    # A list's --json comments stops at 100, and claims, handoffs and batch notes
-    # can be older than that: re-read only the listed tickets that need it.
-    def full(rows):
-        """Re-read only the rows whose comment list may be cut off."""
-        return [ctx.issue(i["number"]) if comments_truncated(i) else i for i in rows]
-    issues = full(listed)
-    others = issues + full(closed)
+    closed = ctx.mirror_or_gh(lambda m: m.issues("closed", order="updated", limit=100),
+                              ["gh", "issue", "list", "--state", "closed", "--limit", "100",
+                               "--json", "number,comments", "--search", "sort:updated-desc"])
+    issues = listed
+    others = issues + closed
     heads = [l.split("\t")[-1].removeprefix("refs/heads/") for l in
              ctx.r.run(["git", "ls-remote", "--heads", "origin"], check=False).splitlines() if "\t" in l]
     stale = []
@@ -2852,10 +2863,12 @@ def summarise(violations: list[tuple[str, str]]) -> dict[str, int]:
 
 
 def cmd_audit(ctx, a):
-    issues = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
-                         "number,title,body,labels,comments,state,stateReason,createdAt"]) or []
-    prs = ctx.r.json(["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
-                      "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt"]) or []
+    issues = ctx.mirror_or_gh(lambda m: m.issues("all", limit=a.limit),
+                              ["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
+                               "number,title,body,labels,comments,state,stateReason,createdAt"])
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=a.limit),
+                           ["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
+                            "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt"])
     by_number = {i["number"]: i for i in issues}
     at = now()
     found = []
@@ -2877,6 +2890,19 @@ def cmd_audit(ctx, a):
         print("  (label-without-comment not checked; add --timeline)")
     print("  (stale claims: see `ticket.py stale`, which also reads branch commits)")
     return 1 if found else 0
+
+
+def cmd_sync(ctx, a):
+    """Refresh, rebuild or describe the disposable local tracker copy."""
+    if a.status:
+        mirror.print_status(ctx.root)
+        return 0
+    m = mirror.rebuild(ctx.r, ctx.repo(), root=ctx.root) if a.rebuild \
+        else mirror.sync(ctx.r, ctx.repo(), root=ctx.root)
+    s = m.stats()
+    print(f"Tracker: {s['issues']} issues, {s['comments']} comments, {s['pulls']} PRs; "
+          f"last sync {s['last_sync']}")
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -3005,6 +3031,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("worktree", help="print (or create) the worktree path for a branch")
     s.add_argument("branch"); s.add_argument("--create", action="store_true"); s.add_argument("--base")
     s.set_defaults(fn=cmd_worktree)
+
+    s = sub.add_parser("sync", help="refresh the local tracker copy (a disposable GitHub cache)")
+    s.add_argument("--rebuild", action="store_true", help="delete the copy and fetch everything again")
+    s.add_argument("--status", action="store_true", help="print counts, last sync and file size; no network")
+    s.set_defaults(fn=cmd_sync)
 
     s = sub.add_parser("audit", help="count contract violations in this repo's history")
     s.add_argument("--limit", type=int, default=200)

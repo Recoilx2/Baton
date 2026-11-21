@@ -16,5 +16,6 @@
   "small_fixes_spec": null,
   "harness_commands": {},
   "roles": {},
-  "extras": {}
+  "extras": {},
+  "mirror": true
 }

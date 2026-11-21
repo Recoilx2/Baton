@@ -17,7 +17,7 @@ from io import StringIO
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, ticket  # noqa: E402
+from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, mirror, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
 PROJECT = {"main_branch": "main",
@@ -123,10 +123,10 @@ class Sim(unittest.TestCase):
         p.write_text(text)
         return str(p)
 
-    def run_as(self, sig: str, *argv: str, project=None):
+    def run_as(self, sig: str, *argv: str, project=None, root=None):
         a = ticket.build_parser().parse_args(list(argv))
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig = self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
+        ctx.root, ctx.r, ctx.sig = root or self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
         ctx.labels, ctx.project = LABELS, project or self.project
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
@@ -531,7 +531,7 @@ class AuditFindingsFixed(Sim):
         self.assertIn("no active claim (skipped", self.last_output)
         self.assertEqual(self.status(2), ["in-progress"])
 
-    def test_stale_lists_only_open_tickets_and_rereads_their_comments(self):
+    def test_stale_reads_all_comments_from_the_copy_without_gh_lists(self):
         self.plan()
         self.oc("claim", "2")
         for _ in range(101):                                      # push the Claimed note out of list's last 100
@@ -546,13 +546,7 @@ class AuditFindingsFixed(Sim):
             self.cc("stale")
         finally:
             FakeGitHubRunner.json = real
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][calls[0].index("--state") + 1], "open")
-        self.assertNotIn("--label", calls[0])                     # rule (c) reads other open tickets
-        closed = calls[1]
-        self.assertEqual(closed[closed.index("--state") + 1], "closed")
-        self.assertEqual(closed[closed.index("--search") + 1], "sort:updated-desc")
-        self.assertEqual(closed[closed.index("--limit") + 1], "100")
+        self.assertEqual(calls, [])             # the copy holds open and closed tickets and all comments
         self.assertNotIn("no active claim", self.last_output)
         self.assertIn("No stale claims.", self.last_output)
 
@@ -1280,6 +1274,25 @@ class NextLoops(Sim):
         full, slept = self.waiting()
         self.assertEqual((full, slept, self.g.probes), (1, 3, 4))
 
+    def test_fallback_pr_list_is_not_cut_at_30(self):
+        self.spec_only()
+        self.housekeep()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.items[ship]["baseRefName"] = "spec/other"      # an integration PR to review, the oldest open PR
+        self.g.branches["spec/other"] = {"c0"}
+        for k in range(31):
+            self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, mirror=False))
+        self.assertIn(f"Review PR #{ship}", self.last_output)
+
+    def test_second_next_uses_no_graphql_lists_and_one_conditional_probe(self):
+        self.spec_only()
+        self.next_err(SIG_OC, "implementer")
+        self.g.list_calls, self.g.probes = 0, 0
+        self.next_err(SIG_OC, "implementer")
+        self.assertEqual(self.g.list_calls, 0)
+        self.assertEqual(self.g.probes, 1)
+
     def test_a_change_triggers_one_more_full_check(self):
         self.spec_only()
         full, slept = self.waiting(on_sleep=lambda: self.g.raw_comment(1, "A note from the owner."),
@@ -1318,6 +1331,38 @@ class NextLoops(Sim):
         finally:
             ticket.latest_update = real
         self.assertEqual((full, slept), (4, 3))
+
+
+class MirrorRaces(Sim):
+    """The copy can lag; a read that guards a write cannot."""
+
+    def stale_copy(self):
+        """A second worktree whose copy was taken before the other agent's write."""
+        other = self.tmp / "other" / "demo"
+        (other / "docs/agents").mkdir(parents=True, exist_ok=True)
+        mirror.sync(FakeGitHubRunner(self.g), "o/demo", root=other)
+        return other
+
+    def test_claim_rechecks_fresh_even_when_the_copy_is_stale(self):
+        self.plan()
+        other = self.stale_copy()
+        self.oc("claim", "2")                       # agent A claims
+        stale = mirror.Mirror(mirror.mirror_path(other))
+        self.assertFalse(any(ticket.active_claim(i["comments"])
+                             for i in stale.issues("open") if i["number"] == 2))
+        real = mirror.sync
+        mirror.sync = lambda runner, repo, root=None: mirror.Mirror(mirror.mirror_path(other))
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "already claimed"):
+                self.run_as(SIG_OC, "claim", "2", root=other)   # agent B, stale copy
+        finally:
+            mirror.sync = real
+
+    def test_handoff_right_after_a_claim_sees_the_claim(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.oc("handoff", "2", "--file", self.file(handoff("stuck")))
+        self.assertEqual(self.status(2), ["needs-info"])
 
 
 class Survey(Sim):
