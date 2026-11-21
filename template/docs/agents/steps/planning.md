@@ -4,7 +4,8 @@
    one round, numbered, each with a recommended answer that "yes" accepts.
    It records glossary terms and ADRs as decisions land.
    - Needs facts → `bt-research`. Needs a feel for a design → `bt-prototype`.
-   - Too big for one session → `bt-wayfinder` map; resolve its decisions; then
+   - More than one spec's worth of decisions, or more slices than the lint
+     limits allow in one spec → `bt-wayfinder` map; resolve its decisions; then
      `bt-to-spec` from the map.
    - A large spec coming → offer `bt-improve-codebase-architecture` aimed at it
      first (`steps/architecture.md`).
@@ -23,8 +24,9 @@
    creates `spec/<n>-<slug>`), publish the tickets (blockers first), run
    `ticket.py check <n> --promote` on each (`new` leaves no status), then `ticket.py batch start
    --tickets … --spec <n>` (`steps/batch.md`).
-6. **Small change within the size limits:** lint enforces at most 8 acceptance
-   criteria and 10 Touches entries; one seam; one verify command. Skip the spec:
+6. **Small change within the size limits:** the lint limits apply to slice and
+   bug tickets (at most 8 acceptance criteria and 10 Touches entries); one seam;
+   one verify command. Skip the spec:
    `ticket.py quick --title … --what … --verify "<command>"`
    files one `fix` ticket and makes it ready. It lands on the Small fixes
    spec's branch (`small_fixes_spec`), shipping with the other small fixes

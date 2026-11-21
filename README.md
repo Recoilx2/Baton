@@ -12,7 +12,7 @@ only the big questions.
 - **Engineer-like method:** diagnose first, test first, prove "done" with fresh
   evidence, and stop and ask instead of repeating a failed fix.
 - **Enforced rules:** `ticket.py` makes every write follow one contract.
-- **Review by the other role,** running the code.
+- **Review by a fresh reviewer,** running the code.
 - **Few interruptions:** you're asked only for architect-level decisions.
 
 ## What you need
@@ -25,7 +25,7 @@ only the big questions.
 ## Turn it on
 
 1. Clone this repo anywhere.
-2. Open your project in Claude Code.
+2. Open your project in your coding CLI (Claude Code, OpenCode, or another).
 3. Say:
 
    > Read <path-to-baton>/setup/SKILL.md and set this project up.
@@ -64,7 +64,7 @@ Use plain requests. The orchestrator maps each one to the right steps:
 | "Do this" / "Build it" | The work loop; you hear back when it's done or stuck |
 | "X is broken" | The bug lane: root cause, then a fix with a test that reproduces it |
 | "Where are we?" | Status: done, in progress, blocked, waiting on you |
-| "Review it" | A review by the other role, running the code |
+| "Review it" | A review by a fresh reviewer, running the code |
 | "Ship it" | Final review, demo, then the merge to `main` after your go-ahead |
 | "Look at the architecture" | A codebase survey, then a grill on the candidate you pick |
 | "I don't follow" | The last point, re-explained |
@@ -199,7 +199,7 @@ records the upstream path and hash it came from.
   runs one session for the whole batch ("Run the batch on spec #n"); the
   implementer's own sub-agents build the tickets. Each relay is one identity
   (`implementer#1`; its harness, model and effort come from `roles.implementer`), the orchestrator starts it after you
-  approve a batch (`relay.py start --detach`), and that approval is the
+  approve a batch (`relay.py start --detach --as implementer#1`), and that approval is the
   go-ahead for the spend. The method is the loop: the session follows `bt-work`,
   and a failure goes up the failure ladder and ends in a stuck handoff.
   - **Limits.** It halts and tells you (exit 3, `notify_command`) when a session

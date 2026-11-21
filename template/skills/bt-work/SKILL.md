@@ -18,8 +18,9 @@ tool can't load skills, read `.agents/skills/<name>/SKILL.md` and follow it.
    effort: state your role, model and effort to the owner, and sign as the role
    alone. Then follow the lines for your role under Extras in `docs/agents/project.md` (none listed means none apply).
 2. **Orchestrator:** read the latest `Report` note on the open spec (or on the
-   tickets the last session worked on), then do housekeeping if due
-   (`docs/agents/steps/housekeeping.md`). Then loop on `ticket.py next --role
+   tickets the last session worked on), then run housekeeping
+   (`docs/agents/steps/housekeeping.md`) at session start, and again whenever
+   `next` says "Housekeeping due". Then loop on `ticket.py next --role
    orchestrator`: do what it prints — housekeeping, retro and restart when due
    — and ask again. For the wait rule and what only the owner can unblock, read
    `docs/agents/orchestrator.md`.

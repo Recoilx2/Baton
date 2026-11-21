@@ -24,14 +24,14 @@ Run typechecking regularly and single test files regularly. Commit your work to 
 
 ## Self-check
 
-Use the `bt-code-review` skill (if your tool can't load skills, read `.agents/skills/bt-code-review/SKILL.md`) as a self-check of the committed work: run its three sections inline, following its SKILL.md and SECTIONS.md, since an implementer can't start subagents. Act only on findings that cite a rule or spec line; smells are advisory. Change the code and recommit if a cited finding stands. This self-check doesn't replace the review by the other role (a separate harness or a separate sub-agent).
+Use the `bt-code-review` skill (if your tool can't load skills, read `.agents/skills/bt-code-review/SKILL.md`) as a self-check of the committed work: run its three sections in a fresh sub-agent when the harness allows one, inline otherwise, following its SKILL.md and SECTIONS.md, as `build.md` says. Act only on findings that cite a rule or spec line; smells are advisory. Change the code and recommit if a cited finding stands. This self-check doesn't replace the review by the other role (a separate harness or a separate sub-agent).
 
 ## Verify
 
-Bring the base in (`git merge origin/<base>`; never rebase a pushed branch) and verify as `docs/agents/steps/build.md` step 7 says: whole suite, fresh output, new warnings are failures. Run `python3 tools/agents/job.py verify`, then `job.py wait verify --max 9m` (repeat while it says "running"), then `job.py tail verify -n 40`. For a bug fix, revert the fix and watch the test fail, then restore it. Put both runs in the PR body's Evidence and the handoff's Proof. Print the output; "done" needs a **passing verify receipt** for the PR head. An unexpected failure goes to `docs/agents/steps/failure-ladder.md`.
+Merge the base in only if needed, as `docs/agents/steps/build.md` says (`git merge origin/<base>`; never rebase a pushed branch), then verify as step 7 says: whole suite, fresh output, new warnings are failures. Run `python3 tools/agents/job.py verify`, then `job.py wait verify --max 9m` (repeat while it says "running"), then `job.py tail verify -n 40`. For a bug fix, revert the fix and watch the test fail, then restore it. Put both runs in the PR body's Evidence and the handoff's Proof. Print the output; "done" needs a **passing verify receipt** for the PR head. An unexpected failure goes to `docs/agents/steps/failure-ladder.md`.
 
 ## Handoff
 
-Push and open the PR with the `bt-pr` skill (`docs/agents/steps/build.md` step 7). Then run each acceptance criterion's named proof and post a handoff from `docs/agents/templates/handoff.md` with `python3 tools/agents/ticket.py handoff <n> --file <file>`, Status `done`, the results in Proof and the passing verify receipt attached. The receipt, not your judgement, is what makes the work done.
+Push and open the PR with the `bt-pr` skill (`docs/agents/steps/build.md` step 8). Then run each acceptance criterion's named proof and post a handoff from `docs/agents/templates/handoff.md` with `python3 tools/agents/ticket.py handoff <n> --file <file>`, Status `done`, the results in Proof and the passing verify receipt attached. The receipt, not your judgement, is what makes the work done.
 
 Closing tickets and ticking acceptance criteria stay with the orchestrator, who verifies again at review. Keep temp files in `.work/tickets/<n>/`, and name anything written elsewhere in the handoff.

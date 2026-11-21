@@ -95,18 +95,22 @@ Allowed moves (anything else is refused):
 | Check / promote | `ticket.py check <n> [--promote]` (promote: orchestrator) |
 | Claim | `ticket.py claim <n>` |
 | Hand off (claimant only) | `ticket.py handoff <n> --file handoff.md` |
+| Tried (claimant only) | `ticket.py tried <n> --file <f>` (counts fix attempts; a `Ladder` note restarts the count) |
 | Other status moves | `ticket.py set <n> <status> --note "<why>" [--owner "<owner's words>"]` |
 | Review | `ticket.py review <pr> start`, then `approved --head <sha> --file evidence.md` or `changes --file findings.md` (`--head` is the commit you read, 7+ characters) |
 | Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` |
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
+| Batch frontier | `ticket.py batch next <spec>` (read-only: free frontier tickets and free slots) |
 | Signed note | `ticket.py note <n> --keyword Note\|Resolution\|"Batch report"\|Ladder\|Report\|Decided\|Cleanup\|Survey\|Housekeeping\|Retro\|Shipped --file f` |
 | Audit | `ticket.py audit [--timeline]` |
 | Status | `ticket.py status` |
 | Whose turn | `ticket.py next --role implementer\|orchestrator\|owner [--wait 4h]` (prints nothing if none; for the orchestrator a stderr line says whether work is in flight or only the owner can unblock; `--wait` keeps checking every `--every` seconds, default 120, with one cheap call per check and a full check only when the repo changed; run it in the background, because tool calls time out) |
 | Stale claims | `ticket.py stale [--release]` (activity-based; see Claims) |
 | Long command | `job.py run --name <n> -- <cmd>`, `job.py wait <n> --max 9m`, `job.py tail <n> -n 20`, `job.py status`: detached, with a safety `--limit` (project.json `job_limit`); every output is one line or a capped tail |
+| Verify receipt | `job.py verify` (runs the project's verify command and records the receipt) |
+| Wait for verify | `job.py wait verify --max 9m` (repeat while it says "running") |
 | Relay (two-harness mode) | `relay.py start --as implementer#<n> [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
 
@@ -180,8 +184,10 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
 - One session pushes a branch. Bring the base in with `git merge
   origin/<base>`, never a rebase or force-push of a pushed branch. Push fixes
   to the open PR's branch; one PR per ticket.
-- The orchestrator merges, with a merge commit, the PR title as subject and
-  the `Probes:` line as body. `merge` checks everything before it writes:
+- The orchestrator merges (in a batch, the implementer merges its own PR), with
+  a merge commit, the PR title as subject and the `Probes:` line as body.
+  `merge` checks everything before it writes:
+  - the head has a passing verify receipt, or `merge` runs verify itself;
   - the branch contains the base's latest commit. If it doesn't, `merge`
     brings the base in itself (below) instead of refusing;
   - every `Closes` ticket is `needs-review`, and none is a spec;
@@ -208,13 +214,15 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   - Ticket PRs: the other role than the author's (a tag doesn't make a
     different role). The same harness and model may play both roles; the
     approval then says so.
-  - Integration and batch PRs (`spec/*`, `batch/*` heads): the orchestrator's
-    own review, since they only carry already-handled tickets.
+  - Integration and batch PRs (`spec/*`, `batch/*` heads): a fresh reviewer
+    sub-agent's findings; the orchestrator posts the verdict, since they only
+    carry already-handled tickets.
   - Into `main`: also the owner's go-ahead in that session. An integration
     PR also needs a `Cleanup` note on its spec (the final review's cleanup
     tickets, or "none found").
   - Batch run: the implementer merges ticket PRs into the `batch/*` branch
-    the orchestrator set, on a green `Probes:` line, with no `Approved`.
+    the orchestrator set, after a passing verify receipt for the head, or
+    `merge` runs verify itself; no `Approved` needed in a batch.
     `batch end` opens the batch PR; the orchestrator reviews and merges it.
 - The implementer never merges into a shared branch outside a batch run.
 

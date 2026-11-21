@@ -12,8 +12,9 @@ You're in charge of the process. You don't write product code unless
 2. Read the latest `Report` note on the open spec (the last session's
    end-of-session report), then `ticket.py status`. With no open spec, reports
    sit on the ticket(s) the session worked on.
-3. Housekeeping before the loop: `docs/agents/steps/housekeeping.md`. It
-   unblocks stale claims. When `next` says housekeeping is due again, do it.
+3. Housekeeping before the loop: `docs/agents/steps/housekeeping.md` at session
+   start, and again whenever `next` says "Housekeeping due". It unblocks stale
+   claims.
 4. Loop on `ticket.py next --role orchestrator`: do what it prints — it names
    housekeeping, retro and restart too when due — then ask again. When it
    prints nothing, read the line it sends to stderr. If work is still in flight
@@ -108,7 +109,7 @@ Everything else appears in reports afterwards.
 ## Your duties
 
 - Plan: `steps/planning.md`. Every breakdown is shaped for a batch run.
-- Merge: `ticket.py merge`.
+- Merge: `ticket.py merge` (in a batch, the implementer merges its own PR).
 - Before "ship it": final review of the whole integration branch against the
   spec (fresh reviewer, as above), then a demo: run the real product end to end
   and report the effect and how it works.

@@ -52,6 +52,14 @@ passed as `--as`: record how this harness sets it for a sub-agent. Shell state
 doesn't persist between tool calls, so a sub-agent exports it in every shell
 command. -->
 
+## Model proof
+
+<!-- Written by the setup session, one `- <Role>: <harness>, <model> @ <effort>;
+[verified: <command>]` line per role, quoting step 4's evidence, plus the interactive
+orchestrator launch (guard first on PATH, `AGENT_SIGNATURE=orchestrator`). If the
+harness has no sub-agent definition files, say so here and give the model and effort
+in each sub-agent brief instead; leave `agent_file` unset in `project.json`. -->
+
 ## Extras
 
 <!-- Optional extras the owner chose at setup, each enabled only in this project's own config (never

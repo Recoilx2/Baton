@@ -34,7 +34,7 @@ If the redacted output is not enough to diagnose the bug, say so in a stuck hand
 
 - **No fix without a root cause.** A fix the confirmed hypothesis doesn't explain is a guess.
 - **Fix where it starts.** Trace the bad value or state back to its origin; never fix only where the error shows.
-- **Never repeat a failed fix.** Keep a tried list in `.work/tickets/<n>/tried.md`: what you changed or tried, what you predicted, what happened. Read it before every attempt and copy it into each `Ladder` note. Post every failed fix with `python3 tools/agents/ticket.py tried <n> --file .work/tickets/<n>/tried.md`: the command numbers attempts from the claim, refuses a fourth and prints the stop message. The count comes from that command, not from you — never tally fixes yourself. On the refusal, stop: the approach is likely wrong, not the code. Hand off `stuck` with the list and the question "is this the right approach?" (see `docs/agents/steps/architecture.md`). In diagnose-only mode, return the list instead; no `ticket.py` writes.
+- **Never repeat a failed fix.** Keep a tried list in `.work/tickets/<n>/tried.md`: what you changed or tried, what you predicted, what happened. Read it before every attempt and copy it into each `Ladder` note. Post every failed fix with `python3 tools/agents/ticket.py tried <n> --file .work/tickets/<n>/tried.md`: the command numbers attempts from the claim, refuses a fourth and prints the stop message. The count comes from that command, not from you — never tally fixes yourself. On the third failure, climb the failure ladder (`steps/failure-ladder.md`); it ends in a stuck handoff after `ladders_per_ticket` ladders. In diagnose-only mode, return the list instead; no `ticket.py` writes.
 
 ## Phase 0: Keep the evidence
 

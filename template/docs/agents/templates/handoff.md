@@ -22,6 +22,6 @@
 - **Proof:** python3 -m unittest tests/test_chapters.py → Ran 41 tests in 0.31s; OK
 - **Decisions:** Kept the old field name as an alias; costs a cleanup if a caller still uses it.
 - **Left:** none
-- **Next:** Review PR #42 with `python3 tools/agents/ticket.py review 42 start`; findings go in `.work/reviews/42/findings.md`.
+- **Next:** Review PR #42 with `python3 tools/agents/ticket.py review 42 start`; findings go in `.work/tickets/42/findings.md`.
 - **Questions:** none
 ```
