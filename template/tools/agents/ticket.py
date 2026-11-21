@@ -1019,7 +1019,7 @@ def cmd_handoff(ctx, a):
 
 
 def cmd_tried(ctx, a):
-    """A claimant's numbered fix attempt; code counts from the claim, not the model."""
+    """A claimant's numbered fix attempt; the last ladder restarts the count."""
     ctx.need_sig()
     issue = ctx.issue(a.number)
     claim = active_claim(issue["comments"])
@@ -1032,10 +1032,13 @@ def cmd_tried(ctx, a):
     if not body.strip():
         raise ContractError("A Tried needs --file with the hypothesis and result")
     me = ctx.identity()
+    ladders = keyword_comments(issue["comments"], KW_LADDER)
+    since = max([claim["createdAt"]] + [c["createdAt"] for c in ladders])
     used = [c for c in keyword_comments(issue["comments"], KW_TRIED)
-            if c["createdAt"] > claim["createdAt"] and identity_of(parse_signature(c["body"])) == me]
+            if c["createdAt"] > since and identity_of(parse_signature(c["body"])) == me]
     attempt = len(used) + 1
-    stop = f"Three fixes have failed on #{a.number}: stop fixing. Next: {FAILURE_LADDER_DOC}"
+    stop = ("Three fixes have failed since the last ladder: climb the failure ladder "
+            f"({FAILURE_LADDER_DOC}).")
     if attempt > TRIED_LIMIT:
         raise ContractError(stop)
     ctx.comment("issue", a.number, KW_TRIED, f"Attempt {attempt}.\n\n{body}")

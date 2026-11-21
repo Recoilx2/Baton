@@ -2082,9 +2082,10 @@ class VerifyReceiptsAndCounters(Sim):
             self.assertEqual(ticket.identity_of(ticket.parse_signature(last["body"])), ticket.identity_of(SIG_OC))
             self.assertEqual(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")[-1], last)
         self.assertEqual(self.last_output.strip(),
-                         "Three fixes have failed on #2: stop fixing. Next: docs/agents/steps/failure-ladder.md")
+                         "Three fixes have failed since the last ladder: climb the failure ladder "
+                         "(docs/agents/steps/failure-ladder.md).")
         with self.assertRaisesRegex(ticket.ContractError,
-                                    "Three fixes have failed on #2: stop fixing. Next: docs/agents/steps/failure-ladder.md"):
+                                    "Three fixes have failed since the last ladder: climb the failure ladder"):
             self.oc("tried", "2", "--file", self.file("one too many"))
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
 
@@ -2098,6 +2099,18 @@ class VerifyReceiptsAndCounters(Sim):
         self.oc("tried", "2", "--file", self.file("after the handoff"))
         self.assertIn("Attempt 1.", self.g.items[2]["comments"][-1]["body"])
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
+
+    def test_tried_restarts_at_one_after_a_ladder_note(self):
+        self.plan()
+        self.oc("claim", "2")
+        for n in (1, 2, 3):
+            self.oc("tried", "2", "--file", self.file(f"try {n}"))
+        with self.assertRaisesRegex(ticket.ContractError, "Three fixes have failed since the last ladder"):
+            self.oc("tried", "2", "--file", self.file("one too many"))
+        self.oc("note", "2", "--keyword", "Ladder", "--file", self.file("four diagnosis answers"))
+        self.oc("tried", "2", "--file", self.file("after the ladder"))
+        self.assertIn("Attempt 1.", self.g.items[2]["comments"][-1]["body"])
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 4)
 
     def test_tried_is_only_for_the_claimant(self):
         self.plan()

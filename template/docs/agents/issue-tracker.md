@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Read by Matt Pocock's skills. Generated from `docs/agents/contract.md`; the
+Read by the bt- skills. Generated from `docs/agents/contract.md`; the
 contract wins where they differ. Use `python3 tools/agents/ticket.py` for every
 write below; `gh` for reads.
 

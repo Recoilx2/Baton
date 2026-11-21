@@ -1,4 +1,4 @@
-# Housekeeping (orchestrator; session start, and after each ship or batch)
+# Housekeeping (orchestrator; at session start, and again whenever `next` says "Housekeeping due")
 
 1. `python3 tools/agents/setup.py check --fix`: folders, labels, skills,
    hooks, guard, secrets, contract version. A newer master contract →

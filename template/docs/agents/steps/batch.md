@@ -10,7 +10,7 @@ the implementer's session for it: `python3 tools/agents/relay.py start
 line comes back, and the owner's approval of the batch is the go-ahead). Never
 read its logs: the owner is told if it halts (below), and a session over its
 `--limit` (default 8h) is killed and counts as failed. Then keep following
-`orchestrator.md` step 3: wait while implementers run. When the implementer's
+`orchestrator.md` step 4: wait while implementers run. When the implementer's
 `Batch report` arrives, `next` names the end step below.
 
 **Implementer** (a relay session gets the job "Run the batch on spec #n"):
@@ -47,6 +47,13 @@ gets from `next`, with its own `AGENT_SIGNATURE`; each session does one ticket
 through `steps/build.md` and merges its own PR. Never carry several tickets in
 one context.
 
+**Single-session mode:** the orchestrator hands the batch to one implementer
+sub-agent, signed `implementer#1`. It follows `bt-implement-spec`'s "No
+sub-agents available" path: build the frontier tickets one at a time through
+`batch next` and each one's own PR, then post the signed `Batch report`
+(`ticket.py note <spec> --keyword "Batch report" --file <report>`). A sub-agent
+never starts sub-agents.
+
 **Orchestrator, at the end:**
 
 1. `ticket.py batch end --tickets … --spec <spec> --probes "<command> green
@@ -61,7 +68,7 @@ one context.
 **Relay halts.** `relay.py` exits 3 and notifies the owner when a session ends
 with no progress or two sessions in a row fail. Then a fresh sub-agent reads
 `relay.py log --tail 100` and returns a short summary (as in failure-ladder
-step 3); you relay it and follow `steps/decisions.md`. Housekeeping releases
+step 2); you relay it and follow `steps/decisions.md`. Housekeeping releases
 the halted relay's claims (`ticket.py stale --release`, rule b). Stop the
 relay (`relay.py stop --all`) when the spec ships or the owner says stop.
 
