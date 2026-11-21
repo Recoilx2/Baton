@@ -245,6 +245,17 @@ class BuildCommand(unittest.TestCase):
                 setup.build_command(bad, "do it")
         self.assertEqual(setup.command_words("h {prompt_file}"), ["h", "{prompt_file}"])
 
+    def test_a_whole_model_args_word_expands_to_the_roles_argv(self):
+        cmd = ["h", "{model_args}", "-p", "{prompt_file}", "--inline", "{prompt}"]
+        self.assertEqual(setup.build_command(cmd, "do it", "/tmp/p.md", ["-m", "m-fake#high"]),
+                         ["h", "-m", "m-fake#high", "-p", "/tmp/p.md", "--inline", "do it"])
+        self.assertEqual(setup.build_command(cmd, "do it", "/tmp/p.md", []),
+                         ["h", "-p", "/tmp/p.md", "--inline", "do it"], "zero words means no flag")
+
+    def test_the_project_json_template_has_an_empty_role_table(self):
+        cfg = json.loads((TPL / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["roles"], {})
+
     def test_the_smoke_result_line_is_what_the_relay_reads(self):
         root = Path(tempfile.mkdtemp())
         (root / "docs/agents").mkdir(parents=True)
@@ -509,10 +520,36 @@ class Smoke(SmokeBase):
         self.assertLess(time.time() - t, 40, "the timeout bounds the second launch")
         first, sig = flag_log.read_text().splitlines()
         self.assertTrue(first.endswith("tools/agents/guard"), "guard first on PATH in the second launch too")
-        self.assertEqual(sig, "implementer#smoke · Fake · Smoke")
+        self.assertEqual(sig, "implementer#smoke")
         self.assertEqual(self.level(r, "exit code meaning:"), "WARN", "not judged is not a fail")
         self.assertIn("not judged", r.stdout)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_a_role_supplies_model_args_and_is_named_in_the_recorded_line(self):
+        wrapper = self.tmp / "argv_harness.py"
+        wrapper.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "json.dump(sys.argv[1:], open(os.environ['ARGV_LOG'], 'w'))\n"
+            "sys.argv = [sys.argv[0], sys.argv[-1]]\n"
+            f"exec(open({str(self.harness)!r}).read())\n")
+        self.set_config(
+            harness_commands={"Fake": [sys.executable, str(wrapper), "{model_args}", "{prompt}"]},
+            roles={"implementer": {"harness": "Fake", "model": "m-fake", "effort": "high",
+                                   "model_args": ["-m", "m-fake#high"]}})
+        argv_log = self.tmp / f"argv{self.n}.json"
+        r = self.py("smoke", "--harness", "Fake", "--role", "implementer", "--timeout", "60",
+                    extra_env={"ARGV_LOG": str(argv_log)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(argv_log.read_text())[:2], ["-m", "m-fake#high"])
+        md = (self.proj / "docs/agents/project.md").read_text()
+        self.assertIn("role implementer, model m-fake, effort high", md)
+        self.assertTrue(setup.smoke_verified(self.proj, "Fake"))
+
+    def test_smoke_refuses_a_role_that_is_not_set(self):
+        r = self.py("smoke", "--harness", "Fake", "--role", "ghost", "--timeout", "60")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("roles.ghost isn't set", r.stderr)
 
     def test_log_location_recorded(self):
         self.smoke()
@@ -680,6 +717,41 @@ class SmokeExtras(SmokeBase):
         text = "\n".join(m for _, m in rep.lines)
         self.assertIn("is set", text)
         self.assertNotIn("super-secret-value", text)
+
+    def test_quick_check_reports_the_role_table_after_the_contract_line(self):
+        quick = self.py("check", "--quick")
+        lines = quick.stdout.splitlines()
+        contract = next(l for l in lines if l.startswith("[agents] Contract"))
+        roles = next(l for l in lines if l.startswith("[agents] Roles:"))
+        self.assertEqual(roles, "[agents] Roles: not set; run the setup session")
+        self.assertLess(lines.index(contract), lines.index(roles), "one line right after the contract line")
+        self.set_config(roles={
+            "orchestrator": {"harness": "Claude Code", "model": "Opus 5.5", "effort": "default"},
+            "implementer": {"harness": "Fake", "model": "m-fake", "effort": "high"},
+            "reviewer": {"harness": "Claude Code", "model": "opus", "effort": "high"}})
+        quick = self.py("check", "--quick")
+        self.assertIn("[agents] Roles: orchestrator Opus 5.5 (effort default, Claude Code); "
+                      "implementer m-fake (effort high, Fake); reviewer opus (effort high, Claude Code)",
+                      quick.stdout)
+
+    def test_check_warns_about_an_unusable_role_table(self):
+        self.set_config(roles={
+            "orchestrator": {"model": "Opus 5.5"},
+            "implementer": {"harness": "Other", "model": "m", "effort": "high",
+                            "agent_file": ".claude/agents/bt-implementer.md"},
+            "reviewer": "not-an-object"})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        text = "\n".join(m for l, m in rep.lines if l == "WARN")
+        for want in ("roles.orchestrator needs effort", "roles.reviewer must be an object",
+                     "roles.implementer.agent_file '.claude/agents/bt-implementer.md' doesn't exist",
+                     "roles.implementer.harness 'Other' isn't a key of harness_commands"):
+            with self.subTest(want=want):
+                self.assertIn(want, text)
+        self.set_config(roles={"implementer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        rep = setup.Report()
+        setup.check_roles(self.proj, rep)
+        self.assertEqual(rep.lines, [], "a usable table is quiet")
 
     def test_check_reports_a_missing_headless_binary(self):
         self.set_config(harness_commands={"Ghost": ["definitely-not-a-binary-xyz", "{prompt}"]})
