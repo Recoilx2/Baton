@@ -1204,7 +1204,7 @@ def verify_at_head(ctx, head: str) -> str:
     r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
     r.run(["git", "worktree", "add", "--detach", str(wt), head])
     try:
-        out = r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])
+        out = r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])  # test runners report on stderr
     except ContractError as e:
         raise ContractError(f"Verify fails on {head[:7]}; not merged: {str(e)[-500:]}")
     finally:
@@ -1253,6 +1253,9 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         except ContractError as e:
             raise ContractError(f"Verify fails on '{head}' with '{base}' merged in; not merged: {str(e)[-500:]}")
         r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{head}"], write=True)
+        write_receipt(ctx.root, {"sha": new, "command": verify, "exit": 0, "dirty": False,
+                                 "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                 "last_line": f"verify passed with '{base}' merged in", "worktree": str(ctx.root)})
         return new, after
     finally:
         r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
@@ -1334,6 +1337,7 @@ def cmd_merge(ctx, a):
                 ctx.comment("pr", a.number, KW_BASE_MERGED,
                             f"From: {old}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
                 pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
+                pr["headRefOid"] = new                  # GitHub can lag a moment behind the push
                 if not is_aggregate(head) and not a.batch and not valid_approval(pr, False):
                     raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
                 base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
