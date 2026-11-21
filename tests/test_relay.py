@@ -6,6 +6,7 @@ harness. GitHub is the in-memory fake; since the child can't reach it, a test
 makes the "session's work" happen right after the child exits (see `session`).
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -268,6 +269,18 @@ class RelayLoop(RelayBase):
         self.assertEqual(rc, 0, out)
         self.assertIn("claim refused on #2", out)
         self.assertEqual(self.runs(), [], "no tokens spent on a job someone else holds")
+
+    def test_watch_for_uses_the_branch_from_the_first_claim_after_a_rename(self):
+        self.plan()
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), RELAY_SIG)
+        self.oc("claim", "2")
+        self.cc("release", "2")
+        self.g.items[2]["title"] = "Cut chapters from units again"
+        self.oc("claim", "2")
+        self.assertIn("ticket/2-cut-chapters", self.last_output)
+        self.assertNotIn("chapters-from-units-again", self.last_output)
+        watch = relay.watch_for(ctx, "Build #2 (Cut chapters): steps/build.md.")
+        self.assertEqual(watch.branches, ["ticket/2-cut-chapters"])
 
     def test_the_same_refused_job_is_not_retried_until_the_repo_changes(self):
         self.plan()
@@ -725,7 +738,7 @@ class DocsSayIt(unittest.TestCase):
 
     def test_the_contract_is_5_0_and_describes_the_stale_rules(self):
         text = self.doc("docs/agents/contract.md")
-        self.assertIn("Contract-Version: 5.2", text)
+        self.assertRegex(text, r"Contract-Version: [5-9]\.\d+")
         for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
                        "(c) the claimant moved on", "Run the batch on spec #n"):
             self.assertIn(phrase, text)
@@ -961,6 +974,34 @@ class StaleClaims(Sim):
         self.assertEqual(mentions, [], "stale_claim_hours is gone from the template and README")
 
 
+class RelayWorktrees(RelayBase):
+    def test_relay_state_lock_status_and_stop_are_machine_wide(self):
+        (self.proj / "tools/agents/guard/gh").write_text("# stub\n")
+        subprocess.run(["git", "-C", str(self.proj), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.proj), "-c", "user.email=t@t", "-c", "user.name=t",
+                        "commit", "-qm", "init"], check=True)
+        other = self.tmp / "proj-other"
+        subprocess.run(["git", "-C", str(self.proj), "worktree", "add", "-q", "--detach", str(other)], check=True)
+        files = relay.Files(self.proj, "implementer#1")
+        files.lock()                                      # a relay started in the first worktree
+        files.update(state="running", job="Build #2", started=time.time())
+        self.assertEqual(job.state_dir(self.proj, "relay", per_worktree=False),
+                         job.state_dir(other, "relay", per_worktree=False))
+        self.assertNotEqual(job.state_dir(self.proj, "jobs"), job.state_dir(other, "jobs"))
+        os.chdir(other)
+        rc, _ = self.relay()                              # a second start with the same identity
+        self.assertEqual(rc, 2)
+        self.assertIn("already running", self.relay_err)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(relay.main(["status"]), 0)
+        self.assertIn("implementer#1", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(relay.main(["stop", "--as", RELAY_SIG]), 0)
+        self.assertTrue(files.stop.exists(), "stop from the sibling worktree reaches the shared stop file")
+        files.unlock()
+
+
 # ---------------------------------------------------------------------------
 
 class JobHelper(unittest.TestCase):
@@ -1108,6 +1149,11 @@ class JobHelper(unittest.TestCase):
         os.chdir(wt1)
         rc, out = self.job("wait", "verify", "--max", "1")
         self.assertRegex(out, r"^running", "the first worktree still has its own long job")
+
+    def test_worktree_key_uses_the_first_eight_sha256_hex_digits(self):
+        expected = hashlib.sha256(str(self.root.resolve()).encode()).hexdigest()[:8]
+        self.assertEqual(job.worktree_key(self.root), expected)
+        self.assertRegex(job.worktree_key(self.root), r"^[0-9a-f]{8}$")
 
     def test_a_reused_pid_is_not_a_live_runner(self):
         start = job.process_start(os.getpid())

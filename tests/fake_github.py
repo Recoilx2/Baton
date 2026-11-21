@@ -204,6 +204,10 @@ class FakeGitHubRunner(ticket.Runner):
                 return "".join(f"{sha}\trefs/heads/{b}\n" for b, s in g.branches.items() for sha in list(s)[:1])
             if args[1] == "log":
                 return ""
+            if args[1] == "rev-list" and args[2] == "--count":
+                base, head = (x.removeprefix("origin/") for x in args[3].split(".."))
+                ahead = g.branches.get(head, set()) - g.branches.get(base, set())
+                return f"{len(ahead)}\n"
             raise AssertionError(f"unexpected git call: {args}")
         assert args[0] == "gh", args
         group, verb, rest = args[1], args[2] if len(args) > 2 else "", args[3:]
@@ -285,7 +289,11 @@ class FakeGitHubRunner(ticket.Runner):
                 if label and label not in i["labels"]:
                     continue
                 out.append(g.issue_view(i["number"]))
-            return json.dumps(out[::-1][:int(_opt(rest, "--limit", 30))])   # gh lists 30, newest first, unless told
+            limit = int(_opt(rest, "--limit", 30))
+            if "sort:updated-desc" in (_opt(rest, "--search") or ""):
+                out.sort(key=lambda i: (i["updatedAt"], i["number"]), reverse=True)
+                return json.dumps(out[:limit])
+            return json.dumps(out[::-1][:limit])   # gh lists 30, newest first, unless told
         raise AssertionError(f"unexpected gh issue {verb}")
 
     # -- gh pr ------------------------------------------------------------
@@ -303,10 +311,13 @@ class FakeGitHubRunner(ticket.Runner):
             g.tick(); g.items[int(rest[0])]["comments"].append({"body": input, "createdAt": g.iso()})
             return ""
         if verb == "create":
+            head, base = _opt(rest, "--head"), _opt(rest, "--base")
+            if g.branches.get(head, set()) <= g.branches.get(base, set()):
+                raise ticket.ContractError(f"gh pr create: no commits between {base} and {head}")
             g.tick()
             n = g.next; g.next += 1
             g.items[n] = {"kind": "pr", "number": n, "title": _opt(rest, "--title"), "body": input,
-                          "state": "OPEN", "headRefName": _opt(rest, "--head"), "baseRefName": _opt(rest, "--base"),
+                          "state": "OPEN", "headRefName": head, "baseRefName": base,
                           "comments": [], "mergeCommit": None, "mergedAt": None, "createdAt": g.iso()}
             return f"https://github.com/o/demo/pull/{n}\n"
         if verb == "checks":
