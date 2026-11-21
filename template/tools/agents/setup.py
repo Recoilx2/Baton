@@ -955,7 +955,7 @@ def cmd_smoke(a) -> int:
         argv = build_command(template, prompt, str(pfile), model_args)
     except ValueError as e:
         sys.exit(f"harness_commands[{harness!r}] {e}")
-    env = dict(os.environ, AGENT_SIGNATURE=sig, BATON_SMOKE_MARK=str(workdir / "ticket.marker"),
+    env = dict(os.environ, AGENT_SIGNATURE=sig, BATON_SMOKE_MARK=str(workdir / "ticket.marker"), PWD=str(root),
                PATH=os.pathsep.join([str(root / GUARD_DIR)] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]))
     log = workdir / "run.log"
     results: dict[str, tuple[str, str]] = {}
