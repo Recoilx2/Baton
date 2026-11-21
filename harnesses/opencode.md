@@ -158,6 +158,13 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 - project-scope: [unverified] a `plugins` entry in the project's `opencode.json`.
 
 ### Serena
+- **Allowlist bypass:** the machine's managed config starts Serena for every OpenCode session, and
+  Serena's shell tool runs commands that the project's `shell` permissions never see. A 2026-11-21
+  setup session whose narrow allowlist refused a command carried on through Serena's shell [verified:
+  sandbox setup re-run log]. Deny Serena's shell tool in project config (the permission `action`
+  name for an MCP tool is [unverified]: find it with `opencode debug config` and prove it with a
+  refused call), or ask the owner to remove Serena from the managed config. Until one is proved, the
+  allowlist doesn't bind a session that can see Serena.
 - what: symbol-aware code search and edits; about 20+ tools [unverified count]. Not redundant with
   OpenCode's LSP (diagnostics only, off by default) [design note, unverified].
 - roles: implementer, reviewer.

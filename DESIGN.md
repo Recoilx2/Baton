@@ -104,6 +104,25 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Lane pilot fixes and a full mutation pass (2026-11-21, contract 6.2).**
+  MINOR. A full pilot ran in baton-sandbox with hy4-flash-free (OpenCode Go)
+  as both orchestrator and relay implementer. It covered a spec with three
+  tickets, a batch through the relay, a bug, a fresh reviewer for every round,
+  a ship to `main`, a retro and the report, with 0 audit violations. It
+  found:
+  - `bt-to-tickets` filled a spec's Children section with a raw
+    `gh issue edit`, which the allowlist refuses. `ticket.py` now lists each
+    ticket it files under a spec, once.
+  - A diagnosis sub-agent couldn't read the spec from GitHub. Briefs now
+    carry the ticket's or spec's body.
+  - The managed OpenCode config's Serena shell tool let a session run
+    commands that the project's allowlist refuses. Setup denies such tools,
+    or leaves the extra off, and proves it.
+
+  The full mutation check on 6.0 caught 318 of 323 breaks. The five gaps are
+  closed: a test for retracted claims, a GraphQL mutation retargeted at the
+  shared regex, a dead check removed, the version test pinned to the newest
+  DESIGN entry, and a stale target fixed.
 - **Setup re-checks cached facts and keeps to its lane (2026-11-21, contract
   6.1).** MINOR. From the 6.0 pilots, two hy4-flash setup sessions run from
   `setup/SKILL.md` alone:

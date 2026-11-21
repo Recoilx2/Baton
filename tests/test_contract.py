@@ -185,6 +185,17 @@ class Comments(unittest.TestCase):
         self.assertIsNone(ticket.active_claim(cs), "a release ends the window")
         self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
 
+    def test_a_retracted_claim_no_longer_blocks_another_implementer(self):
+        sig = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        at = "2026-11-13T10:00:00Z"
+        claimed = comment("Claimed\n\nBranch: ticket/2-x", sig, at)
+        retracted = comment(f"Claim retracted\n\nClaim: {at}\nClaimed first by another implementer",
+                            sig, "2026-11-13T10:02:00Z")
+        self.assertEqual(ticket.live_claims([claimed]), [claimed])
+        self.assertEqual(ticket.live_claims([claimed, retracted]), [])
+        self.assertIsNone(ticket.active_claim([claimed, retracted]),
+                          "a retracted claim must leave the ticket claimable")
+
     def test_a_later_status_comment_ends_the_claim_window(self):
         sig = "orchestrator · Claude Code · Opus 5.5"
         cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),
@@ -371,6 +382,20 @@ class Fixes(unittest.TestCase):
         extra = f"## Touches\n{entries}\n" if touches else ""
         items = "".join(f"- [ ] `pytest -q` case {k}\n" for k in range(criteria))
         return head + extra + "## Acceptance criteria\n" + items + "\n## Out of scope\nStage 4 prose.\n"
+
+    def test_spec_children_list_each_filed_ticket_once(self):
+        spec = ("Type: spec\nPart of: none\nBlocked by: none\n\n"
+                "## Children\nPending to-tickets.\n\n"
+                "## Acceptance criteria\n- [ ] gate (probe)\n")
+        once = ticket.add_child_line(spec, 2, "Cut chapters")
+        self.assertIn("- #2 Cut chapters", once)
+        self.assertNotIn("Pending to-tickets.", once)
+        self.assertIn("## Acceptance criteria", once, "only the Children section changes")
+        twice = ticket.add_child_line(once, 3, "Delete phase-size rules")
+        self.assertIn("- #2 Cut chapters\n- #3 Delete phase-size rules", twice)
+        self.assertEqual(ticket.add_child_line(twice, 2, "Cut chapters"), twice,
+                         "a retry adds no duplicate")
+        self.assertEqual(ticket.add_child_line("## Notes\nhello\n", 2, "x"), "## Notes\nhello\n")
 
     def test_lint_ticket_size_limits(self):
         self.assertEqual(ticket.lint_ticket(self.sized_slice(criteria=8, touches=10)), [])
@@ -845,6 +870,14 @@ class LlmCentricDocs(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
+    def test_sub_agent_briefs_carry_the_ticket_body(self):
+        line = ("Paste the ticket's or spec's body into the brief; "
+                "a sub-agent may not be able to read GitHub.")
+        for rel in ("docs/agents/orchestrator.md", "docs/agents/steps/review.md",
+                    "docs/agents/steps/failure-ladder.md", "skills/bt-code-review/SKILL.md"):
+            with self.subTest(doc=rel):
+                self.assertIn(line, self.doc(rel))
+
     def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
         ladder = self.doc("docs/agents/steps/failure-ladder.md")
         bugs = self.doc("docs/agents/steps/bugs.md")
@@ -1178,12 +1211,13 @@ class SkillTightening(unittest.TestCase):
         self.assertNotIn("extremely extensive", text)
         self.assertNotIn("A LONG", text)
         self.assertIn("one user story per distinct behaviour", text)
-        self.assertIn("filled in by `bt-to-tickets`", text)
+        self.assertIn("`ticket.py` fills in the spec's Children section as it files each ticket", text)
 
     def test_to_tickets_updates_children_and_sizes_by_limits(self):
         text = self.text("bt-to-tickets/SKILL.md")
         self.assertNotIn("Do NOT close or modify any parent issue.", text)
-        self.assertIn("gh issue edit <spec> --body-file", text)
+        self.assertNotIn("gh issue edit <spec> --body-file", text)
+        self.assertIn("`ticket.py` fills in the spec's Children section as it files each ticket", text)
         self.assertIn("## Children", text)
         self.assertIn("not by what fits a context window", text)
         self.assertIn("one seam and one verify command", text)

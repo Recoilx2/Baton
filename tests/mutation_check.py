@@ -70,8 +70,11 @@ MUTATIONS = [
     ("claim ignores the batch branch", T, "        if batch:\n            return batch", "        if False:\n            return batch"),
     ("guard reads header values as the path", G, "            elif a in API_VALUE_FLAGS:\n                skip = True",
      "            elif False:\n                skip = True"),
-    ("guard allows GraphQL writes", G, "        if path == \"graphql\" and any(GRAPHQL_WRITES.search(a) for a in args if \"@\" not in a):",
-     "        if False and any(GRAPHQL_WRITES.search(a) for a in args if \"@\" not in a):"),
+    ("guard allows GraphQL writes", G,
+     'GRAPHQL_WRITES = re.compile(r"\\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"'
+     '\n                            r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"'
+     '\n                            r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge)\\b")',
+     'GRAPHQL_WRITES = re.compile(r"(?!)")'),
     ("done handoff without a PR", T, "        if not pr or pr[\"state\"] != \"OPEN\" or a.number not in closing_refs", "        if False and not pr"),
     ("merge ignores the PR's base", T, "        if not is_aggregate(head) and base != expected:", "        if False:"),
     ("merge ignores CI", T, "        if failing:\n            raise ContractError(f\"PR #{a.number} has checks", "        if False:\n            raise ContractError(f\"PR #{a.number} has checks"),
@@ -181,7 +184,11 @@ MUTATIONS = [
     ("base merge skips verify", T,
      '            r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])', "            pass"),
     ("base merge pushes nothing", T, 'r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{head}"], write=True)', "pass"),
-    ("base merge needs no verify command", T, "    if not verify:\n        raise ContractError(f\"PR #{n} is behind", "    if False:\n        raise ContractError(f\"PR #{n} is behind"),
+    ("merge needs no verify command", T,
+     '    if not (ctx.project.get("verify_command") or "").strip():\n'
+     '        raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")',
+     '    if False:\n'
+     '        raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")'),
     ("merge note omits the base merge", T, "{probes_note}{verify_note}{base_merged}", "{probes_note}{verify_note}"),
     ("base merge isn't recorded for the approval", T, 'ctx.comment("pr", a.number, KW_BASE_MERGED,', 'ctx.comment("pr", a.number, "Note",'),
     ("guard allows Base merged comments", G, '"Integration", "Base merged", "Completed"', '"Integration", "Completed"'),
@@ -298,7 +305,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.1", "Contract-Version: 6.0"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.2", "Contract-Version: 6.1"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -429,7 +436,8 @@ MUTATIONS += [
     ("prompt_file placeholder ignored", S, 'w.replace("{prompt_file}", prompt_file).replace("{prompt}", prompt)', 'w.replace("{prompt}", prompt)'),
     ("bt-work drops the Extras lines", BW, "Then follow the lines for your role under Extras in `docs/agents/project.md` (none listed means none apply).", "Follow the router table for your role."),
     ("setup report drops the fresh-session line", RP,
-     "**Next:** open a fresh interactive session as orchestrator:", "**Next:** carry on in this session:"),
+     '**Next:** open a fresh interactive session as orchestrator: `AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>`',
+     '**Next:** carry on in this session: `AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>`'),
     ("README setup is not a throwaway session", "README.md", "That session is the **setup session**, a throwaway:", "That session is the **setup session**:"),
     ("project.json has no harness_commands", P, '  "harness_commands": {},\n', ""),
     ("project.md loses the Smoke test results section", PM, "## Smoke test results\n", "## Smoke results\n"),
