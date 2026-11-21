@@ -28,7 +28,7 @@ Use the `bt-code-review` skill (if your tool can't load skills, read `.agents/sk
 
 ## Verify
 
-Bring the base in (`git merge origin/<base>`; never rebase a pushed branch) and verify as `docs/agents/steps/build.md` step 5 says: whole suite, fresh output, new warnings are failures. A long suite runs as `python3 tools/agents/job.py run --name verify -- <command>`, then `job.py wait verify --max 9m` (repeat while it says "running"), then `job.py tail verify -n 40`. For a bug fix, revert the fix and watch the test fail, then restore it. Put both runs in the PR body's Evidence and the handoff's Proof. Print the output; "done" needs a **passing verify receipt** for the PR head. An unexpected failure goes to `docs/agents/steps/failure-ladder.md`.
+Bring the base in (`git merge origin/<base>`; never rebase a pushed branch) and verify as `docs/agents/steps/build.md` step 7 says: whole suite, fresh output, new warnings are failures. Run `python3 tools/agents/job.py verify`, then `job.py wait verify --max 9m` (repeat while it says "running"), then `job.py tail verify -n 40`. For a bug fix, revert the fix and watch the test fail, then restore it. Put both runs in the PR body's Evidence and the handoff's Proof. Print the output; "done" needs a **passing verify receipt** for the PR head. An unexpected failure goes to `docs/agents/steps/failure-ladder.md`.
 
 ## Handoff
 

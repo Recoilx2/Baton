@@ -825,7 +825,7 @@ class DocsSayIt(unittest.TestCase):
     def test_long_commands_go_through_job_py(self):
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md"):
             self.assertIn("job.py", self.doc(rel))
-        for phrase in ("job.py run --name verify", "job.py wait verify --max 9m", "job.py tail verify"):
+        for phrase in ("job.py verify", "job.py wait verify --max 9m", "job.py tail verify"):
             self.assertIn(phrase, self.doc("docs/agents/steps/build.md"))
 
     def test_the_contract_is_5_0_and_describes_the_stale_rules(self):

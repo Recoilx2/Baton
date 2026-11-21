@@ -28,12 +28,12 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
    are advisory. Build only what Behaviour asks, nothing from Out of scope,
    and don't restructure outside the task. This doesn't replace the review in
    `steps/review.md`.
-7. **Verify:** run the whole suite now and read the output; new warnings count
-   as failures. A command that may outlast the harness's tool-call cap (a long
-   suite) runs as `python3 tools/agents/job.py run --name verify -- <command>`,
-   then `job.py wait verify --max 9m` (one line; repeat while it says
-   "running"), then `job.py tail verify -n 40` for the output. `job.py wait`
-   prints a receipt; only a passing one for the PR head counts. No sleep or
+7. **Verify:** in the ticket's worktree, at the commit you will push, run
+   `python3 tools/agents/job.py verify` (it runs the project's verify command
+   and records the receipt), then `job.py wait verify --max 9m` (one line;
+   repeat while it says "running"), then `job.py tail verify -n 40` and read
+   the output; new warnings count as failures. Only a passing receipt for the
+   PR head counts. No sleep or
    `pgrep` loops. For a bug fix, also prove the test catches the bug: revert
    the fix, watch the test fail, restore it. Paste the real command output in
    the PR's Evidence (a signed comment if long; committed only if `evidence_dir`
