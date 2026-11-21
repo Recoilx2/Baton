@@ -175,9 +175,20 @@ class Sim(unittest.TestCase):
             self.oc("handoff", str(n), "--file", self.file(self.done(pr)))
         return pr
 
+    def receipt(self, sha: str, exit: int = 0, dirty: bool = False,
+                last_line: str = "pytest -q: 41 passed"):
+        """The verify receipt job.py would have left for a clean, passing run at sha."""
+        root = self.tmp / "workspace" / "demo"
+        d = root / ".git" / "baton" / "receipts"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{sha}.json").write_text(json.dumps({
+            "sha": sha, "command": "pytest -q", "exit": exit, "dirty": dirty,
+            "finished": "2026-11-21T00:00:00+00:00", "last_line": last_line, "worktree": str(root)}))
+
     def done(self, pr: int, commit: str | None = None) -> str:
         """A done handoff whose State names the PR's branch and, by default, its pushed head."""
         branch = self.g.items[pr]["headRefName"]
+        self.receipt(self.g.heads[branch])          # code-side proof verify ran at this head
         return handoff("done", pr, state=f"branch {branch} @ {commit or self.g.heads[branch]}")
 
     def head_of(self, pr: int) -> str:
@@ -585,6 +596,7 @@ class ReviewFindingsFixed(Sim):
         self.plan()
         pr = self.claim_and_pr(2, handoff_now=False)
         branch = self.branch_of(2)
+        self.receipt(self.g.heads[branch])                         # the gate is about receipts, not State's shape
         with self.assertRaisesRegex(ticket.ContractError, "State must name"):
             self.oc("handoff", "2", "--file", self.file(handoff("done", pr, state="no branch here")))
         with self.assertRaisesRegex(ticket.ContractError, "isn't on origin"):
@@ -830,15 +842,23 @@ class RulesHold(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "isn't an allowed move"):
             self.cc("set", "2", "ready-for-agent", "--note", "reopen it")
 
-    def test_batch_merge_needs_green_probes(self):
+    def test_batch_merge_needs_a_verify_receipt_not_a_green_probes_line(self):
         self.plan()
         self.cc("batch", "start", "--tickets", "2", "--spec", "1")
         target = self.last_output.strip()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = target
         self.g.items[pr]["body"] = self.g.items[pr]["body"].replace("green 41/41", "red: 2 failing")
-        with self.assertRaisesRegex(ticket.ContractError, "green Probes"):
+        for p in (self.tmp / "workspace/demo/.git/baton/receipts").glob("*.json"):
+            p.unlink()                                            # no code-side proof verify ran
+        self.g.verify_fails = True
+        with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
             self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.g.items[pr]["state"], "OPEN", "a red Probes line alone doesn't decide a merge")
+        self.g.verify_fails = False
+        self.g.verify_output = "pytest -q: 41 passed"
+        self.oc("merge", str(pr), "--batch")                      # ticket.py verifies the head itself
+        self.assertIn(f"Verify: pass on {self.head_of(pr)[:7]} (pytest -q: 41 passed)", self.last_output)
 
     def touching(self, title, touches, blocked=""):
         body = SLICE.replace("#10", "#1").replace("## Verify", f"## Touches\n{touches}\n\n## Verify")
@@ -1751,6 +1771,127 @@ class AuditCatchesBreaks(Sim):
             with self.subTest(check=check):
                 self.assertIn(check, found)
         del pr2
+
+
+class VerifyReceiptsAndCounters(Sim):
+    """Contract 6.0: code, not the model, certifies 'done' and counts attempts."""
+
+    I1 = "implementer#1 · Claude Code · Sonnet 5.5"
+    I2 = "implementer#2 · Claude Code · Sonnet 5.5"
+    I3 = "implementer#3 · Claude Code · Sonnet 5.5"
+
+    def done_text(self, pr: int) -> str:
+        branch = self.g.items[pr]["headRefName"]
+        return handoff("done", pr, state=f"branch {branch} @ {self.g.heads[branch]}")
+
+    def three_unblocked(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.cc("integration", "--spec", "1")
+        for title in ("One", "Two", "Three"):
+            self.cc("new", "--title", title, "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+            n = max(self.g.items)
+            self.cc("check", str(n), "--promote")
+
+    def test_done_handoff_needs_a_receipt_for_the_pr_head(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        with self.assertRaisesRegex(ticket.ContractError, r"job\.py run --name verify -- pytest -q") as cm:
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertIn("job.py wait verify", str(cm.exception))
+        self.assertEqual(self.status(2), ["in-progress"], "the refusal wrote nothing")
+        self.receipt(self.head_of(pr), last_line="41 passed")
+        self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_done_handoff_with_no_verify_command_warns_once_and_passes(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        rc = self.run_as(SIG_OC, "handoff", "2", "--file", self.file(self.done_text(pr)),
+                         project=dict(PROJECT, verify_command=""))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.last_output.strip().splitlines()), 1)
+        self.assertIn("warning:", self.last_output)
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_tried_is_counted_from_the_claim_and_stops_after_three(self):
+        self.plan()
+        self.oc("claim", "2")
+        for n in (1, 2, 3):
+            self.oc("tried", "2", "--file", self.file(f"hypothesis {n}; result {n}"))
+            last = self.g.items[2]["comments"][-1]
+            self.assertIn(f"Attempt {n}.", last["body"])
+            self.assertEqual(ticket.parse_signature(last["body"]), SIG_OC)
+            self.assertEqual(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")[-1], last)
+        self.assertEqual(self.last_output.strip(),
+                         "Three fixes have failed on #2: stop fixing. Next: docs/agents/steps/failure-ladder.md")
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    "Three fixes have failed on #2: stop fixing. Next: docs/agents/steps/failure-ladder.md"):
+            self.oc("tried", "2", "--file", self.file("one too many"))
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
+
+    def test_tried_starts_again_at_one_after_a_handoff(self):
+        self.plan()
+        self.oc("claim", "2")
+        for n in (1, 2):
+            self.oc("tried", "2", "--file", self.file(f"try {n}"))
+        self.cc("release", "2")
+        self.oc("claim", "2")
+        self.oc("tried", "2", "--file", self.file("after the handoff"))
+        self.assertIn("Attempt 1.", self.g.items[2]["comments"][-1]["body"])
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
+
+    def test_tried_is_only_for_the_claimant(self):
+        self.plan()
+        self.oc("claim", "2")
+        with self.assertRaisesRegex(ticket.ContractError, "only the claimant"):
+            self.cc("tried", "2", "--file", self.file("not mine"))
+        with self.assertRaisesRegex(ticket.ContractError, "no active claim"):
+            self.oc("tried", "3", "--file", self.file("not claimed"))
+
+    def test_claim_refuses_at_the_batches_parallel_cap(self):
+        self.three_unblocked()
+        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        project = dict(PROJECT, max_parallel_implementers=2)
+        self.run_as(self.I1, "claim", "2", project=project)
+        self.run_as(self.I2, "claim", "3", project=project)
+        with self.assertRaisesRegex(ticket.ContractError,
+                                    r"Batch #1 is at its parallel cap \(2/2\)\. Next: wait for a ticket to land "
+                                    r"\(ticket\.py next --role implementer --wait 4h\)"):
+            self.run_as(self.I3, "claim", "4", project=project)
+        self.assertEqual(self.status(4), ["ready-for-agent"])
+
+    def test_batch_next_names_the_free_frontier_and_writes_nothing(self):
+        self.three_unblocked()
+        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.oc("claim", "2")
+        before = len(self.g.items[2]["comments"])
+        self.oc("batch", "next", "1")
+        lines = self.last_output.strip().splitlines()
+        self.assertEqual([l.split()[0] for l in lines[:-1]], ["#3", "#4"])
+        self.assertEqual(lines[-1], "free slots: 2")
+        self.assertEqual(len(self.g.items[2]["comments"]), before, "batch next is read-only")
+        self.oc("batch", "next", "--spec", "1")
+        self.assertIn("free slots: 2", self.last_output)
+
+    def test_batch_end_computes_the_landed_count_into_its_note(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        pr = self.claim_and_pr(2)
+        self.oc("merge", str(pr), "--batch")
+        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 99/99")
+        self.assertIn("Probes count is now computed by ticket.py: 1/1", self.last_output)
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.assertIn("Probes: pytest -q green 1/1", self.g.items[bpr]["body"])
+        note = [c for c in self.g.items[2]["comments"] if c["body"].startswith("Batch ended")][-1]["body"]
+        self.assertIn("Landed 1/1.", note)
+
+    def test_merge_note_records_the_receipt_head_and_last_line(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        landed = [c["body"] for c in self.g.items[2]["comments"] if c["body"].startswith("Landed")][-1]
+        self.assertIn(f"Verify: pass on {self.g.heads[self.branch_of(2)][:7]} (pytest -q: 41 passed)", landed)
 
 
 if __name__ == "__main__":

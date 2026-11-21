@@ -16,10 +16,12 @@ read its logs: the owner is told if it halts (below), and a session over its
 **Implementer** (a relay session gets the job "Run the batch on spec #n"):
 
 1. Follow `bt-implement-spec`: one ticket per worktree, frontier first
-   (tickets with no open blockers).
+   (tickets with no open blockers). `ticket.py batch next <spec>` lists the
+   frontier and the free slots.
 2. For each ticket: `steps/build.md` steps 1–9, with the batch branch as
    Base and as the PR's base.
-3. When a ticket's PR has a green `Probes:` line, merge your own ticket's PR
+3. When verify has passed on the PR's head (a passing `job.py` receipt), merge
+   your own ticket's PR
    (never another implementer's) with `ticket.py merge <pr> --batch`. If a
    sibling merged first, `merge` brings the batch branch in itself (clean
    merge, same diff, verify green). If it refuses (conflict, changed diff or
@@ -40,8 +42,8 @@ read its logs: the owner is told if it halts (below), and a session over its
 **Orchestrator, at the end:**
 
 1. `ticket.py batch end --tickets … --spec <spec> --probes "<command> green
-   N/N"`. It ends the batch and opens the batch PR (batch branch into the
-   integration branch).
+   N/N"` (its count is ignored; `batch end` computes N/N). It ends the batch
+   and opens the batch PR (batch branch into the integration branch).
 2. Review the whole batch diff on that PR (`steps/review.md`), then
    `ticket.py merge <batch PR>`.
 3. Report to the owner: batch landed, or what's stuck. List every
