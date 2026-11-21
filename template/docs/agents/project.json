@@ -8,6 +8,7 @@
   "restart_after_jobs": 8,
   "ticket_limits": {"acceptance_criteria": 8, "touches": 10},
   "review_rounds": 2,
+  "owner_review_paths": [],
   "ladders_per_ticket": 2,
   "max_parallel_implementers": 3,
   "notify_command": "",

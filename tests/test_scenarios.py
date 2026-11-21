@@ -55,9 +55,18 @@ Stage 4 prose.
 DECISION = """Type: decision
 Part of: #1
 Blocked by: none
+Door: one-way
 
 ## The decision
 Keep or drop the weight field.
+
+## Door check
+- [x] the spec marks this area owner-only
+- [ ] deletes or migrates data
+- [ ] changes a public API, CLI behaviour or file format others rely on
+- [ ] adds an external dependency or service
+- [ ] spends money
+- [ ] changes security, permissions or secrets
 
 ## Options
 Keep it (no migration); drop it (one fewer rule).
@@ -101,6 +110,7 @@ def pr_body(closes: int | None, part_of: int, sig: str = SIG_OC) -> str:
 class Sim(unittest.TestCase):
     def setUp(self):
         self.g = FakeGitHub()
+        self.project = PROJECT
         self.tmp = Path(tempfile.mkdtemp())
         self._now = ticket.now
         ticket.now = lambda: self.g.now
@@ -117,14 +127,16 @@ class Sim(unittest.TestCase):
         a = ticket.build_parser().parse_args(list(argv))
         ctx = ticket.Ctx.__new__(ticket.Ctx)
         ctx.root, ctx.r, ctx.sig = self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
-        ctx.labels, ctx.project = LABELS, project or PROJECT
+        ctx.labels, ctx.project = LABELS, project or self.project
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text(json.dumps(ctx.project))
         out = StringIO()
-        with redirect_stdout(out):
-            rc = a.fn(ctx, a)
-        self.last_output = out.getvalue()
+        try:
+            with redirect_stdout(out):
+                rc = a.fn(ctx, a)
+        finally:
+            self.last_output = out.getvalue()
         return rc
 
     def cc(self, *a): return self.run_as(SIG_CC, *a)
@@ -2216,6 +2228,159 @@ class VerifyReceiptsAndCounters(Sim):
         self.assertNotIn("green 41/41", self.g.items[pr]["body"])
         offered = self.next_for(SIG_OC, "implementer")
         self.assertIn(f"Merge PR #{pr} into {target}", offered)
+
+
+class DecisionDoorsAndReports(Sim):
+    """Reversibility, owner review paths and the factual report."""
+
+    def file_decision(self, door="two-way", tick=False):
+        body = DECISION.replace("Door: one-way", f"Door: {door}")
+        if not tick:
+            body = body.replace("- [x] the spec marks this area owner-only",
+                                "- [ ] the spec marks this area owner-only")
+        n = self.g.next
+        self.cc("new", "--title", "Weight field", "--file", self.file(body))
+        self.cc("check", str(n), "--promote")
+        return n
+
+    def decide_file(self, choice):
+        return self.file(f"Choice: {choice}\nEvidence: probe green\nUndo: restore the field\n")
+
+    def test_one_way_decision_needs_the_owner(self):
+        self.plan()
+        n = self.file_decision("one-way", tick=True)
+        url = f"https://github.com/o/demo/issues/{n}#issuecomment-1"
+        with self.assertRaisesRegex(ticket.ContractError, "one-way decision needs the owner"):
+            self.cc("close", str(n), "--reason", "completed", "--answer", url)
+        self.assertEqual(self.g.items[n]["state"], "OPEN")
+        err = StringIO()
+        with redirect_stderr(err):
+            self.cc("next", "--role", "orchestrator")
+        self.assertIn(f"#{n}", err.getvalue(), "idle note names the one-way decision as waiting on the owner")
+        self.g.raw_comment(n, "Owner: drop the field.")
+        self.cc("close", str(n), "--reason", "completed", "--answer", url)
+        self.assertEqual(self.g.items[n]["state"], "CLOSED")
+        self.assertIn(url, self.g.items[n]["comments"][-1]["body"])
+
+        other = self.file_decision("one-way", tick=True)
+        other_url = f"https://github.com/o/demo/issues/{other}#issuecomment-2"
+        self.cc("close", str(other), "--reason", "completed", "--answer", other_url,
+                "--owner", "drop it as the spec says")
+        self.assertIn('Owner: "drop it as the spec says"', self.g.items[other]["comments"][-1]["body"])
+        self.assert_clean()
+
+    def test_two_way_decision_can_be_decided(self):
+        self.plan()
+        one_way = self.file_decision("one-way", tick=True)
+        with self.assertRaisesRegex(ticket.ContractError, "one-way"):
+            self.cc("decide", str(one_way), "--file", self.decide_file("drop it"))
+        n = self.file_decision("two-way")
+        self.assertIn(f"Decide #{n}", self.next_for(SIG_CC, "orchestrator"))
+        with self.assertRaisesRegex(ticket.ContractError, "choice, evidence and how to undo"):
+            self.cc("decide", str(n), "--file", self.file("Choice: drop it\n"))
+        self.cc("decide", str(n), "--file", self.decide_file("drop the field"))
+        note = self.g.items[n]["comments"][-2]["body"]
+        self.assertTrue(note.startswith("Decided\n"))
+        self.assertIn("Choice: drop the field", note)
+        self.assertIn("Evidence: probe green", note)
+        self.assertIn("Undo: restore the field", note)
+        self.assertIn("— orchestrator", note)
+        self.assertEqual(self.g.items[n]["state"], "CLOSED")
+        self.assert_clean()
+
+    def test_owner_review_path_blocks_merge_then_owner_approves(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(src/engine.py\\)"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+        self.g.raw_comment(pr, "Approved: checked the engine change")
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assert_clean()
+
+    def test_owner_approval_via_review_owner_words(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.cc("merge", str(pr))
+        self.run_as(SIG_CC, "review", str(pr), "start")
+        self.run_as(SIG_CC, "review", str(pr), "approved", "--head", self.head_of(pr),
+                    "--file", self.file("Ran it on my own inputs."),
+                    "--owner", "the owner said ship the engine change")
+        note = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]["body"]
+        self.assertIn('Owner: "the owner said ship the engine change"', note)
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_owner_review_path_applies_in_a_batch(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = self.last_output.strip()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["baseRefName"] = target
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        with self.assertRaisesRegex(ticket.ContractError, "Batches need it too"):
+            self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+
+    def test_manifest_pr_needs_dependencies_and_owner_approval(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "PR body doesn't match the contract"):
+            self.cc("merge", str(pr))
+        self.assertIn("## Dependencies", self.last_output)
+        body = self.g.items[pr]["body"] + "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
+        self.g.items[pr]["body"] = body
+        self.assertEqual(ticket.lint_pr(body, files=["web/package.json"]), [])
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(web/package.json\\)"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved: widget exists and is maintained")
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assert_clean()
+
+    def test_report_shows_decided_without_you(self):
+        self.plan()
+        first = self.file_decision("two-way")
+        self.cc("decide", str(first), "--file", self.decide_file("drop the old field"))
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("Earlier report."))
+        second = self.file_decision("two-way")
+        self.cc("decide", str(second), "--file", self.decide_file("keep the legacy flag"))
+        self.file_decision("one-way", tick=True)
+        self.cc("report")
+        out = self.last_output
+        self.assertIn("## Decided without you", out)
+        self.assertIn("Choice: keep the legacy flag", out)
+        self.assertIn(f"o/demo/issues/{second}", out)
+        self.assertNotIn("drop the old field", out)
+        self.assertIn("one-way decision", out)
+        self.assertIn("## Waiting on you", out)
+        self.assertIn("## Open work", out)
+        self.assertIn("## Merged since the last Report", out)
+        self.cc("report", "--spec", "1")
+        self.assertIn("Choice: keep the legacy flag", self.last_output)
+
+    def test_report_lists_merged_prs_with_their_verify_receipt(self):
+        self.plan()
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("Earlier report."))
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.cc("report")
+        out = self.last_output
+        self.assertIn(f"o/demo/pull/{pr}", out)
+        self.assertIn("Verify: pass on", out)
+        self.assertEqual(out.count("Verify: pass on"), 1)
 
 
 if __name__ == "__main__":

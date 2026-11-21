@@ -55,6 +55,15 @@
      review, listing every finding
      (`ticket.py new --from <pr> --parent <spec>`). Merge once it lands.
 
+6. **Owner review paths** (`owner_review_paths` in `project.json`, plus every
+   dependency manifest): `ticket.py merge` refuses a PR that changes one of
+   these files unless an owner approval follows its head — an unsigned comment
+   starting `Approved`, or `ticket.py review <pr> approved --head <sha> --owner
+   "<their words>"`. The refusal names the files and says how to get approval;
+   batches need it too. A manifest PR lists each new dependency with its
+   registry URL under `## Dependencies`; in Fit, open each URL and confirm the
+   package exists and is maintained (LLMs invent package names).
+
 **Implementer, receiving a review:** `ticket.py claim <n>` again, then check
 each finding against the code before changing anything.
 

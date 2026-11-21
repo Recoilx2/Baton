@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
@@ -35,7 +36,7 @@ TYPES = {
     "bug": ["Effect", "Reproduce", "Expected vs actual", "Evidence",
             "Where found", "Root cause", "Acceptance criteria", "Out of scope"],
     "decision": ["The decision", "Options", "Recommendation", "What it blocks",
-                 "Acceptance criteria", "Out of scope"],
+                 "Door check", "Acceptance criteria", "Out of scope"],
     "spec": ["Problem Statement", "Solution", "User Stories",
              "Implementation Decisions", "Testing Decisions", "Children",
              "Acceptance criteria", "Out of scope"],
@@ -94,6 +95,12 @@ DEFAULT_TICKET_LIMITS = {"acceptance_criteria": 8, "touches": 10}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
 SETUP_PREFIX = "setup/"                     # the owner merges the setup PR on GitHub themselves
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
+# Dependency manifests are owner-review files even when owner_review_paths is empty.
+DEPENDENCY_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+                        "requirements*.txt", "pyproject.toml", "poetry.lock", "Pipfile*",
+                        "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "Gemfile*",
+                        "composer.json", "*.csproj", "pom.xml", "build.gradle*")
+COMMENT_URL = re.compile(r"#(?:issuecomment|discussion_r|pullrequestreview)-\d+")
 
 
 class ContractError(Exception):
@@ -123,7 +130,7 @@ def parse_body(text: str) -> dict:
             sections[current].append(line)
     header = {}
     for line in head:
-        m = re.match(r"^\s*(Type|Part of|Blocked by)\s*:\s*(.*?)\s*$", line, re.I)
+        m = re.match(r"^\s*(Type|Part of|Blocked by|Door)\s*:\s*(.*?)\s*$", line, re.I)
         if m:
             header[m.group(1).lower()] = m.group(2)
     return {"header": header,
@@ -190,6 +197,23 @@ def blocked_by_line(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
 
 
+def door_field(text: str) -> str:
+    """The decision's stated door: 'one-way' (owner) or 'two-way' (orchestrator)."""
+    return (parse_body(text)["header"].get("door") or "").strip().lower()
+
+
+def one_way_ticks(text: str) -> list[str]:
+    """Ticked boxes in a decision's Door check list; any one makes the door one-way."""
+    section = parse_body(text)["sections"].get("door check", "")
+    return [l for l in section.splitlines() if re.match(r"^\s*-\s*\[[xX]\]", l)]
+
+
+def decision_note_problems(text: str) -> list[str]:
+    """A two-way decision's note must say the choice, its evidence and how to undo it."""
+    return [f"Decided note needs '{name}: ...'" for name in ("Choice", "Evidence", "Undo")
+            if not re.search(rf"^\s*{name}:\s*\S", text or "", re.M | re.I)]
+
+
 def touch_entries(text: str) -> list[str]:
     """Every entry in a ticket's optional `## Touches` section, duplicates included.
 
@@ -248,6 +272,16 @@ def lint_ticket(text: str, limits: dict | None = None) -> list[str]:
         problems.append("Blocked by line missing (use 'none' or '#<n>, #<n>')")
     elif not re.match(r"^(none|#\d+(\s*,\s*#\d+)*)\b", blocked.strip(), re.I):
         problems.append(f"Blocked by must start with 'none' or '#<n>', got '{blocked}'")
+    if ttype == "decision":
+        door = door_field(text)
+        if not door:
+            problems.append("Decision needs 'Door: one-way' or 'Door: two-way'")
+        elif door not in ("one-way", "two-way"):
+            problems.append(f"Door must be 'one-way' or 'two-way', got '{door}'")
+        ticks = one_way_ticks(text)
+        if ticks and door == "two-way":
+            problems.append(f"Door is two-way but {len(ticks)} one-way box(es) are ticked; "
+                            "tick none or set 'Door: one-way'")
     for name in TYPES[ttype]:
         key = name.lower()
         if key not in sections:
@@ -287,9 +321,25 @@ def is_aggregate(head: str | None) -> bool:
     return bool(head) and head.startswith(AGGREGATE_PREFIXES)
 
 
-def lint_pr(text: str, head: str | None = None) -> list[str]:
+def path_matches(path: str, pattern: str) -> bool:
+    """A glob matches the path or its file name, so 'package.json' catches a
+    manifest in a subdirectory without listing every directory."""
+    return fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path.rsplit("/", 1)[-1], pattern)
+
+
+def review_file_groups(ctx, files: list[str]) -> tuple[list[str], list[str]]:
+    """(owner-path matches, dependency manifests) among a PR's changed files.
+    Manifests are returned apart, but merge treats both groups as owner-review."""
+    patterns = [p for p in (ctx.project.get("owner_review_paths") or []) if isinstance(p, str)]
+    matched = [f for f in files if any(path_matches(f, p) for p in patterns)]
+    manifests = [f for f in files if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
+    return sorted(set(matched)), sorted(set(manifests))
+
+
+def lint_pr(text: str, head: str | None = None, files: list[str] | None = None) -> list[str]:
     """PR body problems. A PR of one ticket must close it; an aggregate
-    (spec/* or batch/* head) names its spec with 'Part of'."""
+    (spec/* or batch/* head) names its spec with 'Part of'. A manifest change
+    lists its new dependencies, with registry URLs, under '## Dependencies'."""
     if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket
         return []
     text = strip_comments(text or "")
@@ -310,6 +360,14 @@ def lint_pr(text: str, head: str | None = None) -> list[str]:
             problems.append(f"PR body section missing: ## {h}")
         elif not SIG_LINE.sub("", body).strip():
             problems.append(f"PR body section empty: ## {h}")
+    if any(path_matches(f, p) for f in files or [] for p in DEPENDENCY_MANIFESTS):
+        deps = sections.get("dependencies", "")
+        entries = [l.strip() for l in deps.splitlines()
+                   if l.strip() and not SIG_LINE.match(l)]
+        if not entries:
+            problems.append("PR body needs a filled-in '## Dependencies' section for a manifest change")
+        elif not all(re.search(r"https?://\S+", e) for e in entries):
+            problems.append("Each line in '## Dependencies' needs the new dependency's registry URL")
     sig = parse_signature(text)
     if not sig or INLINE_PLACEHOLDER.search(sig):
         problems.append("PR body needs a signature line: — <role>")
@@ -587,6 +645,43 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     return last
 
 
+def pr_head_time(ctx, pr: dict) -> str:
+    """When the PR's current head was committed, so an owner approval must follow it."""
+    sha = pr.get("headRefOid") or ""
+    if not sha:
+        return ""
+    try:
+        return ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/commits/{sha}",
+                          "--jq", ".commit.committer.date"]).strip()
+    except (ContractError, KeyError, TypeError):
+        return ""
+
+
+def owner_approval(pr: dict, head_at: str = "") -> dict | None:
+    """An owner approval of the PR's current head: an unsigned 'Approved' comment
+    posted after that commit, or an orchestrator's Approved note quoting --owner."""
+    comments = pr.get("comments") or []
+    changes = keyword_comments(comments, KW_CHANGES)
+    for c in comments:
+        if parse_signature(c.get("body")) or not first_line(c.get("body", "")).lower().startswith("approved"):
+            continue
+        if (head_at and c["createdAt"] <= head_at) or changes and changes[-1]["createdAt"] > c["createdAt"]:
+            continue
+        return c
+    note = valid_approval(pr, author_may_approve=True)
+    return note if note and re.search(r"^Owner:\s*\S", note["body"], re.M | re.I) else None
+
+
+def pr_files(ctx, pr: dict) -> list[str]:
+    """Changed paths from the PR's files field, or `gh pr diff --name-only`."""
+    files = pr.get("files")
+    if files is None:
+        files = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"]).splitlines()
+    if files and isinstance(files[0], dict):
+        files = [f.get("path", "") for f in files]
+    return [f.strip() for f in (files or []) if f and f.strip()]
+
+
 def probes_green(pr_body: str) -> bool:
     m = re.search(r"^\s*Probes:\s*(.+)$", pr_body or "", re.M | re.I)
     return bool(m and re.search(r"\bgreen\b", m.group(1), re.I) and not re.search(r"\bred\b", m.group(1), re.I))
@@ -681,7 +776,7 @@ class Ctx:
 
     def pr(self, n: int) -> dict:
         return self.r.json(["gh", "pr", "view", str(n), "--json",
-                            "number,title,body,comments,headRefName,headRefOid,baseRefName,state,mergeCommit"])
+                            "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit"])
 
     def comment(self, kind: str, n: int, keyword: str, body: str = ""):
         text = format_comment(keyword, body, self.need_sig())
@@ -1178,7 +1273,10 @@ def cmd_review(ctx, a):
         if not pr["headRefOid"].startswith(given):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
-        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{read_file(a.file)}")
+        body = read_file(a.file)
+        if a.owner:
+            body = f"{body}\n\nOwner: \"{a.owner}\""
+        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{body}")
         print(f"Approved PR #{a.number} at {pr['headRefOid'][:7]}")
         return 0
     body = read_file(a.file)
@@ -1379,8 +1477,9 @@ def cmd_merge(ctx, a):
     done = pr["state"] == "MERGED"
     base_merged = ""
     base, head = pr["baseRefName"], pr["headRefName"]
+    files = pr_files(ctx, pr)
     if not done:
-        problems = lint_pr(pr["body"], head)
+        problems = lint_pr(pr["body"], head, files)
         if problems:
             report(problems, f"PR #{a.number}")
             raise ContractError("PR body doesn't match the contract")
@@ -1400,6 +1499,16 @@ def cmd_merge(ctx, a):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
                                 "tickets filed, or 'none found'")
+    if not done:
+        matched, manifests = review_file_groups(ctx, files)
+        if matched or manifests:
+            if not owner_approval(pr, pr_head_time(ctx, pr)):
+                names = ", ".join(sorted(set(matched + manifests)))
+                raise ContractError(
+                    f"PR #{a.number} changes owner-review files ({names}); it needs an owner approval "
+                    "after its latest head: an unsigned comment starting 'Approved', or "
+                    "`ticket.py review <pr> approved --head <sha> --owner \"<their words>\"`. "
+                    "Batches need it too")
     if a.batch:
         if not base.startswith("batch/"):
             raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
@@ -1571,7 +1680,11 @@ def cmd_close(ctx, a):
         elif ttype == "decision":
             if not a.answer:
                 raise ContractError("A decision closes on the owner's answer: --answer <comment URL>")
-            note = f"Decided: {a.answer}"
+            words = getattr(a, "owner", None)
+            if door_field(issue["body"]) == "one-way" and not owner_answer_ok(a.answer, issue["comments"], words):
+                raise ContractError("A one-way decision needs the owner's answer: --answer <comment URL> "
+                                    "for an unsigned comment, or --owner \"<their words>\"")
+            note = f"Decided: {a.answer}" + (f"\nOwner: \"{words}\"" if words else "")
         elif ttype == "research":
             if not a.findings:
                 raise ContractError("Research closes on its findings: --findings <link>")
@@ -1586,6 +1699,29 @@ def cmd_close(ctx, a):
         ctx.comment("issue", a.number, "Closed", note)
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
+    return 0
+
+
+def cmd_decide(ctx, a):
+    """A two-way decision: the orchestrator records its reasoning and closes the ticket."""
+    ctx.need_role("orchestrator", "decide")
+    issue = ctx.issue(a.number)
+    if issue["state"] != "OPEN":
+        raise ContractError(f"#{a.number} isn't open")
+    if ticket_type(issue["body"]) != "decision":
+        raise ContractError(f"#{a.number} isn't a decision ticket")
+    if door_field(issue["body"]) != "two-way":
+        raise ContractError(f"#{a.number} is one-way: only the owner's answer closes it")
+    body = read_file(a.file)
+    problems = decision_note_problems(body)
+    if problems:
+        report(problems, f"Decided note for #{a.number}")
+        raise ContractError("A two-way decision needs its choice, evidence and how to undo it")
+    ctx.comment("issue", a.number, KW_DECIDED, body)
+    cmd_close(ctx, argparse.Namespace(number=a.number, reason="completed", commit=None,
+                                      answer="Decided note above", findings=None, note=None,
+                                      owner=None, skip_note=False))
+    print(f"Decided #{a.number} and closed it")
     return 0
 
 
@@ -1818,6 +1954,14 @@ def owner_answered(comments: list[dict]) -> bool:
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
 
 
+def owner_answer_ok(answer: str, comments: list[dict], words: str | None = None) -> bool:
+    """A one-way decision's --answer is a comment URL for the owner's word: the
+    comment is unsigned, or the orchestrator quotes the owner with --owner."""
+    if not COMMENT_URL.search(answer or ""):
+        return False
+    return bool(words and words.strip()) or owner_answered(comments)
+
+
 LIST_COMMENTS_CAP = 100     # a gh list's `--json comments` holds at most the last 100
 
 
@@ -1928,6 +2072,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         if valid_approval(p, author_may_approve=is_aggregate(p["headRefName"])):
             return f"Merge PR #{p['number']}: `ticket.py merge {p['number']}` (steps/review.md)."
         return f"Review PR #{p['number']} ({p['title']}): steps/review.md."
+    for i in issues:
+        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
+            return (f"Decide #{i['number']} ({i['title']}): steps/decisions.md, then "
+                    f"`ticket.py decide {i['number']} --file <choice, evidence, undo>`.")
     for i in issues:
         if st(i) in OWNER_STATES and owner_answered(i["comments"]):
             return f"#{i['number']} has an unsigned reply, likely the owner's: steps/decisions.md."
@@ -2068,6 +2216,9 @@ def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
             owner.append(f"#{i['number']}")
         elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
             flight.append(f"#{i['number']} {s or 'in a batch'}")
+    for i in issues:
+        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
+            owner.append(f"#{i['number']}")
     owner += [f"PR #{p['number']} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
     return {"flight": flight, "owner": sorted(set(owner))}
 
@@ -2183,6 +2334,117 @@ def cmd_status(ctx, a):
             if waiting:
                 extra += " (blocked by " + ", ".join(f"#{b}" for b in waiting) + ")"
             print(f"  #{i['number']} {i['title']}{extra}")
+    return 0
+
+
+def report_last(ctx, spec: int | None) -> str:
+    """Time of the orchestrator's last Report note, on the spec or anywhere."""
+    rows = ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300",
+                       "--json", "number,comments"]) or []
+    times = []
+    for row in rows:
+        n = row.get("number")
+        if not isinstance(n, int) or spec and n != spec:
+            continue
+        full = ctx.issue(n) if comments_truncated(row) else row
+        times += [c["createdAt"] for c in keyword_comments(full.get("comments"), "Report", by=ctx.orch)]
+    return max(times, default="")
+
+
+def verify_receipt_line(body: str) -> str:
+    """The verify line a Landed or Completed note carries, if any."""
+    m = re.search(r"(Verify: pass[^\n]*|verify passed with[^\n]*)", body or "")
+    return m.group(1).strip() if m else ""
+
+
+def report_merged(ctx, since: str, spec: int | None, repo: str):
+    """Merged PRs since the last Report, with each verify receipt from its ticket."""
+    print("## Merged since the last Report")
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
+                      "number,title,body,comments,headRefName,mergedAt"]) or []
+    receipts = {}
+    for i in ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300",
+                         "--json", "number,comments"]) or []:
+        for kw in (KW_LANDED, "Completed"):
+            for c in keyword_comments(i["comments"], kw):
+                m = re.search(r"PR #(\d+) merged", c["body"])
+                line = verify_receipt_line(c["body"])
+                if m and line:
+                    receipts[int(m.group(1))] = line
+    for p in sorted(prs, key=lambda p: p.get("mergedAt") or ""):
+        if (p.get("mergedAt") or "") <= since or spec and not re.search(
+                rf"^\s*Part of\s+#{spec}\b", strip_comments(p.get("body") or ""), re.M | re.I):
+            continue
+        print(f"- PR #{p['number']} {p['title']} — {repo}/pull/{p['number']}")
+        line = verify_receipt_line(" ".join(c["body"] for c in p.get("comments") or [])) \
+            or receipts.get(p["number"], "")
+        if line:
+            print(f"  {line}")
+
+
+def report_open(ctx, spec: int | None) -> list[dict]:
+    """Open work grouped by status; the same list feeds 'waiting on you'."""
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                         "number,title,body,labels,comments,state,createdAt"]) or []
+    if spec:
+        issues = [i for i in issues if i["number"] == spec or parent_of(i["body"]) == spec]
+    print("\n## Open work")
+    groups: dict[str, list[str]] = {}
+    for i in issues:
+        names = label_names(i["labels"])
+        key = "spec" if "spec" in names else (status_of(names, ctx.labels) or ["no status"])[0]
+        groups.setdefault(key, []).append(f"#{i['number']}")
+    for key in sorted(groups):
+        print(f"{key} ({len(groups[key])}): {', '.join(groups[key])}")
+    return issues
+
+
+def report_waiting(ctx, issues: list[dict]):
+    """One-way decisions, owner-review PRs and stuck tickets: only the owner moves them."""
+    print("\n## Waiting on you")
+    waiting = []
+    for i in issues:
+        statuses = status_of(i["labels"], ctx.labels)
+        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
+            waiting.append(f"#{i['number']} one-way decision: {i['title']}")
+        elif any(s in OWNER_STATES for s in statuses):
+            waiting.append(f"#{i['number']} stuck ({statuses[0]}): {i['title']}")
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                      "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]) or []
+    for p in prs:
+        matched, manifests = review_file_groups(ctx, pr_files(ctx, p))
+        if (matched or manifests) and not owner_approval(p, pr_head_time(ctx, p)):
+            waiting.append(f"PR #{p['number']} waits on approval: {', '.join(matched + manifests)}")
+    print("\n".join(f"- {w}" for w in waiting) or "- none")
+
+
+def report_decided(ctx, since: str, spec: int | None, repo: str):
+    """Two-way decisions the orchestrator made since the last Report."""
+    print("\n## Decided without you")
+    rows = []
+    for i in ctx.r.json(["gh", "issue", "list", "--state", "all", "--limit", "300", "--json",
+                         "number,body,comments"]) or []:
+        if spec and parent_of(i["body"]) != spec or door_field(i["body"]) != "two-way":
+            continue
+        for c in keyword_comments(i["comments"], KW_DECIDED, by=ctx.orch):
+            if c["createdAt"] <= since:
+                continue
+            choice = next((l.strip() for l in c["body"].splitlines()
+                           if re.match(r"^\s*Choice:\s*\S", l, re.I)), first_line(c["body"]))
+            rows.append((c["createdAt"], f"- {choice} — {repo}/issues/{i['number']}"))
+    for _, line in sorted(rows):
+        print(line)
+    if not rows:
+        print("- none")
+
+
+def cmd_report(ctx, a):
+    """The factual part of a report from GitHub; the agent adds only the narrative."""
+    ctx.need_role("orchestrator", "report")
+    spec, since, repo = a.spec, report_last(ctx, a.spec), ctx.repo()
+    report_merged(ctx, since, spec, repo)
+    report_waiting(ctx, report_open(ctx, spec))
+    report_decided(ctx, since, spec, repo)
     return 0
 
 
@@ -2637,6 +2899,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int); s.add_argument("action", choices=["start", "approved", "changes"])
     s.add_argument("--file")
     s.add_argument("--head", help="for approved: the commit SHA you read (7+ characters)")
+    s.add_argument("--owner", help="for approved on an owner-review PR: the owner's words")
     s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("merge", help="merge a PR under the contract's rules")
@@ -2647,7 +2910,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int)
     s.add_argument("--reason", required=True, choices=["completed", "not-planned", "duplicate", "wontfix"])
     s.add_argument("--commit"); s.add_argument("--answer"); s.add_argument("--findings"); s.add_argument("--note")
+    s.add_argument("--owner", help="the owner's words, when closing a one-way decision")
     s.set_defaults(fn=cmd_close)
+
+    s = sub.add_parser("decide", help="orchestrator decides a two-way ticket and closes it")
+    s.add_argument("number", type=int); s.add_argument("--file", required=True)
+    s.set_defaults(fn=cmd_decide)
 
     s = sub.add_parser("note", help="post a signed note (reports, decisions, ladder starts)")
     s.add_argument("number", type=int); s.add_argument("--keyword", default="Note")
@@ -2673,6 +2941,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--note"); s.set_defaults(fn=cmd_batch)
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("report", help="print the factual part of a report from GitHub")
+    s.add_argument("--spec", type=int, help="limit to one spec's tickets and PRs")
+    s.set_defaults(fn=cmd_report)
 
     s = sub.add_parser("next", help="the one job that is this role's turn (prints nothing if none)")
     s.add_argument("--role", required=True, choices=["implementer", "orchestrator", "owner"])
