@@ -48,6 +48,30 @@ def merged_pr_heads(ctx) -> dict[str, set[str]]:
     return heads
 
 
+def pr_states(ctx) -> dict[str, set[str]]:
+    """Head branch -> the states (OPEN, MERGED, CLOSED) of every PR it has had."""
+    prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=300),
+                           ["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", "headRefName,state"])
+    states: dict[str, set[str]] = {}
+    for p in prs:
+        states.setdefault(p["headRefName"], set()).add((p.get("state") or "").upper())
+    return states
+
+
+def abandoned_reason(ctx, branch: str, states: dict[str, set[str]]) -> str | None:
+    """A ticket branch whose ticket closed as not planned, and whose PRs (if any) all closed unmerged."""
+    m = re.match(r"ticket/(\d+)-", branch)
+    if not m or not states.get(branch, {"CLOSED"}) <= {"CLOSED"}:
+        return None
+    try:
+        issue = ctx.issue(int(m.group(1)))
+    except ContractError:
+        return None
+    if (issue.get("state") or "").upper() == "CLOSED" and (issue.get("stateReason") or "").upper() == "NOT_PLANNED":
+        return f"ticket #{m.group(1)} was closed as not planned"
+    return None
+
+
 def base_branches(ctx, branch: str) -> list[str]:
     """main, plus the branch a ticket branch was cut from when its ticket says so."""
     bases = [ctx.main]
@@ -141,7 +165,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     rows = worktrees(ctx)
     code, top = _git(ctx, "rev-parse", "--show-toplevel")
     here = Path(top.strip()).resolve() if code == 0 and top.strip() else Path(ctx.root).resolve()
-    pr_heads = merged_pr_heads(ctx)
+    pr_heads, states = merged_pr_heads(ctx), pr_states(ctx)
     removed, skipped, lines = [], [], []
 
     def skip(row, why):
@@ -155,7 +179,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
             skip(row, "detached HEAD, no branch to judge")
         elif row["branch"] == ctx.main:
             skip(row, f"it holds {ctx.main}")
-        elif not (why := merged_reason(ctx, row, pr_heads)):
+        elif not (why := merged_reason(ctx, row, pr_heads) or abandoned_reason(ctx, row["branch"], states)):
             continue                                       # unmerged work: left alone, not news
         else:
             plan = leftovers(ctx, row["path"], rows[0]["path"])
@@ -187,6 +211,10 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
                 else:
                     removed.append(row["path"])
                     lines.append(f"  removed {row['path']} ({row['branch']}: {why})")
+                    if "not planned" in why:                   # git decides whether the unmerged branch may go
+                        code, out = _git(ctx, "branch", "-d", row["branch"])
+                        lines.append(f"  deleted branch {row['branch']}" if code == 0 else
+                                     f"  kept branch {row['branch']}: git won't delete it safely ({out.strip().splitlines()[0]})")
     if not dry:
         ctx.r.run(["git", "worktree", "prune"], write=True, check=False)
     return removed, skipped, lines

@@ -7,7 +7,7 @@ from .model import (
     CLOSE_ON_MAIN, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_BATCH, KW_CHANGES, NOTE_KEYWORDS,
     RESERVED, SETUP_PREFIX, active_claim, batch_target_before, closing_refs, field, first_line,
     is_aggregate, is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now,
-    parse_signature, role_of, status_of, ticket_type, to_time,
+    parent_of, parse_signature, role_of, status_of, ticket_type, to_time,
 )
 from .approval import approved_heads, pr_author_role
 from .merge import own_change_ids
@@ -157,6 +157,21 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     return out + audit_base_merged(pr, runner)
 
 
+def audit_closed_specs(issues: list[dict]) -> list[tuple[str, str]]:
+    """A spec closed as completed with a ticket still open under it: it closes when done, not before."""
+    out = []
+    for spec in issues:
+        if "spec" not in label_names(spec.get("labels")) or spec.get("state", "OPEN").upper() == "OPEN" \
+                or (spec.get("stateReason") or "").upper() != "COMPLETED":
+            continue
+        open_ = [i["number"] for i in issues if i.get("state", "OPEN").upper() == "OPEN"
+                 and "spec" not in label_names(i.get("labels")) and parent_of(i.get("body", "")) == spec["number"]]
+        if open_:
+            out.append(("spec-closed-with-open-tickets",
+                        f"spec #{spec['number']} is closed but #{', #'.join(map(str, open_))} still open under it"))
+    return out
+
+
 def summarise(violations: list[tuple[str, str]]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for check, _ in violations:
@@ -182,6 +197,7 @@ def cmd_audit(ctx, a):
         found += audit_issue(i, ctx.labels, at, events, ctx.orch)
     for p in prs:
         found += audit_pr(p, by_number, ctx.main, ctx.orch, ctx.r)
+    found += audit_closed_specs(issues)
     counts = summarise(found)
     print(f"Audit of {len(issues)} issues and {len(prs)} PRs: {len(found)} violation(s)")
     for check, count in sorted(counts.items()):

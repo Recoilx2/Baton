@@ -145,7 +145,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         return None
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
-    duty = housekeeping_due(ctx, issues)
+    issues_and_shipped = issues + shipped_closed_specs(ctx, issues)     # closing a spec must not lose its duties
+    duty = housekeeping_due(ctx, issues_and_shipped)
     if duty:                                        # first: it unblocks stale claims
         return duty
     job = batch_end_job(ctx, issues, by_n)
@@ -184,7 +185,29 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     survey = survey_due(ctx)
     if survey:
         return survey
-    return retro_due(ctx, issues) or restart_due(ctx, issues)
+    return retro_due(ctx, issues_and_shipped) or restart_due(ctx, issues_and_shipped)
+
+
+def shipped_closed_specs(ctx, issues: list[dict]) -> list[dict]:
+    """Specs `ticket.py` closed when they shipped, while a duty on them is still due: their last Shipped
+    note has no later Retro, or is newer than the latest Housekeeping note. Only closed specs the
+    orchestrator signed a Closed note on count, so specs the owner closed earlier stay out."""
+    rows = ctx.mirror_or_gh(lambda m: m.issues("closed", label="spec", limit=100),
+                            ["gh", "issue", "list", "--state", "closed", "--label", "spec", "--limit", "100",
+                             "--json", "number,title,body,labels,comments,state,createdAt"])
+    rows = [r for r in rows if keyword_comments(r["comments"], "Closed", by=ctx.orch)]
+    if not rows:
+        return []
+    housekept = max((c["createdAt"] for i in issues + rows for c in
+                     keyword_comments(i["comments"], KW_HOUSEKEEPING, by=ctx.orch)), default="")
+    out = []
+    for r in rows:
+        shipped = keyword_comments(r["comments"], KW_SHIPPED)
+        retros = keyword_comments(r["comments"], KW_RETRO)
+        if shipped and (not retros or retros[-1]["createdAt"] <= shipped[-1]["createdAt"]
+                        or shipped[-1]["createdAt"] > housekept):
+            out.append(r)
+    return sorted(out, key=lambda i: i["number"])
 
 
 def housekeeping_due(ctx, issues: list[dict]) -> str | None:

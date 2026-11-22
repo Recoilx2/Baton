@@ -14,7 +14,9 @@ from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval
 from .github import report
 from .verify import passing_receipt, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
-from .decisions import close_landed, close_landed_on_main, unblock_dependants
+from .decisions import (
+    close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under, unblock_dependants,
+)
 
 
 def landing_recorded(issue: dict, n: int) -> bool:
@@ -39,10 +41,7 @@ def spec_branch_in_use(ctx, branch: str, spec: int | None) -> str:
                            ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"])
     if any(p.get("baseRefName") == branch for p in prs):
         return "open PRs still use it as their base"
-    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
-                              ["gh", "issue", "list", "--state", "open", "--limit", "300",
-                               "--json", "number,body,comments"])
-    if any(ctx.spec_branch(i) == branch for i in issues):
+    if open_tickets_under(ctx, branch, spec):
         return f"spec #{spec} still has open tickets" if spec else "open tickets still use it"
     return ""
 
@@ -276,6 +275,8 @@ def cmd_merge(ctx, a):
     if base == ctx.main:
         close_landed(ctx)
         close_landed_on_main(ctx, refs, sha)
+        if spec and head.startswith("spec/"):
+            close_spec_if_done(ctx, int(spec.group(1)), pr)
     print(note)
     return 0
 

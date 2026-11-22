@@ -399,6 +399,9 @@ class FakeGitHubRunner(ticket.Runner):
                           "state": "OPEN", "headRefName": head, "baseRefName": base,
                           "comments": [], "mergeCommit": None, "mergedAt": None, "createdAt": g.iso()}
             return f"https://github.com/o/demo/pull/{n}\n"
+        if verb == "close":
+            g.tick(); g.items[int(rest[0])]["state"] = "CLOSED"
+            return ""
         if verb == "checks":
             return json.dumps(g.checks.get(int(rest[0]), []))
         if verb == "diff":

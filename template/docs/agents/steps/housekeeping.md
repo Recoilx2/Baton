@@ -22,7 +22,8 @@
    - blocker edges onto landed tickets;
    - leftover branches, after `ticket.py tidy` has cleared worktrees, ticket
      dirs, receipts and relay logs;
-   - `prototype/*` and `research/*` branches whose ticket has closed.
+   - `prototype/*` and `research/*` branches whose ticket has closed;
+   - specs whose ship PR merged but are still open: `ticket.py close <spec> --reason completed`.
 5. Re-ask: everything still waiting on the owner (`ticket.py next --role
    owner`) goes in the next report, oldest first.
 6. Propose deleting rules that haven't fired across the last several merged
