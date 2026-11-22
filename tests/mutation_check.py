@@ -327,7 +327,7 @@ MUTATIONS = [
     ("children_of counts numbers inside a title", TL + "model.py", r're.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)', r're.findall(r"#(\d+)", section)'),
     ("new accepts a parent its body doesn't name", TL + "tickets.py", "    if a.parent is not None and not a.label and parent_of(body) != a.parent:", "    if False:"),
     ("restart forgets Reports on closed specs", TL + "nextjob.py", "    reports += [c[\"createdAt\"] for i in closed_specs", "    reports += [c[\"createdAt\"] for i in []"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.0", "Contract-Version: 6.16"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.1", "Contract-Version: 7.0"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -366,7 +366,8 @@ MUTATIONS = [
     ("survey wants no node", S, 'item(node and npx, "Playwright extra (node and npx)"', 'item(True, "Playwright extra (node and npx)"'),
     ("survey accepts uv alone for Serena", S, 'runner = which("serena") or which("uvx") or which("uv")', 'runner = which("serena")'),
     ("survey command unreachable", S, '    if a.cmd == "survey":\n        return cmd_survey(a)', '    if a.cmd == "survey":\n        return 1'),
-    ("setup skill skips the survey", "setup/SKILL.md", "`python3 <path-to-baton>/template/tools/agents/setup.py survey`", "`python3 <path-to-baton>/template/tools/agents/setup.py check`"),
+    ("setup skill skips the survey", "skills/bt-setup/SKILL.md", "`python3 <path-to-baton>/template/tools/agents/setup.py survey`", "`python3 <path-to-baton>/template/tools/agents/setup.py check`"),
+    ("baton home never refreshed", "skills/bt-setup/SKILL.md", '`git -C "$BATON_HOME" pull --ff-only`', '`git -C "$BATON_HOME" status`'),
     ("setup report drops the Machine line", "template/docs/agents/templates/report.md", "**Machine:**", "**Hardware:**"),
     ("relay loop unreachable", L, '"approved-batch-two-harness": "relay"', '"approved-batch-two-harness": "batch"'),
     # review fixes: shared parser and command rule, smoke requirement, session limit
@@ -466,7 +467,7 @@ MUTATIONS += [
     ("setup report drops the fresh-session line", RP,
      '**Next:** open a fresh interactive session as orchestrator: `AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>`',
      '**Next:** carry on in this session: `AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>`'),
-    ("README setup is not a throwaway session", "README.md", "That session is the **setup session**, a throwaway:", "That session is the **setup session**:"),
+    ("README setup is not a throwaway session", "README.md", "is the **setup session**, a throwaway.", "is the **setup session**."),
     ("project.json has no harness_commands", P, '  "harness_commands": {},\n', ""),
     ("project.md loses the Smoke test results section", PM, "## Smoke test results\n", "## Smoke results\n"),
     ("Claude profile calls RTK available", HC, "- needs: a hook. Unavailable where hooks are managed-only (project hooks never run).", "- needs: a hook."),

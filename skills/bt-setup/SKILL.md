@@ -7,6 +7,23 @@ description: Set Baton up in a project, or re-run setup when the harness lineup 
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
+## Baton home
+
+Everything below calls the Baton checkout `<path-to-baton>`. Find it first:
+
+- If this file sits inside a Baton checkout (two folders up has `template/` and
+  `skills/bt-setup/`), that checkout is `<path-to-baton>`.
+- Otherwise `BATON_HOME` is `${BATON_HOME:-~/.cache/baton}`. If it is absent:
+  `gh repo clone "${BATON_REPO:-Recoilx2/baton}" "$BATON_HOME"`. If it exists:
+  `git -C "$BATON_HOME" pull --ff-only`. If that fails (local changes, no
+  network), report it and stop. `<path-to-baton>` is `$BATON_HOME`.
+
+If `docs/agents/.contract-manifest.json` already exists, this is an update:
+refresh as above, then run `python3 tools/agents/setup.py sync --master
+<path-to-baton>` in the project and follow its output (a MAJOR update waits
+for the owner's answer; re-run with `--accept-major`). Put the result in a
+`setup/sync-<version>` PR, then do step 7's last two bullets. Skip steps 1 to 6.
+
 ## 1. Survey the machine
 
 Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` first. It is
