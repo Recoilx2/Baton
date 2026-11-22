@@ -441,7 +441,83 @@ class Tidy(Sim):
         out = self.tidy()
         self.assertTrue(wt.exists())
         self.assertIn("worktrees: removed 0, skipped 1", out)
-        self.assertIn("uncommitted changes", out)
+        self.assertIn("scratch.txt", out)
+
+    # -- files git can't bring back -----------------------------------------
+    def merged_wt(self, name="feat/x"):
+        wt = self.wt(name)
+        self.land(name)
+        return wt
+
+    def put(self, wt, rel, text="data"):
+        f = wt / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    def test_ignored_files_keep_the_worktree(self):
+        wt = self.merged_wt()
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        (self.root / ".git/info/exclude").write_text(".env\n.work/\n")
+        for rel in (".env", ".work/paid-runs/7-x.log", ".work/tickets/1/handoff.md"):
+            self.put(wt, rel)
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn(".env", out)
+        self.assertTrue((wt / ".work/paid-runs/7-x.log").exists())
+
+    def test_untracked_files_hidden_by_config_keep_the_worktree(self):
+        wt = self.merged_wt()
+        run_git("config", "status.showUntrackedFiles", "no", cwd=self.root)
+        run_git("config", "status.showUntrackedFiles", "no", cwd=wt)
+        self.put(wt, "precious.txt")
+        out = self.tidy()
+        self.assertTrue((wt / "precious.txt").exists())
+        self.assertIn("precious.txt", out)
+
+    def test_paid_run_logs_move_to_the_main_worktree_before_removal(self):
+        wt = self.merged_wt()
+        self.put(wt, ".work/paid-runs/7-x.log", "evidence")
+        out = self.tidy()
+        self.assertFalse(wt.exists())
+        self.assertEqual((self.root / ".work/paid-runs/7-x.log").read_text(), "evidence")
+        self.assertIn("worktrees: removed 1", out)
+
+    def test_a_paid_run_log_name_clash_skips_the_worktree_and_overwrites_nothing(self):
+        wt = self.merged_wt()
+        self.put(wt, ".work/paid-runs/7-x.log", "new")
+        self.put(self.root, ".work/paid-runs/7-x.log", "old")
+        self.tidy()
+        self.assertTrue((wt / ".work/paid-runs/7-x.log").exists())
+        self.assertEqual((self.root / ".work/paid-runs/7-x.log").read_text(), "old")
+
+    def test_disposable_leftovers_do_not_stop_removal(self):
+        wt = self.merged_wt()
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.g.items[1]["state"] = "CLOSED"
+        self.put(wt, ".work/tickets/1/body.md")
+        self.put(wt, ".work/jobs/a.log")
+        self.put(wt, "pkg/__pycache__/m.cpython-312.pyc")
+        self.put(wt, "stray.pyc")
+        self.tidy()
+        self.assertFalse(wt.exists())
+
+    def test_a_modified_tracked_file_keeps_the_worktree_even_where_the_name_looks_disposable(self):
+        wt = self.wt("feat/x")
+        self.put(wt, "fixture.pyc", "v1")
+        run_git("add", "-A", cwd=wt); run_git("commit", "-q", "-m", "pyc", cwd=wt)
+        self.land("feat/x")
+        self.put(wt, "fixture.pyc", "v2")
+        self.tidy()
+        self.assertEqual((wt / "fixture.pyc").read_text(), "v2")
+
+    def test_an_open_tickets_dir_keeps_the_worktree(self):
+        wt = self.merged_wt()
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.put(wt, ".work/tickets/1/handoff.md")
+        self.tidy()
+        self.assertTrue((wt / ".work/tickets/1/handoff.md").exists())
 
     def test_removal_never_forces(self):
         self.wt("feat/a"); self.land("feat/a")
@@ -506,6 +582,24 @@ class Tidy(Sim):
         left = {p.stem for p in (self.root / ".git/baton/receipts").glob("*.json")}
         self.assertEqual(left, {tip})
         self.assertIn("verify receipts: removed 2", out)
+
+    def test_a_receipt_for_a_commit_a_tag_or_detached_worktree_reaches_stays(self):
+        def orphan(name):
+            run_git("checkout", "-q", "-b", name, cwd=self.root)
+            (self.root / f"{name}.txt").write_text(name)
+            run_git("add", "-A", cwd=self.root); run_git("commit", "-q", "-m", name, cwd=self.root)
+            sha = run_git("rev-parse", "HEAD", cwd=self.root)
+            run_git("checkout", "-q", "main", cwd=self.root)
+            run_git("branch", "-q", "-D", name, cwd=self.root)
+            return sha
+        tagged, detached, gone = orphan("t1"), orphan("t2"), orphan("t3")
+        run_git("tag", "keepme", tagged, cwd=self.root)
+        run_git("worktree", "add", "-q", "--detach", str(self.tmp / "det"), detached, cwd=self.root)
+        for sha in (tagged, detached, gone):
+            self.receipt(sha)
+        self.tidy()
+        left = {p.stem for p in (self.root / ".git/baton/receipts").glob("*.json")}
+        self.assertEqual(left, {tagged, detached})
 
     def test_relay_logs_keep_the_newest_n_per_identity_and_paid_runs_stay(self):
         relay = self.root / ".work" / "relay" / "implementer"

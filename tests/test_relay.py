@@ -808,10 +808,10 @@ class RelayLoop(RelayBase):
         files = relay.Files(self.proj, "implementer#1")
         files.prune()
         logs = sorted(p.name for p in wd.glob("*.log") if p.name != "relay.log")
-        self.assertEqual(len(logs), 50)
+        self.assertEqual(len(logs), 20)
         self.assertIn("1000.log", logs)
         self.assertNotIn("001.log", logs)
-        self.assertEqual(len(list(wd.glob("*.md"))), 50)
+        self.assertEqual(len(list(wd.glob("*.md"))), 20)
 
 
 SPEC_BRANCH_NAME = "spec/1-chapters-from-units"

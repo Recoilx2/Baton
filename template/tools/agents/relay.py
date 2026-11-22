@@ -53,10 +53,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
 import setup as project_setup   # noqa: E402  (one parser for Extras, one rule for command templates)
 import ticket   # noqa: E402
+from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
 
 STOPPED, REFUSED, HALTED = 0, 2, 3
 LOG_DEFAULT, LOG_CAP = 20, 100
-KEEP_LOGS = 50              # session prompts and logs kept per identity
 FAILURES_TO_HALT = 2
 SESSION_LIMIT = "8h"        # safety timeout for one session; plumbing, not a process rule
 KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
@@ -155,14 +155,9 @@ class Files:
         seqs = [int(m.group(1)) for p in self.work.glob("*.md") if (m := re.fullmatch(r"(\d+)\.md", p.name))]
         return f"{max(seqs, default=0) + 1:03d}"
 
-    def prune(self):
-        """Keep the newest KEEP_LOGS sessions, prompts and logs alike; the
-        relay's own log is not a session log."""
-        for pattern in ("*.md", "*.log"):
-            old = sorted((p for p in self.work.glob(pattern) if p.name != "relay.log"),
-                         key=lambda p: int(p.stem) if p.stem.isdigit() else -1)
-            for p in old[:-KEEP_LOGS]:
-                p.unlink(missing_ok=True)
+    def prune(self, keep: int = KEEP_SESSION_LOGS):
+        """Keep the newest sessions, prompts and logs alike (the same rule `ticket.py tidy` applies)."""
+        prune_sessions(self.work, keep)
 
 
 # --------------------------------------------------------------------------
