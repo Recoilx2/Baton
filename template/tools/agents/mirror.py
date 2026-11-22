@@ -272,8 +272,9 @@ def comment_id(comment: dict) -> int:
 
 
 def gh_comment(c: dict) -> dict:
-    """REST comment → the shape ticket.py reads (`createdAt`, `body`)."""
-    return {"body": c.get("body") or "", "createdAt": c.get("created_at") or c.get("updated_at") or ""}
+    """REST comment → the shape ticket.py reads (`createdAt`, `body`, `url`)."""
+    return {"body": c.get("body") or "", "createdAt": c.get("created_at") or c.get("updated_at") or "",
+            "url": c.get("html_url") or ""}
 
 
 def gh_issue(row: dict, comments: list[dict]) -> dict:
