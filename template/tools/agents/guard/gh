@@ -33,10 +33,13 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
           "ready-for-human", "landed-on-integration", "spec"}
 
 GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}
+ROOT = Path(__file__).resolve().parents[3]       # the project root: <root>/tools/agents/guard/gh
+FLAG_VALUE_MSG = "a flag's value looks like a flag; pass values plainly"
+ALIASES = {"ls": "list", "co": "checkout"}       # gh's built-in aliases of the reads below
 # Read-only gh: group -> verbs (None: every subcommand of the group reads).
 # `pr checkout` and `repo clone` only change local git; `run download` only writes local files.
 READS = {"pr": {"view", "list", "status", "diff", "checks", "checkout"}, "issue": {"view", "list", "status"},
-         "repo": {"view", "clone"}, "auth": {"status"}, "run": {"view", "list", "watch", "download"},
+         "repo": {"view", "clone", "list"}, "auth": {"status"}, "run": {"view", "list", "watch", "download"},
          "label": {"list"}, "workflow": {"view", "list"}, "release": {"view", "list"},
          "search": None, "browse": None, "status": None}
 # gh api flags that take a value; the value (e.g. "Accept: application/vnd...") isn't the path.
@@ -71,7 +74,8 @@ STATUS_EDIT = "change status with `ticket.py claim|handoff|set` (label and comme
 
 
 def strip_globals(argv: list[str]) -> list[str]:
-    """Drop gh's global flags (-R owner/repo, --repo=...) so matching sees the command."""
+    """Drop gh's global flags (-R owner/repo, --repo=...) so the call log sees the command.
+    Logging only: the guard's own decisions parse flags value-aware (`parse_flags`)."""
     out, skip = [], False
     for a in argv:
         if skip:
@@ -86,44 +90,91 @@ def strip_globals(argv: list[str]) -> list[str]:
     return out
 
 
+class Refuse(Exception):
+    """Raised while parsing: the command is refused with this message."""
+
+
+def _one_flag(args: list[str], i: int, value_flags: set[str]) -> tuple[list[tuple[str, str | None]], int]:
+    """Read the flag token at args[i] (pflag syntax: `--flag value`, `--flag=value`, `-fvalue`, `-f value`,
+    clusters like `-cbvalue`). A flag outside `value_flags` takes no value; a value-taking flag ends its
+    cluster. A separate value token that starts with "-" (a bare "-" excepted) is refused: it is almost
+    certainly the next flag, and reading it as a value would hide that flag from every check."""
+    flags: list[tuple[str, str | None]] = []
+    a = args[i]
+    i += 1
+
+    def next_value() -> str | None:
+        nonlocal i
+        if i >= len(args):
+            return None
+        value = args[i]
+        if value.startswith("-") and value != "-":
+            raise Refuse(FLAG_VALUE_MSG)
+        i += 1
+        return value
+
+    if a.startswith("--"):
+        name, eq, val = a.partition("=")
+        flags.append((name, val if eq else (next_value() if name in value_flags else None)))
+        return flags, i
+    j = 1
+    while j < len(a):
+        flag = "-" + a[j]
+        j += 1
+        if flag in value_flags:
+            rest = a[j:]
+            if rest.startswith("="):
+                rest = rest[1:]
+            elif not rest:
+                rest = next_value()
+            flags.append((flag, rest))
+            break
+        flags.append((flag, None))
+    return flags, i
+
+
+def _is_flag(a: str) -> bool:
+    return a.startswith("-") and len(a) > 1 and a != "--"
+
+
 def parse_flags(args: list[str], value_flags: set[str]) -> tuple[list[tuple[str, str | None]], list[str]]:
-    """(flag, value) pairs and positional words, reading gh's pflag syntax: `--flag value`,
-    `--flag=value`, `-fvalue`, `-f value`, and clusters like `-cbvalue`. A flag outside
-    `value_flags` takes no value; a value-taking flag ends its cluster."""
+    """(flag, value) pairs and positional words, left to right. gh's global value flags (-R, --repo,
+    --hostname) are ordinary value flags here, read in the same pass. Raises Refuse when a value-taking
+    flag is followed by a token that starts with "-"."""
+    value_flags = value_flags | GLOBAL_WITH_VALUE
     flags, words, i = [], [], 0
     while i < len(args):
-        a = args[i]
-        i += 1
-        if a == "--":
-            words += args[i:]
+        if args[i] == "--":
+            words += args[i + 1:]
             break
-        if a.startswith("--"):
-            name, eq, val = a.partition("=")
-            if eq:
-                flags.append((name, val))
-            elif name in value_flags and i < len(args):
-                flags.append((name, args[i]))
-                i += 1
-            else:
-                flags.append((name, None))
-        elif a.startswith("-") and len(a) > 1:
-            j = 1
-            while j < len(a):
-                flag = "-" + a[j]
-                j += 1
-                if flag in value_flags:
-                    rest = a[j:]
-                    if rest.startswith("="):
-                        rest = rest[1:]
-                    elif not rest and i < len(args):
-                        rest = args[i]
-                        i += 1
-                    flags.append((flag, rest))
-                    break
-                flags.append((flag, None))
+        if _is_flag(args[i]):
+            got, i = _one_flag(args, i, value_flags)
+            flags += got
         else:
-            words.append(a)
+            words.append(args[i])
+            i += 1
     return flags, words
+
+
+def locate(argv: list[str]) -> tuple[str, str, list[str], list[tuple[str, str | None]]]:
+    """(group, verb, the arguments after them, global flags read on the way). Only gh's global value
+    flags may come before the verb; any other flag there leaves the verb empty (so it is refused)."""
+    pre: list[tuple[str, str | None]] = []
+    words, i = [], 0
+    while i < len(argv) and len(words) < 2 and not (words and words[0] == "api"):
+        if _is_flag(argv[i]):
+            got, nxt = _one_flag(argv, i, GLOBAL_WITH_VALUE)
+            if any(f not in GLOBAL_WITH_VALUE for f, _ in got):
+                break
+            pre += got
+            i = nxt
+        elif argv[i] == "--":
+            break
+        else:
+            words.append(argv[i])
+            i += 1
+    words += [""] * (2 - len(words))
+    return words[0], words[1], argv[i:], pre
 
 
 def _labels(flags: list[tuple[str, str | None]], names: set[str]) -> set[str]:
@@ -173,6 +224,12 @@ def _graphql_has_write(fields: list[str], inputs: list[str | None]) -> bool:
     return False
 
 
+def _endpoint(word: str) -> str:
+    """The endpoint as gh resolves it: query and fragment dropped, scheme and host dropped, slashes trimmed."""
+    path = re.split(r"[?#]", word, maxsplit=1)[0].strip()
+    return re.sub(r"^[a-z][a-z0-9+.-]*://[^/]*", "", path, flags=re.I).strip("/")
+
+
 def _api_refusal(args: list[str]) -> str | None:
     flags, words = parse_flags(args, API_VALUE_FLAGS)
     method, fields, inputs = None, [], []
@@ -183,9 +240,10 @@ def _api_refusal(args: list[str]) -> str | None:
             fields.append(v or "")
         elif f == "--input":
             inputs.append(v)
-    # The endpoint as gh resolves it: query and fragment dropped, trailing slash dropped, case folded.
-    paths = [re.split(r"[?#]", w, maxsplit=1)[0].strip().rstrip("/") for w in words]
-    if any(p.lower().endswith("graphql") for p in paths):
+    if len(words) > 1:
+        return GENERIC                                  # gh api takes exactly one endpoint
+    paths = [w.split("?", 1)[0].split("#", 1)[0].strip().rstrip("/") for w in words]
+    if any(_endpoint(w).lower() == "graphql" for w in words):
         return GRAPHQL_MSG if _graphql_has_write(fields, inputs) else None
     if method == "GET" and not inputs:
         return None                                     # -f/-F become query parameters on a GET
@@ -200,9 +258,22 @@ def _api_refusal(args: list[str]) -> str | None:
     return API_MSG if API_WRITE_PATHS.search(path) else GENERIC
 
 
-def _repo_given(argv: list[str]) -> bool:
-    return any(a in ("-R", "--repo") or a.startswith("--repo=") or (a.startswith("-R") and len(a) > 2)
-               for a in argv)
+def master_repo() -> str | None:
+    """The master copy's `owner/name` from the install manifest, or None when it names none."""
+    try:
+        value = json.loads((ROOT / "docs/agents/.contract-manifest.json").read_text()).get("master_repo")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def _repo_ok(flags: list[tuple[str, str | None]]) -> bool:
+    """Was -R/--repo given a value, and (when the manifest names the master repo) is it that repo?"""
+    repos = [v or "" for f, v in flags if f in ("-R", "--repo")]
+    if not repos or not all(repos):
+        return False
+    master = master_repo()
+    return not master or all(r.lower() == master.lower() for r in repos)
 
 
 def _help_only(args: list[str]) -> bool:
@@ -213,13 +284,25 @@ def _help_only(args: list[str]) -> bool:
 def refusal(argv: list[str]) -> str | None:
     """Why this gh command is refused (the ticket.py command to use, or the contract's list), or None
     if it is a read or one of the raw writes the contract lists."""
-    args = strip_globals(argv)
-    if not args or _help_only(args):
+    try:
+        return _refusal(argv)
+    except Refuse as e:
+        return str(e)
+
+
+def _refusal(argv: list[str]) -> str | None:
+    if not argv or _help_only(argv):
         return None
-    group, verb, rest = args[0], args[1] if len(args) > 1 else "", args[2:]
+    group, verb, rest, pre = locate(argv)
     if group == "api":
-        return _api_refusal(args[1:])
+        return _api_refusal(rest)
+    if not group and not rest:
+        return None                                     # only global flags: gh prints its help
+    canon = ALIASES.get(verb)
+    if canon and READS.get(group) and canon in READS[group]:
+        verb = canon
     if group in READS and (READS[group] is None or verb in READS[group]):
+        parse_flags(rest, set())                        # a flag-looking value is refused here too
         return None
     if group == "pr" and verb == "create":
         flags, _ = parse_flags(rest, CREATE_VALUE_FLAGS)
@@ -230,14 +313,14 @@ def refusal(argv: list[str]) -> str | None:
         flags, _ = parse_flags(rest, CREATE_VALUE_FLAGS)
         if _labels(flags, {"-l", "--label"}) & STATUS:
             return "file tickets with `ticket.py new`; statuses come from `check --promote`"
-        if not _repo_given(argv):
+        if not _repo_ok(pre + flags):
             return "file tickets with `ticket.py new`; raw `gh issue create` is only for `-R <master_repo>` candidates"
         return None
     if group in ("pr", "issue") and verb == "edit":
         flags, _ = parse_flags(rest, BODY_FLAGS | EDIT_LABEL_FLAGS)
         if _labels(flags, EDIT_LABEL_FLAGS) & STATUS:
             return STATUS_EDIT
-        names = {f for f, _ in flags}
+        names = {f for f, _ in flags} - GLOBAL_WITH_VALUE
         allowed = BODY_FLAGS | (EDIT_LABEL_FLAGS if group == "issue" else set())
         if names <= allowed and _labels(flags, EDIT_LABEL_FLAGS) <= {"needs-triage"}:
             return None
