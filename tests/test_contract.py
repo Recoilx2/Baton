@@ -1439,6 +1439,7 @@ class MaintainingNumbers(unittest.TestCase):
 
 
 class MutationTargets(unittest.TestCase):
+    @unittest.skipIf(os.environ.get("BATON_MUTANT"), "inside a mutant its own target is changed")
     def test_every_break_finds_its_target_text_once(self):
         import mutation_check
         for name, rel, old, _new in mutation_check.MUTATIONS:

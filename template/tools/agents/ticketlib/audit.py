@@ -7,7 +7,7 @@ from .model import (
     CLOSE_ON_MAIN, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_BATCH, KW_CHANGES, NOTE_KEYWORDS,
     RESERVED, SETUP_PREFIX, active_claim, batch_target_before, closing_refs, field, first_line,
     is_aggregate, is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now,
-    parent_of, parse_signature, role_of, status_of, ticket_type, to_time,
+    children_of, parent_of, parse_signature, role_of, status_of, ticket_type, to_time,
 )
 from .approval import approved_heads, pr_author_role
 from .merge import own_change_ids
@@ -165,7 +165,7 @@ def audit_closed_specs(issues: list[dict]) -> list[tuple[str, str]]:
                 or (spec.get("stateReason") or "").upper() != "COMPLETED":
             continue
         open_ = [i["number"] for i in issues if i.get("state", "OPEN").upper() == "OPEN"
-                 and "spec" not in label_names(i.get("labels")) and parent_of(i.get("body", "")) == spec["number"]]
+                 and "spec" not in label_names(i.get("labels")) and (parent_of(i.get("body", "")) == spec["number"] or i["number"] in children_of(spec))]
         if open_:
             out.append(("spec-closed-with-open-tickets",
                         f"spec #{spec['number']} is closed but #{', #'.join(map(str, open_))} still open under it"))

@@ -151,7 +151,7 @@ them: `ticket.py --dry-run merge <pr>`.
 | spec | Its ship PR has merged and no ticket under it is open: `merge` closes it, else `close <spec> --reason completed`. Never the standing Small fixes spec; any other reason is the owner's |
 | wayfinder ticket | Its answer is posted (`--answer <comment URL>`, or `--findings`) |
 
-Not-planned, duplicate and wontfix closes need `--note` with the reason, and close the ticket's open PR.
+Not-planned, duplicate and wontfix closes need `--note` with the reason, and close the ticket's open PR (not for a duplicate).
 Merging into `main` closes its tickets and any landed tickets now on `main`.
 
 ## Status moves
