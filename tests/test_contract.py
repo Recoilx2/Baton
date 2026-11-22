@@ -2773,7 +2773,7 @@ class GuardAllowlist(unittest.TestCase):
         os.chdir(self.tmp)
         self.addCleanup(os.chdir, self.cwd)
 
-    def gql(self, mutation: str, **extra) -> list[str]:
+    def gql(self, mutation: str) -> list[str]:
         return ["api", "graphql", "-f", "query=mutation{" + mutation + "{clientMutationId}}"]
 
     def test_reads_and_the_contract_writes_pass(self):
@@ -2783,6 +2783,9 @@ class GuardAllowlist(unittest.TestCase):
                      ["pr", "checks", "5"], ["search", "issues", "x"], ["browse", "--no-browser"], ["auth", "status"],
                      ["repo", "view", "--json", "nameWithOwner"], ["run", "view", "9"], ["run", "list"],
                      ["run", "watch", "9"], ["label", "list"], ["status"], ["--version"], ["pr", "merge", "--help"],
+                     ["pr", "ls"], ["pr", "co", "5"], ["issue", "ls"], ["repo", "list"], ["repo", "ls"], ["run", "ls"],
+                     ["workflow", "ls"], ["release", "ls"], ["label", "ls"], ["pr", "list", "-R", "o/r", "--search", "x"],
+                     ["api", "repos/o/r/contents/schema.graphql"], ["api", "-X", "GET", "repos/o/r/labels/graphql"],
                      ["pr", "checkout", "5"], ["repo", "clone", "o/r"], ["run", "download", "9"],
                      ["workflow", "list"], ["workflow", "view", "ci.yml"], ["release", "list"], ["release", "view"],
                      ["-R", "o/r", "pr", "view", "5"],
@@ -2851,6 +2854,80 @@ class GuardAllowlist(unittest.TestCase):
                 why = guard.refusal(argv)
                 self.assertTrue(why)
                 self.assertNotIn("\n", why)
+
+    def test_a_flag_whose_value_looks_like_a_flag_is_refused(self):
+        want = "a flag's value looks like a flag; pass values plainly"
+        cases = [
+            ["api", "-p", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-q", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-q", "--hostname", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-q", "--repo", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-H", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["issue", "edit", "1", "-R", "o/r", "--body", "-R", "--add-label", "in-progress"],
+            ["issue", "edit", "1", "--body", "-R", "--add-label", "in-progress"],
+            ["issue", "create", "-t", "-R", "--label", "in-progress", "-b", "x"],
+            ["issue", "create", "-t", "-R", "-b", "y"],
+            ["issue", "create", "-R", "-t", "x"],
+            ["pr", "create", "-t", "-R", "-l", "in-progress"],
+            ["pr", "create", "-l", "-R", "-l", "in-progress"],
+            ["pr", "create", "-cb", "-R"],
+            ["-R", "-X", "pr", "view", "5"], ["pr", "view", "5", "--repo", "--json"],
+            ["pr", "-R", "-X", "view", "5"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(guard.refusal(argv), want)
+
+    def test_attached_values_and_bare_stdin_dash_are_not_flags(self):
+        for argv in (["issue", "edit", "5", "--body=-x"], ["issue", "edit", "5", "-b-x"],
+                     ["pr", "create", "--title=-x"], ["api", "repos/o/r/issues/5", "-q=-x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+        self.assertTrue(guard.refusal(["api", "graphql", "--input", "-"]))
+
+    def test_only_the_exact_graphql_endpoint_is_graphql(self):
+        cases = [
+            ["api", "-X", "PUT", "repos/o/r/contents/schema.graphql", "-f", "message=x", "-f", "content=eA==", "-f", "branch=main"],
+            ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/graphql"],
+            ["api", "-X", "DELETE", "repos/o/r/labels/graphql"],
+            ["api", "-X", "PATCH", "repos/o/r/issues/graphql", "-f", "state=closed"],
+            ["api", "repos/o/r/labels/graphql", "-f", "name=x"],
+            ["api", "https://api.github.com/repos/o/r/graphql", "-X", "DELETE"],
+            ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/GraphQL"],
+            ["api", "graphql", "repos/o/r/pulls/5/merge", "-X", "PUT"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        for argv in (["api", "graphql", "-f", "query={viewer{login}}"], ["api", "/graphql/", "-f", "query={viewer{login}}"],
+                     ["api", "https://api.github.com/graphql?a=1", "-f", "query={viewer{login}}"],
+                     ["api", "GraphQL", "-f", "query={viewer{login}}"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+
+    def test_issue_create_needs_the_masters_repo_when_the_manifest_names_one(self):
+        root = self.tmp / "proj"
+        (root / "docs/agents").mkdir(parents=True)
+        old = guard.ROOT
+        guard.ROOT = root
+        self.addCleanup(setattr, guard, "ROOT", old)
+        manifest = root / "docs/agents/.contract-manifest.json"
+        create = lambda *r: guard.refusal(["issue", "create", *r, "--title", "x"])
+        manifest.write_text(json.dumps({"master_repo": "Owner/Baton"}))
+        self.assertIsNone(create("-R", "owner/baton"))
+        self.assertIsNone(create("--repo=OWNER/BATON"))
+        self.assertIsNone(create("-ROwner/Baton"))
+        for r in (("-R", "o/other"), ("-R", "owner/baton", "-R", "o/other"), ("-R", ""), ("-R", "x/Owner/Baton"), ()):
+            with self.subTest(repo=r):
+                self.assertTrue(create(*r))
+        for value in (None, ""):
+            manifest.write_text(json.dumps({"master_repo": value}))
+            self.assertIsNone(create("-R", "o/any"))
+            self.assertTrue(create())
+        manifest.write_text("not json")
+        self.assertIsNone(create("-R", "o/any"))
+        manifest.unlink()
+        self.assertIsNone(create("-R", "o/any"))
 
     def test_refusals_name_ticket_py_or_the_contract_list(self):
         for argv, want in ((["alias", "set", "m", "x"], self.GENERIC), (["extension", "install", "x"], self.GENERIC),
