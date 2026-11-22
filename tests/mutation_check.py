@@ -48,7 +48,7 @@ MUTATIONS = [
     ("approval not tied to head", T, "    if pr.get(\"headRefOid\") not in approved_heads(last, pr.get(\"comments\")):", "    if False:"),
     ("approval ignores later changes", T, "    if changes and changes[-1][\"createdAt\"] > last[\"createdAt\"]:\n        return None", "    pass"),
     ("merge skips needs-review check", T, "        if ctx.status(issue) != \"needs-review\":", "        if False:"),
-    ("merge into main without go-ahead", T, "        if not a.owner_go_ahead:", "        if False:"),
+    ("merge into main without go-ahead", T, "        if not a.owner_go_ahead and not sync:", "        if False:"),
     ("anyone hands off", T,
      "    if identity_of(parse_signature(claim[\"body\"])) != ctx.identity():\n"
      "        raise ContractError(f\"#{a.number} is claimed by {parse_signature(claim['body'])}; only the claimant hands off\")",
@@ -142,7 +142,7 @@ MUTATIONS = [
     ("check ignores a body blocker with no edge", T, "    if stale:\n", "    if False:\n"),
     ("check flags landed blockers", T, '        if other["state"] == "OPEN" and "landed-on-integration" not in label_names(other["labels"]):', '        if other["state"] == "OPEN":'),
     ("next offers another implementer's batch merge", T, "ready_for_review(p) and mine(p) \\\n", "ready_for_review(p) and True \\\n"),
-    ("audit flags the setup PR", T, '    if (head or "").startswith(SETUP_PREFIX):       # the owner merges', "    if False:       # the owner merges"),
+    ("audit flags the setup PR", T, '    if (head or "").startswith(SETUP_PREFIX):       # no ticket; merge gates', "    if False:       # no ticket; merge gates"),
     ("status hides what blocks a ticket", T, "            if waiting:\n", "            if False:\n"),
     ("status counts landed blockers", T, 'holding = {i["number"] for i in issues if "landed-on-integration" not in label_names(i["labels"])}', 'holding = {i["number"] for i in issues}'),
     ("new doesn't say how to make a ticket ready", T, 'if url and not a.label and ticket_type(body) != "spec":', "if False:"),
@@ -310,7 +310,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.6", "Contract-Version: 6.5"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.7", "Contract-Version: 6.6"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -459,6 +459,9 @@ MUTATIONS += [
     ("any deny counts as the Serena deny", S, 'str(p.get("action", "")).startswith("serena") and p.get("effect") == "deny"', 'p.get("effect") == "deny"'),
     ("AGENTS.md drops the refusal rule", "template/AGENTS.md", "- **Refused?** Follow the message; never run that command another way.\n", ""),
     ("guard skips only its own folder", "template/tools/agents/guard/gh", "os.access(cand, os.X_OK) and not is_guard(cand)", "os.access(cand, os.X_OK) and cand.resolve().parent != Path(__file__).resolve().parent"),
+    ("setup PRs still need Closes", "template/tools/agents/ticket.py", "if not is_aggregate(head) and not head.startswith(SETUP_PREFIX) and not refs:", "if not is_aggregate(head) and not refs:"),
+    ("a MAJOR sync skips the go-ahead", "template/tools/agents/ticket.py", "if hM == bM and hm > bm else", "if hm != bm or hM != bM else"),
+    ("any setup PR counts as a sync", "template/tools/agents/ticket.py", 'if not head.startswith(SETUP_PREFIX + "sync-"):\n        return ""', 'if not head.startswith(SETUP_PREFIX):\n        return ""'),
 ]
 
 
