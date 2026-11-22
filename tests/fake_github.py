@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -47,6 +48,7 @@ class FakeGitHub:
         self.checks_code = 0                      # gh pr checks exit code (1 failed or no checks, 8 pending)
         self.checks_err = ""                      # stderr from a failed gh pr checks
         self.contract_versions: dict[str, str] = {}   # branch → Contract-Version, for `git show`
+        self.last_env: dict[str, str] = {}        # the env the last non-dry command would run with
         self.fetch_fails = False                  # make `git fetch origin <base> <head>` fail
 
     # clock -----------------------------------------------------------------
@@ -113,7 +115,8 @@ class FakeGitHub:
         return {"number": n, "title": p["title"], "body": p["body"], "state": p["state"],
                 "headRefName": p["headRefName"], "headRefOid": self.heads.get(p["headRefName"]),
                 "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
-                "files": p.get("files"),
+                "files": [{"path": f, "additions": 0, "deletions": 0, "changeType": "MODIFIED"}
+                          for f in p.get("files") or []],
                 "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"]}
 
     def updated_at(self, item: dict) -> str:
@@ -213,6 +216,8 @@ class FakeGitHubRunner(ticket.Runner):
         if write and self.dry_run:
             print("DRY-RUN:", " ".join(args))
             return ""
+        # what the child process would see: the real Runner.run_result's merge, env_extra overriding
+        g.last_env = {**os.environ, "TICKET_CONTRACT_CALL": "1", **(env_extra or {})}
         if args[0] == "notify-test":                  # a project's notify_command, in tests
             g.notifications.append(" ".join(args[1:]))
             if env_extra and "BATON_MESSAGE" in env_extra:
