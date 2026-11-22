@@ -34,8 +34,10 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
 
 GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}
 # Read-only gh: group -> verbs (None: every subcommand of the group reads).
-READS = {"pr": {"view", "list", "status", "diff", "checks"}, "issue": {"view", "list", "status"},
-         "repo": {"view"}, "auth": {"status"}, "run": {"view", "list", "watch"}, "label": {"list"},
+# `pr checkout` and `repo clone` only change local git; `run download` only writes local files.
+READS = {"pr": {"view", "list", "status", "diff", "checks", "checkout"}, "issue": {"view", "list", "status"},
+         "repo": {"view", "clone"}, "auth": {"status"}, "run": {"view", "list", "watch", "download"},
+         "label": {"list"}, "workflow": {"view", "list"}, "release": {"view", "list"},
          "search": None, "browse": None, "status": None}
 # gh api flags that take a value; the value (e.g. "Accept: application/vnd...") isn't the path.
 API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "-X", "--method", "-f", "-F",

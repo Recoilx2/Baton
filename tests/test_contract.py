@@ -2783,6 +2783,8 @@ class GuardAllowlist(unittest.TestCase):
                      ["pr", "checks", "5"], ["search", "issues", "x"], ["browse", "--no-browser"], ["auth", "status"],
                      ["repo", "view", "--json", "nameWithOwner"], ["run", "view", "9"], ["run", "list"],
                      ["run", "watch", "9"], ["label", "list"], ["status"], ["--version"], ["pr", "merge", "--help"],
+                     ["pr", "checkout", "5"], ["repo", "clone", "o/r"], ["run", "download", "9"],
+                     ["workflow", "list"], ["workflow", "view", "ci.yml"], ["release", "list"], ["release", "view"],
                      ["-R", "o/r", "pr", "view", "5"],
                      ["api", "repos/o/r/issues/5"], ["api", "rate_limit", "--jq", ".resources"],
                      ["api", "repos/{owner}/{repo}/issues/5", "--jq", ".issue_dependencies_summary.blocked_by"],
