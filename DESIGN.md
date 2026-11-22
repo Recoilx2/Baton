@@ -158,7 +158,10 @@ Decisions made while building (2026-11-13):
     (`.env`, paid-run logs) and, with `status.showUntrackedFiles=no`,
     untracked ones, so tidy lists every untracked and ignored file first: it
     deletes only what it can recreate, moves paid-run logs to the main
-    checkout, and otherwise keeps the worktree and names what's in it. The test suite had leaked about 745,000 temp dirs and run
+    checkout, and otherwise keeps the worktree and names what's in it
+    (nested repos and files hidden by `--skip-worktree` included). Relay and
+    tidy share one session-log limit, `keep_session_logs` (default 20; the
+    relay kept 50 before). The test suite had leaked about 745,000 temp dirs and run
     the machine out of inodes; every test module now uses one per-process
     temp root that is removed at exit and swept if a run was killed.
   - AGENTS.md: "Unclear? ask one short question" (owner's request). Setup
