@@ -34,7 +34,7 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
 # First lines only ticket.py writes (its own keywords and note keywords; keep in
 # sync with ticket.py RESERVED and NOTE_KEYWORDS: a test checks).
 KEYWORDS = {"Claimed", "Claim released", "Claim retracted", "Handoff", "Reviewing", "Approved", "Changes requested", "Batch",
-            "Batch ended", "Landed", "Tried", "Integration", "Base merged", "Completed", "Closed", "Ready", "Status",
+            "Batch ended", "Landed", "Tried", "Integration", "Base merged", "Paid run", "Completed", "Closed", "Ready", "Status",
             "Filed", "Blocked", "Resolved", "Note", "Resolution", "Batch report", "Ladder", "Report", "Decided", "Cleanup", "Survey",
             "Housekeeping", "Retro", "Shipped"}
 

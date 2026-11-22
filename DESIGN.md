@@ -104,6 +104,24 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Owner answers stay on their ticket; paid runs get a route (2026-11-22,
+  contract 6.8).** MINOR. From the decisions-answered pilot (the owner's
+  answers to the escalation pilot's three decisions). It shipped the
+  `--top 0` change with the test change the owner allowed, and closed the
+  case-insensitivity decision as declined, with 0 audit violations. Two gaps:
+  - It closed two decisions with `--answer` set to a third ticket's comment
+    (the path edited to the right number). `close` checked only that the
+    link looked like a comment. A decision's `--answer` must now be one of
+    that ticket's own comments, matched by comment id; `decide` passes its
+    own note's URL, and `note` prints the URL it posted.
+  - The approved paid run was refused by the allowlist, and the agent rightly
+    stopped, but no route existed, and it closed the decision as completed
+    though nothing ran. `ticket.py paid-run <decision> [--owner] -- <cmd>` is
+    now the only way to set the paid switch: it needs the owner's approval on
+    that decision ticket, runs once per approval from a clean worktree,
+    keeps the log and posts a reserved `Paid run` note. The product's own gh
+    calls still pass the guard. A run that couldn't happen leaves the
+    decision open, under Waiting on you.
 - **Setup and sync PRs merge in the flow (2026-11-21, contract 6.7).** MINOR.
   The owner: "the merging and all that is part of the flow"; they're the
   brains and are interrupted for problems agents can't fix and bigger
