@@ -58,14 +58,17 @@ def covered_heads(pr: dict) -> set[str | None]:
 
 def head_anchor(pr: dict, handoffs: list[dict] | None = None) -> str | None:
     """When ticket.py first wrote down the PR's current head: the earliest server-stamped note that
-    names it. That is a reviewer's `Approved` (Head: line) on the PR, or the implementer's done
+    names it. That is a reviewer's `Approved` (Head: line) on the PR, or the implementer's `Status: done`
     `Handoff` (State: branch X @ <commit>) on the ticket the PR closes; a batch PR gets no review,
     so the handoff is its anchor. None when nothing names the head."""
     heads = {h for h in covered_heads(pr) if h}
     times = [c["createdAt"] for c in keyword_comments(pr.get("comments"), KW_APPROVED)
              if field(c["body"], "Head") in heads]
     for c in keyword_comments(handoffs, KW_HANDOFF):
-        m = re.search(r"branch\s+\S+\s+@\s+([0-9a-f]{7,40})", handoff_fields(c["body"]).get("State", ""))
+        fields = handoff_fields(c["body"])
+        if fields.get("Status", "").lower() != "done":
+            continue                                    # a stuck handoff may name a commit never pushed
+        m = re.search(r"branch\s+\S+\s+@\s+([0-9a-f]{7,40})", fields.get("State", ""))
         if m and any(h.startswith(m.group(1)) for h in heads):
             times.append(c["createdAt"])
     return min(times) if times else None

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """gh guard: put this folder first on a harness's PATH.
 
-It passes every `gh` command through to the real `gh`, except the ones the
-contract routes through tools/agents/ticket.py (merges, issue closes, native
-approvals, status-label edits, label definitions). Closing a PR stays allowed:
-ticket.py close works on issues, not PRs. Calls made by ticket.py itself carry
-TICKET_CONTRACT_CALL=1 and pass straight through.
+An allowlist. Without TICKET_CONTRACT_CALL=1 it passes read-only `gh` use (view, list,
+status, diff, checks, search, browse, `auth status`, `repo view`, `run view|list|watch`,
+`api` GET requests and GraphQL queries) and the raw writes the contract lists (`gh pr
+create`, `gh pr edit` for the body, `gh issue edit` for the body or needs-triage,
+`gh issue create -R <master_repo>`, and the REST pull-request creation fallback), and
+refuses every other gh write, unknown subcommands included. Calls made by ticket.py itself
+carry TICKET_CONTRACT_CALL=1 and pass straight through.
 
 It also holds the git rule used by the `guard/git` shim and the Claude hook:
 no `--no-verify` (or an accepted prefix), `-n` on commit, or a hooksPath
@@ -14,8 +16,8 @@ branch rules.
 
 Whenever it runs (this shim, or the Claude hook), it records which route ran
 as an empty marker file in the repo's git common dir (never committed, shared
-by every worktree); `setup.py check` reads the markers to tell whether the
-guard is really active. Writing the marker can never fail a command.
+by every worktree); `setup.py check` reads the markers to tell whether
+the guard is really active. Writing the marker can never fail a command.
 
 This catches accidents, such as a skill's own "merge the branch" step. It
 doesn't stop a deliberate bypass.
@@ -30,39 +32,46 @@ from pathlib import Path
 STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
           "ready-for-human", "landed-on-integration", "spec"}
 
-
-# First lines only ticket.py writes (its own keywords and note keywords). The guard refuses every
-# raw comment write now; the set is kept in sync with ticket.py RESERVED and NOTE_KEYWORDS (a test checks).
-KEYWORDS = {"Claimed", "Claim released", "Claim retracted", "Handoff", "Reviewing", "Approved", "Changes requested", "Batch",
-            "Batch ended", "Landed", "Tried", "Integration", "Base merged", "Paid run", "Completed", "Closed", "Ready", "Status",
-            "Filed", "Blocked", "Resolved", "Note", "Resolution", "Batch report", "Ladder", "Report", "Decided", "Cleanup", "Survey",
-            "Housekeeping", "Retro", "Shipped"}
-
 GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}
-API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/issues/\d+/?$|/git/refs"
-                            r"|/merges/?$|/merge-upstream/?$|/contents/")
+# Read-only gh: group -> verbs (None: every subcommand of the group reads).
+READS = {"pr": {"view", "list", "status", "diff", "checks"}, "issue": {"view", "list", "status"},
+         "repo": {"view"}, "auth": {"status"}, "run": {"view", "list", "watch"}, "label": {"list"},
+         "search": None, "browse": None, "status": None}
 # gh api flags that take a value; the value (e.g. "Accept: application/vnd...") isn't the path.
 API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "-X", "--method", "-f", "-F",
                    "--field", "--raw-field", "--input", "--cache", "-p", "--preview", "--hostname"}
+API_FIELD_FLAGS = {"-f", "-F", "--field", "--raw-field"}
+API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/issues/\d+/?$|/git/refs"
+                            r"|/merges/?$|/merge-upstream/?$|/contents/")
 # Any comment on an issue, PR or commit (create, edit, delete, reply), and any review.
 COMMENT_PATH = re.compile(r"/comments(?:/|$)|/reviews\b")
+# The REST fallback for `gh pr create` (harnesses/opencode.md).
+PR_CREATE_PATH = re.compile(r"(?:https://api\.github\.com)?/?repos/[^/]+/[^/]+/pulls/?", re.I)
+CREATE_VALUE_FLAGS = {"-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file", "-H", "--head",
+                      "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer",
+                      "-T", "--template", "-t", "--title", "--recover"}
+BODY_FLAGS = {"-b", "--body", "-F", "--body-file"}
+EDIT_LABEL_FLAGS = {"--add-label", "--remove-label"}
 GIT_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 HOOKS_PATH_KEY = "core.hookspath"    # git config keys are case-insensitive
-GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"
-                            r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"
-                            r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge|"
-                            r"mergeBranch|createCommitOnBranch)\b")
-GRAPHQL_COMMENT_WRITES = re.compile(r"\b(addComment|updateIssueComment|updatePullRequestReviewComment|"
-                                    r"addPullRequestReviewComment|addPullRequestReviewThreadReply|"
-                                    r"addPullRequestReview|updatePullRequestReview)\b")
-GRAPHQL_MSG = "contract actions go through ticket.py, not raw GraphQL mutations"
+GRAPHQL_MSG = ("GraphQL mutations are refused: comments go through `ticket.py note`, "
+               "status, merge, close and labels through ticket.py")
 NOTE_ONLY = "comments are written with `ticket.py note`, not raw gh"
+API_MSG = "contract actions go through ticket.py, not raw `gh api` writes"
+GENERIC = "raw gh writes outside the contract's list are refused"
+HINTS = {("pr", "merge"): "merge with `ticket.py merge <pr>` (checks approval, base and fast-forward)",
+         ("issue", "close"): "close with `ticket.py close <n>` (applies the close rule for the ticket's type)",
+         ("issue", "comment"): NOTE_ONLY, ("pr", "comment"): NOTE_ONLY,
+         ("label", "create"): "labels come from docs/agents/labels.json: `ticket.py labels --apply`",
+         ("label", "edit"): "labels come from docs/agents/labels.json: `ticket.py labels --apply`",
+         ("label", "delete"): "labels come from docs/agents/labels.json: `ticket.py labels --apply`"}
+STATUS_EDIT = "change status with `ticket.py claim|handoff|set` (label and comment together)"
 
 
 def strip_globals(argv: list[str]) -> list[str]:
     """Drop gh's global flags (-R owner/repo, --repo=...) so matching sees the command."""
     out, skip = [], False
-    for i, a in enumerate(argv):
+    for a in argv:
         if skip:
             skip = False
             continue
@@ -75,116 +84,168 @@ def strip_globals(argv: list[str]) -> list[str]:
     return out
 
 
-def _labels_in(args: list[str], flags: tuple[str, ...]) -> set[str]:
-    found = set()
-    for i, a in enumerate(args):
-        if a in flags and i + 1 < len(args):
-            found |= {label.strip().lower() for label in args[i + 1].split(",")}   # GitHub labels ignore case
-        for f in flags:
-            if f.startswith("--") and a.startswith(f + "="):
-                found |= {label.strip().lower() for label in a.split("=", 1)[1].split(",")}
-    return found
+def parse_flags(args: list[str], value_flags: set[str]) -> tuple[list[tuple[str, str | None]], list[str]]:
+    """(flag, value) pairs and positional words, reading gh's pflag syntax: `--flag value`,
+    `--flag=value`, `-fvalue`, `-f value`, and clusters like `-cbvalue`. A flag outside
+    `value_flags` takes no value; a value-taking flag ends its cluster."""
+    flags, words, i = [], [], 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            words += args[i:]
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if eq:
+                flags.append((name, val))
+            elif name in value_flags and i < len(args):
+                flags.append((name, args[i]))
+                i += 1
+            else:
+                flags.append((name, None))
+        elif a.startswith("-") and len(a) > 1:
+            j = 1
+            while j < len(a):
+                flag = "-" + a[j]
+                j += 1
+                if flag in value_flags:
+                    rest = a[j:]
+                    if rest.startswith("="):
+                        rest = rest[1:]
+                    elif not rest and i < len(args):
+                        rest = args[i]
+                        i += 1
+                    flags.append((flag, rest))
+                    break
+                flags.append((flag, None))
+        else:
+            words.append(a)
+    return flags, words
 
 
-def _flag_present(args: list[str], flag: str) -> bool:
-    """Is a flag present, including its `--flag=value` form?"""
-    return any(a == flag or a.startswith(flag + "=") for a in args)
+def _labels(flags: list[tuple[str, str | None]], names: set[str]) -> set[str]:
+    """Label names given by the flags in `names`; GitHub labels ignore case and spacing around commas."""
+    return {label.strip().lower() for f, v in flags if f in names for label in (v or "").split(",")}
 
 
-def _query_values(args: list[str]) -> list[str]:
-    """Values of `gh api graphql` query fields: -f/-F (also joined) and --input."""
-    out = []
-    for i, a in enumerate(args):
-        if a in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(args):
-            out.append(args[i + 1])
-        if a == "--input" and i + 1 < len(args):
-            out.append("@" + args[i + 1])               # a whole query file, not a field
-        if a.startswith("--input="):
-            out.append("@" + a.split("=", 1)[1])
-        for f in ("--field=", "--raw-field="):
-            if a.startswith(f):
-                out.append(a.split("=", 1)[1])
-        if len(a) > 2 and a[:2] in ("-f", "-F"):
-            out.append(a[2:])                           # -fquery=@file, -Fquery=...
-    return out
+def _text_has_mutation(text: str) -> bool:
+    return "mutation" in text.lower()
 
 
-def _graphql_query_refusal(value: str) -> str | None:
-    """Why this query field is a write, or None. `@file` is read from the current directory;
-    an unreadable query file counts as a write, so it can't hide a mutation from the check."""
-    body = value.split("=", 1)[1] if "=" in value else value
-    if body.startswith("@"):
+def _json_strings(node) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for k, v in node.items() for s in _json_strings(k) + _json_strings(v)]
+    if isinstance(node, list):
+        return [s for v in node for s in _json_strings(v)]
+    return []
+
+
+def _graphql_has_write(fields: list[str], inputs: list[str | None]) -> bool:
+    """Does a GraphQL request contain a mutation? A `@file` field value and every --input file are
+    read from the current directory (JSON escapes decoded, so `\\u006dutation` is still seen); one
+    that can't be read counts as a write, so it can't hide a mutation from the check."""
+    for value in fields:
+        body = value.split("=", 1)[1] if "=" in value else value
+        if body.startswith("@"):
+            try:
+                body = Path(body[1:]).read_text()
+            except (OSError, UnicodeError):
+                return True
+        if _text_has_mutation(value) or _text_has_mutation(body):
+            return True
+    for name in inputs:
         try:
-            body = Path(body[1:]).read_text()
+            raw = Path(name or "").read_text()
         except (OSError, UnicodeError):
-            return GRAPHQL_MSG
-    if GRAPHQL_COMMENT_WRITES.search(body):
+            return True
+        texts = [raw]
+        try:
+            texts += _json_strings(json.loads(raw))
+        except ValueError:
+            pass
+        if any(map(_text_has_mutation, texts)):
+            return True
+    return False
+
+
+def _api_refusal(args: list[str]) -> str | None:
+    flags, words = parse_flags(args, API_VALUE_FLAGS)
+    method, fields, inputs = None, [], []
+    for f, v in flags:
+        if f in ("-X", "--method"):
+            method = v
+        elif f in API_FIELD_FLAGS:
+            fields.append(v or "")
+        elif f == "--input":
+            inputs.append(v)
+    # The endpoint as gh resolves it: query and fragment dropped, trailing slash dropped, case folded.
+    paths = [re.split(r"[?#]", w, maxsplit=1)[0].strip().rstrip("/") for w in words]
+    if any(p.lower().endswith("graphql") for p in paths):
+        return GRAPHQL_MSG if _graphql_has_write(fields, inputs) else None
+    if method == "GET" and not inputs:
+        return None                                     # -f/-F become query parameters on a GET
+    if method is None and not fields and not inputs:
+        return None
+    # Any other request writes (gh makes it a POST once it has fields or a body).
+    if (method is None or method == "POST") and any(PR_CREATE_PATH.fullmatch(p) for p in paths):
+        return None
+    path = paths[0] if paths else ""
+    if COMMENT_PATH.search(path):
         return NOTE_ONLY
-    return GRAPHQL_MSG if GRAPHQL_WRITES.search(body) else None
+    return API_MSG if API_WRITE_PATHS.search(path) else GENERIC
+
+
+def _repo_given(argv: list[str]) -> bool:
+    return any(a in ("-R", "--repo") or a.startswith("--repo=") or (a.startswith("-R") and len(a) > 2)
+               for a in argv)
+
+
+def _help_only(args: list[str]) -> bool:
+    return args[0] in ("help", "--help", "-h", "--version") or \
+        (args[-1] in ("--help", "-h") and not any(a.startswith("-") for a in args[:-1]))
 
 
 def refusal(argv: list[str]) -> str | None:
-    """Why this gh command must go through ticket.py, or None if it's fine."""
-    argv = strip_globals(argv)
-    if len(argv) < 2:
+    """Why this gh command is refused (the ticket.py command to use, or the contract's list), or None
+    if it is a read or one of the raw writes the contract lists."""
+    args = strip_globals(argv)
+    if not args or _help_only(args):
         return None
-    group, verb = argv[0], argv[1]
-    rest = argv[2:]
+    group, verb, rest = args[0], args[1] if len(args) > 1 else "", args[2:]
     if group == "api":
-        args = argv[1:]
-        method = "GET"
-        for i, a in enumerate(args):
-            if a in ("-X", "--method") and i + 1 < len(args):
-                method = args[i + 1].upper()
-            elif a.startswith("--method="):
-                method = a.split("=", 1)[1].upper()
-            elif a.startswith("-X") and len(a) > 2:
-                method = a[2:].upper()
-        if method == "GET" and any(a in ("-f", "-F", "--field", "--raw-field", "--input")
-                                   or a.startswith(("--field=", "--raw-field=", "--input="))
-                                   or (len(a) > 2 and a[:2] in ("-f", "-F"))
-                                   for a in args):
-            method = "POST"
-        positional, skip = [], False
-        for a in args:
-            if skip:
-                skip = False
-            elif a in API_VALUE_FLAGS:
-                skip = True
-            elif not a.startswith("-"):
-                positional.append(a)
-        path = positional[0].split("?", 1)[0] if positional else ""
-        if path == "graphql" and any(GRAPHQL_COMMENT_WRITES.search(a) for a in args if "@" not in a):
-            return NOTE_ONLY
-        if path == "graphql" and any(GRAPHQL_WRITES.search(a) for a in args if "@" not in a):
-            return GRAPHQL_MSG
-        if path == "graphql" and (why := next(filter(None, map(_graphql_query_refusal, _query_values(args))), None)):
-            return why
-        if method != "GET" and COMMENT_PATH.search(path):
-            return NOTE_ONLY
-        if method != "GET" and API_WRITE_PATHS.search(path):
-            return "contract actions go through ticket.py, not raw `gh api` writes"
+        return _api_refusal(args[1:])
+    if group in READS and (READS[group] is None or verb in READS[group]):
         return None
-    if group == "issue" and verb == "create" and _labels_in(rest, ("-l", "--label")) & STATUS:
-        return "file tickets with `ticket.py new`; statuses come from `check --promote`"
-    if group == "pr" and verb == "create" and _labels_in(rest, ("-l", "--label")) & STATUS:
-        return "status labels go through ticket.py (claim|handoff|set); don't set them on `pr create`"
-    if group == "pr" and verb == "merge":
-        return "merge with `ticket.py merge <pr>` (checks approval, base and fast-forward)"
-    if group == "pr" and verb == "review" and (_flag_present(rest, "--approve") or _flag_present(rest, "-a")):
-        return "review with `ticket.py review <pr> approved --head <sha>`; self-approval fails on one shared account"
-    if group == "issue" and verb == "close":
-        return "close with `ticket.py close <n>` (applies the close rule for the ticket's type)"
-    if group in ("issue", "pr") and verb == "comment":
+    if group == "pr" and verb == "create":
+        flags, _ = parse_flags(rest, CREATE_VALUE_FLAGS)
+        if _labels(flags, {"-l", "--label"}) & STATUS:
+            return "status labels go through ticket.py (claim|handoff|set); don't set them on `pr create`"
+        return None
+    if group == "issue" and verb == "create":
+        flags, _ = parse_flags(rest, CREATE_VALUE_FLAGS)
+        if _labels(flags, {"-l", "--label"}) & STATUS:
+            return "file tickets with `ticket.py new`; statuses come from `check --promote`"
+        if not _repo_given(argv):
+            return "file tickets with `ticket.py new`; raw `gh issue create` is only for `-R <master_repo>` candidates"
+        return None
+    if group in ("pr", "issue") and verb == "edit":
+        flags, _ = parse_flags(rest, BODY_FLAGS | EDIT_LABEL_FLAGS)
+        if _labels(flags, EDIT_LABEL_FLAGS) & STATUS:
+            return STATUS_EDIT
+        names = {f for f, _ in flags}
+        allowed = BODY_FLAGS | (EDIT_LABEL_FLAGS if group == "issue" else set())
+        if names <= allowed and _labels(flags, EDIT_LABEL_FLAGS) <= {"needs-triage"}:
+            return None
+        return STATUS_EDIT if names & EDIT_LABEL_FLAGS else GENERIC
+    if group == "pr" and verb == "review":
+        flags, _ = parse_flags(rest, BODY_FLAGS)
+        if {f for f, _ in flags} & {"-a", "--approve"}:
+            return "review with `ticket.py review <pr> approved --head <sha>`; self-approval fails on one shared account"
         return NOTE_ONLY
-    if group == "pr" and verb == "review" and any(_flag_present(rest, f) for f in ("--comment", "-c", "--request-changes", "-r")):
-        return NOTE_ONLY
-    if group in ("issue", "pr") and verb == "edit":
-        if _labels_in(rest, ("--add-label", "--remove-label")) & STATUS:
-            return "change status with `ticket.py claim|handoff|set` (label and comment together)"
-    if group == "label" and verb in ("create", "edit", "delete"):
-        return "labels come from docs/agents/labels.json: `ticket.py labels --apply`"
-    return None
+    return HINTS.get((group, verb), GENERIC)
 
 
 def _commit_has_no_verify_short(args: list[str]) -> bool:

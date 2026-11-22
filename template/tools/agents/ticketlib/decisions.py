@@ -138,7 +138,7 @@ def cmd_decide(ctx, a):
 
 
 OWNER_LINE = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)         # the line ticket.py writes
-APPROVED_COMMENT = re.compile(r"\s*approved\b", re.I)
+APPROVED_COMMENT = re.compile(r"\s*approved\b(?!\s*\?)", re.I)     # "Approved? Not yet" is a question
 
 
 def paid_run_approval(comments: list[dict]) -> str | None:
