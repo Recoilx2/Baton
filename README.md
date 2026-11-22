@@ -8,8 +8,9 @@ questions that are yours.
 ## Install
 
 You need `git`, Python 3 (standard library only), `gh` logged in
-(`gh auth status`), and a GitHub remote named `origin` on your project. Baton
-is a private repo, so `gh` (or `GITHUB_TOKEN`) must be able to read it.
+(`gh auth status`), and a GitHub remote named `origin` on your project. If
+your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) must be able to
+read it.
 
 **Route A: as a skill.** Get the skill once, then run it in each project.
 
@@ -54,6 +55,10 @@ arrives as a PR you merge. A brand-new repo gets it as its first commit.
 
 ## The loop
 
+```
+idea → /bt-think → /bt-plan → you approve → /bt-build → review → /bt-ship → you say go → done
+```
+
 You talk to the orchestrator. It plans and reviews; implementers (sub-agents or
 a second tool) build. You can type the command or say the same thing in plain
 words.
@@ -88,7 +93,7 @@ words.
   the real product, open the PR to `main` stating whether it can be undone, and
   wait.
 - You decide: say go. Then the agents merge it. A spec with nothing left open
-  closes on its own (contract 7.0); otherwise they name what is still open.
+  closes on its own; otherwise they name what is still open.
 
 **Bugs.** `/bt-fix <issue or description>`
 - Agents: reproduce, find the root cause first, write the failing test, fix,
@@ -146,9 +151,9 @@ change to who decides what (a MAJOR contract update) asks you first.
 
 - **Tested on real GitHub:** see [DESIGN.md](DESIGN.md). `ticket.py --dry-run
   <command>` prints every write without making it.
-- **Claude Code is the verified tool.** OpenCode is supported but unverified:
-  its session-start hook, the guard's PATH and its session logs. Setup records
-  what it finds in `project.md`.
+- **Verified tools:** Claude Code and OpenCode (smoke test and every lane
+  piloted). For any other tool, setup reads its docs and proves it with the
+  same smoke test before using it; what it finds goes in `project.md`.
 - **The guard** (a wrapper that stops agents bypassing `ticket.py`) works
   through PATH, with no hooks. For Claude Code, `setup.py check --fix` writes
   it to `.claude/settings.local.json`; the session check warns when it isn't
