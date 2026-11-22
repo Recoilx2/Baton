@@ -22,6 +22,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import glob
 import os
 import re
 import shlex
@@ -601,15 +602,28 @@ def check_roles(root: Path, rep: Report):
                  "since the relay needs a headless command for it")
 
 
+def newest_match(pattern: str) -> str:
+    """A binary path with a glob (`~/.vscode-server/extensions/anthropic.claude-code-*/.../claude`) → the
+    match with the highest version, comparing digit runs as numbers (2.1.330 beats 2.1.99). No glob, or no
+    match: the pattern unchanged, so the caller's "not found" names it. Versioned extension folders change
+    on every update, so a pinned path breaks; a glob keeps working."""
+    if not any(ch in pattern for ch in "*?["):
+        return pattern
+    key = lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p)]
+    matches = sorted(glob.glob(os.path.expanduser(pattern)), key=key)
+    return matches[-1] if matches else pattern
+
+
 def command_words(template) -> list[str]:
     """The words of a harness_commands entry: a list, or a string split like a shell line. One rule for
-    relay.py and the smoke test: it must carry a `{prompt}` or `{prompt_file}` placeholder (ValueError says why)."""
+    relay.py and the smoke test: it must carry a `{prompt}` or `{prompt_file}` placeholder (ValueError says why).
+    The first word may be a glob; it resolves to the newest match (`newest_match`)."""
     words = list(template) if isinstance(template, list) else (shlex.split(template) if isinstance(template, str) else [])
     if not words or not all(isinstance(w, str) for w in words):
         raise ValueError("must be a command string, or a non-empty list of strings")
     if not any("{prompt}" in w or "{prompt_file}" in w for w in words):
         raise ValueError("needs a {prompt} or {prompt_file} placeholder")
-    return words
+    return [newest_match(words[0]), *words[1:]]
 
 
 def build_command(template, prompt: str, prompt_file: str = "", model_args: list[str] | None = None) -> list[str]:
@@ -637,8 +651,12 @@ def check_harness_commands(root: Path, rep: Report):
             rep.ok(f"{name}: headless binary {words[0]} resolves")
         else:
             rep.fail(f"{name}: headless binary {words[0]} not found. For Claude Code installed only as the VS Code "
-                     "extension, put the bundled binary's full path in harness_commands (see harnesses/claude-code.md) "
-                     "or install the CLI")
+                     "extension, put the bundled binary's path in harness_commands with `*` for the version folder "
+                     "(see harnesses/claude-code.md) or install the CLI")
+            continue
+        raw = tpl[0] if isinstance(tpl, list) else shlex.split(tpl)[0]
+        if re.search(r"[-/]\d+\.\d+\.\d+[-/]", raw) and not any(ch in raw for ch in "*?["):
+            rep.warn(f"{name}: {raw} pins a versioned folder, which an update removes; put `*` for the version")
 
 
 def parse_extras(text: str) -> list[dict]:
