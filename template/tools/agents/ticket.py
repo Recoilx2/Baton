@@ -1376,6 +1376,10 @@ def cmd_review(ctx, a):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
         body = read_file(a.file)
+        if not re.search(r"^\W*Revert check:\s*\S", body, re.M | re.I):
+            raise ContractError("The approval evidence needs a `Revert check:` line (bt-code-review, Proof): the "
+                                "new or changed tests run against the base's source files and fail, with the command "
+                                "and result; or `Revert check: n/a (<why: no tests, docs only>)`")
         if a.owner:
             ctx.need_role("orchestrator", "record the owner's words on a review")
             body = f"{body}\n\nOwner: \"{a.owner}\""

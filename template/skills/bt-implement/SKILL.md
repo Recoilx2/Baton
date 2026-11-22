@@ -24,7 +24,7 @@ Run typechecking regularly and single test files regularly. Commit your work to 
 
 ## Self-check
 
-Use the `bt-code-review` skill (if your tool can't load skills, read `.agents/skills/bt-code-review/SKILL.md`) as a self-check of the committed work: run its three sections in a fresh sub-agent when the harness allows one, inline otherwise, following its SKILL.md and SECTIONS.md, as `build.md` says. Act only on findings that cite a rule or spec line; smells are advisory. Change the code and recommit if a cited finding stands. This self-check doesn't replace the review by the other role (a separate harness or a separate sub-agent).
+Use the `bt-code-review` skill (if your tool can't load skills, read `.agents/skills/bt-code-review/SKILL.md`) as a self-check of the committed work: run its four sections in a fresh sub-agent when the harness allows one, inline otherwise, following its SKILL.md and SECTIONS.md, as `build.md` says. Act only on findings that cite a rule or spec line; smells are advisory. Change the code and recommit if a cited finding stands. This self-check doesn't replace the review by the other role (a separate harness or a separate sub-agent).
 
 ## Verify
 

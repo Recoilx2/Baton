@@ -1021,7 +1021,7 @@ class LlmCentricDocs(unittest.TestCase):
         for phrase in ("Use a fresh reviewer sub-agent every time",
                        "in single-session mode and in two-harness mode",
                        "reads the diff and runs the product code on its own inputs",
-                       "returns 200 words or fewer, with verify as one line",
+                       "returns 200 words or fewer, with verify and the",
                        "approved --head <sha> --file <evidence>"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
@@ -1588,13 +1588,16 @@ class SkillTightening(unittest.TestCase):
     def test_code_review_briefs_live_in_one_file(self):
         briefs = self.text("bt-code-review/SECTIONS.md")
         skill = self.text("bt-code-review/SKILL.md")
-        for name, cap in (("Standards", 400), ("Spec", 400), ("Fit", 300)):
+        for name, cap in (("Standards", 400), ("Spec", 400), ("Fit", 300), ("Proof", 300)):
             section = briefs.split(f"## {name}\n", 1)[1].split("\n## ", 1)[0]
             self.assertIn(f"**Word cap:** {cap}", section, name)
             self.assertIn("**Output format:**", section, name)
             self.assertIn("**Example finding:**", section, name)
             self.assertRegex(section, r"\*\*Job:\*\*.+\n", name)
         self.assertIn("Declined to judge", briefs)
+        proof = briefs.split("## Proof\n", 1)[1]
+        for check in ("**Revert check.**", "they must fail", "proves the hypothesis, not the bug", "**Boundaries.**"):
+            self.assertIn(check, proof, "Proof runs the checks; it doesn't infer them")
         self.assertNotIn("Mysterious Name", skill, "the smell baseline belongs to SECTIONS.md")
         self.assertLess(len(skill.split()), 900, "SKILL.md is a coordinator, not the briefs")
         self.assertLess(skill.index("## Severity"), skill.index("## Process"))
