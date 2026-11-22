@@ -22,7 +22,7 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
    verify), or you need its code: `git fetch`, then `git merge origin/<Base>`.
    Never rebase or force-push a pushed branch.
 6. Commit (messages include `#<n>`), then **self-check**: run `bt-code-review`'s
-   three sections (Standards, Spec, Fit) in a fresh sub-agent when the harness
+   four sections (Standards, Spec, Fit, Proof) in a fresh sub-agent when the harness
    has sub-agents, inline otherwise — following its SKILL.md either way, not
    "a manual look". Act only on findings that cite a rule or spec line; smells
    are advisory. Build only what Behaviour asks, nothing from Out of scope,

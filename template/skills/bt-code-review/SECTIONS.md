@@ -1,6 +1,6 @@
 # Section briefs
 
-A section reviewer reads this file and nothing else from bt-code-review. The coordinator pastes one brief into a fresh sub-agent alongside the diff, the standards file and the spec; when sub-agents aren't available it reads the briefs itself, one section at a time. Each brief is self-contained: job, checks, word cap, output format, one short worked example. Don't change any files, don't invoke a review skill and don't start other agents. Rank by severity: **Critical** (broken functionality, a missing requirement, a security hole, data loss), **Important** (wrong behaviour in an edge case, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern) or **Minor** (naming, style, small leftovers). Not everything is Critical. Skip anything tooling already enforces.
+A section reviewer reads this file and nothing else from bt-code-review. There are four sections: Standards, Spec, Fit and Proof. The coordinator pastes one brief into a fresh sub-agent alongside the diff, the standards file and the spec; when sub-agents aren't available it reads the briefs itself, one section at a time. Each brief is self-contained: job, checks, word cap, output format, one short worked example. Don't change any files, don't invoke a review skill and don't start other agents. Rank by severity: **Critical** (broken functionality, a missing requirement, a security hole, data loss), **Important** (wrong behaviour in an edge case, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern) or **Minor** (naming, style, small leftovers). Not everything is Critical. Skip anything tooling already enforces.
 
 ## Standards
 
@@ -65,3 +65,21 @@ A section reviewer reads this file and nothing else from bt-code-review. The coo
 **Output format:** Cited findings under `Reuse`, `Drift` and `Leftovers`, each `file:line — finding — severity`. A finding without a cited location doesn't count. No preamble.
 
 **Example finding:** `Leftovers — src/token.py:30 re-implements parse_token from src/auth.py:14 (searched token, parse, auth) — Important.`
+
+## Proof
+
+**Job:** Decide whether the evidence proves the change works. The other sections ask whether the code is right; this one asks whether the tests and probes would notice if it weren't. Run things; don't infer.
+
+**Checks:** (adapted from obra/superpowers' testing anti-patterns)
+
+- **Revert check.** In the scratch worktree, put back the base's version of the changed source files, keeping the new tests: `git checkout origin/<base> -- <source files>`. Run the new or changed tests: they must fail. Restore with `git checkout HEAD -- .`. A test that still passes asserts nothing the change does: Important. Report one line, `Revert check: <command> → <N failed | still green>`; with no tests changed, `Revert check: n/a (<why>)`.
+- **Mocks.** For each mock or fake in the new tests, name what it replaces. Replacing the code under test, or asserting on the mock instead of on behaviour, proves nothing: Important. For a bug fix, a mock that injects the very fault the fix claims to cure (a short read, a timeout, a bad byte) proves the hypothesis, not the bug: Critical, "unreproduced".
+- **Reproduction** (bug tickets). The handoff's reproduce command runs through the real path and goes red on the base. Run it. If the real trigger needs something this machine doesn't have (another OS, a share, a device), the fix is a guess: Critical.
+- **Boundaries.** Run the product on inputs the change could break beyond the ticket's examples: other input sources (a pipe, stdin, an empty file), large or malformed input, the error path. Quote each command and its output. A regression is Critical.
+- **Test-only code** in production files (methods, flags or branches only tests use): Important.
+
+**Word cap:** 300.
+
+**Output format:** the `Revert check:` line first, then cited findings ranked worst first, each `file:line or command — finding — severity`, then `Probes:` with each command you ran and one line of its result. No preamble.
+
+**Example finding:** `Revert check: git checkout origin/spec/17 -- tally/cli.py; python3 -m unittest tests.test_cli → still green`, then `tests/test_cli.py:40 — test_drops_no_line overrides read() to return a short buffer, the fault the fix claims to cure — Critical, unreproduced.`
