@@ -1456,6 +1456,7 @@ class TestHygiene(unittest.TestCase):
         dead = base / "baton-tests-999999999-x"; live = base / f"baton-tests-{os.getpid()}-x"; other = base / "keep"
         for d in (dead, live, other):
             (d / "sub").mkdir(parents=True)
+        (dead / _tmp.LOCK_NAME).write_text("")           # a finished run's root: lock file, nobody holding it
         _tmp.sweep_stale(str(base))
         self.assertFalse(dead.exists())
         self.assertTrue(live.exists() and other.exists())
@@ -1474,6 +1475,17 @@ class TestHygiene(unittest.TestCase):
             _tmp.sweep_stale(str(base))
         self.assertTrue(held.exists(), "a locked root is a live run")
         self.assertFalse(free.exists())
+
+    @unittest.skipUnless(sys.platform != "win32", "flock")
+    def test_temp_sweep_never_removes_a_root_without_a_lock_file_or_one_still_being_made(self):
+        import _tmp
+        base = Path(tempfile.mkdtemp())
+        unlocked, starting = base / "baton-tests-999999998-a", base / "baton-tests-init-999999999-b"
+        for d in (unlocked, starting):
+            d.mkdir()
+        _tmp.sweep_stale(str(base))
+        self.assertTrue(unlocked.exists(), "no lock file yet: its owner may be mid-creation")
+        self.assertTrue(starting.exists())
 
 
 class Receipts(unittest.TestCase):
