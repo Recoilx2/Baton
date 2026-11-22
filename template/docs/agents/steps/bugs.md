@@ -19,7 +19,7 @@ Then, as a ticket (`steps/build.md`):
 
 1. **Keep the evidence** (failing logs and outputs, secrets redacted) as in
    `steps/failure-ladder.md` step 1, then **diagnose** as its step 2 says
-   (fresh sub-agent, `bt-diagnosing-bugs` phases 0–4 only, four answers).
+   (fresh sub-agent, `bt-diagnosing-bugs` phases 0–4 only, its five returns).
 2. **Fix:** the claimant writes the failing test (phase 5) and the fix; the
    diagnosing sub-agent does neither. That is `build.md` step 4: `bt-implement`
    runs `bt-tdd` once, starting from the diagnosis's reproduce command. Record

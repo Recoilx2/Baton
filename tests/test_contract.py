@@ -1132,7 +1132,7 @@ class NoGuessFixes(unittest.TestCase):
     def test_a_faked_cause_is_not_a_loop(self):
         text = (TPL / "skills/bt-diagnosing-bugs/SKILL.md").read_text()
         self.assertIn("Mock what surrounds the bug, never the fault itself.", text)
-        self.assertIn("you cannot build a loop: hand off stuck.", text)
+        self.assertIn("you cannot build a loop: stuck.", text)
 
     def test_an_unreachable_reporter_and_missing_environment_go_to_the_owner(self):
         text = (TPL / "skills/bt-triage/EDGE-CASES.md").read_text()
