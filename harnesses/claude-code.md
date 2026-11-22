@@ -20,9 +20,12 @@ that need a hook are marked "needs a hook" and are unavailable under that policy
 
 VS Code only, no `claude` on PATH: the bundled binary is
 `~/.vscode-server/extensions/anthropic.claude-code-<version>/resources/native-binary/claude`
-(remote) [verified: found and run with `--version` and `--help`, 2.1.325]. The path
-changes with each extension version, so record it in `harness_commands` and re-run
-`setup.py check` after an update; a local (non-remote) VS Code install keeps it under
+(remote) [verified: found and run with `--version` and `--help`, 2.1.325]. The folder
+changes with each extension version (four versions sat side by side here on 2026-11-22),
+so write it in `harness_commands` with `*` for the version:
+`~/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude`.
+`relay.py`, `setup.py smoke` and `check` resolve it to the newest version; `check` warns
+when a path pins one. A local (non-remote) VS Code install keeps it under
 `~/.vscode/extensions/` [unverified]. Or install the CLI.
 
 ## Headless command
