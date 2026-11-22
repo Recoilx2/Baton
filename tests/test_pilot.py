@@ -4,6 +4,7 @@ Only the pure parts are tested here: aggregation, rate-limit arithmetic, result
 building, compare, and command building against a sample project.json with a
 `python3 -c ...` stand-in for the harness.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import contextlib
 import io
 import json

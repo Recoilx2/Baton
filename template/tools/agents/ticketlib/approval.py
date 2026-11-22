@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, field, first_line, keyword_comments,
-    parse_signature, review_file_groups, role_of,
+    ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF, closing_refs, field, first_line,
+    handoff_fields, keyword_comments, parse_signature, review_file_groups, role_of,
 )
 
 
@@ -41,36 +41,58 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     return last
 
 
-def pr_head_time(ctx, pr: dict) -> str:
-    """When the PR's current head was committed, so an owner approval must follow it.
-
-    A failed read refuses: returning '' here would skip the time check and let
-    an approval from before the head count as one after it.
-    """
-    sha = pr.get("headRefOid") or ""
-    if not sha:
-        raise ContractError("couldn't read the head commit's time; retry")
-    try:
-        at = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/commits/{sha}",
-                        "--jq", ".commit.committer.date"]).strip()
-    except (ContractError, KeyError, TypeError) as e:
-        raise ContractError("couldn't read the head commit's time; retry") from e
-    if not at:
-        raise ContractError("couldn't read the head commit's time; retry")
-    return at
+def covered_heads(pr: dict) -> set[str | None]:
+    """The PR's current head, plus every earlier head it came from by `Base merged` notes
+    (ticket.py attests the approved diff is unchanged across each)."""
+    heads = {pr.get("headRefOid")}
+    notes = keyword_comments(pr.get("comments"), KW_BASE_MERGED)
+    grew = True
+    while grew:
+        grew = False
+        for c in notes:
+            if field(c["body"], "Head") in heads and field(c["body"], "From") not in heads:
+                heads.add(field(c["body"], "From"))
+                grew = True
+    return heads
 
 
-def owner_approval(pr: dict, head_at: str = "") -> dict | None:
-    """An owner approval of the PR's current head: an unsigned 'Approved' line
-    posted after that commit, or an orchestrator's Approved note quoting --owner."""
+def head_anchor(pr: dict, handoffs: list[dict] | None = None) -> str | None:
+    """When ticket.py first wrote down the PR's current head: the earliest server-stamped note that
+    names it. That is a reviewer's `Approved` (Head: line) on the PR, or the implementer's `Status: done`
+    `Handoff` (State: branch X @ <commit>) on the ticket the PR closes; a batch PR gets no review,
+    so the handoff is its anchor. None when nothing names the head."""
+    heads = {h for h in covered_heads(pr) if h}
+    times = [c["createdAt"] for c in keyword_comments(pr.get("comments"), KW_APPROVED)
+             if field(c["body"], "Head") in heads]
+    for c in keyword_comments(handoffs, KW_HANDOFF):
+        fields = handoff_fields(c["body"])
+        if fields.get("Status", "").lower() != "done":
+            continue                                    # a stuck handoff may name a commit never pushed
+        m = re.search(r"branch\s+\S+\s+@\s+([0-9a-f]{7,40})", fields.get("State", ""))
+        if m and any(h.startswith(m.group(1)) for h in heads):
+            times.append(c["createdAt"])
+    return min(times) if times else None
+
+
+def owner_approval(pr: dict, handoffs: list[dict] | None = None) -> dict | None:
+    """An owner approval of the PR's current head: an unsigned 'Approved' line posted after the
+    earliest ticket.py note that names that head (see head_anchor), or an orchestrator's Approved
+    note quoting --owner. `handoffs` are the comments of the tickets the PR closes.
+
+    The anchor is a ticket.py note, not the head commit's date: GitHub stamps the note, while a
+    committer picks the commit date (and can backdate it). A push leaves no note naming the new
+    head, so an older owner comment can't carry over to it. The earliest note counts, so a second
+    review of the same head doesn't cancel an owner approval already given."""
     comments = pr.get("comments") or []
     changes = keyword_comments(comments, KW_CHANGES)
+    anchor = head_anchor(pr, handoffs)
     for c in comments:
         if parse_signature(c.get("body")):
             continue
         if first_line(c.get("body", "")).lower() not in ("approved", "approved."):
             continue
-        if (head_at and c["createdAt"] <= head_at) or changes and changes[-1]["createdAt"] > c["createdAt"]:
+        if not anchor or c["createdAt"] <= anchor \
+                or (changes and changes[-1]["createdAt"] > c["createdAt"]):
             continue
         return c
     note = valid_approval(pr, author_may_approve=False)
@@ -92,17 +114,20 @@ def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
     matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
     if not (matched or manifests):
         return matched, manifests, True
-    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))
+    handoffs = []
+    for n in closing_refs(pr.get("body") or ""):
+        try:
+            handoffs += ctx.issue(n)["comments"]
+        except ContractError:
+            pass                                        # no ticket to read: that anchor is simply missing
+    return matched, manifests, bool(owner_approval(pr, handoffs))
 
 
 def owner_gate_refusal(n: int, matched: list[str], manifests: list[str]) -> str:
     """Where the owner, not an agent, must supply an approval."""
     names = ", ".join(sorted(set(matched + manifests)))
     return (f"PR #{n} changes owner-review files ({names}): ask the owner to approve it on GitHub "
-            "(a comment `Approved` on the PR page), or record their words with "
+            "(a comment `Approved` on the PR page: after the reviewer's Approved for its current head, or, in a "
+            "batch, where there is no review, after the implementer's done handoff naming that head), "
+            "or record their words with "
             "`ticket.py review <pr> approved --head <sha> --owner '<their words>'` as the orchestrator.")
-
-
-def probes_green(pr_body: str) -> bool:
-    m = re.search(r"^\s*Probes:\s*(.+)$", pr_body or "", re.M | re.I)
-    return bool(m and re.search(r"\bgreen\b", m.group(1), re.I) and not re.search(r"\bred\b", m.group(1), re.I))

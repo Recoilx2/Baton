@@ -2,10 +2,11 @@
 
 Copies the master folder to a temp directory, makes one deliberate break at a
 time in the copy, runs the full suite there, and reports every break the
-suite failed to catch. Run: python3 tests/mutation_check.py [-j N] (exit 1 if any survive;
+suite failed to catch. Run: python3 tests/mutation_check.py [-j N] [--only TEXT] (exit 1 if any survive;
 mutants run N at a time, default CPU count minus one).
 Nothing in the real master copy is changed.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import os
 import shutil
@@ -49,7 +50,7 @@ MUTATIONS = [
     ("set without a reason", TL + "decisions.py", "    if not a.note:\n        raise ContractError(\"--note is required", "    if False:\n        raise ContractError(\"--note is required"),
     ("approval not tied to head", TL + "approval.py", "    if pr.get(\"headRefOid\") not in approved_heads(last, pr.get(\"comments\")):", "    if False:"),
     ("approval ignores later changes", TL + "approval.py", "    if changes and changes[-1][\"createdAt\"] > last[\"createdAt\"]:\n        return None", "    pass"),
-    ("merge skips needs-review check", TL + "merge.py", "        if ctx.status(issue) != \"needs-review\":", "        if False:"),
+    ("merge skips needs-review check", TL + "merge.py", "        if ctx.status(issue) != \"needs-review\" and not already:", "        if False:"),
     ("merge into main without go-ahead", TL + "merge.py", "        if not a.owner_go_ahead and not sync:", "        if False:"),
     ("anyone hands off", TL + "claims.py",
      "    if identity_of(parse_signature(claim[\"body\"])) != ctx.identity():\n"
@@ -70,13 +71,6 @@ MUTATIONS = [
     ("decisions promoted to ready-for-agent", TL + "tickets.py", "    if ticket_type(issue[\"body\"]) == \"decision\":\n        # Agents never",
      "    if False:\n        # Agents never"),
     ("claim ignores the batch branch", TL + "github.py", "        if batch:\n            return batch", "        if False:\n            return batch"),
-    ("guard reads header values as the path", G, "            elif a in API_VALUE_FLAGS:\n                skip = True",
-     "            elif False:\n                skip = True"),
-    ("guard allows GraphQL writes", G,
-     'GRAPHQL_WRITES = re.compile(r"\\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"'
-     '\n                            r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"'
-     '\n                            r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge)\\b")',
-     'GRAPHQL_WRITES = re.compile(r"(?!)")'),
     ("done handoff without a PR", TL + "claims.py", "        if not pr or pr[\"state\"] != \"OPEN\" or a.number not in closing_refs", "        if False and not pr"),
     ("merge ignores the PR's base", TL + "merge.py", "        if not is_aggregate(head) and base != expected:", "        if False:"),
     ("merge ignores CI", TL + "merge.py", "        if failing:\n            raise ContractError(f\"PR #{a.number} has checks", "        if False:\n            raise ContractError(f\"PR #{a.number} has checks"),
@@ -89,18 +83,15 @@ MUTATIONS = [
     ("next offers claimed tickets", TL + "nextjob.py", "            if st(i) != \"ready-for-agent\" or is_wayfinder(i[\"labels\"])", "            if st(i) not in (\"ready-for-agent\", \"in-progress\") or is_wayfinder(i[\"labels\"])"),
     ("next offers blocked tickets", TL + "nextjob.py", "            if not ctx.open_blockers(i):", "            if True:"),
     ("next misses the owner's reply", TL + "nextjob.py", "        if st(i) in OWNER_STATES and owner_answered(i[\"comments\"]):", "        if False:"),
-    ("integration PR merges without a Cleanup note", TL + "merge.py", "        if not done and head.startswith(\"spec/\") and spec and not keyword_comments(",
+    ("integration PR merges without a Cleanup note", TL + "merge.py", "        if head.startswith(\"spec/\") and spec and not keyword_comments(",
      "        if False and head.startswith(\"spec/\") and spec and not keyword_comments("),
     ("anyone posts a Cleanup note", TL + "model.py", "KW_CLEANUP: \"orchestrator\", KW_SURVEY", "KW_CLEANUP: \"any\", KW_SURVEY"),
-    ("guard allows keyword comments", G, "        if first in KEYWORDS:", "        if False:"),
     ("pre-push allows force-push", H + "pre-push", "        if git(\"merge-base\", \"--is-ancestor\", remote, local).returncode != 0:",
      "        if False:"),
     ("pre-push allows pushes to main", H + "pre-push", "    if remote_ref == f\"refs/heads/{main}\":", "    if False:"),
     ("guard allows --no-verify", G, "    if _no_verify_long(args) or", "    if False or"),
     ("pre-commit scan disabled", H + "pre-commit", "                if re.search(pat, line):", "                if False:"),
     ("handoff commit not required on origin", TL + "claims.py", "    if not ctx.on_branch(commit, branch):", "    if False:"),
-    ("guard lets merges through", G, "    if group == \"pr\" and verb == \"merge\":", "    if False:"),
-    ("guard ignores -R", G, "        if a in GLOBAL_WITH_VALUE:\n            skip = True\n            continue\n", ""),
     ("quick never promotes", TL + "tickets.py", "    ctx.transition(issue, \"ready-for-agent\", \"Ready\", \"Quick fix;", "    ctx.comment(\"issue\", num, \"Ready\", \"Quick fix;"),
     ("quick ignores small_fixes_spec", TL + "tickets.py", "if a.parent is not None else ctx.project.get(\"small_fixes_spec\")", "if a.parent is not None else None"),
     ("next --wait never waits", TL + "reports.py", "        if deadline is None:\n", "        if True:\n"),
@@ -193,8 +184,6 @@ MUTATIONS = [
      '        raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")'),
     ("merge note omits the base merge", TL + "merge.py", "{probes_note}{verify_note}{base_merged}", "{probes_note}{verify_note}"),
     ("base merge isn't recorded for the approval", TL + "merge.py", 'ctx.comment("pr", a.number, KW_BASE_MERGED,', 'ctx.comment("pr", a.number, "Note",'),
-    ("guard allows Base merged comments", G, '"Integration", "Base merged", "Paid run", "Completed"', '"Integration", "Paid run", "Completed"'),
-    ("guard allows Paid run comments", G, '"Base merged", "Paid run", "Completed"', '"Base merged", "Completed"'),
     ("small-fixes open to anyone", TL + "batch.py", 'ctx.need_role("orchestrator", "set up the Small fixes spec")', "pass"),
     ("small-fixes records nothing", TL + "batch.py", 'cfg["small_fixes_spec"] = n', 'cfg["small_fixes_spec"] = None'),
     ("small-fixes makes no branch", TL + "batch.py", "    cmd_integration(ctx, argparse.Namespace(spec=n))\n    pj =", "    pj ="),
@@ -232,10 +221,8 @@ MUTATIONS = [
     ("fix doesn't gitignore the local settings", S, "        if LOCAL_SETTINGS not in lines:", "        if False:"),
     ("install doesn't set the Claude PATH", S, "    ensure_claude_path(proj, rep, True)\n", "    pass\n"),
     ("check writes settings without --fix", S, "    if fix:\n        ensure_claude_path(root, rep, fix=True)", "    if True:\n        ensure_claude_path(root, rep, fix=True)"),
-    ("AGENTS.md drops the session-start check", "template/AGENTS.md", "- **All work** starts with `python3 tools/agents/setup.py check --quick`\n  (hooks may not run it), then the `bt-work`", "- **All work** starts with the `bt-work`"),
     ("bt-work drops the session-start check", "template/skills/bt-work/SKILL.md", "**Both roles:** run `python3 tools/agents/setup.py check --quick`", "**Both roles:** run `python3 tools/agents/ticket.py status`"),
-    ("orchestrator relies on the hook alone", "template/docs/agents/orchestrator.md", "1. Run `python3 tools/agents/setup.py check --quick` (a Claude Code hook may", "1. Run `setup.py check` (a Claude Code hook may"),
-    ("README claims the hook alone guards Claude Code", "README.md", "- **The guard works through PATH, in any harness, with no hooks.**", "- **The guard is active in Claude Code** through a PreToolUse hook."),
+    ("README claims the hook alone guards Claude Code", "README.md", "through PATH, with no hooks.", "through a PreToolUse hook. The guard is active in Claude Code."),
     ("project.md omits the Claude PATH route", "template/docs/agents/project.md", "in `.claude/settings.local.json` (machine-local", "in `.claude/settings.json` (machine-local"),
     ("next never prompts batch end", TL + "nextjob.py", "    if job:                                             # ends the batch", "    if False:                                           # ends the batch"),
     ("batch end prompted by an older report", TL + "nextjob.py", 'reported = any(c["createdAt"] > started for c in reports)', "reported = bool(reports)"),
@@ -306,14 +293,14 @@ MUTATIONS = [
     ("job lines uncapped", J, "LINE_CAP = 300 ", "LINE_CAP = 10**6 "),
     ("job limit never kills", J, "            if time.time() >= deadline:\n                killed = True", "            if False:\n                killed = True"),
     ("job wait ignores --max", J, '        if view(state)["phase"] != "running" or time.time() >= deadline:', '        if view(state)["phase"] != "running":'),
-    ("job default limit ignores project.json", J, 'return str(cfg.get("job_limit") or DEFAULT_LIMIT)', "return DEFAULT_LIMIT"),
+    ("job default limit ignores project.json", J, 'return str(read_config(root, "project.json").get("job_limit") or DEFAULT_LIMIT)', "return DEFAULT_LIMIT"),
     ("job done line omits the exit code", J, 'f"done, exit {s[\'exit\']}{why}, {age}, {last}"', 'f"done{why}, {age}, {last}"'),
     ("lost jobs look like running ones", J, '        s["phase"] = "lost"', '        s["phase"] = "running"'),
     ("a running job name can be reused", J, '    if old and old["phase"] == "running":', "    if False:"),
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.15", "Contract-Version: 6.14"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.16", "Contract-Version: 6.15"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -365,12 +352,11 @@ MUTATIONS = [
     ("session killed at its limit counts as success", R, "        return 124\n", "        return 0\n"),
     ("limit not passed to the detached relay", R, '"--every", str(a.every),\n                "--limit", a.limit]', '"--every", str(a.every)]'),
     ("session limit default changed", R, 'SESSION_LIMIT = "8h"', 'SESSION_LIMIT = "2h"'),
-    ("owner review gate ignores approval", TL + "approval.py", "    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))", "    return matched, manifests, True"),
+    ("owner review gate ignores approval", TL + "approval.py", "    return matched, manifests, bool(owner_approval(pr, handoffs))", "    return matched, manifests, True"),
     ("decision door not required", TL + "model.py", "        door = door_field(text)\n", "        door = door_field(text) or \"two-way\"\n"),
     ("two-way door with one-way ticks allowed", TL + "model.py", "        if ticks and door == \"two-way\":", "        if False:"),
     ("bug handoff skips red proof", TL + "claims.py", "        if ticket_type(issue[\"body\"]) == \"bug\" and not no_red:", "        if False:"),
     ("mirror delta ignores since", "template/tools/agents/mirror.py", "    since_q = f\"&since={since}\" if since else \"\"", "    since_q = \"\""),
-    ("guard allows approval-prefixed comments", G, "            if first.lower().startswith(\"approved\") else None)", "            if False else None)"),
 ]
 
 
@@ -466,7 +452,7 @@ MUTATIONS += [
     ("a MAJOR sync skips the go-ahead", TL + "merge.py", "if hM == bM and hm > bm else", "if hm != bm or hM != bM else"),
     ("any setup PR counts as a sync", TL + "merge.py", 'if not head.startswith(SETUP_PREFIX + "sync-"):\n        return ""', 'if not head.startswith(SETUP_PREFIX):\n        return ""'),
     ("an answer from another ticket counts", TL + "decisions.py", "            if not answer_on_ticket(a.answer, issue[\"comments\"]):", "            if False:"),
-    ("a paid run needs no approval", TL + "decisions.py", "    if not (decided or owner_answered(issue[\"comments\"])):", "    if False:"),
+    ("a paid run needs no approval", TL + "decisions.py", "    if not approval:", "    if False:"),
     ("a paid-run approval is reusable", TL + "decisions.py", "    if keyword_comments(issue[\"comments\"], KW_PAID_RUN):", "    if False:"),
     ("a paid run in a dirty worktree", TL + "decisions.py", "    if dirty:\n        raise ContractError(\"the worktree has changes", "    if False:\n        raise ContractError(\"the worktree has changes"),
     ("the paid run bypasses the guard", TL + "decisions.py", '"TICKET_CONTRACT_CALL": "0"', '"TICKET_CONTRACT_CALL": "1"'),
@@ -484,19 +470,141 @@ MUTATIONS += [
 ]
 
 
+# Contract 6.16: paid-run approval, the resume path's gates, server-timed owner approval, guard holes.
+MUTATIONS += [
+    ("a paid run on a closed decision", TL + "decisions.py",
+     "    if issue[\"state\"] != \"OPEN\":\n        raise ContractError(f\"#{a.number} isn't open: a decision",
+     "    if False:\n        raise ContractError(f\"#{a.number} isn't open: a decision"),
+    ("any Decided note is the owner's approval", TL + "decisions.py",
+     "        if words and owner_answer_ok(c.get(\"url\") or \"\", comments, words.group(1)):",
+     "        if True:"),
+    ("the resume path skips the approval", TL + "merge.py",
+     "        if not valid_approval(pr, author_may_approve=author_may):",
+     "        if not done and not valid_approval(pr, author_may_approve=author_may):"),
+    ("the resume path skips the owner gate", TL + "merge.py",
+     "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved:",
+     "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved and not done:"),
+    ("the resume path skips the receipt", TL + "merge.py",
+     "        if not passing_receipt(ctx.root, pr[\"headRefOid\"]):\n            raise ContractError(f\"PR #{a.number} was merged",
+     "        if False:\n            raise ContractError(f\"PR #{a.number} was merged"),
+    ("an owner comment needn't follow the note that names the head", TL + "approval.py",
+     "c[\"createdAt\"] <= anchor", "False"),
+    ("an owner comment counts with no note naming the head", TL + "approval.py", "if not anchor or c[", "if c["),
+    ("the owner anchor is the latest note, not the earliest", TL + "approval.py",
+     "    return min(times) if times else None", "    return max(times) if times else None"),
+    ("the owner anchor ignores the batch handoff", TL + "approval.py",
+     "    for c in keyword_comments(handoffs, KW_HANDOFF):", "    for c in []:"),
+    ("a handoff for another commit anchors the owner comment", TL + "approval.py",
+     "if m and any(h.startswith(m.group(1)) for h in heads):", "if m:"),
+    ("the owner gate never reads the closing tickets", TL + "approval.py",
+     "    for n in closing_refs(pr.get(\"body\") or \"\"):", "    for n in []:"),
+    ("a missing --file crashes", TL + "github.py",
+     "    except FileNotFoundError:\n        raise ContractError(f\"--file '{path}' doesn't exist\")",
+     "    except FileNotFoundError:\n        raise"),
+    ("a malformed project.json crashes Ctx", TL + "github.py",
+     "    except (OSError, ValueError) as e:                  # UnicodeDecodeError is a ValueError",
+     "    except OSError as e:"),
+    ("verify_command calls a corrupt project.json unset", TL + "verify.py",
+     "    return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")",
+     "    try:\n        return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")\n    except ContractError:\n        return \"\""),
+    ("paid run accepts any Owner-prefixed line", TL + "decisions.py", "OWNER_LINE = re.compile(r'^Owner: \"(.*\\S.*)\"[ \\t]*$', re.M)", "OWNER_LINE = re.compile(r'^Owner\\b[^:\\n]*:[ \\t]*(\\S.*)$', re.M)"),
+    ("paid run accepts any unsigned comment", TL + "decisions.py", "APPROVED_COMMENT.match(c.get(\"body\") or \"\")", "True"),
+    ("resume refuses a ticket whose label already moved", TL + "merge.py",
+     "                            else ctx.status(issue) == \"landed-on-integration\")", "                            else False)"),
+    ("resume into main refuses a closed ticket", TL + "merge.py",
+     "(issue[\"state\"] == \"CLOSED\" if base == ctx.main", "(False if base == ctx.main"),
+    ("resume accepts any status", TL + "merge.py",
+     "        if ctx.status(issue) != \"needs-review\" and not already:", "        if False:"),
+    ("a detached relay drops --max-jobs 0", R, "if max_jobs is not None else []", "if max_jobs else []"),
+]
+
+# Contract 6.16 round 3: the gh guard is an allowlist; approval anchors and wording.
+MUTATIONS += [
+    ("guard allows unknown subcommands (aliases)", G, "    return HINTS.get((group, verb), GENERIC)", "    return None"),
+    ("guard allows every verb of a read group", G, "    if group in READS and (READS[group] is None or verb in READS[group]):", "    if group in READS:"),
+    ("guard allows GraphQL mutations", G, "        return GRAPHQL_MSG if _graphql_has_write(fields, inputs) else None", "        return None"),
+    ("guard misses slashed and full-URL graphql endpoints", G, 'if any(_endpoint(w).lower() == "graphql" for w in words):', 'if any(w == "graphql" for w in words):'),
+    ("guard graphql endpoint is case-sensitive", G, 'if any(_endpoint(w).lower() == "graphql" for w in words):', 'if any(_endpoint(w) == "graphql" for w in words):'),
+    ("guard ignores --input query files", G, "    for name in inputs:", "    for name in []:"),
+    ("guard misses JSON-escaped mutations", G, "            texts += _json_strings(json.loads(raw))", "            pass"),
+    ("guard lets an unreadable query field through", G,
+     "                body = Path(body[1:]).read_text()\n            except (OSError, UnicodeError):\n                return True",
+     "                body = Path(body[1:]).read_text()\n            except (OSError, UnicodeError):\n                return False"),
+    ("guard lets an unreadable --input through", G,
+     "            raw = Path(name or \"\").read_text()\n        except (OSError, UnicodeError):\n            return True",
+     "            raw = Path(name or \"\").read_text()\n        except (OSError, UnicodeError):\n            return False"),
+    ("guard allows api fields without a method", G, "    if method is None and not fields and not inputs:", "    if method is None:"),
+    ("guard allows non-GET api methods", G, '    if method == "GET" and not inputs:', "    if method is not None and not inputs:"),
+    ("guard allows --input on a GET", G, '    if method == "GET" and not inputs:', '    if method == "GET":'),
+    ("guard reads -X's value as the endpoint", G, '"-t", "--template", "-X", "--method", "-f"', '"-t", "--template", "-f"'),
+    ("guard allows any pulls path as PR creation", G, "any(PR_CREATE_PATH.fullmatch(p) for p in paths)", "any(PR_CREATE_PATH.match(p) for p in paths)"),
+    ("guard refuses the REST PR-creation fallback", G, '    if (method is None or method == "POST") and any(', "    if False and any("),
+    ("guard allows a PUT to the pulls path", G, '(method is None or method == "POST") and any(', "True and any("),
+    ("guard hides REST comments from the note hint", G, "    if COMMENT_PATH.search(path):\n        return NOTE_ONLY", "    if False:\n        return NOTE_ONLY"),
+    ("guard ignores clustered short flags", G, "    while j < len(a):\n        flag = \"-\"", "    while j < 2:\n        flag = \"-\""),
+    ("guard allows any flag on issue and PR edit", G, "        if names <= allowed and", "        if True and"),
+    ("guard allows any label on issue edit", G, '_labels(flags, EDIT_LABEL_FLAGS) <= {"needs-triage"}:', "True:"),
+    ("guard allows label edits on a PR", G, 'allowed = BODY_FLAGS | (EDIT_LABEL_FLAGS if group == "issue" else set())', "allowed = BODY_FLAGS | EDIT_LABEL_FLAGS"),
+    ("guard allows issue create without -R", G, "        if not _repo_ok(pre + flags):", "        if False:"),
+    ("guard allows status labels on pr create", G, "        if _labels(flags, {\"-l\", \"--label\"}) & STATUS:\n            return \"status labels go", "        if False:\n            return \"status labels go"),
+    ("guard allows status labels on issue create", G, "        if _labels(flags, {\"-l\", \"--label\"}) & STATUS:\n            return \"file tickets", "        if False:\n            return \"file tickets"),
+    ("guard status labels are case-sensitive", G, "{label.strip().lower() for f, v in flags", "{label.strip() for f, v in flags"),
+    ("guard drops the merge hint", G, '("pr", "merge"): "merge with', '("pr", "mergeX"): "merge with'),
+    ("guard drops the approve hint", G, '    if {f for f, _ in flags} & {"-a", "--approve"}:', "    if False:"),
+    ("guard ignores -R", G, "        if a in GLOBAL_WITH_VALUE:\n            skip = True\n            continue\n", ""),
+    ("guard passes any command that ends in --help", G, "not any(a.startswith(\"-\") for a in args[:-1])", "True"),
+    ("guard contract bypass is off", G, '    if os.environ.get("TICKET_CONTRACT_CALL") != "1":', '    if os.environ.get("TICKET_CONTRACT_CALL") != "2":'),
+    ("guard reads a flag-looking value as a value", G, '        if value.startswith("-") and value != "-":\n            raise Refuse(FLAG_VALUE_MSG)', "        pass"),
+    ("guard treats any endpoint ending in graphql as GraphQL", G, 'if any(_endpoint(w).lower() == "graphql" for w in words):', 'if any(_endpoint(w).lower().endswith("graphql") for w in words):'),
+    ("guard accepts any -R on issue create", G, "    return not master or all(r.lower() == master.lower() for r in repos)", "    return True"),
+    ("guard compares the master repo case-sensitively", G, "all(r.lower() == master.lower() for r in repos)", "all(r == master for r in repos)"),
+    ("guard checks only the first -R against the master", G, "all(r.lower() == master.lower() for r in repos)", "repos[0].lower() == master.lower()"),
+    ("guard refuses the ls and co aliases", G, "        verb = canon\n", "        pass\n"),
+    ("a stuck handoff anchors the owner approval", TL + "approval.py", '        if fields.get("Status", "").lower() != "done":', "        if False:"),
+    ("a question approves a paid run", TL + "decisions.py", 'r"\\s*approved\\b(?!\\s*\\?)"', 'r"\\s*approved\\b"'),
+    # ticket.py tidy: its safety rules
+    ("tidy removes worktrees with --force", TL + "tidy.py", 'code, out = _git(ctx, "worktree", "remove", row["path"])     # no --force', 'code, out = _git(ctx, "worktree", "remove", "--force", row["path"])'),
+    ("tidy removes a worktree with changed tracked files", TL + "tidy.py", '        if xy not in ("??", "!!"):', '        if False:'),
+    ("tidy ignores ignored files", TL + "tidy.py", '"--untracked-files=all", "--ignored")', '"--untracked-files=all")'),
+    ("tidy trusts status.showUntrackedFiles", TL + "tidy.py", '"-z", "--untracked-files=all", "--ignored")', '"-z", "--ignored")'),
+    ("tidy deletes paid-run logs of a removed worktree instead of moving them", TL + "tidy.py", '            move.append(rel)', '            delete.append(rel)'),
+    ("tidy overwrites a paid-run log in the main worktree", TL + "tidy.py", '        clash = [dst for _, dst in plan["move"] if dst.exists()]', '        clash = []'),
+    ("tidy deletes an open ticket's dir with its worktree", TL + "tidy.py", '(delete if states[n] == "CLOSED" else keep)', '(delete if True else keep)'),
+    ("tidy drops receipts of commits only a tag or detached HEAD reaches", TL + "tidy.py", '"rev-list", "--all")', '"rev-list", "--branches")'),
+    ("guard reads a file named - for --input -", "template/tools/agents/guard/gh", '        if name == "-":', '        if False:'),
+    ("guard reads a file named - for query=@-", "template/tools/agents/guard/gh", '        if body == "@-":', '        if False:'),
+    ("guard refuses -X get", "template/tools/agents/guard/gh", 'method = (v or "").upper()', 'method = v'),
+    ("test temp sweep ignores a held lock", "tests/_tmp.py", '            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)       # released when `f` closes', '            pass'),
+    ("tidy treats a nested repo entry as disposable", TL + "tidy.py", '        if rel.endswith("/"):  ', '        if False:  '),
+    ("relay prune ignores keep_session_logs", R, 'files.prune(ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS))', 'files.prune()'),
+    ("tidy deletes any file under __pycache__", TL + "tidy.py", 'or rel.endswith((".pyc", ".pyo")):', 'or "__pycache__" in parts[:-1] or rel.endswith(".pyc"):'),
+    ("tidy ignores skip-worktree and assume-unchanged edits", TL + "tidy.py", '    if hidden:  ', '    if False:  '),
+    ("test temp sweep removes a root with no lock file", "tests/_tmp.py", '        return False                                            # no lock file', '        return True                                             # no lock file'),
+    ("tidy removes the current worktree", TL + "tidy.py", '        if Path(row["path"]).resolve() == here:', '        if False:'),
+    ("tidy removes the ticket dir of an open ticket", TL + "tidy.py", '        if state != "CLOSED":', '        if False:'),
+    ("tidy treats a branch never committed to as merged", TL + "tidy.py", '    return code == 0 and len(out.split()) > 1', '    return True'),
+    ("tidy removes a worktree whose branch has commits after its merged PR", TL + "tidy.py", '    if tip in pr_heads.get(branch, ()):', '    if branch in pr_heads:'),
+    ("tidy dry run removes anyway", TL + "tidy.py", '            elif dry:\n                removed.append', '            elif False:\n                removed.append'),
+    ("tidy deletes paid-run logs", TL + "tidy.py", '    n_paid = len(list(paid.glob("*.log"))) if paid.is_dir() else 0', '    n_paid = len([p.unlink() for p in paid.glob("*.log")]) if paid.is_dir() else 0'),
+]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                     help="mutants to run at once (default: CPU count minus one)")
-    jobs = max(1, ap.parse_args(argv).jobs)
+    ap.add_argument("--only", help="run only the breaks whose name contains this text")
+    args = ap.parse_args(argv)
+    jobs = max(1, args.jobs)
+    todo = [m for m in MUTATIONS if not args.only or args.only.lower() in m[0].lower()]
     survivors = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         # map yields in MUTATIONS order, so output and the summary are deterministic whatever finishes first
-        for (line, caught), m in zip(pool.map(run_mutant, MUTATIONS), MUTATIONS):
+        for (line, caught), m in zip(pool.map(run_mutant, todo), todo):
             print(line, flush=True)
             if not caught:
                 survivors.append(m[0])
-    print(f"\n{len(MUTATIONS) - len(survivors)} of {len(MUTATIONS)} breaks caught")
+    print(f"\n{len(todo) - len(survivors)} of {len(todo)} breaks caught")
     for name in survivors:
         print(f"MISSED: {name}")
     return 1 if survivors else 0

@@ -21,7 +21,8 @@ read its logs: the owner is told if it halts (below), and a session over its
    the parallel cap, so don't estimate it yourself.
 2. For each ticket: `steps/build.md` steps 1–10, with the batch branch as
    Base and as the PR's base.
-3. When verify has passed on the PR's head (a passing `job.py` receipt), merge
+3. When verify has passed on the PR's head (a passing `job.py` receipt;
+   `Probes:` is required by lint, not a merge gate), merge
    your own ticket's PR
    (never another implementer's) with `ticket.py merge <pr> --batch`.
    `merge --batch` runs verify itself: it brings the batch branch in only when
@@ -39,7 +40,9 @@ read its logs: the owner is told if it halts (below), and a session over its
 5. At the end: merged tickets already have their `done` handoff, and a
    ticket that hit the failure ladder already has its `stuck` one. Post a
    handoff only on tickets still `in-progress`. Then tell the orchestrator with
-   `ticket.py note <spec> --keyword "Batch report" --file <report>`.
+   `ticket.py note <spec> --keyword "Batch report" --file <report>`: what landed,
+   what is stuck, the batch branch, and every ticket's handoff **Decisions**
+   entry with what it costs if wrong.
 
 **No sub-agents in this harness:** build the frontier tickets one at a time,
 not in parallel. The relay starts a fresh session for each `Build #n` job it
@@ -48,11 +51,10 @@ through `steps/build.md` and merges its own PR. Never carry several tickets in
 one context.
 
 **Single-session mode:** the orchestrator hands the batch to one implementer
-sub-agent, signed `implementer#1`. It follows `bt-implement-spec`'s "No
-sub-agents available" path: build the frontier tickets one at a time through
-`batch next` and each one's own PR, then post the signed `Batch report`
-(`ticket.py note <spec> --keyword "Batch report" --file <report>`). A sub-agent
-never starts sub-agents.
+sub-agent, signed `implementer#1`. It builds the frontier tickets one at a
+time through `batch next` and each one's own PR (`bt-implement-spec`, "No
+sub-agents available"), then posts the `Batch report`. A sub-agent never
+starts sub-agents.
 
 **Orchestrator, at the end:**
 
@@ -69,8 +71,7 @@ never starts sub-agents.
 with no progress or two sessions in a row fail. Then a fresh sub-agent reads
 `relay.py log --tail 100` and returns a short summary (as in failure-ladder
 step 2); you relay it and follow `steps/decisions.md`. Housekeeping releases
-the halted relay's claims (`ticket.py stale --release`, rule b). Stop the
-relay (`relay.py stop --all`) when the spec ships or the owner says stop.
+the halted relay's claims (`ticket.py stale --release`, rule b).
 
-The owner hears from a batch three times: the proposal, a stuck halt
+The owner hears from a batch three times: the proposal, a stuck ticket
 (dependants only), and the end report.

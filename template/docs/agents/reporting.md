@@ -5,7 +5,7 @@ technical terms are fine; the project's private vocabulary isn't. Test: would
 a senior engineer from another team understand it on their first day, without
 opening the code or the tickets?
 
-A Report is the hand-off to a fresh context: state the effect, the mechanism
+A Report is the handoff to a fresh context: state the effect, the mechanism
 and what remains, dated, so the next session needs no memory of this one.
 
 1. **Effect first:** what works, what doesn't, what's on hold, in product or

@@ -33,6 +33,11 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ticketlib.github import read_config   # noqa: E402
+from ticketlib.model import ContractError, parse_duration   # noqa: E402,F401  (one parser, shared with ticket.py)
+from ticketlib.verify import passing_receipt, read_receipt, receipts_dir, write_receipt as store_receipt  # noqa: E402,F401
+
 TAIL_CAP = 100          # most lines `tail` ever prints
 LINE_CAP = 300          # longest line any output prints
 STATUS_CAP = 20         # most jobs `status` lists
@@ -46,13 +51,6 @@ class JobError(Exception):
 # --------------------------------------------------------------------------
 # Helpers shared with relay.py
 # --------------------------------------------------------------------------
-
-def parse_duration(text) -> float:
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smh]?)", str(text).strip())
-    if not m:
-        raise JobError(f"a duration looks like 90s, 9m, 2h or plain seconds, got '{text}'")
-    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
-
 
 def fmt_age(seconds: float) -> str:
     seconds = max(0, int(seconds))
@@ -107,12 +105,6 @@ def state_dir(root: Path, kind: str, per_worktree: bool = True) -> Path:
     return d
 
 
-def receipts_dir(root: Path) -> Path:
-    d = baton_dir(root) / "receipts"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
 def git_output(root: Path, *args: str) -> str:
     r = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
     # rstrip only: `git status --porcelain` starts each line with a status letter
@@ -145,7 +137,7 @@ def is_verify_job(root: Path, name: str, cmd: list[str], receipt_command: str | 
     """
     if receipt_command is not None:
         return True
-    verify = " ".join(str(read_json(root / "docs/agents/project.json").get("verify_command") or "").split())
+    verify = " ".join(str(read_config(root, "project.json").get("verify_command") or "").split())
     return bool(verify) and " ".join(cmd).split() == verify.split()
 
 
@@ -157,28 +149,7 @@ def write_receipt(root: Path, st: dict, log: Path, exit_code: int):
            "dirty": bool(info.get("dirty")), "dirty_files": info.get("dirty_files", []),
            "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
            "last_line": last_line(log), "worktree": str(root)}
-    write_json(receipts_dir(root) / f"{info['sha']}.json", rec)
-
-
-def read_receipt(root: Path, sha: str | None) -> dict | None:
-    """The raw receipt for a (possibly short) sha, regardless of its result."""
-    if not sha:
-        return None
-    for p in sorted(receipts_dir(root).glob("*.json")):
-        rec = read_json(p)
-        if rec.get("sha", "").startswith(sha):
-            return rec
-    return None
-
-
-def passing_receipt(root: Path, sha: str | None) -> dict | None:
-    """The receipt for sha only when the current verify passed on a clean worktree."""
-    rec = read_receipt(root, sha)
-    if not rec or rec.get("exit") != 0 or rec.get("dirty") is not False:
-        return None
-    verify = " ".join(str(read_json(root / "docs/agents/project.json").get("verify_command") or "").split())
-    command = " ".join(str(rec.get("command") or "").split())
-    return rec if command == verify else None
+    store_receipt(root, rec)
 
 
 def receipt_line(root: Path, state: dict) -> str | None:
@@ -290,8 +261,7 @@ def job_paths(root: Path, name: str) -> tuple[Path, Path]:
 
 
 def default_limit(root: Path) -> str:
-    cfg = read_json(root / "docs/agents/project.json")
-    return str(cfg.get("job_limit") or DEFAULT_LIMIT)
+    return str(read_config(root, "project.json").get("job_limit") or DEFAULT_LIMIT)
 
 
 def view(state: dict) -> dict:
@@ -359,7 +329,7 @@ def cmd_verify(a) -> int:
     never counts as proof of this project's verify.
     """
     root = project_root()
-    verify = str(read_json(root / "docs/agents/project.json").get("verify_command") or "")
+    verify = str(read_config(root, "project.json").get("verify_command") or "")
     if not verify.strip():
         raise JobError("set verify_command in docs/agents/project.json; job.py verify needs it to prove the head")
     a.name, a.command, a.receipt_command = "verify", ["--", "sh", "-c", verify], verify
@@ -492,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
         return a.fn(a) or 0
-    except JobError as e:
+    except (JobError, ContractError) as e:
         print(f"REFUSED: {clip(e)}", file=sys.stderr)
         return 2
 

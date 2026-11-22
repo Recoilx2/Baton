@@ -7,10 +7,10 @@ import re
 from .model import (
     CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_LANDED, KW_PAID_RUN, active_claim,
     decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names,
-    parse_signature, role_of, ticket_type,
+    parse_signature, ticket_type,
 )
 from .github import read_file, report
-from .nextjob import answer_on_ticket, owner_answer_ok, owner_answered
+from .nextjob import answer_on_ticket, owner_answer_ok
 
 
 # Moves made only by their own commands, never by `set`.
@@ -137,6 +137,24 @@ def cmd_decide(ctx, a):
     return 0
 
 
+OWNER_LINE = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)         # the line ticket.py writes
+APPROVED_COMMENT = re.compile(r"\s*approved\b(?!\s*\?)", re.I)     # "Approved? Not yet" is a question
+
+
+def paid_run_approval(comments: list[dict]) -> str | None:
+    """Where the owner's approval sits: an orchestrator's Decided note with the exact `Owner: "<words>"`
+    line ticket.py writes (that passes close's one-way owner-answer test), else an unsigned owner
+    comment that starts with "Approved". None when neither: a comment that says anything else,
+    or a Decided note with no owner words, is no approval."""
+    for c in reversed(keyword_comments(comments, KW_DECIDED, by="orchestrator")):
+        words = OWNER_LINE.search(c["body"])
+        if words and owner_answer_ok(c.get("url") or "", comments, words.group(1)):
+            return "the Decided note above"
+    owner = any(not parse_signature(c.get("body")) and APPROVED_COMMENT.match(c.get("body") or "")
+                for c in comments or [])
+    return "the owner's comment above" if owner else None
+
+
 def cmd_paid_run(ctx, a):
     """Run an owner-approved paid run: the one route that sets the paid switch.
     Code checks what the model can't be trusted to: the owner approved on this
@@ -158,15 +176,18 @@ def cmd_paid_run(ctx, a):
     if keyword_comments(issue["comments"], KW_PAID_RUN):
         raise ContractError(f"#{a.number}'s approval was already used: one paid run per approval. "
                             "Ask the owner again on a new decision ticket")
+    if issue["state"] != "OPEN":
+        raise ContractError(f"#{a.number} isn't open: a decision the orchestrator already closed is no approval. "
+                            "Ask the owner again on a new decision ticket")
     # The approval must already be on this ticket: the owner's own comment, or the orchestrator's Decided
     # note written in the session where the owner gave it. No words on the command line: a later session
     # could only copy them from somewhere else (the 6.9 pilot copied another ticket's approval).
-    decided = [c for c in keyword_comments(issue["comments"], KW_DECIDED) if role_of(parse_signature(c["body"])) == "orchestrator"]
-    if not (decided or owner_answered(issue["comments"])):
+    approval = paid_run_approval(issue["comments"])
+    if not approval:
         raise ContractError(f"#{a.number} has no owner approval on it: the owner's comment there, or, when they "
                             f"approved in your session, `ticket.py note {a.number} --keyword Decided --file <f>` "
-                            "quoting their words for this run. Never reuse an approval from another ticket or an "
-                            "earlier session; with none, leave it under Waiting on you")
+                            "quoting their words (an `Owner: \"...\"` line) for this run. Never reuse an approval "
+                            "from another ticket or an earlier session; with none, leave it under Waiting on you")
     dirty = [l[3:] for l in ctx.r.run(["git", "status", "--porcelain"], check=False).splitlines()
              if l.strip() and not l[3:].startswith(".work/")]
     if dirty:
@@ -182,7 +203,7 @@ def cmd_paid_run(ctx, a):
     log = log_dir / f"{a.number}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
     log.write_text(f"$ {switch}=1 {' '.join(command)}\nexit {code}\n--- stdout\n{out}\n--- stderr\n{err}\n")
     tail = "\n".join((out + err).strip().splitlines()[-10:]) or "(no output)"
-    approval = "Approval: the Decided note above" if decided else "Approval: the owner's comment above"
+    approval = f"Approval: {approval}"
     ctx.comment("issue", a.number, KW_PAID_RUN,
                 f"Ran: `{switch}=1 {' '.join(command)}`\nExit: {code}\nLog: {log.relative_to(ctx.root)}\n"
                 f"{approval}\n\nLast lines:\n```\n{tail}\n```\n\nCost and result: report them from the log "

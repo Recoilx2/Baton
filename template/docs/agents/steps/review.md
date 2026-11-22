@@ -5,17 +5,15 @@
    the orchestrator posts the verdict from a fresh reviewer sub-agent's findings).
 2. **Use a fresh reviewer sub-agent every time**, in single-session mode and in
    two-harness mode. The orchestrator never reviews in its own context: it
-   briefed the work, so it can't be the fresh check. Brief the reviewer (use
-   `roles.reviewer.agent_file` from `project.json` when set; otherwise name the
-   reviewer model and effort) with:
+   briefed the work, so it can't be the fresh check. Brief the reviewer (model
+   and effort as in `orchestrator.md`, Sub-agents) with:
    - the diff file, the ticket(s) or spec, and the base ref by name;
    - a scratch worktree of the PR head, where the reviewer reads the diff and
      runs the product code on its own inputs — the implementer's probes alone
      aren't evidence;
    - a scratch path for findings (`.work/tickets/<n>/findings.md`;
      `.work/reviews/<pr>/` for a batch or spec review with no single ticket).
-   - Paste the ticket's or spec's body into the brief; a sub-agent may not be
-     able to read GitHub.
+   - the ticket's or spec's body, pasted in;
 
    For a bug ticket, also paste the handoff's reproduce command. The reviewer
    runs `bt-code-review` inline — Standards, Spec, Fit and Proof, one after
@@ -60,9 +58,10 @@
 
 6. **Owner review paths** (`owner_review_paths` in `project.json`, plus every
    dependency manifest): `ticket.py merge` refuses a PR that changes one of
-   these files unless an owner approval follows its head — an unsigned comment
-   starting `Approved`, or `ticket.py review <pr> approved --head <sha> --owner
-   "<their words>"`. The refusal names the files and says how to get approval;
+   these files unless an owner approval follows the first note naming its head
+   (the reviewer's `Approved`, or in a batch the done handoff; GitHub's
+   timestamps): an unsigned comment starting `Approved`, or `ticket.py review
+   <pr> approved --head <sha> --owner "<their words>"`. The refusal names the files and says how to get approval;
    batches need it too. A manifest PR lists each new dependency with its
    registry URL under `## Dependencies`; in Fit, open each URL and confirm the
    package exists and is maintained (LLMs invent package names).

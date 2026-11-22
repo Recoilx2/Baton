@@ -91,7 +91,7 @@ The flow:
 2. Check if a matching `.out-of-scope/` file already exists
 3. If yes: append the new issue to the "Prior requests" list
 4. If no: create a new file with the concept name, decision, reason, and first prior request
-5. Close the issue with `python3 tools/agents/ticket.py close <n> --reason wontfix --note "<the decision, and the .out-of-scope/ file>"`, ending the note with the triage disclaimer
+5. Close the issue as `wontfix`, the note giving the decision and the `.out-of-scope/` file
 
 ## Updating or removing out-of-scope files
 

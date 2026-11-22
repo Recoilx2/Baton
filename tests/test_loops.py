@@ -5,6 +5,7 @@ inventory says it uses; every exit leads somewhere; every loop is reachable
 from a start; every owner interruption is on the agreed list; and every cycle
 that doesn't go through the owner has a limit.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import json
 import re
 import sys

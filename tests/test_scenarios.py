@@ -7,13 +7,16 @@ named after an audit finding (C1, M1, ...) reproduce that finding and prove
 it's fixed. The last class breaks rules on purpose and checks the audit
 catches each break.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import json
 import re
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -137,7 +140,8 @@ class Sim(unittest.TestCase):
     def run_as(self, sig: str, *argv: str, project=None, root=None):
         a = ticket.build_parser().parse_args(list(argv))
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig = root or self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
+        ctx.root, ctx.sig = root or self.tmp / "workspace" / "demo", sig
+        ctx.r = self.make_runner(ctx.root) if getattr(self, "make_runner", None) else FakeGitHubRunner(self.g)
         ctx.labels, ctx.project = LABELS, project or self.project
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
@@ -351,6 +355,320 @@ class RealRunner(unittest.TestCase):
         code, out, _ = ticket.Runner(tmp).run_result(
             [sys.executable, "-c", "import os; print(os.environ['TICKET_CONTRACT_CALL'])"])
         self.assertEqual(out.strip(), "1")
+
+
+class GitRunner(FakeGitHubRunner):
+    """gh answers from the fake; git runs for real in the project's checkout, and its commands are recorded."""
+
+    def __init__(self, gh, root):
+        super().__init__(gh)
+        self.real, self.git_calls = ticket.Runner(root), []
+
+    def run_result(self, args, input=None, env_extra=None):
+        if args[0] == "git":
+            self.git_calls.append(list(args))
+            return self.real.run_result(args, input, env_extra)
+        return super().run_result(args, input, env_extra)
+
+    def run(self, args, write=False, check=True, input=None, env_extra=None):
+        if args[0] == "git":
+            self.git_calls.append(list(args))
+            return self.real.run(args, write, check, input, env_extra)
+        return super().run(args, write, check, input, env_extra)
+
+
+def run_git(*args, cwd) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Tidy(Sim):
+    """`ticket.py tidy` against a real repo (bare origin and a clone) and the fake GitHub."""
+
+    def setUp(self):
+        super().setUp()
+        origin, self.root = self.tmp / "origin.git", self.tmp / "workspace" / "demo"
+        run_git("init", "-q", "--bare", "-b", "main", str(origin), cwd=self.tmp)
+        run_git("clone", "-q", str(origin), str(self.root), cwd=self.tmp)
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):
+            run_git("config", k, v, cwd=self.root)
+        (self.root / "a.txt").write_text("a\n")
+        run_git("add", "-A", cwd=self.root)
+        run_git("commit", "-q", "-m", "init", cwd=self.root)
+        run_git("push", "-q", "origin", "main", cwd=self.root)
+        self.runners = []
+        self.make_runner = lambda root: self.runners.append(GitRunner(self.g, root)) or self.runners[-1]
+
+    def wt(self, branch, commit=True, dirty=False) -> Path:
+        path = self.tmp / ".worktrees" / "demo" / branch.replace("/", "-")
+        run_git("worktree", "add", "-q", "-b", branch, str(path), "main", cwd=self.root)
+        if commit:
+            (path / f"{path.name}.txt").write_text("work\n")
+            run_git("add", "-A", cwd=path)
+            run_git("commit", "-q", "-m", branch, cwd=path)
+        if dirty:
+            (path / "scratch.txt").write_text("unsaved\n")
+        return path
+
+    def land(self, branch):
+        """Merge a branch into main the way GitHub's merge button does, and push."""
+        run_git("merge", "-q", "--no-ff", "-m", f"Merge {branch}", branch, cwd=self.root)
+        run_git("push", "-q", "origin", "main", cwd=self.root)
+
+    def tidy(self, *flags, root=None, project=None):
+        self.cc_root = root
+        self.run_as(SIG_CC, "tidy", *flags, root=root, project=project)
+        return self.last_output
+
+    def git_words(self):
+        return [w for c in self.runners[-1].git_calls for w in c]
+
+    # -- worktrees ----------------------------------------------------------
+    def test_a_merged_branchs_clean_worktree_is_removed_and_the_rest_stay(self):
+        merged, unmerged, fresh = self.wt("feat/merged"), self.wt("feat/open"), self.wt("feat/fresh", commit=False)
+        self.land("feat/merged")
+        (self.root / "b.txt").write_text("b\n")
+        run_git("add", "-A", cwd=self.root); run_git("commit", "-q", "-m", "main moves", cwd=self.root)
+        run_git("push", "-q", "origin", "main", cwd=self.root)
+        out = self.tidy()
+        self.assertFalse(merged.exists())
+        self.assertTrue(unmerged.exists(), "unmerged work stays")
+        self.assertTrue(fresh.exists(), "a branch cut and never committed to sits inside main's history; it stays")
+        self.assertIn("worktrees: removed 1, skipped 0", out)
+        self.assertIn("merged into main", out)
+
+    def test_a_dirty_merged_worktree_is_skipped_and_reported(self):
+        wt = self.wt("feat/dirty", dirty=True)
+        self.land("feat/dirty")
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn("scratch.txt", out)
+
+    # -- files git can't bring back -----------------------------------------
+    def merged_wt(self, name="feat/x"):
+        wt = self.wt(name)
+        self.land(name)
+        return wt
+
+    def put(self, wt, rel, text="data"):
+        f = wt / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return f
+
+    def test_ignored_files_keep_the_worktree(self):
+        wt = self.merged_wt()
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        (self.root / ".git/info/exclude").write_text(".env\n.work/\n")
+        for rel in (".env", ".work/paid-runs/7-x.log", ".work/tickets/1/handoff.md"):
+            self.put(wt, rel)
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn(".env", out)
+        self.assertTrue((wt / ".work/paid-runs/7-x.log").exists())
+
+    def test_untracked_files_hidden_by_config_keep_the_worktree(self):
+        wt = self.merged_wt()
+        run_git("config", "status.showUntrackedFiles", "no", cwd=self.root)
+        run_git("config", "status.showUntrackedFiles", "no", cwd=wt)
+        self.put(wt, "precious.txt")
+        out = self.tidy()
+        self.assertTrue((wt / "precious.txt").exists())
+        self.assertIn("precious.txt", out)
+
+    def test_paid_run_logs_move_to_the_main_worktree_before_removal(self):
+        wt = self.merged_wt()
+        self.put(wt, ".work/paid-runs/7-x.log", "evidence")
+        out = self.tidy()
+        self.assertFalse(wt.exists())
+        self.assertEqual((self.root / ".work/paid-runs/7-x.log").read_text(), "evidence")
+        self.assertIn("worktrees: removed 1", out)
+
+    def test_a_paid_run_log_name_clash_skips_the_worktree_and_overwrites_nothing(self):
+        wt = self.merged_wt()
+        self.put(wt, ".work/paid-runs/7-x.log", "new")
+        self.put(self.root, ".work/paid-runs/7-x.log", "old")
+        self.tidy()
+        self.assertTrue((wt / ".work/paid-runs/7-x.log").exists())
+        self.assertEqual((self.root / ".work/paid-runs/7-x.log").read_text(), "old")
+
+    def test_disposable_leftovers_do_not_stop_removal(self):
+        wt = self.merged_wt()
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.g.items[1]["state"] = "CLOSED"
+        self.put(wt, ".work/tickets/1/body.md")
+        self.put(wt, ".work/jobs/a.log")
+        self.put(wt, "pkg/__pycache__/m.cpython-312.pyc")
+        self.put(wt, "stray.pyc")
+        self.tidy()
+        self.assertFalse(wt.exists())
+
+    def test_a_modified_tracked_file_keeps_the_worktree_even_where_the_name_looks_disposable(self):
+        wt = self.wt("feat/x")
+        self.put(wt, "fixture.pyc", "v1")
+        run_git("add", "-A", cwd=wt); run_git("commit", "-q", "-m", "pyc", cwd=wt)
+        self.land("feat/x")
+        self.put(wt, "fixture.pyc", "v2")
+        self.tidy()
+        self.assertEqual((wt / "fixture.pyc").read_text(), "v2")
+
+    def test_a_nested_repo_keeps_the_worktree_and_tidy_goes_on(self):
+        wt, other = self.merged_wt("feat/x"), self.merged_wt("feat/y")
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.g.items[1]["state"] = "CLOSED"
+        for d, rel in ((wt, ".work/jobs/clone"), (wt, ".work/tickets/1/repo")):
+            run_git("init", "-q", str(d / rel), cwd=self.tmp)
+            self.put(d, rel + "/f.txt")
+            run_git("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A", cwd=d / rel)
+            run_git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "n", cwd=d / rel)
+        out = self.tidy()
+        self.assertTrue(wt.exists(), "a nested repo can't be recreated")
+        self.assertIn(".work/jobs/clone/", out)
+        self.assertFalse(other.exists(), "tidy went on to the next worktree")
+
+    def test_an_error_clearing_one_worktree_keeps_it_and_tidy_goes_on(self):
+        wt, other = self.merged_wt("feat/x"), self.merged_wt("feat/y")
+        f = self.put(wt, ".work/jobs/a.log")
+        real = Path.unlink
+
+        def flaky(p, *a, **k):
+            if p == f:
+                raise PermissionError("denied")
+            return real(p, *a, **k)
+        with mock.patch.object(Path, "unlink", flaky):
+            out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("denied", out)
+        self.assertFalse(other.exists())
+
+    def test_only_bytecode_files_are_disposable_under_pycache(self):
+        wt = self.merged_wt()
+        self.put(wt, "data/__pycache__/notes.txt")
+        self.tidy()
+        self.assertTrue((wt / "data/__pycache__/notes.txt").exists())
+
+    def test_a_skip_worktree_or_assume_unchanged_edit_keeps_the_worktree(self):
+        for flag in ("--skip-worktree", "--assume-unchanged"):
+            with self.subTest(flag=flag):
+                name = flag[2:6] + ".txt"
+                wt = self.wt("feat/" + flag[2:6])
+                self.put(wt, name, "v1")
+                run_git("add", "-A", cwd=wt); run_git("commit", "-q", "-m", "t", cwd=wt)
+                self.land("feat/" + flag[2:6])
+                run_git("update-index", flag, name, cwd=wt)
+                self.put(wt, name, "v2")
+                out = self.tidy()
+                self.assertEqual((wt / name).read_text(), "v2")
+                self.assertIn(name, out)
+
+    def test_an_open_tickets_dir_keeps_the_worktree(self):
+        wt = self.merged_wt()
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.put(wt, ".work/tickets/1/handoff.md")
+        self.tidy()
+        self.assertTrue((wt / ".work/tickets/1/handoff.md").exists())
+
+    def test_removal_never_forces(self):
+        self.wt("feat/a"); self.land("feat/a")
+        self.tidy()
+        self.assertIn("remove", self.git_words())
+        self.assertNotIn("--force", self.git_words())
+        self.assertNotIn("-f", self.git_words())
+        self.assertIn("prune", self.git_words(), "then git worktree prune")
+
+    def test_the_current_worktree_is_never_removed(self):
+        here = self.wt("feat/here"); self.land("feat/here")
+        out = self.tidy(root=here)
+        self.assertTrue(here.exists())
+        self.assertIn("the current worktree", out)
+
+    def test_a_branch_whose_pr_merged_is_removed_only_if_it_has_nothing_newer(self):
+        squashed, extended = self.wt("feat/squashed"), self.wt("feat/extended")
+        for path, branch in ((squashed, "feat/squashed"), (extended, "feat/extended")):
+            self.g.commit(branch)
+            pr = self.g.open_pr(f"{branch}: change", "Closes #99", branch, "main")
+            self.g.heads[branch] = run_git("rev-parse", "HEAD", cwd=path)
+            self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        (extended / "later.txt").write_text("after the merge\n")
+        run_git("add", "-A", cwd=extended); run_git("commit", "-q", "-m", "later", cwd=extended)
+        self.tidy()
+        self.assertFalse(squashed.exists())
+        self.assertTrue(extended.exists(), "commits newer than the merged PR's head stay")
+
+    def test_dry_run_removes_nothing_and_says_what_it_would(self):
+        wt = self.wt("feat/a"); self.land("feat/a")
+        out = self.tidy("--dry-run")
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: would remove 1", out)
+        self.assertIn("would remove", out)
+        self.assertNotIn("prune", self.git_words())
+
+    # -- ticket dirs, receipts, logs ----------------------------------------
+    def test_only_closed_tickets_lose_their_work_dir(self):
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.cc("new", "--title", "Other", "--file", self.file(SPEC))
+        for n in (1, 2):
+            d = self.root / ".work" / "tickets" / str(n)
+            d.mkdir(parents=True); (d / "body.md").write_text("x")
+        self.g.items[1]["state"] = "CLOSED"
+        out = self.tidy()
+        self.assertFalse((self.root / ".work/tickets/1").exists())
+        self.assertTrue((self.root / ".work/tickets/2").exists(), "an open ticket's dir stays")
+        self.assertIn("ticket dirs: removed 1", out)
+
+    def test_receipts_of_unreachable_commits_go(self):
+        tip = run_git("rev-parse", "HEAD", cwd=self.root)
+        run_git("checkout", "-q", "-b", "gone", cwd=self.root)
+        (self.root / "g.txt").write_text("g\n")
+        run_git("add", "-A", cwd=self.root); run_git("commit", "-q", "-m", "orphan", cwd=self.root)
+        orphan = run_git("rev-parse", "HEAD", cwd=self.root)
+        run_git("checkout", "-q", "main", cwd=self.root)
+        run_git("branch", "-q", "-D", "gone", cwd=self.root)
+        absent = "ab" * 20
+        for sha in (tip, orphan, absent):
+            self.receipt(sha)
+        out = self.tidy()
+        left = {p.stem for p in (self.root / ".git/baton/receipts").glob("*.json")}
+        self.assertEqual(left, {tip})
+        self.assertIn("verify receipts: removed 2", out)
+
+    def test_a_receipt_for_a_commit_a_tag_or_detached_worktree_reaches_stays(self):
+        def orphan(name):
+            run_git("checkout", "-q", "-b", name, cwd=self.root)
+            (self.root / f"{name}.txt").write_text(name)
+            run_git("add", "-A", cwd=self.root); run_git("commit", "-q", "-m", name, cwd=self.root)
+            sha = run_git("rev-parse", "HEAD", cwd=self.root)
+            run_git("checkout", "-q", "main", cwd=self.root)
+            run_git("branch", "-q", "-D", name, cwd=self.root)
+            return sha
+        tagged, detached, gone = orphan("t1"), orphan("t2"), orphan("t3")
+        run_git("tag", "keepme", tagged, cwd=self.root)
+        run_git("worktree", "add", "-q", "--detach", str(self.tmp / "det"), detached, cwd=self.root)
+        for sha in (tagged, detached, gone):
+            self.receipt(sha)
+        self.tidy()
+        left = {p.stem for p in (self.root / ".git/baton/receipts").glob("*.json")}
+        self.assertEqual(left, {tagged, detached})
+
+    def test_relay_logs_keep_the_newest_n_per_identity_and_paid_runs_stay(self):
+        relay = self.root / ".work" / "relay" / "implementer"
+        relay.mkdir(parents=True)
+        for i in range(1, 26):
+            (relay / f"{i:03d}.md").write_text("p"); (relay / f"{i:03d}.log").write_text("l")
+        (relay / "relay.log").write_text("the relay's own")
+        paid = self.root / ".work" / "paid-runs"
+        paid.mkdir(parents=True); (paid / "7-20261121T000000Z.log").write_text("evidence")
+        out = self.tidy()
+        self.assertEqual(sorted(p.name for p in relay.glob("*.md"))[0], "006.md")
+        self.assertEqual(len(list(relay.glob("*.log"))), 21, "20 session logs and relay.log")
+        self.assertTrue((paid / "7-20261121T000000Z.log").exists())
+        self.assertIn("relay session logs: removed 10 files", out)
+        self.assertIn("paid-run logs: kept 1", out)
+        self.tidy(project=dict(PROJECT, keep_session_logs=3))
+        self.assertEqual(len(list(relay.glob("*.md"))), 3)
+        with self.assertRaisesRegex(ticket.ContractError, "keep_session_logs"):
+            self.tidy(project=dict(PROJECT, keep_session_logs=0))
 
 
 class SetupPRs(Sim):
@@ -790,7 +1108,7 @@ class ReviewFindingsFixed(Sim):
         finally:
             os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
         self.assertEqual(rc, 2)
-        self.assertIn("sign as the role, harness and model you are", err.getvalue())
+        self.assertIn("sign as the role you are", err.getvalue())
 
     def test_roles_not_harnesses(self):
         self.plan()
@@ -932,7 +1250,7 @@ class ParallelImplementers(Sim):
         finally:
             os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
         self.assertEqual(rc, 2)
-        self.assertIn("sign as the role, harness and model you are", err.getvalue())
+        self.assertIn("sign as the role you are", err.getvalue())
 
     def test_untagged_flow_is_unchanged(self):
         self.plan()
@@ -1684,8 +2002,8 @@ class RealRunFindings(Sim):
 
     def test_P1_merge_finishes_bookkeeping_for_an_already_merged_pr(self):
         self.plan()
-        pr = self.claim_and_pr(2)                            # never approved: that check no longer applies
-        self.g.checks[pr] = [{"name": "ci", "bucket": "fail"}]
+        pr = self.ready_pr()
+        self.g.checks[pr] = [{"name": "ci", "bucket": "fail"}]   # CI needs an open PR, so it isn't asked again
         self.half_land(pr)
         sha = self.g.items[pr]["mergeCommit"]["oid"]
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
@@ -1698,6 +2016,79 @@ class RealRunFindings(Sim):
         self.assertEqual(self.g.items[3]["blocked_by"], set())
         with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
             self.cc("merge", str(pr))
+
+    def test_resume_after_the_label_moved_but_the_note_is_missing(self):
+        """transition moves the label, then posts Landed; a death between left every rerun refusing."""
+        self.plan()
+        pr = self.ready_pr()
+        self.half_land(pr)
+        self.g.items[2]["labels"].discard("needs-review")
+        self.g.raw_label(2, "landed-on-integration")         # the state ticket.py itself left behind
+        self.cc("merge", str(pr))
+        landed = ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)
+        self.assertEqual(len(landed), 1)
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
+            self.cc("merge", str(pr))                        # no second Landed note
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)), 1)
+
+    def test_resume_into_main_after_github_closed_the_ticket_and_it_lost_its_status(self):
+        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1").replace("Parent: #1", "Parent: none")))
+        self.cc("check", "1", "--promote")
+        pr = self.ready_pr(1)
+        self.half_land(pr)                                   # GitHub merged into main and closed #1
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
+        self.g.items[1]["labels"].discard("needs-review")
+        self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[1]["comments"], "Completed")), 1)
+
+    def test_resume_still_refuses_a_ticket_in_any_other_state(self):
+        self.plan()
+        pr = self.ready_pr()
+        self.half_land(pr)
+        self.g.items[2]["labels"].discard("needs-review")
+        self.g.raw_label(2, "in-progress")
+        with self.assertRaisesRegex(ticket.ContractError, "not needs-review"):
+            self.cc("merge", str(pr))
+
+    def test_a_raw_merge_is_not_laundered_by_the_resume_path(self):
+        """A PR merged outside ticket.py still needs the gates that don't need an open PR."""
+        self.plan()
+        pr = self.claim_and_pr(2)                            # never approved
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_the_resume_path_pins_the_approval_to_the_head(self):
+        self.plan()
+        pr = self.ready_pr()
+        self.g.commit(self.g.items[pr]["headRefName"])       # pushed after the approval
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr))
+
+    def test_the_resume_path_needs_a_passing_receipt_for_the_head(self):
+        self.plan()
+        pr = self.ready_pr()
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{self.head_of(pr)}.json").unlink()
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "no passing verify receipt"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_the_resume_path_keeps_the_owner_gate(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved")
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
 
     def test_P1_a_pr_closed_without_merging_is_still_refused(self):
         self.plan()
@@ -2319,6 +2710,7 @@ class VerifyReceiptsAndCounters(Sim):
     def test_bookkeeping_on_an_already_merged_pr_does_not_rerun_verify(self):
         self.plan()
         pr = self.claim_and_pr(2)
+        self.approve(pr)
         FakeGitHubRunner(self.g).run(["gh", "pr", "merge", str(pr), "--merge"], write=True)
         self.g.verify_fails = True
         self.cc("merge", str(pr))
@@ -2573,7 +2965,7 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(SystemExit, "2"):
             with redirect_stderr(StringIO()):
                 self.run_as(SIG_CC, "paid-run", str(n), "--owner", "ok", "--", "paid-job", project=project)
-        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner (this session): "run it once".'))
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner: "run it once"'))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
             run(sig=SIG_OC)
         self.g.dirty = " M tally/cli.py\n"
@@ -2593,6 +2985,93 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "isn't a decision"):
             run(num=2)
         self.assert_clean()
+
+    def test_a_paid_run_needs_an_open_ticket_and_a_note_with_the_owner_in_it(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        run = lambda num: self.run_as(SIG_CC, "paid-run", str(num), "--", "paid-job", project=project)
+        two_way = self.file_decision("two-way")
+        self.cc("decide", str(two_way), "--file", self.decide_file("run it"))   # the orchestrator's own Decided note
+        with self.assertRaisesRegex(ticket.ContractError, "isn't open"):
+            run(two_way)
+        n = self.file_decision("one-way", tick=True)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
+        with self.assertRaisesRegex(ticket.ContractError, "no owner approval on it"):
+            run(n)
+        self.assertEqual(getattr(self.g, "paid_runs", []), [])
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner: "run it once"'))
+        run(n)
+        self.assertEqual(len(self.g.paid_runs), 1)
+
+    def test_a_second_review_of_the_same_head_keeps_the_owners_approval(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        self.g.raw_comment(pr, "Approved")
+        self.approve(pr)                                 # another review round on the same head
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def test_the_owner_approves_a_batch_ticket_pr_that_gets_no_review(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = self.last_output.strip()
+        pr = self.claim_and_pr(2)                        # the done handoff names the head
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        with self.assertRaisesRegex(ticket.ContractError, "done handoff"):
+            self.oc("merge", str(pr), "--batch")
+        self.g.raw_comment(pr, "Approved")
+        self.g.commit(self.g.items[pr]["headRefName"])   # a push: no note names the new head
+        self.g.items[pr]["headRefOid"] = self.g.heads[self.g.items[pr]["headRefName"]]
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.oc("merge", str(pr), "--batch")
+
+    def test_an_owner_comment_after_the_batch_handoff_counts(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.g.raw_comment(pr, "Approved")               # before the handoff names the head
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.oc("merge", str(pr), "--batch")
+        self.g.raw_comment(pr, "Approved")
+        self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def test_an_owner_comment_before_any_note_names_the_head_does_not_count(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.g.raw_comment(pr, "Approved")              # before the handoff or the review names this head
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.approve(pr)
+        self.g.commit_time[self.head_of(pr)] = "2000-01-01T00:00:00Z"   # a committer can backdate this
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after both notes
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_only_a_quoted_owner_line_or_an_approved_comment_approves_a_paid_run(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        n = self.file_decision("one-way", tick=True)
+        run = lambda: self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
+        for text in ("Owner input: none needed", 'Owner: ""', "Owner:   ", "Owner: run it (unquoted)", "Asked the owner."):
+            self.cc("note", str(n), "--keyword", "Decided", "--file", self.file(text))
+            self.g.raw_comment(n, "No, don't run it")          # any unsigned comment after the note
+            with self.assertRaisesRegex(ticket.ContractError, "no owner approval on it"):
+                run()
+        self.assertEqual(getattr(self.g, "paid_runs", []), [])
+        self.g.raw_comment(n, "approved, one run")
+        run()
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
 
     def test_paid_run_on_the_owners_own_comment(self):
         self.plan()

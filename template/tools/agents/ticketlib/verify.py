@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shlex
 import subprocess
 from pathlib import Path
 
+from .github import read_config
 from .model import ContractError, field, is_test_path
 
 
@@ -23,7 +25,10 @@ def receipts_dir(root: Path) -> Path:
 
 
 def write_receipt(root: Path, rec: dict):
-    (receipts_dir(root) / f"{rec['sha']}.json").write_text(json.dumps(rec))
+    path = receipts_dir(root) / f"{rec['sha']}.json"
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")     # atomic: a reader never sees half a file
+    tmp.write_text(json.dumps(rec))
+    os.replace(tmp, path)
 
 
 def read_receipt(root: Path, sha: str | None) -> dict | None:
@@ -42,11 +47,7 @@ def read_receipt(root: Path, sha: str | None) -> dict | None:
 
 def verify_command(root: Path) -> str:
     """The current verify command, read from disk: receipts outlive one session."""
-    pj = root / "docs/agents/project.json"
-    try:
-        return str(json.loads(pj.read_text()).get("verify_command") or "") if pj.exists() else ""
-    except (OSError, ValueError):
-        return ""
+    return str(read_config(root, "project.json").get("verify_command") or "")
 
 
 def verify_hint() -> str:

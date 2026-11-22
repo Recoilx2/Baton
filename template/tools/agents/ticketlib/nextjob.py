@@ -353,13 +353,6 @@ def survey_due(ctx) -> str | None:
     return None
 
 
-def parse_duration(text: str) -> float:
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smh]?)", text.strip())
-    if not m:
-        raise ContractError(f"--wait must look like 90s, 30m, 4h or plain seconds, got '{text}'")
-    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
-
-
 def latest_update(ctx):
     """(number, updated_at) of the repo's most recently updated issue or PR,
     mirror.UNCHANGED on a 304, or None if the probe can't be read. One conditional
