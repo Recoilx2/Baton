@@ -75,7 +75,8 @@ MUTATIONS = [
     ("guard allows GraphQL writes", G,
      'GRAPHQL_WRITES = re.compile(r"\\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"'
      '\n                            r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"'
-     '\n                            r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge)\\b")',
+     '\n                            r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge|"'
+     '\n                            r"mergeBranch|createCommitOnBranch)\\b")',
      'GRAPHQL_WRITES = re.compile(r"(?!)")'),
     ("done handoff without a PR", TL + "claims.py", "        if not pr or pr[\"state\"] != \"OPEN\" or a.number not in closing_refs", "        if False and not pr"),
     ("merge ignores the PR's base", TL + "merge.py", "        if not is_aggregate(head) and base != expected:", "        if False:"),
@@ -92,7 +93,6 @@ MUTATIONS = [
     ("integration PR merges without a Cleanup note", TL + "merge.py", "        if head.startswith(\"spec/\") and spec and not keyword_comments(",
      "        if False and head.startswith(\"spec/\") and spec and not keyword_comments("),
     ("anyone posts a Cleanup note", TL + "model.py", "KW_CLEANUP: \"orchestrator\", KW_SURVEY", "KW_CLEANUP: \"any\", KW_SURVEY"),
-    ("guard allows keyword comments", G, "        if first in KEYWORDS:", "        if False:"),
     ("pre-push allows force-push", H + "pre-push", "        if git(\"merge-base\", \"--is-ancestor\", remote, local).returncode != 0:",
      "        if False:"),
     ("pre-push allows pushes to main", H + "pre-push", "    if remote_ref == f\"refs/heads/{main}\":", "    if False:"),
@@ -368,7 +368,6 @@ MUTATIONS = [
     ("two-way door with one-way ticks allowed", TL + "model.py", "        if ticks and door == \"two-way\":", "        if False:"),
     ("bug handoff skips red proof", TL + "claims.py", "        if ticket_type(issue[\"body\"]) == \"bug\" and not no_red:", "        if False:"),
     ("mirror delta ignores since", "template/tools/agents/mirror.py", "    since_q = f\"&since={since}\" if since else \"\"", "    since_q = \"\""),
-    ("guard allows approval-prefixed comments", G, "            if first.lower().startswith(\"approved\") else None)", "            if False else None)"),
 ]
 
 
@@ -505,15 +504,15 @@ MUTATIONS += [
     ("guard allows raw merges and file writes", G,
      "\n                            r\"|/merges/?$|/merge-upstream/?$|/contents/\")", ")"),
     ("guard allows mergeBranch and createCommitOnBranch", G, "r\"mergeBranch|createCommitOnBranch)\\b\")", "r\"deleteRef)\\b\")"),
-    ("guard lets uninspectable comment bodies through", G,
-     "        if body is None:\n            return (\"the comment body can't be inspected",
-     "        if False:\n            return (\"the comment body can't be inspected"),
-    ("guard ignores --input comment bodies", G,
-     "    for path in _input_paths(args):\n        text = _read_text(path)\n        try:",
-     "    for path in []:\n        text = _read_text(path)\n        try:"),
-    ("guard ignores GraphQL addComment", G,
-     "    if not any(t and GRAPHQL_COMMENT.search(t) for t in texts):\n        return []",
-     "    if True:\n        return []"),
+    ("guard allows raw issue and PR comments", G,
+     "    if group in (\"issue\", \"pr\") and verb == \"comment\":\n        return NOTE_ONLY",
+     "    if False:\n        return NOTE_ONLY"),
+    ("guard allows raw review comments", G, "for f in (\"--comment\", \"-c\", \"--request-changes\", \"-r\")", "for f in ()"),
+    ("guard allows REST comment writes", G, "        if method != \"GET\" and COMMENT_PATH.search(path):", "        if False:"),
+    ("guard allows inline GraphQL comment mutations", G,
+     "any(GRAPHQL_COMMENT_WRITES.search(a) for a in args if \"@\" not in a)", "False"),
+    ("guard allows GraphQL comment mutations in a query file", G,
+     "    if GRAPHQL_COMMENT_WRITES.search(body):\n        return NOTE_ONLY", "    if False:\n        return NOTE_ONLY"),
     ("guard status labels are case-sensitive", G,
      "found |= {label.strip().lower() for label in args[i + 1].split(\",\")}",
      "found |= {label.strip() for label in args[i + 1].split(\",\")}"),
@@ -523,9 +522,9 @@ MUTATIONS += [
     ("a malformed project.json crashes Ctx", TL + "github.py",
      "    except (OSError, ValueError) as e:                  # UnicodeDecodeError is a ValueError",
      "    except OSError as e:"),
-    ("job.py calls a corrupt project.json unset", J,
-     "        raise JobError(f\"docs/agents/project.json isn't valid JSON ({e}); fix the file\")",
-     "        return {}"),
+    ("verify_command calls a corrupt project.json unset", TL + "verify.py",
+     "    return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")",
+     "    try:\n        return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")\n    except ContractError:\n        return \"\""),
     ("a detached relay drops --max-jobs 0", R, "if max_jobs is not None else []", "if max_jobs else []"),
 ]
 

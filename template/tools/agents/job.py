@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ticketlib.github import read_config   # noqa: E402
 from ticketlib.model import ContractError, parse_duration   # noqa: E402,F401  (one parser, shared with ticket.py)
 from ticketlib.verify import passing_receipt, read_receipt, receipts_dir, write_receipt as store_receipt  # noqa: E402,F401
 
@@ -136,7 +137,7 @@ def is_verify_job(root: Path, name: str, cmd: list[str], receipt_command: str | 
     """
     if receipt_command is not None:
         return True
-    verify = " ".join(str(read_project(root).get("verify_command") or "").split())
+    verify = " ".join(str(read_config(root, "project.json").get("verify_command") or "").split())
     return bool(verify) and " ".join(cmd).split() == verify.split()
 
 
@@ -157,21 +158,6 @@ def receipt_line(root: Path, state: dict) -> str | None:
         return None
     status = "dirty" if rec.get("dirty") else ("pass" if rec.get("exit") == 0 else "fail")
     return f"receipt: {rec['sha'][:7]} {status}"
-
-
-def read_project(root: Path) -> dict:
-    """docs/agents/project.json; {} when it isn't there. A file that is there but unreadable is
-    named, never mistaken for a missing setting."""
-    path = root / "docs/agents/project.json"
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError) as e:
-        raise JobError(f"docs/agents/project.json isn't valid JSON ({e}); fix the file")
-    if not isinstance(data, dict):
-        raise JobError("docs/agents/project.json isn't a JSON object; fix the file")
-    return data
 
 
 def read_json(path: Path) -> dict:
@@ -275,7 +261,7 @@ def job_paths(root: Path, name: str) -> tuple[Path, Path]:
 
 
 def default_limit(root: Path) -> str:
-    return str(read_project(root).get("job_limit") or DEFAULT_LIMIT)
+    return str(read_config(root, "project.json").get("job_limit") or DEFAULT_LIMIT)
 
 
 def view(state: dict) -> dict:
@@ -343,7 +329,7 @@ def cmd_verify(a) -> int:
     never counts as proof of this project's verify.
     """
     root = project_root()
-    verify = str(read_project(root).get("verify_command") or "")
+    verify = str(read_config(root, "project.json").get("verify_command") or "")
     if not verify.strip():
         raise JobError("set verify_command in docs/agents/project.json; job.py verify needs it to prove the head")
     a.name, a.command, a.receipt_command = "verify", ["--", "sh", "-c", verify], verify

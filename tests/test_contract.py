@@ -449,7 +449,6 @@ class Guard(unittest.TestCase):
         self.assertIsNone(guard.refusal(["issue", "view", "12"]))
         self.assertIsNone(guard.refusal(["pr", "create", "--title", "x"]))
         self.assertIsNone(guard.refusal(["issue", "edit", "12", "--add-label", "bug"]))
-        self.assertIsNone(guard.refusal(["pr", "review", "12", "--comment", "-b", "x"]))
 
 
 class Fixes(unittest.TestCase):
@@ -553,14 +552,6 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "graphql", "-f", "query={viewer{login}}"]))
         self.assertIsNone(guard.refusal(["api", "-H", "Accept: application/vnd.github+json", "repos/o/r/issues/5"]))
 
-    def test_guard_refuses_raw_keyword_comments(self):
-        self.assertEqual(guard.KEYWORDS, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
-        f = Path(tempfile.mkdtemp()) / "c.md"; f.write_text("\nChanges requested\n\nFix it.")
-        for argv in (["pr", "comment", "5", "--body", "Approved\n\nHead: abc"], ["issue", "comment", "5", "-b", "Claimed"],
-                     ["pr", "comment", "5", "--body-file", str(f)], ["issue", "comment", "5", "--body=Handoff"]):
-            with self.subTest(argv=argv):
-                self.assertTrue(guard.refusal(argv))
-        self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", "Pushing back: test_x covers it."]))
 
     def test_git_guard_refuses_skipping_hooks(self):
         for argv in (["commit", "--no-verify", "-m", "x"], ["commit", "-n", "-m", "x"], ["commit", "-an"],
@@ -686,19 +677,6 @@ class Fixes(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.git_refusal(argv))
 
-    def test_guard_api_comment_body_keyword_is_refused(self):
-        cases = [
-            ["api", "repos/o/r/issues/5/comments", "-f", "body=Claimed\n\nBranch: x"],
-            ["api", "--method", "POST", "repos/o/r/pulls/5/comments", "-F", "body=Approved\n\nHead: abc"],
-            ["api", "repos/o/r/issues/5/comments", "--field=body=Handoff"],
-            ["api", "repos/o/r/pulls/5/comments", "--raw-field", "body=Changes requested"],
-            ["api", "repos/o/r/issues/5/comments", "-fbody=Claimed"],
-        ]
-        for argv in cases:
-            with self.subTest(argv=argv):
-                self.assertIn("written by ticket.py", guard.refusal(argv))
-        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments", "-f", "body=Pushing back"]))
-        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments"]))
 
     def test_guard_graphql_input_file_and_joined_fields(self):
         tmp = Path(tempfile.mkdtemp())
@@ -746,13 +724,6 @@ class Fixes(unittest.TestCase):
         finally:
             os.chdir(cwd)
 
-    def test_guard_body_file_value_form(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        body = tmp / "body.md"
-        body.write_text("\nApproved\n\nHead: abc\n")
-        self.assertTrue(guard.refusal(["pr", "comment", "5", "--body-file=" + str(body)]))
-        self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body-file=" + str(tmp / "missing")]))
 
     def test_guard_pr_create_status_label(self):
         for argv in (["pr", "create", "--label", "in-progress"], ["pr", "create", "--label=needs-review"]):
@@ -2507,16 +2478,6 @@ class WorkflowTest(unittest.TestCase):
 class ReviewFindings(unittest.TestCase):
     """6.3 review findings: approvals, fail-closed reads, test paths and full file lists."""
 
-    def test_guard_refuses_every_approval_spelling(self):
-        for body in ("approved", "APPROVED. ship it", "Approved: I checked it",
-                     "approved\n\nSigned by an agent"):
-            for argv in (["pr", "comment", "5", "--body", body],
-                         ["issue", "comment", "5", "-b", body],
-                         ["api", "-X", "POST", "repos/o/r/pulls/5/comments", "-F", f"body={body}"]):
-                with self.subTest(body=body, argv=argv):
-                    self.assertTrue(guard.refusal(argv))
-        for body in ("Approvals are fine", "I approved the plan", "Disapproved"):
-            self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", body]))
 
     def test_owner_approval_needs_an_exact_unsigned_line(self):
         head = "a" * 40
@@ -2654,42 +2615,8 @@ class Guard616(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "repos/o/r/contents/README.md"]))
         self.assertIsNone(guard.refusal(["api", "repos/o/r/git/refs/heads/main"]))
 
-    def test_a_comment_body_that_cant_be_inspected_is_refused(self):
-        self.refused(
-            ["api", "-X", "POST", "repos/o/r/issues/5/comments", "-F", "body=@-"],
-            ["api", "repos/o/r/pulls/5/comments", "--field", "body=@-"],
-            ["api", "repos/o/r/issues/5/comments", "--input", "-"],
-            ["issue", "comment", "5", "--body-file", "-"],
-            ["pr", "comment", "5", "-F", "-"],
-            ["pr", "comment", "5", "--body-file=-"])
-        self.assertIsNone(guard.refusal(["issue", "view", "5"]))
 
-    def test_an_input_file_is_read_for_its_comment_body(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        bad, fine = tmp / "bad.json", tmp / "fine.json"
-        bad.write_text(json.dumps({"body": "Approved\n\nHead: abc"}))
-        fine.write_text(json.dumps({"body": "Pushing back: test_x covers it."}))
-        self.refused(["api", "repos/o/r/issues/5/comments", "--input", str(bad)],
-                     ["api", "repos/o/r/issues/5/comments", "--input=" + str(bad)],
-                     ["api", "repos/o/r/issues/5/comments", "--input", str(tmp / "missing.json")])
-        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments", "--input", str(fine)]))
 
-    def test_graphql_add_comment_is_judged_like_a_rest_comment(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        payload = tmp / "q.json"
-        payload.write_text(json.dumps({"query": "mutation($b:String!){addComment(input:{subjectId:\"x\",body:$b)"
-                                                "{clientMutationId}}", "variables": {"b": "x", "body": "Handoff"}}))
-        self.refused(
-            ["api", "graphql", "-f", 'query=mutation{addComment(input:{subjectId:"x",body:"Approved"}){clientMutationId}}'],
-            ["api", "graphql", "-f", 'query=mutation($body:String!){addComment(input:{subjectId:"x",body:$body}){clientMutationId}}',
-             "-f", "body=Claimed\n\nBranch: x"],
-            ["api", "graphql", "--input", str(payload)],
-            ["api", "graphql", "-f", "query=mutation($b:String!){addComment(input:{subjectId:\"x\",body:$b}){clientMutationId}}",
-             "-F", "b=@-"])
-        self.assertIsNone(guard.refusal(
-            ["api", "graphql", "-f", 'query=mutation{addComment(input:{subjectId:"x",body:"Pushing back"}){clientMutationId}}']))
 
     def test_status_labels_are_matched_without_regard_to_case(self):
         self.refused(["issue", "edit", "5", "--add-label", "Needs-Review"],
@@ -2765,3 +2692,53 @@ class Cleanups616(unittest.TestCase):
         from ticketlib import cli
         self.assertNotIn("__main__", Path(cli.__file__).read_text())
 
+
+
+class RawCommentsRefused(unittest.TestCase):
+    """Agents write comments only through `ticket.py note`: the guard refuses every raw comment write."""
+
+    def test_keywords_stay_in_sync_with_ticket_py(self):
+        self.assertEqual(guard.KEYWORDS, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
+
+    def test_every_raw_comment_write_is_refused_with_a_pointer_to_note(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        bad = tmp / "bad.txt"
+        bad.write_bytes(b"\xff\xfeApproved")
+        cases = [
+            ["issue", "comment", "5", "--body", "Pushing back: fine"],
+            ["pr", "comment", "5", "-b", "ok"],
+            ["issue", "comment", "5", "-b", "ok", "-b", "Approved"],
+            ["issue", "comment", "5", "--body-file", str(bad)],
+            ["pr", "comment", "5", "--body-file", "-"],
+            ["pr", "review", "5", "--comment", "-b", "x"],
+            ["pr", "review", "5", "-c", "-b", "x"],
+            ["api", "repos/o/r/issues/5/comments", "-f", "body=hello"],
+            ["api", "-X", "POST", "repos/o/r/pulls/5/comments", "-F", "body=@-"],
+            ["api", "repos/o/r/issues/5/comments", "--input", "-"],
+            ["api", "repos/o/r/commits/abc123/comments", "-f", "body=x"],
+            ["api", "-X", "PATCH", "repos/o/r/issues/comments/123", "-f", "body=x"],
+            ["api", "-X", "PATCH", "repos/o/r/pulls/comments/123", "-f", "body=x"],
+            ["api", "repos/o/r/pulls/5/comments/9/replies", "-f", "body=x"],
+            ["api", "graphql", "-f", 'query=mutation{addComment(input:{subjectId:"X",body:"hello"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{updateIssueComment(input:{id:"X",body:"x"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{addPullRequestReviewComment(input:{body:"x"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{addPullRequestReviewThreadReply(input:{body:"x"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{addPullRequestReview(input:{body:"x"}){clientMutationId}}'],
+        ]
+        query = tmp / "q.graphql"
+        query.write_text('mutation{addComment(input:{subjectId:"X",body:"hello"}){clientMutationId}}')
+        cases.append(["api", "graphql", "-F", "query=@" + str(query)])
+        for argv in cases:
+            with self.subTest(argv=argv):
+                why = guard.refusal(argv)
+                self.assertTrue(why)
+                self.assertIn("ticket.py note", why)
+                self.assertNotIn("\n", why)
+
+    def test_reads_and_unrelated_writes_still_pass(self):
+        for argv in (["issue", "view", "5", "--comments"], ["api", "repos/o/r/issues/5/comments"],
+                     ["api", "repos/o/r/issues/comments/9"], ["pr", "review", "5"],
+                     ["api", "graphql", "-f", "query={viewer{login}}"], ["issue", "create", "--title", "x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
