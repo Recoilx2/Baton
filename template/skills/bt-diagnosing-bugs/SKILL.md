@@ -78,6 +78,8 @@ The goal is not a clean repro but a **higher reproduction rate**. Loop the trigg
 
 Stop and post a stuck handoff: `python3 tools/agents/ticket.py handoff <n> --file .work/tickets/<n>/handoff.md`, from `docs/agents/templates/handoff.md`, with Status `stuck`. List what you tried. Under Questions, ask the owner for what would unblock it: (a) access to whatever environment reproduces it, (b) a redacted captured artifact (HAR file, log dump, core dump, screen recording with timestamps), or (c) permission to add temporary production instrumentation. Do **not** proceed to hypothesise without a loop.
 
+A loop that fakes the cause you suspect (a mock that returns the short read, timeout or corrupt byte you have in mind) is not a loop: it proves your hypothesis, not the bug. Mock what surrounds the bug, never the fault itself. If the real trigger needs something you don't have here (another OS, a network share, a device, the reporter's file), you cannot build a loop: hand off stuck.
+
 ### Completion criterion: a tight loop that goes red
 
 Phase 1 is done when the loop is **tight** and **red-capable**: you can name **one command** (a script path, a test invocation, a curl) that you have **already run at least once** (show the invocation and its output, redacted), and that is:
