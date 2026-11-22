@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
         env_sig = os.environ.get("AGENT_SIGNATURE")
         if a.sig and env_sig and identity_of(a.sig) != identity_of(env_sig):
             raise ContractError(f"--as says '{a.sig}' but this session is '{env_sig}' (AGENT_SIGNATURE); "
-                                "sign as the role, harness and model you are")
+                                "sign as the role you are")
         root = find_root(Path.cwd().resolve())
         ctx = Ctx(root, runner_factory(root, a.dry_run), a.sig or env_sig)
         return a.fn(ctx, a) or 0
@@ -195,6 +195,3 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
 
-
-if __name__ == "__main__":
-    sys.exit(main())

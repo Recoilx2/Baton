@@ -219,7 +219,7 @@ def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[st
     """The child's argv: the bare identity, plus --harness when no role table can name it."""
     argv = [sys.executable, str(Path(__file__).resolve()), "start", "--as", sig, "--every", str(a.every),
                 "--limit", a.limit]
-    argv += ["--max-jobs", str(max_jobs)] if max_jobs else []
+    argv += ["--max-jobs", str(max_jobs)] if max_jobs is not None else []
     if not (ctx.project.get("roles") or {}).get("implementer"):
         argv += ["--harness", harness]       # the child has only the stripped identity
     return argv

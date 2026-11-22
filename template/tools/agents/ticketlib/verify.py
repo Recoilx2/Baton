@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shlex
 import subprocess
 from pathlib import Path
@@ -23,7 +24,10 @@ def receipts_dir(root: Path) -> Path:
 
 
 def write_receipt(root: Path, rec: dict):
-    (receipts_dir(root) / f"{rec['sha']}.json").write_text(json.dumps(rec))
+    path = receipts_dir(root) / f"{rec['sha']}.json"
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")     # atomic: a reader never sees half a file
+    tmp.write_text(json.dumps(rec))
+    os.replace(tmp, path)
 
 
 def read_receipt(root: Path, sha: str | None) -> dict | None:

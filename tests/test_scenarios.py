@@ -790,7 +790,7 @@ class ReviewFindingsFixed(Sim):
         finally:
             os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
         self.assertEqual(rc, 2)
-        self.assertIn("sign as the role, harness and model you are", err.getvalue())
+        self.assertIn("sign as the role you are", err.getvalue())
 
     def test_roles_not_harnesses(self):
         self.plan()
@@ -932,7 +932,7 @@ class ParallelImplementers(Sim):
         finally:
             os.environ.pop("AGENT_SIGNATURE") if old is None else os.environ.__setitem__("AGENT_SIGNATURE", old)
         self.assertEqual(rc, 2)
-        self.assertIn("sign as the role, harness and model you are", err.getvalue())
+        self.assertIn("sign as the role you are", err.getvalue())
 
     def test_untagged_flow_is_unchanged(self):
         self.plan()
@@ -1684,8 +1684,8 @@ class RealRunFindings(Sim):
 
     def test_P1_merge_finishes_bookkeeping_for_an_already_merged_pr(self):
         self.plan()
-        pr = self.claim_and_pr(2)                            # never approved: that check no longer applies
-        self.g.checks[pr] = [{"name": "ci", "bucket": "fail"}]
+        pr = self.ready_pr()
+        self.g.checks[pr] = [{"name": "ci", "bucket": "fail"}]   # CI needs an open PR, so it isn't asked again
         self.half_land(pr)
         sha = self.g.items[pr]["mergeCommit"]["oid"]
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
@@ -1698,6 +1698,45 @@ class RealRunFindings(Sim):
         self.assertEqual(self.g.items[3]["blocked_by"], set())
         with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
             self.cc("merge", str(pr))
+
+    def test_a_raw_merge_is_not_laundered_by_the_resume_path(self):
+        """A PR merged outside ticket.py still needs the gates that don't need an open PR."""
+        self.plan()
+        pr = self.claim_and_pr(2)                            # never approved
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_the_resume_path_pins_the_approval_to_the_head(self):
+        self.plan()
+        pr = self.ready_pr()
+        self.g.commit(self.g.items[pr]["headRefName"])       # pushed after the approval
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr))
+
+    def test_the_resume_path_needs_a_passing_receipt_for_the_head(self):
+        self.plan()
+        pr = self.ready_pr()
+        (self.tmp / "workspace/demo/.git/baton/receipts" / f"{self.head_of(pr)}.json").unlink()
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "no passing verify receipt"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_the_resume_path_keeps_the_owner_gate(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.approve(pr)
+        self.half_land(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved")
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
 
     def test_P1_a_pr_closed_without_merging_is_still_refused(self):
         self.plan()
@@ -2319,6 +2358,7 @@ class VerifyReceiptsAndCounters(Sim):
     def test_bookkeeping_on_an_already_merged_pr_does_not_rerun_verify(self):
         self.plan()
         pr = self.claim_and_pr(2)
+        self.approve(pr)
         FakeGitHubRunner(self.g).run(["gh", "pr", "merge", str(pr), "--merge"], write=True)
         self.g.verify_fails = True
         self.cc("merge", str(pr))
@@ -2593,6 +2633,37 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "isn't a decision"):
             run(num=2)
         self.assert_clean()
+
+    def test_a_paid_run_needs_an_open_ticket_and_a_note_with_the_owner_in_it(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        run = lambda num: self.run_as(SIG_CC, "paid-run", str(num), "--", "paid-job", project=project)
+        two_way = self.file_decision("two-way")
+        self.cc("decide", str(two_way), "--file", self.decide_file("run it"))   # the orchestrator's own Decided note
+        with self.assertRaisesRegex(ticket.ContractError, "isn't open"):
+            run(two_way)
+        n = self.file_decision("one-way", tick=True)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
+        with self.assertRaisesRegex(ticket.ContractError, "no owner approval on it"):
+            run(n)
+        self.assertEqual(getattr(self.g, "paid_runs", []), [])
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner (this session): "run it once".'))
+        run(n)
+        self.assertEqual(len(self.g.paid_runs), 1)
+
+    def test_an_owner_comment_before_the_reviewers_approval_does_not_count(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.g.raw_comment(pr, "Approved")              # before the reviewer's Approved for this head
+        self.approve(pr)
+        self.g.commit_time[self.head_of(pr)] = "2000-01-01T00:00:00Z"   # a committer can backdate this
+        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
+            self.cc("merge", str(pr))
+        self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after the reviewer's note
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_paid_run_on_the_owners_own_comment(self):
         self.plan()

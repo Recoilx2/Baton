@@ -458,6 +458,15 @@ class RelayLoop(RelayBase):
         self.assertEqual(relay.preflight(child_ctx, child_ctx.sig, child.harness)[3], "Fake",
                          "the child no longer refuses for lack of a harness")
 
+    def test_a_zero_max_jobs_reaches_the_detached_child(self):
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), RELAY_SIG)
+        a = argparse.Namespace(every=0.01, limit="8h", harness=None)
+        sig, files, role, harness = relay.preflight(ctx, ctx.sig, a.harness)
+        for n, want in ((0, "0"), (3, "3")):
+            argv = relay.detach_argv(ctx, a, sig, harness, n)
+            self.assertEqual(argv[argv.index("--max-jobs") + 1], want)
+        self.assertNotIn("--max-jobs", relay.detach_argv(ctx, a, sig, harness, None))
+
     def test_a_detach_with_no_way_to_name_a_harness_is_refused(self):
         ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), "implementer#1")
         with self.assertRaises(relay.Refused) as cm:
@@ -1240,6 +1249,25 @@ class JobHelper(unittest.TestCase):
         rec = job.read_receipt(self.root, sha)
         self.assertEqual(rec["command"], "echo one && echo 41 passed")
         self.assertEqual(rec["last_line"], "41 passed", "&& and pipes work through sh -c")
+
+    def test_job_and_the_merge_gate_share_one_receipt_and_duration_copy(self):
+        for name in ("receipts_dir", "read_receipt", "passing_receipt", "parse_duration"):
+            self.assertIs(getattr(job, name), getattr(ticket, name), f"{name} has two copies")
+        self.verify_project("echo 41 passed")
+        sha = self.commit()
+        self.job("verify")
+        self.job("wait", "verify", "--max", "30")
+        self.assertIsNotNone(ticket.passing_receipt(self.root, sha), "the merge gate reads job.py's receipt")
+
+    def test_a_corrupt_project_json_is_named_not_called_an_unset_verify_command(self):
+        (self.root / "docs/agents/project.json").write_text("{not json")
+        self.commit()
+        for argv in (("verify",), ("run", "--name", "x", "--", *self.py("pass"))):
+            rc, out = self.job(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("docs/agents/project.json", self.err)
+            self.assertIn("isn't valid JSON", self.err)
+            self.assertNotIn("set verify_command", self.err)
 
     def test_verify_refuses_an_empty_verify_command(self):
         self.verify_project("")

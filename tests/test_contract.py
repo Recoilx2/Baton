@@ -2503,18 +2503,25 @@ class ReviewFindings(unittest.TestCase):
             self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", body]))
 
     def test_owner_approval_needs_an_exact_unsigned_line(self):
-        pr = {"headRefOid": "a" * 40, "body": "Closes #1\n\n— implementer", "comments": []}
+        head = "a" * 40
+        pr = {"headRefOid": head, "body": "Closes #1\n\n— implementer", "comments": []}
         at = lambda body, when="2026-11-20T00:00:00Z": {"body": body, "createdAt": when}
-        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
+        reviewed = at(f"Approved\n\nHead: {head}\n\n— orchestrator", "2026-11-19T00:00:00Z")
+        self.assertIsNone(ticket.owner_approval(pr))
         for body in ("Approved: I checked it", "approvals are fine", "Approved\n\n— implementer"):
-            pr["comments"] = [at(body)]
+            pr["comments"] = [reviewed, at(body)]
             self.assertIsNone(ticket.owner_approval(pr), body)
         for body in ("Approved", "APPROVED.", "approved\n\nI checked it."):
-            pr["comments"] = [at(body)]
+            pr["comments"] = [reviewed, at(body)]
             self.assertIsNotNone(ticket.owner_approval(pr), body)
-        pr["comments"] = [at("Approved", "2026-11-18T00:00:00Z")]
-        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
-        pr["comments"] = [at("Approved"), at("Changes requested\n\n— orchestrator", "2026-11-21T00:00:00Z")]
+        pr["comments"] = [reviewed, at("Approved", "2026-11-18T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr), "before the reviewer's note for this head")
+        pr["comments"] = [at("Approved")]
+        self.assertIsNone(ticket.owner_approval(pr), "no reviewer note for this head to follow")
+        pr["comments"] = [reviewed, at("Approved"), at("Changes requested\n\n— orchestrator", "2026-11-21T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr))
+        pr["comments"] = [reviewed, at("Approved")]
+        pr["headRefOid"] = "b" * 40                       # pushed since the review
         self.assertIsNone(ticket.owner_approval(pr))
 
     def test_owner_note_must_be_signed_by_the_orchestrator(self):
@@ -2527,16 +2534,6 @@ class ReviewFindings(unittest.TestCase):
         by_other = {"headRefOid": head, "body": "Closes #1\n\n— implementer",
                     "comments": [note("orchestrator")]}
         self.assertIsNotNone(ticket.owner_approval(by_other))
-
-    def test_a_head_time_read_failure_refuses(self):
-        class Broken:
-            def run(self, args):
-                raise ticket.ContractError("gh failed")
-        ctx = mock.Mock(r=Broken())
-        for pr in ({"headRefOid": "a" * 40}, {}):
-            with self.subTest(pr=pr), self.assertRaisesRegex(
-                    ticket.ContractError, "couldn't read the head commit's time; retry"):
-                ticket.pr_head_time(ctx, pr)
 
     def test_test_paths_are_segments_and_filename_patterns(self):
         for p in ("tests/test_x.py", "test/x.py", "spec/a.py", "__tests__/a.py",
@@ -2618,3 +2615,137 @@ class RepoName(unittest.TestCase):
         self.assertEqual(m.path.stat().st_ino, inode)     # same file, cleared and refilled
         self.assertEqual(held.execute("SELECT count(*) FROM issues").fetchone()[0], 1)
         held.close()
+
+
+class Guard616(unittest.TestCase):
+    """6.16: more ways to write the repo or post a reserved comment, all refused."""
+
+    def refused(self, *argvs):
+        for argv in argvs:
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(list(argv)))
+
+    def test_raw_api_writes_that_skip_ticket_py(self):
+        self.refused(
+            ["api", "-X", "POST", "repos/o/r/merges", "-f", "base=main", "-f", "head=x"],
+            ["api", "-XPUT", "repos/o/r/contents/README.md", "-f", "message=m", "-f", "content=eA=="],
+            ["api", "--method", "DELETE", "repos/o/r/contents/README.md"],
+            ["api", "-X", "POST", "repos/o/r/git/refs", "-f", "ref=refs/heads/x", "-f", "sha=1"],
+            ["api", "--method", "PATCH", "repos/o/r/git/refs/heads/main", "-f", "sha=1"],
+            ["api", "graphql", "-f", "query=mutation{mergeBranch(input:{}){mergeCommit{oid}}}"],
+            ["api", "graphql", "-f", "query=mutation{createCommitOnBranch(input:{}){commit{oid}}}"],
+            ["api", "graphql", "-f", "query=mutation{updateRef(input:{}){ref{id}}}"])
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/contents/README.md"]))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/git/refs/heads/main"]))
+
+    def test_a_comment_body_that_cant_be_inspected_is_refused(self):
+        self.refused(
+            ["api", "-X", "POST", "repos/o/r/issues/5/comments", "-F", "body=@-"],
+            ["api", "repos/o/r/pulls/5/comments", "--field", "body=@-"],
+            ["api", "repos/o/r/issues/5/comments", "--input", "-"],
+            ["issue", "comment", "5", "--body-file", "-"],
+            ["pr", "comment", "5", "-F", "-"],
+            ["pr", "comment", "5", "--body-file=-"])
+        self.assertIsNone(guard.refusal(["issue", "view", "5"]))
+
+    def test_an_input_file_is_read_for_its_comment_body(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        bad, fine = tmp / "bad.json", tmp / "fine.json"
+        bad.write_text(json.dumps({"body": "Approved\n\nHead: abc"}))
+        fine.write_text(json.dumps({"body": "Pushing back: test_x covers it."}))
+        self.refused(["api", "repos/o/r/issues/5/comments", "--input", str(bad)],
+                     ["api", "repos/o/r/issues/5/comments", "--input=" + str(bad)],
+                     ["api", "repos/o/r/issues/5/comments", "--input", str(tmp / "missing.json")])
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments", "--input", str(fine)]))
+
+    def test_graphql_add_comment_is_judged_like_a_rest_comment(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        payload = tmp / "q.json"
+        payload.write_text(json.dumps({"query": "mutation($b:String!){addComment(input:{subjectId:\"x\",body:$b)"
+                                                "{clientMutationId}}", "variables": {"b": "x", "body": "Handoff"}}))
+        self.refused(
+            ["api", "graphql", "-f", 'query=mutation{addComment(input:{subjectId:"x",body:"Approved"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation($body:String!){addComment(input:{subjectId:"x",body:$body}){clientMutationId}}',
+             "-f", "body=Claimed\n\nBranch: x"],
+            ["api", "graphql", "--input", str(payload)],
+            ["api", "graphql", "-f", "query=mutation($b:String!){addComment(input:{subjectId:\"x\",body:$b}){clientMutationId}}",
+             "-F", "b=@-"])
+        self.assertIsNone(guard.refusal(
+            ["api", "graphql", "-f", 'query=mutation{addComment(input:{subjectId:"x",body:"Pushing back"}){clientMutationId}}']))
+
+    def test_status_labels_are_matched_without_regard_to_case(self):
+        self.refused(["issue", "edit", "5", "--add-label", "Needs-Review"],
+                     ["pr", "edit", "5", "--remove-label=IN-PROGRESS"],
+                     ["issue", "create", "--label", "Ready-For-Agent"],
+                     ["pr", "create", "--label=Needs-Review"])
+
+
+class ReadFailures616(unittest.TestCase):
+    """6.16: unreadable inputs end as one REFUSED line naming the file, never a traceback."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_read_file_names_the_file_and_the_problem(self):
+        binary = self.tmp / "bin.md"
+        binary.write_bytes(b"\xff\xfe\x00bad")
+        for path, why in ((self.tmp / "missing.md", "doesn't exist"), (self.tmp, "is a directory"),
+                          (binary, "isn't UTF-8 text")):
+            with self.subTest(path=path), self.assertRaises(ticket.ContractError) as cm:
+                ticket.read_file(str(path))
+            self.assertIn(str(path), str(cm.exception))
+            self.assertIn(why, str(cm.exception))
+
+    def run_main(self, root, *argv):
+        err, cwd = io.StringIO(), os.getcwd()
+        os.chdir(root)
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                rc = ticket.main(list(argv))
+        finally:
+            os.chdir(cwd)
+        return rc, err.getvalue()
+
+    def test_a_missing_file_flag_is_a_refusal(self):
+        rc, err = self.run_main(self.tmp, "lint", "ticket", str(self.tmp / "missing.md"))
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", err)
+        self.assertIn("missing.md", err)
+
+    def test_malformed_config_files_are_refusals_naming_the_file(self):
+        agents = self.tmp / "docs/agents"
+        agents.mkdir(parents=True)
+        (agents / "labels.json").write_text(json.dumps(LABELS))
+        (agents / "project.json").write_text("{not json")
+        rc, err = self.run_main(self.tmp, "--as", "orchestrator", "status")
+        self.assertEqual((rc, "REFUSED" in err, "docs/agents/project.json" in err), (2, True, True), err)
+        self.assertNotIn("Traceback", err)
+        (agents / "project.json").write_text("{}")
+        (agents / "labels.json").write_text("[1, 2")
+        rc, err = self.run_main(self.tmp, "--as", "orchestrator", "status")
+        self.assertEqual((rc, "REFUSED" in err, "docs/agents/labels.json" in err), (2, True, True), err)
+
+
+class Cleanups616(unittest.TestCase):
+    def test_dead_and_duplicate_helpers_are_gone(self):
+        self.assertFalse(hasattr(ticket, "probes_green"))
+        self.assertFalse(hasattr(ticket.Ctx, "harness"))
+
+    def test_the_session_mismatch_message_speaks_of_roles(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"AGENT_SIGNATURE": "orchestrator"}), \
+                contextlib.redirect_stderr(err):
+            rc = ticket.main(["--as", "implementer", "status"])
+        self.assertEqual(rc, 2)
+        self.assertIn("sign as the role you are", err.getvalue())
+        self.assertNotIn("harness", err.getvalue())
+
+    def test_only_the_entry_point_carries_the_docstring_once(self):
+        from ticketlib import cli
+        self.assertNotIn("__main__", Path(cli.__file__).read_text())
+

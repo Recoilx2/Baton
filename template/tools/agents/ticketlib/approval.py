@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, field, first_line, keyword_comments,
+    KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, field, first_line, keyword_comments,
     parse_signature, review_file_groups, role_of,
 )
 
@@ -41,36 +41,25 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
     return last
 
 
-def pr_head_time(ctx, pr: dict) -> str:
-    """When the PR's current head was committed, so an owner approval must follow it.
+def owner_approval(pr: dict) -> dict | None:
+    """An owner approval of the PR's current head: an unsigned 'Approved' line posted
+    after the reviewer's Approved note for that head, or an orchestrator's Approved note
+    quoting --owner.
 
-    A failed read refuses: returning '' here would skip the time check and let
-    an approval from before the head count as one after it.
-    """
-    sha = pr.get("headRefOid") or ""
-    if not sha:
-        raise ContractError("couldn't read the head commit's time; retry")
-    try:
-        at = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/commits/{sha}",
-                        "--jq", ".commit.committer.date"]).strip()
-    except (ContractError, KeyError, TypeError) as e:
-        raise ContractError("couldn't read the head commit's time; retry") from e
-    if not at:
-        raise ContractError("couldn't read the head commit's time; retry")
-    return at
-
-
-def owner_approval(pr: dict, head_at: str = "") -> dict | None:
-    """An owner approval of the PR's current head: an unsigned 'Approved' line
-    posted after that commit, or an orchestrator's Approved note quoting --owner."""
+    The anchor is the reviewer's note, not the head commit's date: ticket.py posts that note
+    and GitHub stamps it, while a committer picks the commit date (and can backdate it). A push
+    after the review leaves no valid note for the new head, so an older owner comment can't
+    carry over to it."""
     comments = pr.get("comments") or []
     changes = keyword_comments(comments, KW_CHANGES)
+    reviewed = valid_approval(pr, author_may_approve=True)
     for c in comments:
         if parse_signature(c.get("body")):
             continue
         if first_line(c.get("body", "")).lower() not in ("approved", "approved."):
             continue
-        if (head_at and c["createdAt"] <= head_at) or changes and changes[-1]["createdAt"] > c["createdAt"]:
+        if not reviewed or c["createdAt"] <= reviewed["createdAt"] \
+                or (changes and changes[-1]["createdAt"] > c["createdAt"]):
             continue
         return c
     note = valid_approval(pr, author_may_approve=False)
@@ -92,17 +81,13 @@ def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
     matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
     if not (matched or manifests):
         return matched, manifests, True
-    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))
+    return matched, manifests, bool(owner_approval(pr))
 
 
 def owner_gate_refusal(n: int, matched: list[str], manifests: list[str]) -> str:
     """Where the owner, not an agent, must supply an approval."""
     names = ", ".join(sorted(set(matched + manifests)))
     return (f"PR #{n} changes owner-review files ({names}): ask the owner to approve it on GitHub "
-            "(a comment `Approved` on the PR page), or record their words with "
+            "(a comment `Approved` on the PR page, after the reviewer's Approved for its current head), "
+            "or record their words with "
             "`ticket.py review <pr> approved --head <sha> --owner '<their words>'` as the orchestrator.")
-
-
-def probes_green(pr_body: str) -> bool:
-    m = re.search(r"^\s*Probes:\s*(.+)$", pr_body or "", re.M | re.I)
-    return bool(m and re.search(r"\bgreen\b", m.group(1), re.I) and not re.search(r"\bred\b", m.group(1), re.I))

@@ -12,7 +12,7 @@ from .model import (
 )
 from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval
 from .github import report
-from .verify import verify_for_merge, verify_hint, write_receipt
+from .verify import passing_receipt, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .decisions import close_landed, close_landed_on_main, unblock_dependants
 
@@ -151,14 +151,15 @@ def cmd_merge(ctx, a):
         if not a.owner_go_ahead and not sync:
             raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>' "
                                 "(only a MINOR contract sync, setup/sync-*, merges without it)")
-        if not done and head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
+        if head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
                                 "tickets filed, or 'none found'")
-    if not done:
-        matched, manifests, approved = owner_gate(ctx, pr)
-        if not approved:
-            raise ContractError(owner_gate_refusal(a.number, matched, manifests))
+    # The resume path (MERGED) gets every gate that doesn't need an open PR: a PR merged raw
+    # on GitHub must not become Landed/Completed without the approval, owner gate and receipt.
+    matched, manifests, approved = owner_gate(ctx, pr)
+    if not approved:
+        raise ContractError(owner_gate_refusal(a.number, matched, manifests))
     if a.batch:
         if not base.startswith("batch/"):
             raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
@@ -169,7 +170,7 @@ def cmd_merge(ctx, a):
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
         author_may = is_aggregate(head)
-        if not done and not valid_approval(pr, author_may_approve=author_may):
+        if not valid_approval(pr, author_may_approve=author_may):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
                                 + ("" if author_may else ", from a different role than the author"))
@@ -181,18 +182,23 @@ def cmd_merge(ctx, a):
         issues = [i for i in issues if not landing_recorded(i, a.number)]
         if not issues and base != ctx.main:
             raise ContractError(f"PR #{a.number} is already merged and its tickets are recorded; nothing to do")
+    for issue in issues:
+        if ctx.status(issue) != "needs-review":
+            raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
+                                "finish the handoff (or review round) first")
+        expected = ctx.spec_branch(issue)
+        if not is_aggregate(head) and base != expected:
+            raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
+                                "(the Base line `claim` printed); retarget the PR")
+        if base != ctx.main:
+            ctx.check_move(issue, "landed-on-integration")
+    if done:
+        if not passing_receipt(ctx.root, pr["headRefOid"]):
+            raise ContractError(f"PR #{a.number} was merged without verify passing on its head "
+                                f"{(pr['headRefOid'] or '')[:7]}: no passing verify receipt here, so it isn't recorded "
+                                f"as landed.\n{verify_hint()}")
         print(f"finishing bookkeeping for already-merged PR #{a.number}")
     else:
-        for issue in issues:
-            if ctx.status(issue) != "needs-review":
-                raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
-                                    "finish the handoff (or review round) first")
-            expected = ctx.spec_branch(issue)
-            if not is_aggregate(head) and base != expected:
-                raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
-                                    "(the Base line `claim` printed); retarget the PR")
-            if base != ctx.main:
-                ctx.check_move(issue, "landed-on-integration")
         failing = failing_checks(ctx, a.number)
         if failing:
             raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
