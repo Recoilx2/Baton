@@ -24,7 +24,7 @@ def last_decided(ctx, refs: list[int]) -> str:
 def reviewer_allowed(ctx, pr: dict) -> bool:
     """A different role reviews. The orchestrator may also review its own
     PR when it only aggregates already-handled tickets (spec/* or batch/*)."""
-    me, author = ctx.harness(), pr_author_role(pr)
+    me, author = ctx.role(), pr_author_role(pr)
     if author is None:
         raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role>')")
     return author != me or (is_aggregate(pr["headRefName"]) and ctx.role() == "orchestrator")
@@ -36,7 +36,7 @@ def cmd_review(ctx, a):
         raise ContractError(f"PR #{a.number} isn't open")
     if not reviewer_allowed(ctx, pr):
         raise ContractError(f"PR #{a.number} was opened by {pr_author_role(pr)}; a different role reviews")
-    me = ctx.harness()
+    me = ctx.role()
     reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
     refs = closing_refs(pr["body"])
     since = last_decided(ctx, refs)

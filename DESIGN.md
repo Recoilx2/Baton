@@ -104,6 +104,74 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Whole-codebase review, owner commands, one home per rule (2026-11-22,
+  contract 6.16).** MINOR. Baton's own review method (four sections) had
+  never been run over Baton itself; two fresh Opus reviews and a blind
+  evaluation found:
+  - `paid-run` took any orchestrator `Decided` note as the owner's approval,
+    even on a two-way decision the orchestrator closed itself. Now the
+    ticket must be open and the note must pass close's one-way owner test.
+  - `merge` on an already-merged PR skipped every gate, so a raw merge could
+    be recorded as `Landed`. The resume path now runs every gate that
+    doesn't need an open PR.
+  - An owner `Approved` counted if posted after the head's committer date,
+    which a committer sets. It must now follow the first ticket.py note that
+    names that head (the reviewer's `Approved`, or the done handoff in a
+    batch, whose ticket PRs get no review); both are GitHub timestamps. A
+    stuck handoff never anchors: it may name a commit not yet pushed.
+  - Guard gaps: `/merges`, `/contents/`, GraphQL `mergeBranch` and
+    `createCommitOnBranch`; status labels in other cases. Three review
+    rounds each found new bypasses of the blocklist (stdin and `--input`
+    bodies, GraphQL variables and block strings, `/graphql` paths, clustered
+    short flags, GraphQL label and state mutations, aliases). The guard is
+    now an allowlist: raw `gh` may read, plus the four writes the contract
+    lists; every other write is refused, whatever its form. Comments go
+    through `ticket.py note`, which they already did.
+  - The merge resume path finishes a merge whose label already moved, and
+    a paid-run approval needs a quoted `Owner:` line or the owner's own
+    comment starting `Approved`.
+  - The receipt code was forked between `job.py` and `ticketlib/verify.py`,
+    and the tests covered the copy production didn't use. One copy now.
+  - Docs contradicted the code (bug red proof), the raw-`gh` rule was stated
+    three ways (now four writes, listed once in the contract), and rules were repeated across files and skills (27
+    near-duplicate sentence pairs, counted by script; 6 left, 4 of them
+    Matt's own text). Each rule has one home; skills keep every Baton
+    behaviour but lost restated plumbing. A second fresh review compared
+    1,035 rules before and after by script and found 6 dropped; all were
+    restored.
+    The README needs only ticket, spec, review and ship.
+  - Owner commands (owner's request): `bt-think`, `bt-plan`, `bt-build`,
+    `bt-fix`, `bt-review`, `bt-ship`, `bt-status`, `bt-architecture`. The
+    owner says which lane instead of the model inferring it. Each is a
+    pointer to its step file, user-invoked only, so harnesses that honour
+    `disable-model-invocation` load nothing for them.
+  - The guard's parser was made value-aware after a fourth round found
+    flags hidden as other flags' values (`api -p -R -X PUT …/merge`) and
+    `…/schema.graphql` paths read as GraphQL: a flag value that looks like a
+    flag is refused, and only the exact `graphql` endpoint is GraphQL.
+  - Tidy-up is code (owner's request: Baton must clean up after itself in
+    a real repo). `ticket.py tidy`, run by housekeeping, removes clean
+    worktrees of merged branches (never `--force`, never a dirty or current
+    one), scratch dirs of closed tickets, receipts for unreachable commits
+    and relay logs beyond the newest `keep_session_logs`; paid-run logs stay
+    as evidence. A review showed `git worktree remove` deletes ignored files
+    (`.env`, paid-run logs) and, with `status.showUntrackedFiles=no`,
+    untracked ones, so tidy lists every untracked and ignored file first: it
+    deletes only what it can recreate, moves paid-run logs to the main
+    checkout, and otherwise keeps the worktree and names what's in it
+    (nested repos and files hidden by `--skip-worktree` included). Relay and
+    tidy share one session-log limit, `keep_session_logs` (default 20; the
+    relay kept 50 before). The test suite had leaked about 745,000 temp dirs and run
+    the machine out of inodes; every test module now uses one per-process
+    temp root that is removed at exit and swept if a run was killed.
+  - AGENTS.md: "Unclear? ask one short question" (owner's request). Setup
+    recommends a reviewer on a different model from the implementer (LLM
+    judges favour their own outputs) and offers CI when a project has none
+    (checks the coding agent can't fake).
+  - Full mutation run: 403 of 409 caught. Five breaks had gone stale (their
+    target text changed in later rounds) and one test passed without decoding
+    the JSON escape it was for; all six fixed and caught. A test now fails when
+    a break's target text is missing.
 - **Two mutation gaps closed (2026-11-22, contract 6.15).** MINOR, tests
   only. The full mutation run on 6.11 caught 343 of 345. The first
   claimant in a claim race was never checked to win, so a version that

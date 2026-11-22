@@ -9,7 +9,9 @@
      `bt-to-spec` from the map.
    - A large spec coming → offer `bt-improve-codebase-architecture` aimed at it
      first (`steps/architecture.md`).
-2. **"Plan it"** → `bt-to-spec`, then `bt-to-tickets`, in the same session.
+2. **"Plan it"** → `bt-to-spec`, then `bt-to-tickets`, in the same session. Draft
+   each in `.work/`, run `ticket.py lint ticket <file>`, file with `ticket.py
+   new --title … --file <file>`.
 3. **Shape the breakdown for a batch run** — only when the plan has a one-way
    decision or an owner-review path; otherwise the owner's spec approval
    covers the breakdown and the batch:

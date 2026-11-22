@@ -5,6 +5,7 @@ The relay runs a real child process: a tiny Python script standing in for a
 harness. GitHub is the in-memory fake; since the child can't reach it, a test
 makes the "session's work" happen right after the child exits (see `session`).
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import contextlib
 import hashlib
@@ -198,6 +199,19 @@ class RelayLoop(RelayBase):
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Claimed")), 1)
         wd = self.proj / ".work/relay/implementer#1"
         self.assertTrue((wd / "001.md").exists() and (wd / "001.log").exists() and (wd / "002.md").exists())
+
+    def test_the_relay_prunes_to_the_projects_keep_session_logs(self):
+        self.write_project(keep_session_logs=2)
+        wd = self.proj / ".work/relay/implementer#1"
+        wd.mkdir(parents=True, exist_ok=True)
+        for n in range(1, 6):
+            (wd / f"{n:03d}.md").write_text("prompt")
+            (wd / f"{n:03d}.log").write_text("log")
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--max-jobs", "1")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(p.name for p in wd.glob("*.md")), ["005.md", "006.md"])
 
     def test_a_session_that_does_nothing_halts_the_relay_and_tells_the_owner(self):
         self.plan()
@@ -457,6 +471,15 @@ class RelayLoop(RelayBase):
         child_ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), child_sig)
         self.assertEqual(relay.preflight(child_ctx, child_ctx.sig, child.harness)[3], "Fake",
                          "the child no longer refuses for lack of a harness")
+
+    def test_a_zero_max_jobs_reaches_the_detached_child(self):
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), RELAY_SIG)
+        a = argparse.Namespace(every=0.01, limit="8h", harness=None)
+        sig, files, role, harness = relay.preflight(ctx, ctx.sig, a.harness)
+        for n, want in ((0, "0"), (3, "3")):
+            argv = relay.detach_argv(ctx, a, sig, harness, n)
+            self.assertEqual(argv[argv.index("--max-jobs") + 1], want)
+        self.assertNotIn("--max-jobs", relay.detach_argv(ctx, a, sig, harness, None))
 
     def test_a_detach_with_no_way_to_name_a_harness_is_refused(self):
         ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), "implementer#1")
@@ -798,10 +821,10 @@ class RelayLoop(RelayBase):
         files = relay.Files(self.proj, "implementer#1")
         files.prune()
         logs = sorted(p.name for p in wd.glob("*.log") if p.name != "relay.log")
-        self.assertEqual(len(logs), 50)
+        self.assertEqual(len(logs), 20)
         self.assertIn("1000.log", logs)
         self.assertNotIn("001.log", logs)
-        self.assertEqual(len(list(wd.glob("*.md"))), 50)
+        self.assertEqual(len(list(wd.glob("*.md"))), 20)
 
 
 SPEC_BRANCH_NAME = "spec/1-chapters-from-units"
@@ -862,7 +885,7 @@ class DocsSayIt(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_readme_explains_the_relay_and_its_limits(self):
-        text = " ".join((TPL.parent / "README.md").read_text().split())
+        text = " ".join((TPL.parent / "MAINTAINING.md").read_text().split())
         self.assertIn("How the relay works, and where it stops", text)
         self.assertNotIn("Waking up is pull, not push", text)
 
@@ -1240,6 +1263,34 @@ class JobHelper(unittest.TestCase):
         rec = job.read_receipt(self.root, sha)
         self.assertEqual(rec["command"], "echo one && echo 41 passed")
         self.assertEqual(rec["last_line"], "41 passed", "&& and pipes work through sh -c")
+
+    def test_job_and_the_merge_gate_share_one_receipt_and_duration_copy(self):
+        for name in ("receipts_dir", "read_receipt", "passing_receipt", "parse_duration"):
+            self.assertIs(getattr(job, name), getattr(ticket, name), f"{name} has two copies")
+        self.verify_project("echo 41 passed")
+        sha = self.commit()
+        self.job("verify")
+        self.job("wait", "verify", "--max", "30")
+        self.assertIsNotNone(ticket.passing_receipt(self.root, sha), "the merge gate reads job.py's receipt")
+
+    def test_a_corrupt_project_json_is_named_not_called_an_unset_verify_command(self):
+        (self.root / "docs/agents/project.json").write_text("{not json")
+        self.commit()
+        for argv in (("verify",), ("run", "--name", "x", "--", *self.py("pass"))):
+            rc, out = self.job(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("docs/agents/project.json", self.err)
+            self.assertIn("can't be read as JSON", self.err)
+            self.assertNotIn("set verify_command", self.err)
+
+    def test_the_merge_gate_refuses_a_corrupt_project_json_like_job_py(self):
+        (self.root / "docs/agents/project.json").write_text("{not json")
+        with self.assertRaisesRegex(ticket.ContractError, "docs/agents/project.json can't be read as JSON"):
+            ticket.verify_command(self.root)
+        (self.root / "docs/agents/project.json").write_text("[]")
+        with self.assertRaisesRegex(ticket.ContractError, "isn't a JSON object"):
+            ticket.verify_command(self.root)
+        self.assertFalse(hasattr(job, "read_project"), "one project.json reader: ticketlib.github.read_config")
 
     def test_verify_refuses_an_empty_verify_command(self):
         self.verify_project("")

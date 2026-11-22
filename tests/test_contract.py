@@ -3,6 +3,7 @@
 ticket.py commands run against a fake gh (FakeRunner), so nothing reaches
 GitHub. setup.py runs against throwaway git repos in a temp directory.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import contextlib
 import importlib.machinery
@@ -448,8 +449,8 @@ class Guard(unittest.TestCase):
     def test_passes(self):
         self.assertIsNone(guard.refusal(["issue", "view", "12"]))
         self.assertIsNone(guard.refusal(["pr", "create", "--title", "x"]))
-        self.assertIsNone(guard.refusal(["issue", "edit", "12", "--add-label", "bug"]))
-        self.assertIsNone(guard.refusal(["pr", "review", "12", "--comment", "-b", "x"]))
+        self.assertIsNone(guard.refusal(["issue", "edit", "12", "--add-label", "needs-triage"]))
+        self.assertTrue(guard.refusal(["issue", "edit", "12", "--add-label", "bug"]), "only needs-triage is allowed")
 
 
 class Fixes(unittest.TestCase):
@@ -498,7 +499,7 @@ class Fixes(unittest.TestCase):
         for kw in ("Housekeeping", "Retro", "Shipped"):
             with self.subTest(keyword=kw):
                 self.assertEqual(ticket.NOTE_KEYWORDS[kw], "orchestrator")
-                self.assertIn(kw, guard.KEYWORDS)
+                self.assertIn(kw, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
 
     def test_lint_todo_and_proof_words(self):
         cleanup = SLICE.replace("Type: slice", "Type: cleanup")
@@ -540,7 +541,7 @@ class Fixes(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertTrue(guard.refusal(argv))
         self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5"]))
-        self.assertIsNone(guard.refusal(["issue", "create", "-l", "bug", "-t", "x"]))
+        self.assertIsNone(guard.refusal(["issue", "create", "-R", "o/master", "-l", "bug", "-t", "x"]))
 
     def test_guard_sees_past_flag_values_and_graphql(self):
         for argv in (["api", "-H", "Accept: application/vnd.github+json", "-X", "PATCH", "repos/o/r/issues/5",
@@ -553,14 +554,6 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "graphql", "-f", "query={viewer{login}}"]))
         self.assertIsNone(guard.refusal(["api", "-H", "Accept: application/vnd.github+json", "repos/o/r/issues/5"]))
 
-    def test_guard_refuses_raw_keyword_comments(self):
-        self.assertEqual(guard.KEYWORDS, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
-        f = Path(tempfile.mkdtemp()) / "c.md"; f.write_text("\nChanges requested\n\nFix it.")
-        for argv in (["pr", "comment", "5", "--body", "Approved\n\nHead: abc"], ["issue", "comment", "5", "-b", "Claimed"],
-                     ["pr", "comment", "5", "--body-file", str(f)], ["issue", "comment", "5", "--body=Handoff"]):
-            with self.subTest(argv=argv):
-                self.assertTrue(guard.refusal(argv))
-        self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", "Pushing back: test_x covers it."]))
 
     def test_git_guard_refuses_skipping_hooks(self):
         for argv in (["commit", "--no-verify", "-m", "x"], ["commit", "-n", "-m", "x"], ["commit", "-an"],
@@ -654,10 +647,10 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5?x=1"]))
 
     def test_guard_pr_close(self):
-        # ticket.py close works on issues, not PRs: a PR close stays allowed.
+        # Not on the contract's raw-write list, so refused like every other write.
         for argv in (["pr", "close", "5"], ["pr", "close", "5", "--reason", "x"]):
             with self.subTest(argv=argv):
-                self.assertIsNone(guard.refusal(argv))
+                self.assertTrue(guard.refusal(argv))
         self.assertTrue(guard.refusal(["issue", "close", "5"]))
 
     def test_guard_git_refuses_no_verify_prefixes_and_hooks_path(self):
@@ -686,19 +679,6 @@ class Fixes(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.git_refusal(argv))
 
-    def test_guard_api_comment_body_keyword_is_refused(self):
-        cases = [
-            ["api", "repos/o/r/issues/5/comments", "-f", "body=Claimed\n\nBranch: x"],
-            ["api", "--method", "POST", "repos/o/r/pulls/5/comments", "-F", "body=Approved\n\nHead: abc"],
-            ["api", "repos/o/r/issues/5/comments", "--field=body=Handoff"],
-            ["api", "repos/o/r/pulls/5/comments", "--raw-field", "body=Changes requested"],
-            ["api", "repos/o/r/issues/5/comments", "-fbody=Claimed"],
-        ]
-        for argv in cases:
-            with self.subTest(argv=argv):
-                self.assertIn("written by ticket.py", guard.refusal(argv))
-        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments", "-f", "body=Pushing back"]))
-        self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5/comments"]))
 
     def test_guard_graphql_input_file_and_joined_fields(self):
         tmp = Path(tempfile.mkdtemp())
@@ -726,7 +706,26 @@ class Fixes(unittest.TestCase):
                      ["pr", "create", "--label", "bug , needs-review"]):
             with self.subTest(argv=argv):
                 self.assertTrue(guard.refusal(argv))
-        self.assertIsNone(guard.refusal(["issue", "edit", "5", "--add-label", "bug , docs"]))
+        self.assertIsNone(guard.refusal(["issue", "edit", "5", "--add-label", " Needs-Triage "]))
+
+    def test_guard_stdin_is_uninspectable_even_with_a_file_named_dash(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "-").write_text("{ viewer { login } }")
+        cwd = os.getcwd()
+        try:
+            os.chdir(tmp)
+            for argv in (["api", "graphql", "-F", "query=@-"], ["api", "graphql", "--input", "-"],
+                         ["api", "graphql", "--input=-"]):
+                with self.subTest(argv=argv):
+                    self.assertTrue(guard.refusal(argv))
+        finally:
+            os.chdir(cwd)
+
+    def test_guard_accepts_any_case_of_get(self):
+        for m in ("get", "Get", "GET"):
+            self.assertIsNone(guard.refusal(["api", "-X", m, "repos/o/r/issues/5"]))
+            self.assertIsNone(guard.refusal(["api", "--method=" + m, "search/issues", "-f", "q=x"]))
 
     def test_guard_graphql_query_file(self):
         tmp = Path(tempfile.mkdtemp())
@@ -746,13 +745,6 @@ class Fixes(unittest.TestCase):
         finally:
             os.chdir(cwd)
 
-    def test_guard_body_file_value_form(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp)
-        body = tmp / "body.md"
-        body.write_text("\nApproved\n\nHead: abc\n")
-        self.assertTrue(guard.refusal(["pr", "comment", "5", "--body-file=" + str(body)]))
-        self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body-file=" + str(tmp / "missing")]))
 
     def test_guard_pr_create_status_label(self):
         for argv in (["pr", "create", "--label", "in-progress"], ["pr", "create", "--label=needs-review"]):
@@ -949,9 +941,9 @@ class SessionStart(unittest.TestCase):
     CMD = "python3 tools/agents/setup.py check --quick"
 
     def test_every_session_starts_with_the_quick_check_without_hooks(self):
-        for p in (TPL / "AGENTS.md", TPL / "skills/bt-work/SKILL.md", TPL / "docs/agents/orchestrator.md"):
-            with self.subTest(file=p.name):
-                self.assertIn(self.CMD, p.read_text())
+        for p in (TPL / "AGENTS.md", TPL / "docs/agents/orchestrator.md"):
+            with self.subTest(file=p.name):   # the command lives in bt-work only; these point to it
+                self.assertIn("bt-work", p.read_text())
         router = (TPL / "skills/bt-work/SKILL.md").read_text()
         block = router.split("## Session start", 1)[1].split("| Situation", 1)[0]
         self.assertIn(self.CMD, block)
@@ -960,8 +952,7 @@ class SessionStart(unittest.TestCase):
         router = (TPL / "skills/bt-work/SKILL.md").read_text()
         block = " ".join(router.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
         for phrase in ("1. **Both roles:** run", "2. **Orchestrator:**", "3. **Implementer:**",
-                       "Roles:", "Report", "housekeeping.md", "ticket.py next --role orchestrator",
-                       "ticket.py next --role implementer", "ticket.py claim <n>"):
+                       "Roles:", "orchestrator.md", "ticket.py next --role implementer", "ticket.py claim <n>"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, block)
         table = router.split("| Situation", 1)[1]
@@ -998,11 +989,10 @@ class LlmCentricDocs(unittest.TestCase):
 
     def test_orchestrator_reviews_in_a_fresh_context_in_both_modes(self):
         text = self.doc("docs/agents/orchestrator.md")
-        for phrase in ("Every PR is reviewed by a fresh reviewer sub-agent",
+        for phrase in ("Every PR that needs an `Approved` is reviewed by a fresh reviewer sub-agent",
+                       "the batch PR is the one reviewed",
                        "in single-session mode and in two-harness mode alike",
                        "Never review in your own context",
-                       "roles.reviewer.agent_file",
-                       "returns 200 words or fewer, with verify as one line",
                        "use the role's `agent_file` from `project.json` when set"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
@@ -1014,7 +1004,7 @@ class LlmCentricDocs(unittest.TestCase):
         first = next(l for l in text.splitlines()[1:] if l.strip())
         self.assertEqual(first, "Done means a passing verify receipt on the pushed head; "
                                 "`handoff done` refuses without one.")
-        self.assertLess(text.index("**self-check**"), text.index("**Verify:**"))
+        self.assertLess(text.index("**self-check**"), text.index("**Verify**"))
         self.assertIn("After any fix", text)
         self.assertIn("Paste the real command output", text)
 
@@ -1031,8 +1021,7 @@ class LlmCentricDocs(unittest.TestCase):
     def test_sub_agent_briefs_carry_the_ticket_body(self):
         line = ("Paste the ticket's or spec's body into the brief; "
                 "a sub-agent may not be able to read GitHub.")
-        for rel in ("docs/agents/orchestrator.md", "docs/agents/steps/review.md",
-                    "docs/agents/steps/failure-ladder.md", "skills/bt-code-review/SKILL.md"):
+        for rel in ("docs/agents/orchestrator.md",):
             with self.subTest(doc=rel):
                 self.assertIn(line, self.doc(rel))
 
@@ -1048,12 +1037,14 @@ class LlmCentricDocs(unittest.TestCase):
     def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
         ladder = self.doc("docs/agents/steps/failure-ladder.md")
         bugs = self.doc("docs/agents/steps/bugs.md")
-        for text in (ladder, bugs):
-            for phrase in ("It only diagnoses", "returns 200 words or fewer",
-                           "the command that reproduces the bug", "root fix",
-                           "No sub-agents in this harness", "`ticket.py tried <n> --file <f>`"):
-                with self.subTest(phrase=phrase):
-                    self.assertIn(phrase, text)
+        for phrase in ("It only diagnoses", "returns 200 words or fewer",
+                       "the command that reproduces the bug", "root fix",
+                       "No sub-agents in this harness", "`ticket.py tried <n> --file <f>`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ladder)
+        self.assertIn("`ticket.py tried <n> --file <f>`", bugs)
+        self.assertIn("`steps/failure-ladder.md` step 1", bugs)
+        self.assertIn("as its step 2 says", bugs)
         for phrase in ("Start when", "counts attempts from the claim",
                        "the claimant makes the fix", "records every attempt"):
             with self.subTest(phrase=phrase):
@@ -1089,7 +1080,7 @@ class LlmCentricDocs(unittest.TestCase):
         self.assertTrue(ticket.lint_handoff(handoff), "the blank handoff must still fail lint")
 
     def test_reporting_hands_off_to_a_fresh_context(self):
-        self.assertIn("A Report is the hand-off to a fresh context",
+        self.assertIn("A Report is the handoff to a fresh context",
                       self.doc("docs/agents/reporting.md"))
 
     def test_audit_doc_rules_agree_with_the_code(self):
@@ -1136,24 +1127,13 @@ class LlmCentricDocs(unittest.TestCase):
             ],
             "docs/agents/issue-tracker.md": ["Read by the bt- skills"],
             "docs/agents/templates/handoff.md": [".work/tickets/42/findings.md"],
-            "skills/bt-implement-spec/SKILL.md": [
-                "`Probes:` is required by lint, not a merge gate",
-                "in a fresh sub-agent when the harness allows one, inline otherwise",
-                "then verify, then one PR",
-            ],
-            "skills/bt-implement/SKILL.md": [
-                "in a fresh sub-agent when the harness allows one, inline otherwise",
-                "Merge the base in only if needed", "step 8",
-            ],
-            "skills/bt-diagnosing-bugs/SKILL.md": [
-                "On the third failure, climb the failure ladder",
+            "docs/agents/steps/build.md": [
+                "in a fresh sub-agent when the harness has sub-agents, inline otherwise",
             ],
             "skills/bt-pr/SKILL.md": ["build.md step 8"],
             "skills/bt-wayfinder/SKILL.md": [
                 "more than one spec's worth of decisions",
-                "ticket.py new --title <title> --file <file> --label wayfinder:map",
             ],
-            "skills/bt-work/SKILL.md": ['`next` says "Housekeeping due"'],
             "docs/agents/templates/report.md": [
                 "open a fresh interactive session as orchestrator",
                 'PATH="<guard dir>:$PATH" <interactive launch line>',
@@ -1173,7 +1153,7 @@ class NoGuessFixes(unittest.TestCase):
     def test_a_faked_cause_is_not_a_loop(self):
         text = (TPL / "skills/bt-diagnosing-bugs/SKILL.md").read_text()
         self.assertIn("Mock what surrounds the bug, never the fault itself.", text)
-        self.assertIn("you cannot build a loop: hand off stuck.", text)
+        self.assertIn("you cannot build a loop: stuck.", text)
 
     def test_an_unreachable_reporter_and_missing_environment_go_to_the_owner(self):
         text = (TPL / "skills/bt-triage/EDGE-CASES.md").read_text()
@@ -1458,6 +1438,64 @@ class MaintainingNumbers(unittest.TestCase):
                 self.assertIn(e, table, "MAINTAINING.md word counts are stale; recompute them")
 
 
+class MutationTargets(unittest.TestCase):
+    def test_every_break_finds_its_target_text_once(self):
+        import mutation_check
+        for name, rel, old, _new in mutation_check.MUTATIONS:
+            with self.subTest(name=name):
+                self.assertEqual((MASTER / rel).read_text().count(old), 1, "fix the mutation's target text")
+
+
+class TestHygiene(unittest.TestCase):
+    """Tests leave nothing in the system temp dir, even when a run is killed."""
+
+    def test_every_test_module_imports_the_temp_root_first(self):
+        for p in sorted((MASTER / "tests").glob("test_*.py")) + [MASTER / "tests/mutation_check.py"]:
+            with self.subTest(module=p.name):
+                import ast
+                first = next(n for n in ast.parse(p.read_text()).body if isinstance(n, (ast.Import, ast.ImportFrom)))
+                self.assertEqual([a.name for a in first.names], ["_tmp"], f"{p.name} must import _tmp before anything else")
+
+    def test_temp_root_is_per_process_and_sweeps_dead_ones(self):
+        import _tmp
+        self.assertEqual(tempfile.gettempdir(), _tmp.ROOT)
+        self.assertEqual(os.environ["TMPDIR"], _tmp.ROOT)
+        base = Path(tempfile.mkdtemp())
+        dead = base / "baton-tests-999999999-x"; live = base / f"baton-tests-{os.getpid()}-x"; other = base / "keep"
+        for d in (dead, live, other):
+            (d / "sub").mkdir(parents=True)
+        (dead / _tmp.LOCK_NAME).write_text("")           # a finished run's root: lock file, nobody holding it
+        _tmp.sweep_stale(str(base))
+        self.assertFalse(dead.exists())
+        self.assertTrue(live.exists() and other.exists())
+
+    @unittest.skipUnless(sys.platform != "win32", "flock")
+    def test_temp_sweep_respects_a_held_lock_whatever_the_pid_says(self):
+        import fcntl
+        import _tmp
+        base = Path(tempfile.mkdtemp())
+        held, free = base / "baton-tests-999999998-a", base / "baton-tests-999999999-b"
+        for d in (held, free):
+            d.mkdir()
+            (d / _tmp.LOCK_NAME).write_text("")
+        with open(held / _tmp.LOCK_NAME) as f:
+            fcntl.flock(f, fcntl.LOCK_EX)           # a live run in another pid namespace
+            _tmp.sweep_stale(str(base))
+        self.assertTrue(held.exists(), "a locked root is a live run")
+        self.assertFalse(free.exists())
+
+    @unittest.skipUnless(sys.platform != "win32", "flock")
+    def test_temp_sweep_never_removes_a_root_without_a_lock_file_or_one_still_being_made(self):
+        import _tmp
+        base = Path(tempfile.mkdtemp())
+        unlocked, starting = base / "baton-tests-999999998-a", base / "baton-tests-init-999999999-b"
+        for d in (unlocked, starting):
+            d.mkdir()
+        _tmp.sweep_stale(str(base))
+        self.assertTrue(unlocked.exists(), "no lock file yet: its owner may be mid-creation")
+        self.assertTrue(starting.exists())
+
+
 class Receipts(unittest.TestCase):
     """ticket.py reads the same receipts job.py writes; only a clean pass counts."""
 
@@ -1510,6 +1548,8 @@ class Receipts(unittest.TestCase):
 
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
+OWNER_COMMANDS = ["bt-think", "bt-plan", "bt-build", "bt-fix", "bt-review", "bt-ship", "bt-status",
+                  "bt-architecture"]
 COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
 
 
@@ -1530,11 +1570,11 @@ class Skills(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertEqual(fm.get("name"), name)
                 self.assertTrue(fm.get("description"))
-                if name == "bt-wait-what":
+                if name == "bt-wait-what" or name in OWNER_COMMANDS:
                     self.assertEqual(fm.get("disable-model-invocation"), "true")
                 else:
                     self.assertNotIn("disable-model-invocation", text)
-                if name != "bt-work":
+                if name != "bt-work" and name not in OWNER_COMMANDS:
                     self.assertRegex(text, r"Derived from mattpocock/skills .* \(computedHash [0-9a-f]{12}\)")
 
     def test_no_references_to_superseded_or_excluded_skills(self):
@@ -1593,6 +1633,38 @@ class Skills(unittest.TestCase):
                     self.assertIn(name, names)
 
 
+class OwnerCommands(unittest.TestCase):
+    """Owner commands are thin pointers: the owner types them, the model never sees them."""
+
+    WORD_CAP = 80
+
+    def test_each_command_is_a_thin_pointer_to_a_real_step(self):
+        steps = {p.name for p in (TPL / "docs/agents/steps").glob("*.md")}
+        for name in OWNER_COMMANDS:
+            text = (SKILLS / name / "SKILL.md").read_text()
+            with self.subTest(skill=name):
+                self.assertIn(name, SKILLS_CFG["ours"])
+                self.assertEqual(frontmatter(text).get("disable-model-invocation"), "true")
+                self.assertLessEqual(len(text.split()), self.WORD_CAP)
+                named = set(re.findall(r"`(?:docs/agents/(?:steps|templates)/)?([\w-]+\.md)`", text))
+                self.assertTrue(named, "names no step file")
+                self.assertTrue(all((TPL / "docs/agents/steps" / n).exists()
+                                    or (TPL / "docs/agents/templates" / n).exists() for n in named), named)
+                self.assertTrue(named & steps or "templates/report.md" in text)
+
+    def test_readme_table_names_each_command(self):
+        readme = (MASTER / "README.md").read_text()
+        for name in OWNER_COMMANDS:
+            with self.subTest(skill=name):
+                self.assertIn(f"`/{name}", readme)
+
+    def test_router_names_each_command(self):
+        text = (SKILLS / "bt-work/SKILL.md").read_text()
+        for name in OWNER_COMMANDS:
+            with self.subTest(skill=name):
+                self.assertIn(f"`{name}`", text)
+
+
 class SkillTightening(unittest.TestCase):
     """Contract 6.0: short, load-bearing skills with reference material split out."""
 
@@ -1620,14 +1692,9 @@ class SkillTightening(unittest.TestCase):
 
     def test_diagnosing_bugs_is_bounded_and_diagnose_only(self):
         text = self.text("bt-diagnosing-bugs/SKILL.md")
-        self.assertIn("## Diagnose-only mode", text)
-        self.assertLess(text.index("## Diagnose-only mode"), text.index("## Three hard rules")
-                        if "## Three hard rules" in text else len(text))
-        self.assertIn("200 words", text)
-        self.assertIn("tried.md", text)
-        self.assertIn("ticket.py tried", text)
+        self.assertIn("diagnose through Phase 4 and **return**", text)
+        self.assertIn("Fix nothing and write nothing to GitHub", text)
         self.assertNotIn("Refuse to give up", text)
-        self.assertNotIn("Spend disproportionate effort", text)
         self.assertIn("each applicable loop type", text)
 
     def test_tdd_allows_throwaway_tests_but_keeps_committed_seams(self):
@@ -1637,7 +1704,7 @@ class SkillTightening(unittest.TestCase):
         self.assertIn("Throwaway tests", text)
         self.assertIn("deleted before commit", text)
         self.assertIn("any seam that reaches the bug", text)
-        self.assertIn("needs-info", text)
+        self.assertIn("A new committed seam is an owner question", text)
 
     def test_pr_evidence_pastes_real_output(self):
         text = self.text("bt-pr/SKILL.md")
@@ -1645,37 +1712,35 @@ class SkillTightening(unittest.TestCase):
         self.assertIn("paste the command", text)
         self.assertIn("trimmed real output", text)
         self.assertIn("red then green", text)
-        self.assertIn("evidence_dir", text)
 
     def test_to_spec_stories_and_children(self):
         text = self.text("bt-to-spec/SKILL.md")
         self.assertNotIn("extremely extensive", text)
         self.assertNotIn("A LONG", text)
         self.assertIn("one user story per distinct behaviour", text)
-        self.assertIn("`ticket.py` fills in the spec's Children section as it files each ticket", text)
+        self.assertIn("Pending to-tickets", (TPL / "docs/agents/templates/spec.md").read_text())
 
     def test_to_tickets_updates_children_and_sizes_by_limits(self):
         text = self.text("bt-to-tickets/SKILL.md")
         self.assertNotIn("Do NOT close or modify any parent issue.", text)
         self.assertNotIn("gh issue edit <spec> --body-file", text)
         self.assertIn("`ticket.py` fills in the spec's Children section as it files each ticket", text)
-        self.assertIn("## Children", text)
         self.assertIn("not by what fits a context window", text)
         self.assertIn("one seam and one verify command", text)
 
     def test_implement_order_is_self_check_verify_handoff(self):
         text = self.text("bt-implement/SKILL.md")
-        self.assertLess(text.index("## Self-check"), text.index("## Verify"))
-        self.assertLess(text.index("## Verify"), text.index("## Handoff"))
+        self.assertLess(text.index("`bt-code-review`"), text.index("then verify"))
         self.assertIn("passing verify receipt", text)
 
     def test_implement_spec_uses_batch_next_and_no_merger(self):
         text = self.text("bt-implement-spec/SKILL.md")
         self.assertNotIn("merger sub-agent", text)
-        self.assertIn("ticket.py batch next <spec>", text)
-        self.assertIn("200 words", text)
-        self.assertIn("no sub-agents", text)
-        self.assertIn("ticket.py merge <pr> --batch", text)
+        self.assertIn("docs/agents/steps/batch.md", text)
+        self.assertIn("No sub-agents available", text)
+        batch = (TPL / "docs/agents/steps/batch.md").read_text()
+        self.assertIn("ticket.py batch next <spec>", batch)
+        self.assertIn("ticket.py merge <pr> --batch", batch)
 
     def test_triage_skill_is_a_procedure_with_named_references(self):
         skill = self.text("bt-triage/SKILL.md")
@@ -1685,7 +1750,8 @@ class SkillTightening(unittest.TestCase):
             self.assertTrue((SKILLS / "bt-triage" / ref).exists(), f"{ref} missing")
         roles = self.text("bt-triage/ROLES.md")
         self.assertIn("needs-triage", roles)
-        self.assertIn("| Role in triage | Label", roles)
+        self.assertIn("triage-labels.md", roles)
+        self.assertIn("| Role in the skills | Label here", (TPL / "docs/agents/triage-labels.md").read_text())
         self.assertIn("wontfix", roles)
         edge = self.text("bt-triage/EDGE-CASES.md")
         self.assertIn("Quick state override", edge)
@@ -1844,8 +1910,8 @@ class Defaults(unittest.TestCase):
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
         self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
         self.assertEqual(cfg["restart_after_jobs"], 8)
-        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/bugs.md", "docs/agents/steps/failure-ladder.md",
-                    "skills/bt-diagnosing-bugs/SKILL.md", "skills/bt-pr/SKILL.md", "docs/agents/contract.md"):
+        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md",
+                    "docs/agents/contract.md"):
             with self.subTest(rel=rel):
                 self.assertIn("evidence_dir", (TPL / rel).read_text())
 
@@ -2491,30 +2557,27 @@ class WorkflowTest(unittest.TestCase):
 class ReviewFindings(unittest.TestCase):
     """6.3 review findings: approvals, fail-closed reads, test paths and full file lists."""
 
-    def test_guard_refuses_every_approval_spelling(self):
-        for body in ("approved", "APPROVED. ship it", "Approved: I checked it",
-                     "approved\n\nSigned by an agent"):
-            for argv in (["pr", "comment", "5", "--body", body],
-                         ["issue", "comment", "5", "-b", body],
-                         ["api", "-X", "POST", "repos/o/r/pulls/5/comments", "-F", f"body={body}"]):
-                with self.subTest(body=body, argv=argv):
-                    self.assertTrue(guard.refusal(argv))
-        for body in ("Approvals are fine", "I approved the plan", "Disapproved"):
-            self.assertIsNone(guard.refusal(["pr", "comment", "5", "--body", body]))
 
     def test_owner_approval_needs_an_exact_unsigned_line(self):
-        pr = {"headRefOid": "a" * 40, "body": "Closes #1\n\n— implementer", "comments": []}
+        head = "a" * 40
+        pr = {"headRefOid": head, "body": "Closes #1\n\n— implementer", "comments": []}
         at = lambda body, when="2026-11-20T00:00:00Z": {"body": body, "createdAt": when}
-        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
+        reviewed = at(f"Approved\n\nHead: {head}\n\n— orchestrator", "2026-11-19T00:00:00Z")
+        self.assertIsNone(ticket.owner_approval(pr))
         for body in ("Approved: I checked it", "approvals are fine", "Approved\n\n— implementer"):
-            pr["comments"] = [at(body)]
+            pr["comments"] = [reviewed, at(body)]
             self.assertIsNone(ticket.owner_approval(pr), body)
         for body in ("Approved", "APPROVED.", "approved\n\nI checked it."):
-            pr["comments"] = [at(body)]
+            pr["comments"] = [reviewed, at(body)]
             self.assertIsNotNone(ticket.owner_approval(pr), body)
-        pr["comments"] = [at("Approved", "2026-11-18T00:00:00Z")]
-        self.assertIsNone(ticket.owner_approval(pr, "2026-11-19T00:00:00Z"))
-        pr["comments"] = [at("Approved"), at("Changes requested\n\n— orchestrator", "2026-11-21T00:00:00Z")]
+        pr["comments"] = [reviewed, at("Approved", "2026-11-18T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr), "before the reviewer's note for this head")
+        pr["comments"] = [at("Approved")]
+        self.assertIsNone(ticket.owner_approval(pr), "no reviewer note for this head to follow")
+        pr["comments"] = [reviewed, at("Approved"), at("Changes requested\n\n— orchestrator", "2026-11-21T00:00:00Z")]
+        self.assertIsNone(ticket.owner_approval(pr))
+        pr["comments"] = [reviewed, at("Approved")]
+        pr["headRefOid"] = "b" * 40                       # pushed since the review
         self.assertIsNone(ticket.owner_approval(pr))
 
     def test_owner_note_must_be_signed_by_the_orchestrator(self):
@@ -2528,16 +2591,6 @@ class ReviewFindings(unittest.TestCase):
                     "comments": [note("orchestrator")]}
         self.assertIsNotNone(ticket.owner_approval(by_other))
 
-    def test_a_head_time_read_failure_refuses(self):
-        class Broken:
-            def run(self, args):
-                raise ticket.ContractError("gh failed")
-        ctx = mock.Mock(r=Broken())
-        for pr in ({"headRefOid": "a" * 40}, {}):
-            with self.subTest(pr=pr), self.assertRaisesRegex(
-                    ticket.ContractError, "couldn't read the head commit's time; retry"):
-                ticket.pr_head_time(ctx, pr)
-
     def test_test_paths_are_segments_and_filename_patterns(self):
         for p in ("tests/test_x.py", "test/x.py", "spec/a.py", "__tests__/a.py",
                   "a/b/tests/c.py", "test_x.py", "x_test.py", "x.test.js", "x.spec.ts"):
@@ -2546,6 +2599,24 @@ class ReviewFindings(unittest.TestCase):
         for p in ("latest.md", "attestation.py", "src/contest.py", "src/testing.py"):
             with self.subTest(path=p):
                 self.assertFalse(ticket.is_test_path(p))
+
+    def test_a_stuck_handoff_never_anchors_the_owner_approval(self):
+        # A stuck handoff may name a commit that was never pushed; a later push of that head must not
+        # let an older owner comment count.
+        old, head = "a" * 40, "b" * 40
+        sig = "\n\n— implementer#1"
+        handoff = lambda status, commit, when: {
+            "createdAt": when, "body": f"Handoff\n**Status:** {status}\n**State:** branch t/5 @ {commit[:7]}{sig}"}
+        owner = {"createdAt": "2026-11-03T00:00:00Z", "body": "Approved"}
+        pr = {"headRefOid": head, "comments": [owner], "body": "Closes #5"}
+        stuck = handoff("stuck", head, "2026-11-01T00:00:00Z")
+        done_old = handoff("done", old, "2026-11-02T00:00:00Z")
+        self.assertIsNone(ticket.head_anchor(pr, [stuck, done_old]))
+        self.assertIsNone(ticket.owner_approval(pr, [stuck, done_old]), "approved before this head had any anchor")
+        done = handoff("done", head, "2026-11-02T12:00:00Z")
+        self.assertEqual(ticket.head_anchor(pr, [stuck, done]), "2026-11-02T12:00:00Z")
+        self.assertIsNotNone(ticket.owner_approval(pr, [stuck, done_old, done]), "a done handoff on origin anchors it")
+        self.assertEqual(ticket.head_anchor(pr, [handoff("DONE", head, "2026-11-02T12:00:00Z")]), "2026-11-02T12:00:00Z")
 
     def test_pr_files_uses_the_full_diff_not_the_view_files(self):
         class R:
@@ -2618,3 +2689,364 @@ class RepoName(unittest.TestCase):
         self.assertEqual(m.path.stat().st_ino, inode)     # same file, cleared and refilled
         self.assertEqual(held.execute("SELECT count(*) FROM issues").fetchone()[0], 1)
         held.close()
+
+
+class Guard616(unittest.TestCase):
+    """6.16: more ways to write the repo or post a reserved comment, all refused."""
+
+    def refused(self, *argvs):
+        for argv in argvs:
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(list(argv)))
+
+    def test_raw_api_writes_that_skip_ticket_py(self):
+        self.refused(
+            ["api", "-X", "POST", "repos/o/r/merges", "-f", "base=main", "-f", "head=x"],
+            ["api", "-XPUT", "repos/o/r/contents/README.md", "-f", "message=m", "-f", "content=eA=="],
+            ["api", "--method", "DELETE", "repos/o/r/contents/README.md"],
+            ["api", "-X", "POST", "repos/o/r/git/refs", "-f", "ref=refs/heads/x", "-f", "sha=1"],
+            ["api", "--method", "PATCH", "repos/o/r/git/refs/heads/main", "-f", "sha=1"],
+            ["api", "graphql", "-f", "query=mutation{mergeBranch(input:{}){mergeCommit{oid}}}"],
+            ["api", "graphql", "-f", "query=mutation{createCommitOnBranch(input:{}){commit{oid}}}"],
+            ["api", "graphql", "-f", "query=mutation{updateRef(input:{}){ref{id}}}"])
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/contents/README.md"]))
+        self.assertIsNone(guard.refusal(["api", "repos/o/r/git/refs/heads/main"]))
+
+
+
+
+    def test_status_labels_are_matched_without_regard_to_case(self):
+        self.refused(["issue", "edit", "5", "--add-label", "Needs-Review"],
+                     ["pr", "edit", "5", "--remove-label=IN-PROGRESS"],
+                     ["issue", "create", "--label", "Ready-For-Agent"],
+                     ["pr", "create", "--label=Needs-Review"])
+
+
+class ReadFailures616(unittest.TestCase):
+    """6.16: unreadable inputs end as one REFUSED line naming the file, never a traceback."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_read_file_names_the_file_and_the_problem(self):
+        binary = self.tmp / "bin.md"
+        binary.write_bytes(b"\xff\xfe\x00bad")
+        for path, why in ((self.tmp / "missing.md", "doesn't exist"), (self.tmp, "is a directory"),
+                          (binary, "isn't UTF-8 text")):
+            with self.subTest(path=path), self.assertRaises(ticket.ContractError) as cm:
+                ticket.read_file(str(path))
+            self.assertIn(str(path), str(cm.exception))
+            self.assertIn(why, str(cm.exception))
+
+    def run_main(self, root, *argv):
+        err, cwd = io.StringIO(), os.getcwd()
+        os.chdir(root)
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                rc = ticket.main(list(argv))
+        finally:
+            os.chdir(cwd)
+        return rc, err.getvalue()
+
+    def test_a_missing_file_flag_is_a_refusal(self):
+        rc, err = self.run_main(self.tmp, "lint", "ticket", str(self.tmp / "missing.md"))
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", err)
+        self.assertIn("missing.md", err)
+
+    def test_malformed_config_files_are_refusals_naming_the_file(self):
+        agents = self.tmp / "docs/agents"
+        agents.mkdir(parents=True)
+        (agents / "labels.json").write_text(json.dumps(LABELS))
+        (agents / "project.json").write_text("{not json")
+        rc, err = self.run_main(self.tmp, "--as", "orchestrator", "status")
+        self.assertEqual((rc, "REFUSED" in err, "docs/agents/project.json" in err), (2, True, True), err)
+        self.assertNotIn("Traceback", err)
+        (agents / "project.json").write_text("{}")
+        (agents / "labels.json").write_text("[1, 2")
+        rc, err = self.run_main(self.tmp, "--as", "orchestrator", "status")
+        self.assertEqual((rc, "REFUSED" in err, "docs/agents/labels.json" in err), (2, True, True), err)
+
+
+class Cleanups616(unittest.TestCase):
+    def test_dead_and_duplicate_helpers_are_gone(self):
+        self.assertFalse(hasattr(ticket, "probes_green"))
+        self.assertFalse(hasattr(ticket.Ctx, "harness"))
+
+    def test_the_session_mismatch_message_speaks_of_roles(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"AGENT_SIGNATURE": "orchestrator"}), \
+                contextlib.redirect_stderr(err):
+            rc = ticket.main(["--as", "implementer", "status"])
+        self.assertEqual(rc, 2)
+        self.assertIn("sign as the role you are", err.getvalue())
+        self.assertNotIn("harness", err.getvalue())
+
+    def test_only_the_entry_point_carries_the_docstring_once(self):
+        from ticketlib import cli
+        self.assertNotIn("__main__", Path(cli.__file__).read_text())
+
+
+
+class RawCommentsRefused(unittest.TestCase):
+    """Agents write comments only through `ticket.py note`: the guard refuses every raw comment write."""
+
+    def test_every_raw_comment_write_is_refused_with_a_pointer_to_note(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        bad = tmp / "bad.txt"
+        bad.write_bytes(b"\xff\xfeApproved")
+        cases = [
+            ["issue", "comment", "5", "--body", "Pushing back: fine"],
+            ["pr", "comment", "5", "-b", "ok"],
+            ["issue", "comment", "5", "-b", "ok", "-b", "Approved"],
+            ["issue", "comment", "5", "--body-file", str(bad)],
+            ["pr", "comment", "5", "--body-file", "-"],
+            ["pr", "review", "5", "--comment", "-b", "x"],
+            ["pr", "review", "5", "-c", "-b", "x"],
+            ["api", "repos/o/r/issues/5/comments", "-f", "body=hello"],
+            ["api", "-X", "POST", "repos/o/r/pulls/5/comments", "-F", "body=@-"],
+            ["api", "repos/o/r/issues/5/comments", "--input", "-"],
+            ["api", "repos/o/r/commits/abc123/comments", "-f", "body=x"],
+            ["api", "-X", "PATCH", "repos/o/r/issues/comments/123", "-f", "body=x"],
+            ["api", "-X", "PATCH", "repos/o/r/pulls/comments/123", "-f", "body=x"],
+            ["api", "repos/o/r/pulls/5/comments/9/replies", "-f", "body=x"],
+            ["api", "graphql", "-f", 'query=mutation{addComment(input:{subjectId:"X",body:"hello"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{updateIssueComment(input:{id:"X",body:"x"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{addPullRequestReviewComment(input:{body:"x"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{addPullRequestReviewThreadReply(input:{body:"x"}){clientMutationId}}'],
+            ["api", "graphql", "-f", 'query=mutation{addPullRequestReview(input:{body:"x"}){clientMutationId}}'],
+        ]
+        query = tmp / "q.graphql"
+        query.write_text('mutation{addComment(input:{subjectId:"X",body:"hello"}){clientMutationId}}')
+        cases.append(["api", "graphql", "-F", "query=@" + str(query)])
+        for argv in cases:
+            with self.subTest(argv=argv):
+                why = guard.refusal(argv)
+                self.assertTrue(why)
+                self.assertIn("ticket.py note", why)
+                self.assertNotIn("\n", why)
+
+    def test_reads_and_unrelated_writes_still_pass(self):
+        for argv in (["issue", "view", "5", "--comments"], ["api", "repos/o/r/issues/5/comments"],
+                     ["api", "repos/o/r/issues/comments/9"],
+                     ["api", "graphql", "-f", "query={viewer{login}}"],
+                     ["issue", "create", "-R", "o/master", "--title", "x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+
+
+class GuardAllowlist(unittest.TestCase):
+    """The gh guard allows reads and the contract's raw writes and refuses every other gh write."""
+
+    GENERIC = "raw gh writes outside the contract's list are refused"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.cwd = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, self.cwd)
+
+    def gql(self, mutation: str) -> list[str]:
+        return ["api", "graphql", "-f", "query=mutation{" + mutation + "{clientMutationId}}"]
+
+    def test_reads_and_the_contract_writes_pass(self):
+        (self.tmp / "viewer.json").write_text(json.dumps({"query": "{viewer{login}}"}))
+        for argv in (["issue", "view", "5", "--json", "comments"], ["issue", "list", "--state", "open"],
+                     ["issue", "status"], ["pr", "view", "5"], ["pr", "list"], ["pr", "status"], ["pr", "diff", "5"],
+                     ["pr", "checks", "5"], ["search", "issues", "x"], ["browse", "--no-browser"], ["auth", "status"],
+                     ["repo", "view", "--json", "nameWithOwner"], ["run", "view", "9"], ["run", "list"],
+                     ["run", "watch", "9"], ["label", "list"], ["status"], ["--version"], ["pr", "merge", "--help"],
+                     ["pr", "ls"], ["pr", "co", "5"], ["issue", "ls"], ["repo", "list"], ["repo", "ls"], ["run", "ls"],
+                     ["workflow", "ls"], ["release", "ls"], ["label", "ls"], ["pr", "list", "-R", "o/r", "--search", "x"],
+                     ["api", "repos/o/r/contents/schema.graphql"], ["api", "-X", "GET", "repos/o/r/labels/graphql"],
+                     ["pr", "checkout", "5"], ["repo", "clone", "o/r"], ["run", "download", "9"],
+                     ["workflow", "list"], ["workflow", "view", "ci.yml"], ["release", "list"], ["release", "view"],
+                     ["-R", "o/r", "pr", "view", "5"],
+                     ["api", "repos/o/r/issues/5"], ["api", "rate_limit", "--jq", ".resources"],
+                     ["api", "repos/{owner}/{repo}/issues/5", "--jq", ".issue_dependencies_summary.blocked_by"],
+                     ["api", "-X", "GET", "search/issues", "-f", "q=is:open"],
+                     ["api", "graphql", "-f", "query={viewer{login}}"], ["api", "/graphql", "-f", "query={viewer{login}}"],
+                     ["api", "graphql", "--input", "viewer.json"],
+                     ["pr", "create", "--title", "x", "--body-file", "b.md", "--label", "bug"],
+                     ["pr", "edit", "5", "--body-file", "b.md"], ["pr", "edit", "5", "-F", "b.md"],
+                     ["issue", "edit", "5", "--body-file", "b.md"], ["issue", "edit", "5", "--add-label", "needs-triage"],
+                     ["issue", "create", "-R", "o/master", "--title", "x"],
+                     ["issue", "create", "--repo=o/master", "--title", "x"],
+                     ["api", "repos/o/r/pulls", "--method", "POST", "-f", "title=t", "-f", "head=h", "-f", "base=b",
+                      "-F", "body=@b.md"],
+                     ["api", "repos/o/r/pulls", "-f", "title=t"], ["api", "-X", "POST", "repos/o/r/pulls/", "-f", "title=t"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+
+    def test_the_reviewers_probe_cases_are_refused(self):
+        (self.tmp / "q.json").write_text(r'{"query":"mutation{\u0061ddComment(input:{}){clientMutationId}}"}')
+        (self.tmp / "esc.json").write_text(r'{"query":"\u006dutation{addComment(input:{}){subject{id}}}"}')
+        (self.tmp / "lab.json").write_text(r'{"query":"mutation{updateIssue(input:{id:\"I\",labelIds:[\"L\"]}){clientMutationId}}"}')
+        cases = [
+            ["api", "/graphql", "-f", 'query=mutation{addComment(input:{subjectId:"X",body:"Approved"}){clientMutationId}}'],
+            ["api", "https://api.github.com/graphql", "-f", "query=mutation{mergePullRequest(input:{}){clientMutationId}}"],
+            ["api", "HTTPS://API.GITHUB.COM/GraphQL/", "-f", "query=mutation{x{y}}"],
+            ["api", "graphql?x=1", "-f", "query=mutation{x{y}}"],
+            ["api", "graphql", "--input", "q.json"], ["api", "graphql", "--input", "esc.json"],
+            ["api", "graphql", "--input", "lab.json"], ["api", "graphql", "--input", "missing.json"],
+            ["api", "graphql", "--input", "-"],
+            ["api", "graphql", "-F", "query=@missing.graphql"],
+            ["api", "repos/o/r/issues/5/comments", "--method=post", "--input", "q.json"],
+            ["pr", "review", "5", "-cbApproved"], ["pr", "review", "5", "-rb", "x"], ["pr", "review", "5", "-ab", "x"],
+            ["pr", "review", "5"], ["pr", "review", "5", "--approve"],
+            self.gql("deleteIssueComment(input:{id:\"X\"})"), self.gql("minimizeComment(input:{subjectId:\"X\"})"),
+            self.gql("addPullRequestReviewThread(input:{body:\"y\"})"),
+            self.gql("updateIssue(input:{id:\"I\",labelIds:[\"L\"]})"),
+            self.gql("updateIssue(input:{id:\"I\",state:CLOSED})"),
+            self.gql("updatePullRequest(input:{pullRequestId:\"P\",labelIds:[\"L\"]})"),
+            self.gql("createIssue(input:{repositoryId:\"R\",title:\"t\",labelIds:[\"L\"]})"),
+            ["api", "-X", "PATCH", "repos/o/r/issues/5", "-f", "labels[]=landed-on-integration"],
+            ["api", "-X", "DELETE", "repos/o/r/issues/comments/9"], ["api", "--method", "get", "repos/o/r/issues/5", "--input", "q.json"],
+            ["api", "repos/o/r/issues/5/labels", "-f", "labels[]=x"],
+            ["api", "repos/o/r/pulls/5", "-X", "PATCH", "-f", "state=closed"],
+            ["api", "repos/o/r/pulls/5/merge", "-X", "PUT"],
+            ["api", "repos/o/r/pulls", "-X", "PUT", "-f", "title=t"],
+            ["api", "repos/o/r/pulls/5/merge", "-f", "merge_method=merge"],
+            ["api", "repos/o/r/pulls/5/requested_reviewers", "-f", "reviewers[]=x"],
+            ["api", "-X", "GET", "repos/o/r/issues/5", "--input", "q.json"],
+            ["pr", "merge", "5", "--body", "--help"],
+            ["issue", "edit", "5", "--add-label", "Landed-On-Integration"],
+            ["issue", "edit", "5", "--title", "x"], ["issue", "edit", "5", "--add-assignee", "me"],
+            ["issue", "edit", "5", "--body", "x", "--add-label", "bug"], ["pr", "edit", "5", "--add-label", "needs-triage"],
+            ["pr", "edit", "5", "--title", "x"], ["pr", "edit", "5", "--base", "main"],
+            ["pr", "create", "-dlin-progress"], ["pr", "create", "-l", "In-Progress,bug"],
+            ["issue", "create", "--title", "x"], ["issue", "create", "-R", "o/m", "-lspec"],
+            ["alias", "set", "m", "pr merge"], ["alias", "list"], ["m", "5"], ["extension", "install", "o/gh-x"],
+            ["pr", "close", "5"], ["pr", "ready", "5"], ["pr", "reopen", "5"], ["issue", "reopen", "5"],
+            ["issue", "delete", "5"], ["issue", "transfer", "5", "o/x"], ["release", "create", "v1"],
+            ["secret", "set", "X"], ["variable", "set", "X"], ["workflow", "run", "x"], ["run", "rerun", "9"],
+            ["auth", "token"], ["auth", "login"], ["repo", "delete", "o/r"], ["repo", "edit"], ["--unknown"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                why = guard.refusal(argv)
+                self.assertTrue(why)
+                self.assertNotIn("\n", why)
+
+    def test_a_flag_whose_value_looks_like_a_flag_is_refused(self):
+        want = "a flag's value looks like a flag; pass values plainly"
+        cases = [
+            ["api", "-p", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-q", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-q", "--hostname", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-q", "--repo", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["api", "-H", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
+            ["issue", "edit", "1", "-R", "o/r", "--body", "-R", "--add-label", "in-progress"],
+            ["issue", "edit", "1", "--body", "-R", "--add-label", "in-progress"],
+            ["issue", "create", "-t", "-R", "--label", "in-progress", "-b", "x"],
+            ["issue", "create", "-t", "-R", "-b", "y"],
+            ["issue", "create", "-R", "-t", "x"],
+            ["pr", "create", "-t", "-R", "-l", "in-progress"],
+            ["pr", "create", "-l", "-R", "-l", "in-progress"],
+            ["pr", "create", "-cb", "-R"],
+            ["-R", "-X", "pr", "view", "5"], ["pr", "view", "5", "--repo", "--json"],
+            ["pr", "-R", "-X", "view", "5"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(guard.refusal(argv), want)
+
+    def test_attached_values_and_bare_stdin_dash_are_not_flags(self):
+        for argv in (["issue", "edit", "5", "--body=-x"], ["issue", "edit", "5", "-b-x"],
+                     ["pr", "create", "--title=-x"], ["api", "repos/o/r/issues/5", "-q=-x"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+        self.assertTrue(guard.refusal(["api", "graphql", "--input", "-"]))
+
+    def test_only_the_exact_graphql_endpoint_is_graphql(self):
+        cases = [
+            ["api", "-X", "PUT", "repos/o/r/contents/schema.graphql", "-f", "message=x", "-f", "content=eA==", "-f", "branch=main"],
+            ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/graphql"],
+            ["api", "-X", "DELETE", "repos/o/r/labels/graphql"],
+            ["api", "-X", "PATCH", "repos/o/r/issues/graphql", "-f", "state=closed"],
+            ["api", "repos/o/r/labels/graphql", "-f", "name=x"],
+            ["api", "https://api.github.com/repos/o/r/graphql", "-X", "DELETE"],
+            ["api", "-X", "DELETE", "repos/o/r/git/refs/heads/GraphQL"],
+            ["api", "graphql", "repos/o/r/pulls/5/merge", "-X", "PUT"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+        for argv in (["api", "graphql", "-f", "query={viewer{login}}"], ["api", "/graphql/", "-f", "query={viewer{login}}"],
+                     ["api", "https://api.github.com/graphql?a=1", "-f", "query={viewer{login}}"],
+                     ["api", "GraphQL", "-f", "query={viewer{login}}"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+
+    def test_issue_create_needs_the_masters_repo_when_the_manifest_names_one(self):
+        root = self.tmp / "proj"
+        (root / "docs/agents").mkdir(parents=True)
+        old = guard.ROOT
+        guard.ROOT = root
+        self.addCleanup(setattr, guard, "ROOT", old)
+        manifest = root / "docs/agents/.contract-manifest.json"
+        create = lambda *r: guard.refusal(["issue", "create", *r, "--title", "x"])
+        manifest.write_text(json.dumps({"master_repo": "Owner/Baton"}))
+        self.assertIsNone(create("-R", "owner/baton"))
+        self.assertIsNone(create("--repo=OWNER/BATON"))
+        self.assertIsNone(create("-ROwner/Baton"))
+        for r in (("-R", "o/other"), ("-R", "owner/baton", "-R", "o/other"), ("-R", ""), ("-R", "x/Owner/Baton"), ()):
+            with self.subTest(repo=r):
+                self.assertTrue(create(*r))
+        for value in (None, ""):
+            manifest.write_text(json.dumps({"master_repo": value}))
+            self.assertIsNone(create("-R", "o/any"))
+            self.assertTrue(create())
+        manifest.write_text("not json")
+        self.assertIsNone(create("-R", "o/any"))
+        manifest.unlink()
+        self.assertIsNone(create("-R", "o/any"))
+
+    def test_refusals_name_ticket_py_or_the_contract_list(self):
+        for argv, want in ((["alias", "set", "m", "x"], self.GENERIC), (["extension", "install", "x"], self.GENERIC),
+                           (["api", "-X", "PATCH", "repos/o/r/collaborators/x"], self.GENERIC),
+                           (["pr", "merge", "5"], "ticket.py merge"), (["issue", "close", "5"], "ticket.py close"),
+                           (["pr", "review", "5", "-c"], "ticket.py note"),
+                           (["pr", "review", "5", "--approve"], "ticket.py review"),
+                           (["issue", "edit", "5", "--add-label", "in-progress"], "ticket.py claim"),
+                           (["label", "create", "x"], "ticket.py labels"),
+                           (["api", "repos/o/r/issues/5/comments", "-f", "body=x"], "ticket.py note"),
+                           (["api", "-X", "PUT", "repos/o/r/pulls/5/merge"], "ticket.py"),
+                           (["api", "graphql", "-f", "query=mutation{x{y}}"], "ticket.py")):
+            with self.subTest(argv=argv):
+                self.assertIn(want, guard.refusal(argv))
+
+    def test_the_shim_refuses_with_one_line_and_the_contract_bypass_stays(self):
+        gh = TPL / "tools/agents/guard/gh"
+        env = {**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}"}
+        (self.tmp / "gh").write_text("#!/bin/sh\necho real-gh \"$@\"\n")
+        (self.tmp / "gh").chmod(0o755)
+        r = subprocess.run([sys.executable, str(gh), "alias", "set", "m", "pr merge"], capture_output=True, text=True, env=env, cwd=self.tmp)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("gh guard: refused", r.stderr)
+        r = subprocess.run([sys.executable, str(gh), "alias", "set", "m", "x"], capture_output=True, text=True,
+                           env={**env, "TICKET_CONTRACT_CALL": "1"}, cwd=self.tmp)
+        self.assertEqual((r.returncode, r.stdout.split()[0]), (0, "real-gh"), r.stderr)
+
+
+class PaidRunApprovalWording(unittest.TestCase):
+    def approved(self, text):
+        return ticket.paid_run_approval([{"body": text, "createdAt": "2026-11-01T00:00:00Z"}])
+
+    def test_a_question_is_not_an_approval(self):
+        for text in ("Approved? Not yet", "approved ?", "Approved?"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.approved(text))
+
+    def test_an_approved_comment_starts_with_approved(self):
+        for text in ("Approved.", "Approved: one paid run, then stop", "approved, one run", "  APPROVED\nGo."):
+            with self.subTest(text=text):
+                self.assertTrue(self.approved(text))
+        for text in ("Not approved", "Approvedly yes", "No, I have not approved it"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.approved(text))

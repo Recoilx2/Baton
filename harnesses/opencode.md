@@ -97,8 +97,8 @@ their own rules in headless mode is [unverified: the smoke test edits nothing]: 
 if the smoke test shows edits refused. A `policies` entry set globally or by managed config overrides
 project config and can only block [verified: same page].
 
-The contract's one allowed raw gh write needs its own narrow rule —
-`{ "action": "shell", "resource": "gh pr create *", "effect": "allow" }` — or the broad deny blocks it.
+Each raw gh write the contract allows (its Identity section lists them) needs its own narrow rule,
+e.g. `{ "action": "shell", "resource": "gh pr create *", "effect": "allow" }`, or the broad deny blocks it.
 On a shared account GraphQL can still refuse `gh pr create` with "API rate limit already exceeded"
 while REST has quota; `gh api repos/<owner>/<repo>/pulls --method POST -f title=… -f head=… -f base=…
 -F body=@file` creates the same PR and the guard permits it [verified: setup run, 2026-11-21].

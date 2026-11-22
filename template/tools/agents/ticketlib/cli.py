@@ -31,6 +31,7 @@ from .tickets import (
 )
 from .reports import cmd_next, cmd_report, cmd_stale, cmd_status
 from .audit import cmd_audit
+from .tidy import cmd_tidy
 
 
 def find_root(start: Path) -> Path:
@@ -162,6 +163,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("branch"); s.add_argument("--create", action="store_true"); s.add_argument("--base")
     s.set_defaults(fn=cmd_worktree)
 
+    s = sub.add_parser("tidy", help="remove merged worktrees, closed tickets' .work dirs, stale receipts and old relay logs")
+    s.add_argument("--dry-run", dest="tidy_dry", action="store_true", help="print what would be removed")
+    s.set_defaults(fn=cmd_tidy)
+
     s = sub.add_parser("sync", help="refresh the local tracker copy (a disposable GitHub cache)")
     s.add_argument("--rebuild", action="store_true", help="delete the copy and fetch everything again")
     s.add_argument("--status", action="store_true", help="print counts, last sync and file size; no network")
@@ -187,7 +192,7 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
         env_sig = os.environ.get("AGENT_SIGNATURE")
         if a.sig and env_sig and identity_of(a.sig) != identity_of(env_sig):
             raise ContractError(f"--as says '{a.sig}' but this session is '{env_sig}' (AGENT_SIGNATURE); "
-                                "sign as the role, harness and model you are")
+                                "sign as the role you are")
         root = find_root(Path.cwd().resolve())
         ctx = Ctx(root, runner_factory(root, a.dry_run), a.sig or env_sig)
         return a.fn(ctx, a) or 0
@@ -195,6 +200,3 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2
 
-
-if __name__ == "__main__":
-    sys.exit(main())
