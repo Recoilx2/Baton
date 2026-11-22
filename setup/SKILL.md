@@ -85,9 +85,9 @@ reset it names before the next call.
 6. **Guard:** how `tools/agents/guard` goes first on PATH. It holds both the
    `gh` and `git` shims; prove both resolve to it.
 7. **Allowlist:** which commands a session may run. Allowlist them narrowly;
-   never blanket auto-approve for real work. Every role needs `python3
+   never blanket auto-approve. Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
-   tools/agents/setup.py check`, `git`, the verify command and `gh pr create`;
+   tools/agents/setup.py check`, `git`, the verify command, `gh pr create` and `gh pr edit`;
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
    project's language tooling and run command (bug repros). An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that

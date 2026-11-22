@@ -15,7 +15,7 @@ the suite when it goes stale:
 | One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,330 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 1,007 |
 | `contract.md` | Looking up a GitHub rule | 2,725 |
-| `DESIGN.md` | Never | 15,049 |
+| `DESIGN.md` | Never | 15,225 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
