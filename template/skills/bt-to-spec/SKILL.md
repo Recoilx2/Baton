@@ -1,6 +1,6 @@
 ---
 name: bt-to-spec
-description: "Turn the current conversation (a finished grill, or a resolved wayfinder map) into a spec and file it on the tracker: no interview, just synthesis of what's already been decided. Use when the owner says \"plan it\" or \"write the spec\", when a grill has reached shared understanding on something bigger than one ticket, or when steps/planning.md reaches its spec step. Follow it with bt-to-tickets in the same session."
+description: "Turn the current conversation (a finished grill or resolved wayfinder map) into a spec filed on the tracker: synthesis, no interview. Use when the owner says \"plan it\" or \"write the spec\", or when steps/planning.md reaches its spec step. Follow with bt-to-tickets in the same session."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/to-spec/SKILL.md (computedHash eb934b5eda95), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: user stories are one per distinct behaviour, no duplicates, and Children is filled by bt-to-tickets, because every implementer reads the spec so length costs every ticket. -->
 

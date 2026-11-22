@@ -1,6 +1,6 @@
 ---
 name: bt-code-review
-description: "Review a branch or PR against its base in four sections: Standards (CODING_STANDARDS.md), Spec (the issue in `Closes #<n>`), Fit (the codebase) and Proof (do the tests and probes prove it). Section reviewers load only SECTIONS.md; run them as fresh parallel sub-agents, or inline one after another when sub-agents aren't available, then aggregate by severity. Use for a `needs-review` PR (docs/agents/steps/review.md), the self-check after committing (docs/agents/steps/build.md step 6), a batch or integration branch, or any review request."
+description: "Review a branch or PR against its base in four sections: Standards, Spec, Fit and Proof, as fresh sub-agents or inline. Use for a `needs-review` PR (docs/agents/steps/review.md), the self-check after committing (steps/build.md step 6), a batch or integration branch, or any review request."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/code-review/SKILL.md (computedHash ce86b40a3d16), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (severity scale, reasonable-user requirements, bounded outside-the-diff checks, whole-branch final review), and from mattpocock/skills triage (search by domain concept, record where you looked). Regenerate when upstream changes. 2026-11-21: section briefs and the smell baseline moved to SECTIONS.md; severity and modes moved to the top so the coordinator holds the rules and a reviewer loads one file. -->
 
@@ -27,7 +27,7 @@ Put one level on every finding:
 | Reviewer sub-agent | Fresh reviewer in `docs/agents/steps/review.md` | Base ref, diff and tickets from the orchestrator's brief | Nobody: return findings |
 | Batch / integration | Whole batch or integration branch | Target's branch point; each ticket in the batch | `.work/reviews/<pr>/` if no single ticket |
 
-A sub-agent starts fresh and never starts sub-agents. Inside one, run all four briefs inline, one after another, using SECTIONS.md; judge Spec from the ticket and diff, not memory of building it. In a reviewer sub-agent, use the brief's inputs (diff file, ticket(s) or spec, base ref, scratch worktree, scratch path) instead of `gh pr view`, `gh issue view` and `ticket.py`; make no `gh` or `ticket.py` writes and post nothing. Paste the ticket's or spec's body into the brief; a sub-agent may not be able to read GitHub.
+A sub-agent starts fresh and never starts sub-agents. Inside one, run all four briefs inline, one after another, using SECTIONS.md; judge Spec from the ticket and diff, not memory of building it. In a reviewer sub-agent, use the brief's inputs (`docs/agents/steps/review.md` step 2) instead of `gh pr view`, `gh issue view` and `ticket.py`; make no `gh` or `ticket.py` writes and post nothing.
 
 ## Process
 

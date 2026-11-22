@@ -18,8 +18,8 @@ write below; `gh` for reads.
 - **Count open blockers:**
   `gh api repos/{owner}/{repo}/issues/<n> --jq .issue_dependencies_summary.blocked_by`
   (0 means startable).
-- **Comment:** `gh issue comment <n> --body "..."`, signed `— <role>`.
-- **Labels and status:** `ticket.py claim | handoff | set`, never `gh issue edit --add-label`.
+- **Comment:** `ticket.py note <n> --file <f>` (adds the signature).
+- **Labels and status:** `ticket.py claim | handoff | set`.
 - **Close:** `ticket.py close <n> --reason ...` (the close rule for its type).
 
 Infer the repo from `git remote -v`. File issues only into this repo.

@@ -1,6 +1,6 @@
 ---
 name: bt-diagnosing-bugs
-description: Diagnosis loop for hard bugs and performance regressions; finds the root cause, says whether the fix is a patch or a root fix, and whether the spec or rule itself is wrong. Use when asked to "diagnose" or "debug this"; when something is broken, throwing, failing or slow; at step 3 of the failure ladder (docs/agents/steps/failure-ladder.md), usually as a subagent; and at step 1 of a bug ticket (docs/agents/steps/bugs.md).
+description: "Diagnosis loop for hard bugs and performance regressions: finds the root cause, says whether the fix is a patch or a root fix, and whether the spec is wrong. Use when asked to \"diagnose\" or \"debug this\", when something is broken, failing or slow, at step 3 of the failure ladder, and at step 1 of a bug ticket (docs/agents/steps/bugs.md)."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/diagnosing-bugs/SKILL.md (computedHash 87c78ae966e5), merged with the baton override card, 2026-11-13; rules also adapted from obra/superpowers (MIT), 2026-11-14 and 2026-11-15 (compare with working code, condition polling). Regenerate when upstream changes. 2026-11-21: added a diagnose-only return contract for sub-agents, bounded loop search by the applicable types recorded in tried.md, and left attempt counting to ticket.py tried. -->
 

@@ -25,11 +25,11 @@ signature always happen together, the same way in every harness.
   orchestrator's `release` ends a claim held by another identity. No tag
   behaves as before.
 - Keywords are the first line of a signed comment: `Claimed`,
-  `Claim released`, `Handoff`, `Reviewing`, `Approved`, `Changes requested`,
-  `Batch`, `Batch ended`, `Landed`, `Completed`, `Closed`, `Integration`,
-  `Ready`, `Status`, `Filed`, `Blocked`, `Resolved`, and the
-  note keywords below. The gh guard refuses a raw comment that starts with
-  one.
+  `Claim released`, `Claim retracted`, `Handoff`, `Reviewing`, `Approved`,
+  `Changes requested`, `Batch`, `Batch ended`, `Landed`, `Tried`,
+  `Integration`, `Base merged`, `Paid run`, `Completed`, `Closed`, `Ready`,
+  `Status`, `Filed`, `Blocked`, `Resolved`, and the note keywords below. The
+  gh guard refuses a raw comment that starts with one.
 - `AGENT_SIGNATURE` is per session and per sub-agent, set at launch or
   passed as `--as`; it isn't a fixed project setting. `ticket.py` refuses an
   `--as` whose identity differs from it. An orchestrator that spawns
@@ -43,8 +43,11 @@ signature always happen together, the same way in every harness.
   and `agent_file`. `setup.py check --quick` prints one Roles line, so every
   session tells the owner which models are in use. The code reads that table;
   models never appear in signatures.
-- Opening a PR with `gh pr create` is the one allowed raw `gh` write (the
-  guard permits it). Status, merge, close and labels go through `ticket.py`.
+- **Raw `gh` writes:** three, and only these: `gh pr create` (`bt-pr`);
+  `gh issue edit` for a ticket's body or `needs-triage`; `gh issue create -R
+  <master_repo>` for a Baton candidate from `bt-retro`. Every other write goes
+  through `ticket.py`: comments (`ticket.py note <n> --file f`), status,
+  merge, close, labels. Reads use `gh`.
 - Reviews are signed PR comments. Never `gh pr review --approve`: GitHub
   rejects self-approval on one account (HTTP 422).
 - Repos are private by default. Still never post secrets, tokens, `.env`
@@ -100,6 +103,7 @@ Allowed moves (anything else is refused):
 | Review | `ticket.py review <pr> start`, then `approved --head <sha> --file evidence.md` or `changes --file findings.md` (`--head` is the commit you read, 7+ characters) |
 | Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` |
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
+| Decide a two-way ticket (orchestrator) | `ticket.py decide <n> --file f` (`Choice:`, `Evidence:`, `Undo:`; posts `Decided` and closes; see `steps/decisions.md`) |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
 | Batch run | `ticket.py batch start --tickets N,M --spec <n>` / `batch end --tickets N,M --spec <n> --probes "…"` |
 | Batch frontier | `ticket.py batch next <spec>` (read-only: free frontier tickets and free slots) |
@@ -200,20 +204,19 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
     reviewer read, 7+ characters; it refuses if the head moved, and a later
     push needs a new approval).
 - **Approval survives a clean base merge.** When the PR's branch is behind its
-  base, `merge` (any PR: into an integration branch, a batch branch or
-  `main`) merges the base into the branch in a scratch worktree, never the
-  implementer's. It refuses on any conflict; refuses unless the PR's own
-  change is unchanged (`git patch-id --stable` of `merge-base..head` equal
-  before and after); refuses if `verify_command` from `project.json` fails on
-  the merged result; then pushes the merge commit, posts a `Base merged` note
-  (`From:` the approved head, `Head:` the new one), and merges. The approval
-  stays valid for exactly the heads such notes chain to. The merge note says
-  "Base merged by ticket.py; approved diff unchanged (patch-id …); verify
-  green". Any other push, including an agent's own base merge, needs a new
-  approval. `main` still needs the owner's go-ahead.
-  `ticket.py audit` re-checks every `Base merged` note (check
-  `base-merged-unverified`): signed; Head a merge of From; patch-id
-  recomputed and the PR's own change unchanged; commits fetchable.
+  base, `merge` (any PR: integration branch, batch branch or `main`) merges the
+  base into the branch in a scratch worktree, never the implementer's. It
+  refuses on any conflict; refuses unless the PR's own change is unchanged
+  (`git patch-id --stable` of `merge-base..head` equal before and after);
+  refuses if `verify_command` fails on the merged result. Then it pushes the
+  merge commit, posts a `Base merged` note (`From:` the approved head, `Head:`
+  the new one) and merges.
+  - The approval stays valid for exactly the heads such notes chain to. Any
+    other push, including an agent's own base merge, needs a new approval.
+  - `main` still needs the owner's go-ahead.
+  - `ticket.py audit` re-checks every `Base merged` note (check
+    `base-merged-unverified`): signed; Head a merge of From; patch-id
+    recomputed; commits fetchable.
 - Who approves:
   - Ticket PRs: the other role than the author's (a tag doesn't make a
     different role). The same harness and model may play both roles; the
@@ -226,8 +229,9 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
     tickets, or "none found").
   - Batch run: the implementer merges ticket PRs into the `batch/*` branch
     the orchestrator set, after a passing verify receipt for the head, or
-    `merge` runs verify itself; no `Approved` needed in a batch.
-    `batch end` opens the batch PR; the orchestrator reviews and merges it.
+    `merge` runs verify itself. Those ticket PRs get no review: no `Approved`
+    needed in a batch. The batch PR does (above). `batch end` opens it; the
+    orchestrator reviews and merges it.
 - The implementer never merges into a shared branch outside a batch run.
 
 ## PR body
@@ -270,7 +274,6 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
   without a shell; `{message}` is replaced in one argument and the message is
   also passed as `BATON_MESSAGE`. A shell wrapper should read `$BATON_MESSAGE`
   instead of using `{message}`, so a ticket title can't run as shell code.
-- Editing a ticket's body and adding `needs-triage` are plain `gh issue edit`.
 - Git hooks (`core.hooksPath=tools/agents/hooks`, enabled by setup) refuse
   pushes to `main`, force-pushes, deleting `main`, `spec/*` or `batch/*`, and
   commits that add obvious keys; the guard refuses `--no-verify`.

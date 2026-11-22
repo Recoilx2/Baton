@@ -1,6 +1,6 @@
 ---
 name: bt-domain-modeling
-description: Build and sharpen the project's domain model while designing: challenge terms against GLOSSARY.md, sharpen fuzzy language, stress-test relationships with scenarios, and record terms and ADRs as they land. Use when discussing codebase terminology, when a term conflicts with the glossary or is vague or overloaded, when writing or editing GLOSSARY.md, when recording or editing an ADR, or when another skill (bt-grill-with-docs, bt-triage, bt-improve-codebase-architecture) calls for it. Not for merely reading the glossary for vocabulary.
+description: "Build and sharpen the project's domain model while designing: challenge terms against GLOSSARY.md, stress-test relationships, record terms and ADRs as they land. Use when a term is vague, overloaded or conflicts with the glossary, when writing GLOSSARY.md or an ADR, or when another skill calls for it. Not for merely reading the glossary."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/domain-modeling/SKILL.md (computedHash b78689833404), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 

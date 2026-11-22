@@ -1,6 +1,6 @@
 ---
 name: bt-grilling
-description: Grill the owner relentlessly about a plan, decision, or idea until you share one understanding, in numbered rounds with a recommended answer for each question. Use when the owner wants to stress-test their thinking, uses any 'grill' trigger phrase ("grill me", "poke holes in this"), when a decision ticket or wayfinder grilling ticket needs resolving, or when another skill (bt-grill-with-docs, bt-wayfinder, bt-improve-codebase-architecture) calls for it.
+description: "Grill the owner relentlessly about a plan, decision or idea until you share one understanding, in numbered rounds with a recommended answer each. Use when the owner says \"grill me\" or wants to stress-test their thinking, when a decision or wayfinder grilling ticket needs resolving, or when another skill calls for it."
 ---
 <!-- Derived from mattpocock/skills skills/productivity/grilling/SKILL.md (computedHash 485451958784), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 

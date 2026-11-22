@@ -5,10 +5,7 @@ You're in charge of the process. You don't write product code unless
 
 ## Every session
 
-1. Run `python3 tools/agents/setup.py check --quick` (a Claude Code hook may
-   already have; hooks can be blocked by policy, so run it anyway) and fix or
-   report anything it flags, including "gh guard not seen". State your role,
-   model and effort to the owner from its `Roles:` line.
+1. The check and role statement: `bt-work` **Session start** step 1.
 2. Read the latest `Report` note on the open spec (the last session's
    end-of-session report), then `ticket.py status`. With no open spec, reports
    sit on the ticket(s) the session worked on.
@@ -27,14 +24,13 @@ You're in charge of the process. You don't write product code unless
 
 ## Every review
 
-Every PR is reviewed by a fresh reviewer sub-agent, in single-session mode and
-in two-harness mode alike. Never review in your own context: you briefed the
-work, so you can't be the fresh check. Its brief names the diff, the ticket or
-spec, the base ref, a scratch worktree of the PR head and a findings path. Use
-`roles.reviewer.agent_file` from `project.json` when set; otherwise name the
-reviewer model and effort. It returns 200 words or fewer, with verify as one
-line. You rule on the findings and post the review with `ticket.py`; see
-`steps/review.md`.
+Every PR that needs an `Approved` is reviewed by a fresh reviewer sub-agent, in
+single-session mode and in two-harness mode alike. Never review in your own
+context: you briefed the work, so you can't be the fresh check. A batch run's
+ticket PRs are the exception: the implementer merges them unreviewed, and the
+batch PR is the one reviewed. Use `roles.reviewer.agent_file` from
+`project.json` when set; otherwise name the reviewer model and effort. The
+brief, the return format and the ruling are in `steps/review.md`.
 
 ## Sub-agents
 

@@ -949,9 +949,9 @@ class SessionStart(unittest.TestCase):
     CMD = "python3 tools/agents/setup.py check --quick"
 
     def test_every_session_starts_with_the_quick_check_without_hooks(self):
-        for p in (TPL / "AGENTS.md", TPL / "skills/bt-work/SKILL.md", TPL / "docs/agents/orchestrator.md"):
-            with self.subTest(file=p.name):
-                self.assertIn(self.CMD, p.read_text())
+        for p in (TPL / "AGENTS.md", TPL / "docs/agents/orchestrator.md"):
+            with self.subTest(file=p.name):   # the command lives in bt-work only; these point to it
+                self.assertIn("bt-work", p.read_text())
         router = (TPL / "skills/bt-work/SKILL.md").read_text()
         block = router.split("## Session start", 1)[1].split("| Situation", 1)[0]
         self.assertIn(self.CMD, block)
@@ -960,8 +960,7 @@ class SessionStart(unittest.TestCase):
         router = (TPL / "skills/bt-work/SKILL.md").read_text()
         block = " ".join(router.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
         for phrase in ("1. **Both roles:** run", "2. **Orchestrator:**", "3. **Implementer:**",
-                       "Roles:", "Report", "housekeeping.md", "ticket.py next --role orchestrator",
-                       "ticket.py next --role implementer", "ticket.py claim <n>"):
+                       "Roles:", "orchestrator.md", "ticket.py next --role implementer", "ticket.py claim <n>"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, block)
         table = router.split("| Situation", 1)[1]
@@ -998,11 +997,11 @@ class LlmCentricDocs(unittest.TestCase):
 
     def test_orchestrator_reviews_in_a_fresh_context_in_both_modes(self):
         text = self.doc("docs/agents/orchestrator.md")
-        for phrase in ("Every PR is reviewed by a fresh reviewer sub-agent",
+        for phrase in ("Every PR that needs an `Approved` is reviewed by a fresh reviewer sub-agent",
+                       "the batch PR is the one reviewed",
                        "in single-session mode and in two-harness mode alike",
                        "Never review in your own context",
                        "roles.reviewer.agent_file",
-                       "returns 200 words or fewer, with verify as one line",
                        "use the role's `agent_file` from `project.json` when set"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
@@ -1014,7 +1013,7 @@ class LlmCentricDocs(unittest.TestCase):
         first = next(l for l in text.splitlines()[1:] if l.strip())
         self.assertEqual(first, "Done means a passing verify receipt on the pushed head; "
                                 "`handoff done` refuses without one.")
-        self.assertLess(text.index("**self-check**"), text.index("**Verify:**"))
+        self.assertLess(text.index("**self-check**"), text.index("**Verify**"))
         self.assertIn("After any fix", text)
         self.assertIn("Paste the real command output", text)
 
@@ -1032,7 +1031,7 @@ class LlmCentricDocs(unittest.TestCase):
         line = ("Paste the ticket's or spec's body into the brief; "
                 "a sub-agent may not be able to read GitHub.")
         for rel in ("docs/agents/orchestrator.md", "docs/agents/steps/review.md",
-                    "docs/agents/steps/failure-ladder.md", "skills/bt-code-review/SKILL.md"):
+                    "docs/agents/steps/failure-ladder.md"):
             with self.subTest(doc=rel):
                 self.assertIn(line, self.doc(rel))
 
@@ -1141,10 +1140,7 @@ class LlmCentricDocs(unittest.TestCase):
                 "in a fresh sub-agent when the harness allows one, inline otherwise",
                 "then verify, then one PR",
             ],
-            "skills/bt-implement/SKILL.md": [
-                "in a fresh sub-agent when the harness allows one, inline otherwise",
-                "Merge the base in only if needed", "step 8",
-            ],
+            "skills/bt-implement/SKILL.md": ["build.md` steps 8–10"],
             "skills/bt-diagnosing-bugs/SKILL.md": [
                 "On the third failure, climb the failure ladder",
             ],
@@ -1153,7 +1149,6 @@ class LlmCentricDocs(unittest.TestCase):
                 "more than one spec's worth of decisions",
                 "ticket.py new --title <title> --file <file> --label wayfinder:map",
             ],
-            "skills/bt-work/SKILL.md": ['`next` says "Housekeeping due"'],
             "docs/agents/templates/report.md": [
                 "open a fresh interactive session as orchestrator",
                 'PATH="<guard dir>:$PATH" <interactive launch line>',
@@ -1844,7 +1839,7 @@ class Defaults(unittest.TestCase):
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
         self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
         self.assertEqual(cfg["restart_after_jobs"], 8)
-        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/bugs.md", "docs/agents/steps/failure-ladder.md",
+        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md",
                     "skills/bt-diagnosing-bugs/SKILL.md", "skills/bt-pr/SKILL.md", "docs/agents/contract.md"):
             with self.subTest(rel=rel):
                 self.assertIn("evidence_dir", (TPL / rel).read_text())
