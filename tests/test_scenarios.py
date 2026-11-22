@@ -1995,7 +1995,7 @@ class SpecCloses(Sim):
     def test_a_pr_that_only_names_the_spec_is_no_ship_pr(self):
         self.plan()
         pr = self.g.open_pr("batch", pr_body(None, 1, SIG_CC), "batch/1-x", "main")
-        self.g.items[pr].update(state="MERGED")
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
         with self.assertRaisesRegex(ticket.ContractError, "ship PR .* hasn't merged"):
             self.cc("close", "1", "--reason", "completed")
 
@@ -2013,6 +2013,50 @@ class SpecCloses(Sim):
         self.assertEqual(self.g.items[1]["state"], "OPEN")
         with self.assertRaisesRegex(ticket.ContractError, "Small fixes spec"):
             self.run_as(SIG_CC, "close", "1", "--reason", "completed", project=project)
+
+    def test_a_ship_pr_into_another_base_does_not_make_the_spec_done(self):
+        self.plan()
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "release")
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        with self.assertRaisesRegex(ticket.ContractError, "ship PR .* hasn't merged"):
+            self.cc("close", "1", "--reason", "completed")
+
+    def test_a_ticket_listed_in_children_keeps_the_spec_open_though_its_body_says_part_of_none(self):
+        self.plan()
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("Part of: #1", "Part of: none")
+        self.land(2)
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
+        self.assertEqual(self.g.items[1]["state"], "OPEN")
+        self.assertIn("#3 still open", self.last_output)
+        self.g.items[1]["state"] = "CLOSED"
+        self.g.items[1]["stateReason"] = "COMPLETED"
+        self.assertEqual([c for c, _ in self.audit()], ["spec-closed-with-open-tickets"])
+
+    def test_new_refuses_a_parent_the_body_does_not_name(self):
+        self.plan()
+        for body in (SLICE.replace("#10", "#1").replace("Part of: #1", "Part of: none"),
+                     SLICE.replace("#10", "#5")):
+            with self.assertRaisesRegex(ticket.ContractError, "make them agree"):
+                self.cc("new", "--title", "Loose", "--file", self.file(body), "--parent", "1")
+
+    def test_restart_counts_a_report_on_a_spec_closed_since(self):
+        project = dict(PROJECT, restart_after_jobs=2)
+        self.ship()
+        self.cc("new", "--title", "Next spec", "--file", self.file(SPEC))
+        n = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
+        self.housekeep(n)
+        self.cc("note", str(n), "--keyword", "Report", "--file", self.file("old report"))
+        pr = self.g.open_pr("spec/x", pr_body(None, n, SIG_CC), "spec/x", "main")
+        for h in ("aaaaaaa", "bbbbbbb"):
+            self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, f"Head: {h}", SIG_CC))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertIn("Restart due", self.last_output)
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("report on the closed spec"))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("Restart due", self.last_output)
 
     def test_next_still_names_housekeeping_then_retro_after_the_spec_closed(self):
         self.ship()
@@ -2061,6 +2105,18 @@ class AbandonedTickets(Sim):
         self.assertEqual(self.g.items[pr2]["state"], "CLOSED")
         self.assertIn("Ticket #2 was closed", self.g.items[pr2]["comments"][-1]["body"])
         self.assertEqual(self.g.items[other]["state"], "OPEN")
+
+    def test_a_duplicate_keeps_its_pr_open_and_says_so_but_wontfix_closes_it(self):
+        self.plan()
+        pr2 = self.claim_and_pr(2)
+        self.cc("close", "2", "--reason", "duplicate", "--note", "same as #3")
+        self.assertEqual(self.g.items[pr2]["state"], "OPEN")
+        self.assertIn(f"left PR #{pr2} open", self.last_output)
+        self.cc("new", "--title", "Third", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        t = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
+        other = self.g.open_pr(f"ticket/{t}-third", pr_body(t, 1), f"ticket/{t}-third", SPEC_BRANCH)
+        self.cc("close", str(t), "--reason", "wontfix", "--note", "no")
+        self.assertEqual(self.g.items[other]["state"], "CLOSED")
 
     def test_closing_a_ticket_with_no_pr_still_works(self):
         self.plan()

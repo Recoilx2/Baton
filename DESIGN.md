@@ -120,11 +120,13 @@ Decisions made while building (2026-11-13):
     specs, so it now also reads closed specs that `ticket.py` closed while a
     duty on them is still due (one more list read, from the copy). Specs the
     owner closed before 7.0 are left out.
-  - Closing a ticket as not planned, duplicate or wontfix closes its open PR,
-    since agents can't close a PR themselves, and `tidy` removes the worktree
+  - Closing a ticket as not planned or wontfix closes its open PR (a duplicate's
+    stays: the work may live in it), since agents can't close a PR themselves, and `tidy` removes the worktree
     of an abandoned ticket on the same safety rules as a merged one (the local
     branch only if git deletes it safely).
-  - The audit flags a spec closed with tickets still open under it.
+  - The audit flags a spec closed with tickets still open under it. "Under"
+    means `Part of`, the integration branch or the Children section; `new`
+    refuses a `--parent` its body's `Part of` doesn't name.
 
 - **Whole-codebase review, owner commands, one home per rule (2026-11-22,
   contract 6.16).** MINOR. Baton's own review method (four sections) had

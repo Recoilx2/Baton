@@ -194,6 +194,12 @@ def parent_of(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def children_of(spec: dict) -> set[int]:
+    """The ticket numbers in a spec's Children section."""
+    section = parse_body(spec.get("body", ""))["sections"].get("children", "")
+    return {int(n) for n in re.findall(r"#(\d+)", section)}
+
+
 def add_blocker_line(body: str, by: int) -> str:
     """The body with `#<by>` on its header `Blocked by:` line: `none` is replaced,
     existing entries kept. Unchanged if there's no such line or it already names it."""

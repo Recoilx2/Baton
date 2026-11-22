@@ -7,7 +7,7 @@ import re
 from .model import (
     CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_LANDED, KW_PAID_RUN, active_claim,
     decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names,
-    integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
+    children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
 from .nextjob import answer_on_ticket, owner_answer_ok
@@ -123,29 +123,34 @@ def cmd_close(ctx, a):
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
     if a.reason != "completed":
-        close_open_pr(ctx, a.number)
+        close_open_pr(ctx, a.number, a.reason)
     return 0
 
 
-def close_open_pr(ctx, n: int):
-    """A ticket closed as not planned, wontfix or duplicate leaves no open PR behind: agents can't
-    close a PR themselves, so this is the one route. The PR is pointed at the ticket's Closed note."""
+def close_open_pr(ctx, n: int, reason: str = "not-planned"):
+    """A ticket closed as not planned or wontfix leaves no open PR behind: agents can't close a PR
+    themselves, so this is the one route. A duplicate's PR may hold the work, so it stays open."""
     prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
                            ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "number,headRefName"])
     for p in prs:
         if (p.get("headRefName") or "").startswith(f"ticket/{n}-"):
+            if reason == "duplicate":
+                print(f"left PR #{p['number']} open: the work may live in it; close it yourself if not")
+                continue
             ctx.comment("pr", p["number"], "Closed", f"Ticket #{n} was closed; see its Closed note. This PR will not merge.")
             ctx.r.run(["gh", "pr", "close", str(p["number"])], write=True)
             print(f"closed PR #{p['number']} with ticket #{n}")
 
 
-def open_tickets_under(ctx, branch: str | None, spec: int | None, fresh: bool = False) -> list[int]:
-    """Numbers of open tickets under a spec: cut from its integration `branch`, or `Part of` the spec.
+def open_tickets_under(ctx, branch: str | None, spec: int | None, fresh: bool = False,
+                       listed: set[int] = frozenset()) -> list[int]:
+    """Numbers of open tickets under a spec: cut from its integration `branch`, `Part of` the spec,
+    or among the `listed` entries of its Children section.
     `fresh` reads GitHub itself, for a check made right after this process closed tickets."""
     args = ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json", "number,body,labels,comments"]
     issues = ctx.r.json(args) or [] if fresh else ctx.mirror_or_gh(lambda m: m.issues("open", limit=300), args)
     return sorted(i["number"] for i in issues if "spec" not in label_names(i["labels"])
-                  and ((branch and ctx.spec_branch(i) == branch) or (spec and parent_of(i["body"]) == spec)))
+                  and ((branch and ctx.spec_branch(i) == branch) or (spec and parent_of(i["body"]) == spec) or i["number"] in listed))
 
 
 def spec_state(ctx, spec: dict, prs: list[dict] | None = None) -> tuple[dict | None, list[int]]:
@@ -159,7 +164,7 @@ def spec_state(ctx, spec: dict, prs: list[dict] | None = None) -> tuple[dict | N
     ship = next((p for p in prs if p.get("baseRefName") == ctx.main
                  and ((p.get("headRefName") or "").startswith(f"spec/{n}-") or p.get("headRefName") == integ)
                  and re.search(rf"^\s*Part of\s+#{n}\b", strip_comments(p.get("body") or ""), re.M | re.I)), None)
-    return ship, (open_tickets_under(ctx, integ, n, fresh=True) if ship else [])
+    return ship, (open_tickets_under(ctx, integ, n, fresh=True, listed=children_of(spec)) if ship else [])
 
 
 def close_spec_if_done(ctx, n: int, pr: dict):

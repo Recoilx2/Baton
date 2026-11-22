@@ -145,7 +145,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         return None
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
-    issues_and_shipped = issues + shipped_closed_specs(ctx, issues)     # closing a spec must not lose its duties
+    closed_specs = agent_closed_specs(ctx)
+    issues_and_shipped = issues + shipped_closed_specs(ctx, issues, closed_specs)     # closing a spec must not lose its duties
     duty = housekeeping_due(ctx, issues_and_shipped)
     if duty:                                        # first: it unblocks stale claims
         return duty
@@ -185,17 +186,20 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     survey = survey_due(ctx)
     if survey:
         return survey
-    return retro_due(ctx, issues_and_shipped) or restart_due(ctx, issues_and_shipped)
+    return retro_due(ctx, issues_and_shipped) or restart_due(ctx, issues_and_shipped, closed_specs)
 
 
-def shipped_closed_specs(ctx, issues: list[dict]) -> list[dict]:
-    """Specs `ticket.py` closed when they shipped, while a duty on them is still due: their last Shipped
-    note has no later Retro, or is newer than the latest Housekeeping note. Only closed specs the
-    orchestrator signed a Closed note on count, so specs the owner closed earlier stay out."""
+def agent_closed_specs(ctx) -> list[dict]:
+    """Closed specs the orchestrator signed a Closed note on (so not those the owner closed earlier)."""
     rows = ctx.mirror_or_gh(lambda m: m.issues("closed", label="spec", limit=100),
                             ["gh", "issue", "list", "--state", "closed", "--label", "spec", "--limit", "100",
                              "--json", "number,title,body,labels,comments,state,createdAt"])
-    rows = [r for r in rows if keyword_comments(r["comments"], "Closed", by=ctx.orch)]
+    return [r for r in rows if keyword_comments(r["comments"], "Closed", by=ctx.orch)]
+
+
+def shipped_closed_specs(ctx, issues: list[dict], rows: list[dict]) -> list[dict]:
+    """Of the specs `ticket.py` closed, those with a duty still due: their last Shipped note has
+    no later Retro, or is newer than the latest Housekeeping note."""
     if not rows:
         return []
     housekept = max((c["createdAt"] for i in issues + rows for c in
@@ -244,7 +248,7 @@ def retro_due(ctx, issues: list[dict]) -> str | None:
     return None
 
 
-def restart_due(ctx, issues: list[dict]) -> str | None:
+def restart_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> str | None:
     """After this many merges and review verdicts on open specs since the
     orchestrator's last Report note, start a fresh session. Counted from GitHub
     activity, not from a model's guess at how full its context is."""
@@ -257,6 +261,8 @@ def restart_due(ctx, issues: list[dict]) -> str | None:
     specs = {i["number"] for i in spec_issues}
     reports = [c["createdAt"] for i in spec_issues
                for c in keyword_comments(i["comments"], "Report", by=ctx.orch)]
+    reports += [c["createdAt"] for i in closed_specs                # a Report on a spec closed since still counts
+                for c in keyword_comments(i["comments"], "Report", by=ctx.orch)]
     since = max(reports, default="")
     prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=100),
                            ["gh", "pr", "list", "--state", "all", "--limit", "100", "--json",
