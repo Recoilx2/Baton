@@ -10,6 +10,12 @@ prints `max_parallel_implementers`; `next` says when a survey, housekeeping or
 restart is due). Setup writes `harness_commands`, the relay's headless command
 per harness; `setup.py smoke` proves it.
 
+- `restart_after_jobs` (default 8): after this many merges and review verdicts
+  on open specs since the orchestrator's last `Report` note, `next` says
+  "Restart due".
+- `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`
+  refuses bigger slices and bugs.
+
 ## Harness locations
 
 <!-- Filled in by the orchestrator at setup, one `- <Harness>: ...` line each

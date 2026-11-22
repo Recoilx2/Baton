@@ -63,7 +63,7 @@ Never run a relay for the orchestrator: you are interactive only.
   `relay.py status` (one line per relay). **Never read relay logs in normal
   running.**
 - A relay halt (exit 3, one notification line with the log path) needs a diagnosis: hand a fresh diagnosis sub-agent the log path (`relay.py log --tail
-  100`) and report its 200-word diagnosis (the four answers in
+  100`) and report its 200-word diagnosis (the answers in
   `steps/failure-ladder.md`) to the owner.
 - `relay.py stop --all` when the spec ships or the owner says stop.
 - Single-session mode has no relay: use sub-agents.

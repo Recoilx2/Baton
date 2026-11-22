@@ -10,7 +10,9 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
    **Next**: start there, on the same branch.
 2. `ticket.py worktree <branch> --create --base <Base>`; work there. It reuses
    the branch if it already exists locally or on origin. `.work/tickets/<n>/`
-   lives in this worktree (gitignored).
+   lives in this worktree (gitignored). Create worktrees only this way; never
+   turn on the harness's own worktree isolation. Confirm the worktree holds
+   Base's latest commit before starting; if not, merge it (step 5).
 3. **Clean baseline:** run the verify command before changing anything.
    Already failing, and this ticket is the bug for that failure → expected:
    it's your failing test. Carry on. Already failing otherwise → stop: one bug

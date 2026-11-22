@@ -43,7 +43,8 @@ signature always happen together, the same way in every harness.
   and `agent_file`. `setup.py check --quick` prints one Roles line, so every
   session tells the owner which models are in use. The code reads that table;
   models never appear in signatures.
-- **Raw `gh` writes:** three, and only these: `gh pr create` (`bt-pr`);
+- **Raw `gh` writes:** four, and only these: `gh pr create` (`bt-pr`);
+  `gh pr edit` for the PR body (its `Probes:` line);
   `gh issue edit` for a ticket's body or `needs-triage`; `gh issue create -R
   <master_repo>` for a Baton candidate from `bt-retro`. Every other write goes
   through `ticket.py`: comments (`ticket.py note <n> --file f`), status,

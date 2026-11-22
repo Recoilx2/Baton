@@ -8,7 +8,15 @@ description: "Diagnosis loop for hard bugs and performance regressions: finds th
 
 A discipline for hard bugs. Skip phases only when explicitly justified.
 
-Run as a sub-agent for `steps/bugs.md` or `steps/failure-ladder.md`, you diagnose through Phase 4 and **return** what that file names. Fix nothing and write nothing to GitHub.
+Run as a sub-agent for `steps/bugs.md` or `steps/failure-ladder.md`, you diagnose through Phase 4 and **return**. Fix nothing and write nothing to GitHub. In **200 words or fewer**:
+
+1. **Reproduce:** the one command that goes red, with its redacted output.
+2. **Root cause:** the confirmed hypothesis and where the bad value or state starts.
+3. **Fix:** patch (stops the symptom) or root fix (removes the cause), and the change you would make.
+4. **Spec:** is the spec or rule wrong? Yes or no, with the line you checked.
+5. **Evidence:** the loop command and its output, plus the `tried.md` record of what you ruled out.
+
+**Stuck** means returning "stuck" with the `tried.md` record; the caller posts the handoff (`steps/failure-ladder.md`).
 
 When exploring the codebase, read `GLOSSARY.md` (if it exists) to get a clear mental model of the relevant modules, and check ADRs in the area you're touching.
 
@@ -21,7 +29,11 @@ When exploring the codebase, read `GLOSSARY.md` (if it exists) to get a clear me
 
 This skill has you show commands, outputs and captured artifacts. **Redact every secret first**: write `<REDACTED>` in its place. Build loops against env vars, so the credential stays in the environment rather than in what you show. Captured artifacts carry auth headers: quote only the lines that carry the signal.
 
-If the redacted output is not enough to diagnose the bug, say so and hand off stuck.
+If the redacted output is not enough to diagnose the bug, say so: stuck.
+
+## Phase 0: Keep the evidence
+
+Before anything else, save the failing logs and outputs, redacted, in `.work/tickets/<n>/`. Evidence kept only in your head gets lost.
 
 ## Phase 1: Build a feedback loop
 
@@ -59,9 +71,9 @@ The goal is not a clean repro but a **higher reproduction rate**. Loop the trigg
 
 ### When you genuinely cannot build a loop
 
-Stop and hand off stuck (`steps/failure-ladder.md`). List what you tried and ask the owner for: (a) access to whatever environment reproduces it, (b) a redacted captured artifact (HAR file, log dump, core dump, screen recording with timestamps), or (c) permission to add temporary production instrumentation. Do **not** proceed to hypothesise without a loop.
+Stop: stuck. List what you tried and ask the owner for: (a) access to whatever environment reproduces it, (b) a redacted captured artifact (HAR file, log dump, core dump, screen recording with timestamps), or (c) permission to add temporary production instrumentation. Do **not** proceed to hypothesise without a loop.
 
-A loop that fakes the cause you suspect (a mock that returns the short read, timeout or corrupt byte you have in mind) proves your hypothesis, not the bug. Mock what surrounds the bug, never the fault itself. If the real trigger needs something you don't have here (another OS, a device, the reporter's file), you cannot build a loop: hand off stuck.
+A loop that fakes the cause you suspect (a mock that returns the short read, timeout or corrupt byte you have in mind) proves your hypothesis, not the bug. Mock what surrounds the bug, never the fault itself. If the real trigger needs something you don't have here (another OS, a device, the reporter's file), you cannot build a loop: stuck.
 
 ### Completion criterion: a tight loop that goes red
 
@@ -130,7 +142,7 @@ Write the regression test **before the fix**, but only if there is a **correct s
 
 A correct seam is one where the test exercises the **real bug pattern** as it occurs at the call site. If the only available seam is too shallow (single-caller test when the bug needs multiple callers, unit test that can't replicate the chain that triggered the bug), a regression test there gives false confidence.
 
-**If no correct seam exists, that itself is the finding.** The codebase architecture is preventing the bug from being locked down. Hand off stuck naming the missing seam (`steps/architecture.md`).
+**If no correct seam exists, that itself is the finding.** The codebase architecture is preventing the bug from being locked down. Stuck, naming the missing seam (`steps/architecture.md`).
 
 If a correct seam exists:
 
