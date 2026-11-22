@@ -14,7 +14,7 @@ the suite when it goes stale:
 | One step file | At that step | 201–782 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 945 |
-| `contract.md` | Looking up a GitHub rule | 2,765 |
+| `contract.md` | Looking up a GitHub rule | 2,734 |
 | `DESIGN.md` | Never | 16,035 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
@@ -137,7 +137,7 @@ tools/agents/
   setup.py                     install, check, sync
   job.py                       run a long command detached, wait for it in Python (capped output)
   relay.py                     starts headless implementer sessions for the jobs `next` names
-  guard/gh                     refuses raw merges, closes, approvals and status edits
+  guard/gh                     allowlist: reads and the contract's raw writes pass, every other gh write is refused
   hooks/                       git hooks: no pushes to main or force-pushes, Refs #n, key scan
 .work/                         scratch (gitignored); skills.json resolved by setup
 ```

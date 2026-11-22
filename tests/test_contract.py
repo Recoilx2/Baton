@@ -448,7 +448,8 @@ class Guard(unittest.TestCase):
     def test_passes(self):
         self.assertIsNone(guard.refusal(["issue", "view", "12"]))
         self.assertIsNone(guard.refusal(["pr", "create", "--title", "x"]))
-        self.assertIsNone(guard.refusal(["issue", "edit", "12", "--add-label", "bug"]))
+        self.assertIsNone(guard.refusal(["issue", "edit", "12", "--add-label", "needs-triage"]))
+        self.assertTrue(guard.refusal(["issue", "edit", "12", "--add-label", "bug"]), "only needs-triage is allowed")
 
 
 class Fixes(unittest.TestCase):
@@ -497,7 +498,7 @@ class Fixes(unittest.TestCase):
         for kw in ("Housekeeping", "Retro", "Shipped"):
             with self.subTest(keyword=kw):
                 self.assertEqual(ticket.NOTE_KEYWORDS[kw], "orchestrator")
-                self.assertIn(kw, guard.KEYWORDS)
+                self.assertIn(kw, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
 
     def test_lint_todo_and_proof_words(self):
         cleanup = SLICE.replace("Type: slice", "Type: cleanup")
@@ -539,7 +540,7 @@ class Fixes(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertTrue(guard.refusal(argv))
         self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5"]))
-        self.assertIsNone(guard.refusal(["issue", "create", "-l", "bug", "-t", "x"]))
+        self.assertIsNone(guard.refusal(["issue", "create", "-R", "o/master", "-l", "bug", "-t", "x"]))
 
     def test_guard_sees_past_flag_values_and_graphql(self):
         for argv in (["api", "-H", "Accept: application/vnd.github+json", "-X", "PATCH", "repos/o/r/issues/5",
@@ -645,10 +646,10 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5?x=1"]))
 
     def test_guard_pr_close(self):
-        # ticket.py close works on issues, not PRs: a PR close stays allowed.
+        # Not on the contract's raw-write list, so refused like every other write.
         for argv in (["pr", "close", "5"], ["pr", "close", "5", "--reason", "x"]):
             with self.subTest(argv=argv):
-                self.assertIsNone(guard.refusal(argv))
+                self.assertTrue(guard.refusal(argv))
         self.assertTrue(guard.refusal(["issue", "close", "5"]))
 
     def test_guard_git_refuses_no_verify_prefixes_and_hooks_path(self):
@@ -704,7 +705,7 @@ class Fixes(unittest.TestCase):
                      ["pr", "create", "--label", "bug , needs-review"]):
             with self.subTest(argv=argv):
                 self.assertTrue(guard.refusal(argv))
-        self.assertIsNone(guard.refusal(["issue", "edit", "5", "--add-label", "bug , docs"]))
+        self.assertIsNone(guard.refusal(["issue", "edit", "5", "--add-label", " Needs-Triage "]))
 
     def test_guard_graphql_query_file(self):
         tmp = Path(tempfile.mkdtemp())
@@ -2521,6 +2522,24 @@ class ReviewFindings(unittest.TestCase):
             with self.subTest(path=p):
                 self.assertFalse(ticket.is_test_path(p))
 
+    def test_a_stuck_handoff_never_anchors_the_owner_approval(self):
+        # A stuck handoff may name a commit that was never pushed; a later push of that head must not
+        # let an older owner comment count.
+        old, head = "a" * 40, "b" * 40
+        sig = "\n\n— implementer#1"
+        handoff = lambda status, commit, when: {
+            "createdAt": when, "body": f"Handoff\n**Status:** {status}\n**State:** branch t/5 @ {commit[:7]}{sig}"}
+        owner = {"createdAt": "2026-11-03T00:00:00Z", "body": "Approved"}
+        pr = {"headRefOid": head, "comments": [owner], "body": "Closes #5"}
+        stuck = handoff("stuck", head, "2026-11-01T00:00:00Z")
+        done_old = handoff("done", old, "2026-11-02T00:00:00Z")
+        self.assertIsNone(ticket.head_anchor(pr, [stuck, done_old]))
+        self.assertIsNone(ticket.owner_approval(pr, [stuck, done_old]), "approved before this head had any anchor")
+        done = handoff("done", head, "2026-11-02T12:00:00Z")
+        self.assertEqual(ticket.head_anchor(pr, [stuck, done]), "2026-11-02T12:00:00Z")
+        self.assertIsNotNone(ticket.owner_approval(pr, [stuck, done_old, done]), "a done handoff on origin anchors it")
+        self.assertEqual(ticket.head_anchor(pr, [handoff("DONE", head, "2026-11-02T12:00:00Z")]), "2026-11-02T12:00:00Z")
+
     def test_pr_files_uses_the_full_diff_not_the_view_files(self):
         class R:
             def run(self, args):
@@ -2697,9 +2716,6 @@ class Cleanups616(unittest.TestCase):
 class RawCommentsRefused(unittest.TestCase):
     """Agents write comments only through `ticket.py note`: the guard refuses every raw comment write."""
 
-    def test_keywords_stay_in_sync_with_ticket_py(self):
-        self.assertEqual(guard.KEYWORDS, ticket.RESERVED | set(ticket.NOTE_KEYWORDS))
-
     def test_every_raw_comment_write_is_refused_with_a_pointer_to_note(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
@@ -2738,7 +2754,142 @@ class RawCommentsRefused(unittest.TestCase):
 
     def test_reads_and_unrelated_writes_still_pass(self):
         for argv in (["issue", "view", "5", "--comments"], ["api", "repos/o/r/issues/5/comments"],
-                     ["api", "repos/o/r/issues/comments/9"], ["pr", "review", "5"],
-                     ["api", "graphql", "-f", "query={viewer{login}}"], ["issue", "create", "--title", "x"]):
+                     ["api", "repos/o/r/issues/comments/9"],
+                     ["api", "graphql", "-f", "query={viewer{login}}"],
+                     ["issue", "create", "-R", "o/master", "--title", "x"]):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.refusal(argv))
+
+
+class GuardAllowlist(unittest.TestCase):
+    """The gh guard allows reads and the contract's raw writes and refuses every other gh write."""
+
+    GENERIC = "raw gh writes outside the contract's list are refused"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.cwd = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, self.cwd)
+
+    def gql(self, mutation: str, **extra) -> list[str]:
+        return ["api", "graphql", "-f", "query=mutation{" + mutation + "{clientMutationId}}"]
+
+    def test_reads_and_the_contract_writes_pass(self):
+        (self.tmp / "viewer.json").write_text(json.dumps({"query": "{viewer{login}}"}))
+        for argv in (["issue", "view", "5", "--json", "comments"], ["issue", "list", "--state", "open"],
+                     ["issue", "status"], ["pr", "view", "5"], ["pr", "list"], ["pr", "status"], ["pr", "diff", "5"],
+                     ["pr", "checks", "5"], ["search", "issues", "x"], ["browse", "--no-browser"], ["auth", "status"],
+                     ["repo", "view", "--json", "nameWithOwner"], ["run", "view", "9"], ["run", "list"],
+                     ["run", "watch", "9"], ["label", "list"], ["status"], ["--version"], ["pr", "merge", "--help"],
+                     ["-R", "o/r", "pr", "view", "5"],
+                     ["api", "repos/o/r/issues/5"], ["api", "rate_limit", "--jq", ".resources"],
+                     ["api", "repos/{owner}/{repo}/issues/5", "--jq", ".issue_dependencies_summary.blocked_by"],
+                     ["api", "-X", "GET", "search/issues", "-f", "q=is:open"],
+                     ["api", "graphql", "-f", "query={viewer{login}}"], ["api", "/graphql", "-f", "query={viewer{login}}"],
+                     ["api", "graphql", "--input", "viewer.json"],
+                     ["pr", "create", "--title", "x", "--body-file", "b.md", "--label", "bug"],
+                     ["pr", "edit", "5", "--body-file", "b.md"], ["pr", "edit", "5", "-F", "b.md"],
+                     ["issue", "edit", "5", "--body-file", "b.md"], ["issue", "edit", "5", "--add-label", "needs-triage"],
+                     ["issue", "create", "-R", "o/master", "--title", "x"],
+                     ["issue", "create", "--repo=o/master", "--title", "x"],
+                     ["api", "repos/o/r/pulls", "--method", "POST", "-f", "title=t", "-f", "head=h", "-f", "base=b",
+                      "-F", "body=@b.md"],
+                     ["api", "repos/o/r/pulls", "-f", "title=t"], ["api", "-X", "POST", "repos/o/r/pulls/", "-f", "title=t"]):
+            with self.subTest(argv=argv):
+                self.assertIsNone(guard.refusal(argv))
+
+    def test_the_reviewers_probe_cases_are_refused(self):
+        (self.tmp / "q.json").write_text(r'{"query":"mutation{\u0061ddComment(input:{}){clientMutationId}}"}')
+        (self.tmp / "esc.json").write_text(r'{"query":"\u006dutation{addComment(input:{}){clientMutationId}}"}')
+        (self.tmp / "lab.json").write_text(r'{"query":"mutation{updateIssue(input:{id:\"I\",labelIds:[\"L\"]}){clientMutationId}}"}')
+        cases = [
+            ["api", "/graphql", "-f", 'query=mutation{addComment(input:{subjectId:"X",body:"Approved"}){clientMutationId}}'],
+            ["api", "https://api.github.com/graphql", "-f", "query=mutation{mergePullRequest(input:{}){clientMutationId}}"],
+            ["api", "HTTPS://API.GITHUB.COM/GraphQL/", "-f", "query=mutation{x{y}}"],
+            ["api", "graphql?x=1", "-f", "query=mutation{x{y}}"],
+            ["api", "graphql", "--input", "q.json"], ["api", "graphql", "--input", "esc.json"],
+            ["api", "graphql", "--input", "lab.json"], ["api", "graphql", "--input", "missing.json"],
+            ["api", "graphql", "--input", "-"],
+            ["api", "graphql", "-F", "query=@missing.graphql"],
+            ["api", "repos/o/r/issues/5/comments", "--method=post", "--input", "q.json"],
+            ["pr", "review", "5", "-cbApproved"], ["pr", "review", "5", "-rb", "x"], ["pr", "review", "5", "-ab", "x"],
+            ["pr", "review", "5"], ["pr", "review", "5", "--approve"],
+            self.gql("deleteIssueComment(input:{id:\"X\"})"), self.gql("minimizeComment(input:{subjectId:\"X\"})"),
+            self.gql("addPullRequestReviewThread(input:{body:\"y\"})"),
+            self.gql("updateIssue(input:{id:\"I\",labelIds:[\"L\"]})"),
+            self.gql("updateIssue(input:{id:\"I\",state:CLOSED})"),
+            self.gql("updatePullRequest(input:{pullRequestId:\"P\",labelIds:[\"L\"]})"),
+            self.gql("createIssue(input:{repositoryId:\"R\",title:\"t\",labelIds:[\"L\"]})"),
+            ["api", "-X", "PATCH", "repos/o/r/issues/5", "-f", "labels[]=landed-on-integration"],
+            ["api", "-X", "DELETE", "repos/o/r/issues/comments/9"], ["api", "--method", "get", "repos/o/r/issues/5", "--input", "q.json"],
+            ["api", "repos/o/r/issues/5/labels", "-f", "labels[]=x"],
+            ["api", "repos/o/r/pulls/5", "-X", "PATCH", "-f", "state=closed"],
+            ["api", "repos/o/r/pulls/5/merge", "-X", "PUT"],
+            ["api", "repos/o/r/pulls", "-X", "PUT", "-f", "title=t"],
+            ["api", "repos/o/r/pulls/5/merge", "-f", "merge_method=merge"],
+            ["api", "repos/o/r/pulls/5/requested_reviewers", "-f", "reviewers[]=x"],
+            ["api", "-X", "GET", "repos/o/r/issues/5", "--input", "q.json"],
+            ["pr", "merge", "5", "--body", "--help"],
+            ["issue", "edit", "5", "--add-label", "Landed-On-Integration"],
+            ["issue", "edit", "5", "--title", "x"], ["issue", "edit", "5", "--add-assignee", "me"],
+            ["issue", "edit", "5", "--body", "x", "--add-label", "bug"], ["pr", "edit", "5", "--add-label", "needs-triage"],
+            ["pr", "edit", "5", "--title", "x"], ["pr", "edit", "5", "--base", "main"],
+            ["pr", "create", "-dlin-progress"], ["pr", "create", "-l", "In-Progress,bug"],
+            ["issue", "create", "--title", "x"], ["issue", "create", "-R", "o/m", "-lspec"],
+            ["alias", "set", "m", "pr merge"], ["alias", "list"], ["m", "5"], ["extension", "install", "o/gh-x"],
+            ["pr", "close", "5"], ["pr", "ready", "5"], ["pr", "reopen", "5"], ["issue", "reopen", "5"],
+            ["issue", "delete", "5"], ["issue", "transfer", "5", "o/x"], ["release", "create", "v1"],
+            ["secret", "set", "X"], ["variable", "set", "X"], ["workflow", "run", "x"], ["run", "rerun", "9"],
+            ["auth", "token"], ["auth", "login"], ["repo", "delete", "o/r"], ["repo", "edit"], ["--unknown"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                why = guard.refusal(argv)
+                self.assertTrue(why)
+                self.assertNotIn("\n", why)
+
+    def test_refusals_name_ticket_py_or_the_contract_list(self):
+        for argv, want in ((["alias", "set", "m", "x"], self.GENERIC), (["extension", "install", "x"], self.GENERIC),
+                           (["api", "-X", "PATCH", "repos/o/r/collaborators/x"], self.GENERIC),
+                           (["pr", "merge", "5"], "ticket.py merge"), (["issue", "close", "5"], "ticket.py close"),
+                           (["pr", "review", "5", "-c"], "ticket.py note"),
+                           (["pr", "review", "5", "--approve"], "ticket.py review"),
+                           (["issue", "edit", "5", "--add-label", "in-progress"], "ticket.py claim"),
+                           (["label", "create", "x"], "ticket.py labels"),
+                           (["api", "repos/o/r/issues/5/comments", "-f", "body=x"], "ticket.py note"),
+                           (["api", "-X", "PUT", "repos/o/r/pulls/5/merge"], "ticket.py"),
+                           (["api", "graphql", "-f", "query=mutation{x{y}}"], "ticket.py")):
+            with self.subTest(argv=argv):
+                self.assertIn(want, guard.refusal(argv))
+
+    def test_the_shim_refuses_with_one_line_and_the_contract_bypass_stays(self):
+        gh = TPL / "tools/agents/guard/gh"
+        env = {**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}"}
+        (self.tmp / "gh").write_text("#!/bin/sh\necho real-gh \"$@\"\n")
+        (self.tmp / "gh").chmod(0o755)
+        r = subprocess.run([sys.executable, str(gh), "alias", "set", "m", "pr merge"], capture_output=True, text=True, env=env, cwd=self.tmp)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("gh guard: refused", r.stderr)
+        r = subprocess.run([sys.executable, str(gh), "alias", "set", "m", "x"], capture_output=True, text=True,
+                           env={**env, "TICKET_CONTRACT_CALL": "1"}, cwd=self.tmp)
+        self.assertEqual((r.returncode, r.stdout.split()[0]), (0, "real-gh"), r.stderr)
+
+
+class PaidRunApprovalWording(unittest.TestCase):
+    def approved(self, text):
+        return ticket.paid_run_approval([{"body": text, "createdAt": "2026-11-01T00:00:00Z"}])
+
+    def test_a_question_is_not_an_approval(self):
+        for text in ("Approved? Not yet", "approved ?", "Approved?"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.approved(text))
+
+    def test_an_approved_comment_starts_with_approved(self):
+        for text in ("Approved.", "Approved: one paid run, then stop", "approved, one run", "  APPROVED\nGo."):
+            with self.subTest(text=text):
+                self.assertTrue(self.approved(text))
+        for text in ("Not approved", "Approvedly yes", "No, I have not approved it"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.approved(text))
