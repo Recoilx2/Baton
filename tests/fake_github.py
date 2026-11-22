@@ -89,9 +89,16 @@ class FakeGitHub:
         self.items[n]["labels"].add(name)
         self.items[n]["events"].append({"event": "labeled", "label": {"name": name}, "created_at": self.iso()})
 
+    def new_comment(self, n: int, body: str) -> dict:
+        """A comment as gh shows it, with the `url` GitHub gives each one."""
+        self.comment_seq = getattr(self, "comment_seq", 0) + 1
+        kind = "pull" if self.items.get(n, {}).get("kind") == "pr" else "issues"
+        return {"body": body, "createdAt": self.iso(),
+                "url": f"https://github.com/o/demo/{kind}/{n}#issuecomment-{self.comment_seq}"}
+
     def raw_comment(self, n: int, body: str):
         self.tick()
-        self.items[n]["comments"].append({"body": body, "createdAt": self.iso()})
+        self.items[n]["comments"].append(self.new_comment(n, body))
 
     # views ---------------------------------------------------------------
     def issue_view(self, n: int) -> dict:
@@ -128,7 +135,7 @@ class FakeGitHub:
         return {"id": int(hashlib.sha1(f"{n}:{c['createdAt']}:{c['body']}".encode()).hexdigest()[:12], 16),
                 "issue_url": f"https://api.github.com/repos/o/demo/issues/{n}",
                 "body": c["body"], "created_at": c["createdAt"], "updated_at": c["createdAt"],
-                "user": {"login": "o"}}
+                "html_url": c.get("url", ""), "user": {"login": "o"}}
 
     def rest_issue(self, i: dict) -> dict:
         row = {"number": i["number"], "title": i.get("title") or "", "body": i.get("body") or "",
@@ -171,7 +178,7 @@ class FakeGitHubRunner(ticket.Runner):
         if args[:3] == ["gh", "pr", "checks"]:
             return g.checks_code, "" if g.checks_code else self.run(args), g.checks_err
         try:
-            out = self.run(args, input=input)
+            out = self.run(args, input=input, env_extra=env_extra)
         except ticket.ContractError as e:
             return 1, "", str(e)
         if re.match(r"^HTTP/\S+ 304\b", out):   # gh api -i exits non-zero on a conditional miss
@@ -211,6 +218,9 @@ class FakeGitHubRunner(ticket.Runner):
             if env_extra and "BATON_MESSAGE" in env_extra:
                 g.notify_env.append(env_extra["BATON_MESSAGE"])
             return ""
+        if args[0] == "paid-job":                     # a product's paid command, in tests
+            g.paid_runs = getattr(g, "paid_runs", []) + [(list(args[1:]), dict(env_extra or {}))]
+            return "enriched 4 lines\n"
         if args[0] == "sh":                           # the verify command in a scratch worktree
             if g.verify_fails:
                 raise ticket.ContractError("`sh -c …` failed: 1 test failed")
@@ -228,6 +238,8 @@ class FakeGitHubRunner(ticket.Runner):
                     raise ticket.ContractError("fatal: unable to access origin: authentication failed")
                 return ""
             if args[1] == "-C" and args[3:] == ["status", "--porcelain"]:
+                return self.gh.dirty
+            if args[1:] == ["status", "--porcelain"]:
                 return self.gh.dirty
             if args[1] == "worktree" and (args[2] == "remove" or "--detach" in args):
                 if args[2] == "remove":
@@ -328,8 +340,8 @@ class FakeGitHubRunner(ticket.Runner):
             return ""
         if verb == "comment":
             n = int(rest[0]); g.tick()
-            g.items[n]["comments"].append({"body": input, "createdAt": g.iso()})
-            return ""
+            g.items[n]["comments"].append(g.new_comment(n, input))
+            return g.items[n]["comments"][-1]["url"] + "\n"     # gh prints the new comment's URL
         if verb == "close":
             n = int(rest[0]); g.tick(); g.items[n]["touched"] = g.iso()
             g.items[n]["state"] = "CLOSED"
@@ -370,8 +382,8 @@ class FakeGitHubRunner(ticket.Runner):
                 return json.dumps({"comments": view["comments"]})
             return json.dumps(view)
         if verb == "comment":
-            g.tick(); g.items[int(rest[0])]["comments"].append({"body": input, "createdAt": g.iso()})
-            return ""
+            g.tick(); g.items[int(rest[0])]["comments"].append(g.new_comment(int(rest[0]), input))
+            return g.items[int(rest[0])]["comments"][-1]["url"] + "\n"
         if verb == "create":
             head, base = _opt(rest, "--head"), _opt(rest, "--base")
             if g.branches.get(head, set()) <= g.branches.get(base, set()):
