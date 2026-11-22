@@ -31,8 +31,8 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
           "ready-for-human", "landed-on-integration", "spec"}
 
 
-# First lines only ticket.py writes (its own keywords and note keywords; keep in
-# sync with ticket.py RESERVED and NOTE_KEYWORDS: a test checks).
+# First lines only ticket.py writes (its own keywords and note keywords). The guard refuses every
+# raw comment write now; the set is kept in sync with ticket.py RESERVED and NOTE_KEYWORDS (a test checks).
 KEYWORDS = {"Claimed", "Claim released", "Claim retracted", "Handoff", "Reviewing", "Approved", "Changes requested", "Batch",
             "Batch ended", "Landed", "Tried", "Integration", "Base merged", "Paid run", "Completed", "Closed", "Ready", "Status",
             "Filed", "Blocked", "Resolved", "Note", "Resolution", "Batch report", "Ladder", "Report", "Decided", "Cleanup", "Survey",
@@ -44,16 +44,19 @@ API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/is
 # gh api flags that take a value; the value (e.g. "Accept: application/vnd...") isn't the path.
 API_VALUE_FLAGS = {"-H", "--header", "-q", "--jq", "-t", "--template", "-X", "--method", "-f", "-F",
                    "--field", "--raw-field", "--input", "--cache", "-p", "--preview", "--hostname"}
-COMMENT_PATH = re.compile(r"/(?:issues|pulls)/\d+/comments/?$")
+# Any comment on an issue, PR or commit (create, edit, delete, reply), and any review.
+COMMENT_PATH = re.compile(r"/comments(?:/|$)|/reviews\b")
 GIT_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 HOOKS_PATH_KEY = "core.hookspath"    # git config keys are case-insensitive
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|closeIssue|addLabelsToLabelable|removeLabelsFromLabelable|"
                             r"clearLabelsFromLabelable|createLabel|updateLabel|deleteLabel|createRef|updateRef|"
                             r"deleteRef|addPullRequestReview|submitPullRequestReview|enablePullRequestAutoMerge|"
                             r"mergeBranch|createCommitOnBranch)\b")
-GRAPHQL_COMMENT = re.compile(r"\baddComment\b")
-# A body written into a query or JSON payload: `body:"..."` or `"body": "..."`.
-BODY_LITERAL = re.compile(r'\bbody"?\s*:\s*"((?:[^"\\]|\\.)*)"')
+GRAPHQL_COMMENT_WRITES = re.compile(r"\b(addComment|updateIssueComment|updatePullRequestReviewComment|"
+                                    r"addPullRequestReviewComment|addPullRequestReviewThreadReply|"
+                                    r"addPullRequestReview|updatePullRequestReview)\b")
+GRAPHQL_MSG = "contract actions go through ticket.py, not raw GraphQL mutations"
+NOTE_ONLY = "comments are written with `ticket.py note`, not raw gh"
 
 
 def strip_globals(argv: list[str]) -> list[str]:
@@ -106,143 +109,18 @@ def _query_values(args: list[str]) -> list[str]:
     return out
 
 
-def _api_fields(args: list[str]) -> list[tuple[str, str]]:
-    """`gh api` field name/value pairs, including joined short forms like -fbody=x."""
-    out = []
-    for i, a in enumerate(args):
-        if a in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(args):
-            item = args[i + 1]
-        elif a.startswith(("--field=", "--raw-field=")):
-            item = a.split("=", 1)[1]
-        elif len(a) > 2 and a[:2] in ("-f", "-F"):
-            item = a[2:]
-        else:
-            continue
-        name, sep, value = item.partition("=")
-        if sep:
-            out.append((name, value))
-    return out
-
-
-def _read_text(path: str) -> str | None:
-    """A file's text, or None when it can't be read (stdin included): callers fail closed."""
-    if path == "-":
-        return None
-    try:
-        return Path(path).read_text()
-    except (OSError, UnicodeError):
-        return None
-
-
-def _input_paths(args: list[str]) -> list[str]:
-    out = []
-    for i, a in enumerate(args):
-        if a == "--input" and i + 1 < len(args):
-            out.append(args[i + 1])
-        elif a.startswith("--input="):
-            out.append(a.split("=", 1)[1])
-    return out
-
-
-def _json_bodies(obj) -> list[str]:
-    """Every string stored under a `body` key, at any depth of a JSON payload."""
-    if isinstance(obj, dict):
-        return [v for k, v in obj.items() if k == "body" and isinstance(v, str)] + \
-               [b for v in obj.values() for b in _json_bodies(v)]
-    if isinstance(obj, list):
-        return [b for v in obj for b in _json_bodies(v)]
-    return []
-
-
-def _literal_bodies(text: str) -> list[str]:
-    out = []
-    for m in BODY_LITERAL.findall(text):
-        try:
-            out.append(json.loads(f'"{m}"'))
-        except ValueError:
-            out.append(m)
-    return out
-
-
-def _field_bodies(args: list[str]) -> list[str | None]:
-    """Values of `body` fields, with @file read like gh does; None when unreadable (stdin, @-)."""
-    return [_read_text(v[1:]) if v.startswith("@") else v for n, v in _api_fields(args) if n == "body"]
-
-
-def _api_body_values(args: list[str]) -> list[str | None]:
-    """Bodies supplied to a REST comment call: `body` fields, and the body of each `--input` file.
-    None marks one that can't be inspected (stdin, an unreadable or non-JSON file): the caller
-    refuses it rather than let a reserved first line through."""
-    out = _field_bodies(args)
-    for path in _input_paths(args):
-        text = _read_text(path)
-        try:
-            body = None if text is None else json.loads(text).get("body")
-        except (ValueError, AttributeError):
-            body = None
-        out.append(body if isinstance(body, str) else None)
-    return out
-
-
-def _graphql_comment_bodies(args: list[str]) -> list[str | None]:
-    """Bodies of a GraphQL `addComment`, or [] when the call has none: `body:"..."` literals in the
-    query (field or file), `body` variables in a JSON --input payload, and `body` fields. None
-    marks something unreadable."""
-    texts = [_read_text(b[1:]) if b.startswith("@") else b
-             for b in (v.split("=", 1)[1] if "=" in v else v for v in _query_values(args))]
-    if not any(t and GRAPHQL_COMMENT.search(t) for t in texts):
-        return []
-    out: list[str | None] = [None] if None in texts else []
-    for t in filter(None, texts):
-        out += _literal_bodies(t)
-        try:
-            data = json.loads(t)
-        except ValueError:
-            continue
-        out += _json_bodies(data)
-        if isinstance(data, dict) and isinstance(data.get("query"), str):
-            out += _literal_bodies(data["query"])
-    return out + _field_bodies(args)
-
-
-def _keyword_note(first: str) -> str | None:
-    """Why a comment whose first line is reserved must come from ticket.py."""
-    return (f"a '{first}' comment is written by ticket.py (with its label move); use the matching command"
-            if first in KEYWORDS else None)
-
-
-def _approval_note(first: str) -> str | None:
-    """On a shared account an agent can't sign as the owner, so even a variant
-    of 'Approved' may only be posted on the GitHub website by the owner."""
-    return ("an 'Approved' comment may only be posted by the owner on GitHub; agents record "
-            "their words with `ticket.py review <pr> approved --owner '<their words>'`"
-            if first.lower().startswith("approved") else None)
-
-
-def _body_refusal(bodies: list[str | None]) -> str | None:
-    """Why these comment bodies must not be posted raw. A body that can't be read is refused:
-    the guard can't tell it from a reserved comment."""
-    for body in bodies:
-        if body is None:
-            return ("the comment body can't be inspected (stdin, or an unreadable input file); pass it with "
-                    "--body or a --body-file path, and leave reserved first lines to ticket.py")
-        first = _first_line(body)
-        if why := _keyword_note(first) or _approval_note(first):
-            return why
-    return None
-
-
-def _graphql_file_write(value: str) -> bool:
-    """Is this query field a mutation? `@file` is read from the current directory; an
-    unreadable query file counts as a write, so it can't hide a mutation from the check."""
+def _graphql_query_refusal(value: str) -> str | None:
+    """Why this query field is a write, or None. `@file` is read from the current directory;
+    an unreadable query file counts as a write, so it can't hide a mutation from the check."""
     body = value.split("=", 1)[1] if "=" in value else value
-    if not body.startswith("@"):
-        return bool(GRAPHQL_WRITES.search(body))
-    try:
-        text = Path(body[1:]).read_text()
-    except (OSError, UnicodeError):
-        return True
-    return bool(GRAPHQL_WRITES.search(text))
+    if body.startswith("@"):
+        try:
+            body = Path(body[1:]).read_text()
+        except (OSError, UnicodeError):
+            return GRAPHQL_MSG
+    if GRAPHQL_COMMENT_WRITES.search(body):
+        return NOTE_ONLY
+    return GRAPHQL_MSG if GRAPHQL_WRITES.search(body) else None
 
 
 def refusal(argv: list[str]) -> str | None:
@@ -276,15 +154,14 @@ def refusal(argv: list[str]) -> str | None:
             elif not a.startswith("-"):
                 positional.append(a)
         path = positional[0].split("?", 1)[0] if positional else ""
+        if path == "graphql" and any(GRAPHQL_COMMENT_WRITES.search(a) for a in args if "@" not in a):
+            return NOTE_ONLY
         if path == "graphql" and any(GRAPHQL_WRITES.search(a) for a in args if "@" not in a):
-            return "contract actions go through ticket.py, not raw GraphQL mutations"
-        if path == "graphql" and any(_graphql_file_write(v) for v in _query_values(args)):
-            return "contract actions go through ticket.py, not raw GraphQL mutations"
-        if path == "graphql" and (why := _body_refusal(_graphql_comment_bodies(args))):
+            return GRAPHQL_MSG
+        if path == "graphql" and (why := next(filter(None, map(_graphql_query_refusal, _query_values(args))), None)):
             return why
         if method != "GET" and COMMENT_PATH.search(path):
-            if why := _body_refusal(_api_body_values(args)):
-                return why
+            return NOTE_ONLY
         if method != "GET" and API_WRITE_PATHS.search(path):
             return "contract actions go through ticket.py, not raw `gh api` writes"
         return None
@@ -299,38 +176,15 @@ def refusal(argv: list[str]) -> str | None:
     if group == "issue" and verb == "close":
         return "close with `ticket.py close <n>` (applies the close rule for the ticket's type)"
     if group in ("issue", "pr") and verb == "comment":
-        body = _comment_body(rest)
-        if why := _body_refusal([body]):
-            return why
+        return NOTE_ONLY
+    if group == "pr" and verb == "review" and any(_flag_present(rest, f) for f in ("--comment", "-c", "--request-changes", "-r")):
+        return NOTE_ONLY
     if group in ("issue", "pr") and verb == "edit":
         if _labels_in(rest, ("--add-label", "--remove-label")) & STATUS:
             return "change status with `ticket.py claim|handoff|set` (label and comment together)"
     if group == "label" and verb in ("create", "edit", "delete"):
         return "labels come from docs/agents/labels.json: `ticket.py labels --apply`"
     return None
-
-
-def _comment_body(args: list[str]) -> str | None:
-    """The body of `gh issue|pr comment`; None when it comes from stdin (--body-file -)."""
-    for i, a in enumerate(args):
-        if a in ("-b", "--body") and i + 1 < len(args):
-            return args[i + 1]
-        if a.startswith("--body="):
-            return a.split("=", 1)[1]
-        path = args[i + 1] if a in ("-F", "--body-file") and i + 1 < len(args) else \
-            a.split("=", 1)[1] if a.startswith("--body-file=") else None
-        if path == "-":
-            return None
-        if path is not None:
-            try:
-                return Path(path).read_text()
-            except (OSError, UnicodeError):
-                return ""
-    return ""
-
-
-def _first_line(text: str) -> str:
-    return next((l.strip() for l in text.splitlines() if l.strip()), "")
 
 
 def _commit_has_no_verify_short(args: list[str]) -> bool:

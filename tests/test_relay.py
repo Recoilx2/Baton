@@ -1266,8 +1266,17 @@ class JobHelper(unittest.TestCase):
             rc, out = self.job(*argv)
             self.assertEqual(rc, 2, argv)
             self.assertIn("docs/agents/project.json", self.err)
-            self.assertIn("isn't valid JSON", self.err)
+            self.assertIn("can't be read as JSON", self.err)
             self.assertNotIn("set verify_command", self.err)
+
+    def test_the_merge_gate_refuses_a_corrupt_project_json_like_job_py(self):
+        (self.root / "docs/agents/project.json").write_text("{not json")
+        with self.assertRaisesRegex(ticket.ContractError, "docs/agents/project.json can't be read as JSON"):
+            ticket.verify_command(self.root)
+        (self.root / "docs/agents/project.json").write_text("[]")
+        with self.assertRaisesRegex(ticket.ContractError, "isn't a JSON object"):
+            ticket.verify_command(self.root)
+        self.assertFalse(hasattr(job, "read_project"), "one project.json reader: ticketlib.github.read_config")
 
     def test_verify_refuses_an_empty_verify_command(self):
         self.verify_project("")

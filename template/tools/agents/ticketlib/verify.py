@@ -7,6 +7,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from .github import read_config
 from .model import ContractError, field, is_test_path
 
 
@@ -46,11 +47,7 @@ def read_receipt(root: Path, sha: str | None) -> dict | None:
 
 def verify_command(root: Path) -> str:
     """The current verify command, read from disk: receipts outlive one session."""
-    pj = root / "docs/agents/project.json"
-    try:
-        return str(json.loads(pj.read_text()).get("verify_command") or "") if pj.exists() else ""
-    except (OSError, ValueError):
-        return ""
+    return str(read_config(root, "project.json").get("verify_command") or "")
 
 
 def verify_hint() -> str:
