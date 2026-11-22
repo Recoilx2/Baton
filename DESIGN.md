@@ -117,12 +117,16 @@ Decisions made while building (2026-11-13):
   - An owner `Approved` counted if posted after the head's committer date,
     which a committer sets. It must now follow the first ticket.py note that
     names that head (the reviewer's `Approved`, or the done handoff in a
-    batch, whose ticket PRs get no review); both are GitHub timestamps.
+    batch, whose ticket PRs get no review); both are GitHub timestamps. A
+    stuck handoff never anchors: it may name a commit not yet pushed.
   - Guard gaps: `/merges`, `/contents/`, GraphQL `mergeBranch` and
-    `createCommitOnBranch`; status labels in other cases. Parsing comment
-    bodies for keywords kept leaking (stdin, `--input`, GraphQL variables,
-    block strings), so the guard now refuses every raw comment write;
-    comments go through `ticket.py note`, which they already did.
+    `createCommitOnBranch`; status labels in other cases. Three review
+    rounds each found new bypasses of the blocklist (stdin and `--input`
+    bodies, GraphQL variables and block strings, `/graphql` paths, clustered
+    short flags, GraphQL label and state mutations, aliases). The guard is
+    now an allowlist: raw `gh` may read, plus the four writes the contract
+    lists; every other write is refused, whatever its form. Comments go
+    through `ticket.py note`, which they already did.
   - The merge resume path finishes a merge whose label already moved, and
     a paid-run approval needs a quoted `Owner:` line or the owner's own
     comment starting `Approved`.
