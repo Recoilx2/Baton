@@ -26,6 +26,7 @@ HK = "template/tools/agents/guard/claude_pretooluse.py"
 R = "template/tools/agents/relay.py"
 J = "template/tools/agents/job.py"
 L = "loops.json"
+FK = "tests/fake_github.py"
 TIMEOUT = 300   # seconds per mutant; the suite takes about 20
 
 MUTATIONS = [
@@ -476,6 +477,10 @@ MUTATIONS += [
     ("the oldest version wins", "template/tools/agents/setup.py", "    return matches[-1] if matches else pattern", "    return matches[0] if matches else pattern"),
     ("an approval needs no revert check", TL + "review.py", '        if not re.search(r"^\\W*Revert check:\\s*\\S", body, re.M | re.I):', "        if False:"),
     ("Proof stops running the revert", "template/skills/bt-code-review/SECTIONS.md", "Run the new or changed tests: they must fail.", "Read the new or changed tests."),
+    ("the fake's comments lose their url", FK, '"createdAt": self.iso(),\n                "url": f"https://github.com/o/demo/{kind}/{n}#issuecomment-{self.comment_seq}"}', '"createdAt": self.iso()}'),
+    ("the fake's run_result drops env_extra", FK, "out = self.run(args, input=input, env_extra=env_extra)", "out = self.run(args, input=input)"),
+    ("the fake merges env_extra before the contract flag", FK, '{**os.environ, "TICKET_CONTRACT_CALL": "1", **(env_extra or {})}', '{**os.environ, **(env_extra or {}), "TICKET_CONTRACT_CALL": "1"}'),
+    ("the fake's pr view files are bare paths", FK, '"files": [{"path": f, "additions": 0, "deletions": 0, "changeType": "MODIFIED"}\n                          for f in p.get("files") or []],', '"files": p.get("files"),'),
 ]
 
 
