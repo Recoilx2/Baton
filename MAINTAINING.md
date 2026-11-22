@@ -11,11 +11,11 @@ the suite when it goes stale:
 |---|---|---|
 | AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 330 |
 | `bt-work` (the router skill) | Starting any work | 660 |
-| One step file | At that step | 189–759 each (12 files) |
+| One step file | At that step | 189–784 each (12 files) |
 | One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,330 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 1,007 |
 | `contract.md` | Looking up a GitHub rule | 2,725 |
-| `DESIGN.md` | Never | 15,309 |
+| `DESIGN.md` | Never | 15,452 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.

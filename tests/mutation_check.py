@@ -311,7 +311,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.12", "Contract-Version: 6.11"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.13", "Contract-Version: 6.12"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -473,6 +473,8 @@ MUTATIONS += [
     ("unreproducible reports become bug tickets", "template/skills/bt-triage/EDGE-CASES.md", "don't file a bug ticket: move the issue to `needs-info`", "file it as a bug ticket and move on, or move the issue to `needs-info`"),
     ("a globbed harness binary isn't resolved", "template/tools/agents/setup.py", "    return [newest_match(words[0]), *words[1:]]", "    return words"),
     ("the oldest version wins", "template/tools/agents/setup.py", "    return matches[-1] if matches else pattern", "    return matches[0] if matches else pattern"),
+    ("an approval needs no revert check", "template/tools/agents/ticket.py", '        if not re.search(r"^\\W*Revert check:\\s*\\S", body, re.M | re.I):', "        if False:"),
+    ("Proof stops running the revert", "template/skills/bt-code-review/SECTIONS.md", "Run the new or changed tests: they must fail.", "Read the new or changed tests."),
 ]
 
 
