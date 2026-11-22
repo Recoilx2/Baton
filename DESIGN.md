@@ -104,6 +104,13 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **A harness binary can be globbed (2026-11-22, contract 6.12).** MINOR.
+  Claude Code installed only as the VS Code extension has its binary in a
+  folder named for the version; baton-blind pinned 2.1.326 while 2.1.330 was
+  current, and VS Code prunes old folders. The first word of a
+  `harness_commands` entry may now be a glob; `command_words` (shared by the
+  relay, smoke and check) resolves it to the newest match, comparing version
+  numbers as numbers. `check` warns on a path that pins a version folder.
 - **No loop, no fix (2026-11-22, contract 6.11).** MINOR. The stuck pilot
   gave one unreachable reporter's bug: macOS, an SMB share, the last line
   dropped one time in three. It can't be reproduced here, so the docs say
