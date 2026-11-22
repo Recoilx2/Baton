@@ -14,8 +14,8 @@ the suite when it goes stale:
 | One step file | At that step | 144–759 each (12 files) |
 | One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,330 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 1,007 |
-| `contract.md` | Looking up a GitHub rule | 2,665 |
-| `DESIGN.md` | Never | 14,503 |
+| `contract.md` | Looking up a GitHub rule | 2,696 |
+| `DESIGN.md` | Never | 14,639 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -26,7 +26,7 @@ read them; the scripts refuse the wrong move and say what to do instead.
 2. Bump `Contract-Version` in `template/docs/agents/contract.md`:
    - **MINOR** for checks, template fixes and wording. Projects pick these
      up on their next `setup.py sync` (landed as a `setup/sync-<version>` PR
-     the owner merges), with one line in the next report.
+     the orchestrator merges after a fresh review), with one line in the next report.
    - **MAJOR** for roles, merging, spending or who decides what. Each
      project asks the owner before applying it.
 3. Run the tests, then commit here. Each project records the commit it came
