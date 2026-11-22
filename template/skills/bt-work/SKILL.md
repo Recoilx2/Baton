@@ -24,6 +24,10 @@ the `bt-` skills it names. No outside skills: Baton owns all of them.
    --role implementer --wait 4h` in the background (tool calls time out; it
    wakes when a job appears).
 
+An owner command (`bt-think`, `bt-plan`, `bt-build`, `bt-fix`, `bt-review`,
+`bt-ship`, `bt-status`, `bt-architecture`) names its step file directly: skip
+the table.
+
 | Situation | Step file |
 |---|---|
 | The owner has an idea or wants to plan ("let's think about X", "plan it") | `planning.md` |

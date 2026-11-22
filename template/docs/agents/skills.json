@@ -21,7 +21,15 @@
     "bt-wizard",
     "bt-codebase-design",
     "bt-wait-what",
-    "bt-writing-for-agents"
+    "bt-writing-for-agents",
+    "bt-think",
+    "bt-plan",
+    "bt-build",
+    "bt-fix",
+    "bt-review",
+    "bt-ship",
+    "bt-status",
+    "bt-architecture"
   ],
   "required": [],
   "superseded": [

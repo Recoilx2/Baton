@@ -1498,6 +1498,8 @@ class Receipts(unittest.TestCase):
 
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
+OWNER_COMMANDS = ["bt-think", "bt-plan", "bt-build", "bt-fix", "bt-review", "bt-ship", "bt-status",
+                  "bt-architecture"]
 COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
 
 
@@ -1518,11 +1520,11 @@ class Skills(unittest.TestCase):
             with self.subTest(skill=name):
                 self.assertEqual(fm.get("name"), name)
                 self.assertTrue(fm.get("description"))
-                if name == "bt-wait-what":
+                if name == "bt-wait-what" or name in OWNER_COMMANDS:
                     self.assertEqual(fm.get("disable-model-invocation"), "true")
                 else:
                     self.assertNotIn("disable-model-invocation", text)
-                if name != "bt-work":
+                if name != "bt-work" and name not in OWNER_COMMANDS:
                     self.assertRegex(text, r"Derived from mattpocock/skills .* \(computedHash [0-9a-f]{12}\)")
 
     def test_no_references_to_superseded_or_excluded_skills(self):
@@ -1579,6 +1581,38 @@ class Skills(unittest.TestCase):
                                     p.read_bytes().decode("utf-8", "ignore")):
                 with self.subTest(file=str(p.relative_to(TPL)), skill=name):
                     self.assertIn(name, names)
+
+
+class OwnerCommands(unittest.TestCase):
+    """Owner commands are thin pointers: the owner types them, the model never sees them."""
+
+    WORD_CAP = 80
+
+    def test_each_command_is_a_thin_pointer_to_a_real_step(self):
+        steps = {p.name for p in (TPL / "docs/agents/steps").glob("*.md")}
+        for name in OWNER_COMMANDS:
+            text = (SKILLS / name / "SKILL.md").read_text()
+            with self.subTest(skill=name):
+                self.assertIn(name, SKILLS_CFG["ours"])
+                self.assertEqual(frontmatter(text).get("disable-model-invocation"), "true")
+                self.assertLessEqual(len(text.split()), self.WORD_CAP)
+                named = set(re.findall(r"`(?:docs/agents/(?:steps|templates)/)?([\w-]+\.md)`", text))
+                self.assertTrue(named, "names no step file")
+                self.assertTrue(all((TPL / "docs/agents/steps" / n).exists()
+                                    or (TPL / "docs/agents/templates" / n).exists() for n in named), named)
+                self.assertTrue(named & steps or "templates/report.md" in text)
+
+    def test_readme_table_names_each_command(self):
+        readme = (MASTER / "README.md").read_text()
+        for name in OWNER_COMMANDS:
+            with self.subTest(skill=name):
+                self.assertIn(f"`/{name}", readme)
+
+    def test_router_names_each_command(self):
+        text = (SKILLS / "bt-work/SKILL.md").read_text()
+        for name in OWNER_COMMANDS:
+            with self.subTest(skill=name):
+                self.assertIn(f"`{name}`", text)
 
 
 class SkillTightening(unittest.TestCase):
