@@ -7,10 +7,12 @@ named after an audit finding (C1, M1, ...) reproduce that finding and prove
 it's fixed. The last class breaks rules on purpose and checks the audit
 catches each break.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import json
 import re
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -137,7 +139,8 @@ class Sim(unittest.TestCase):
     def run_as(self, sig: str, *argv: str, project=None, root=None):
         a = ticket.build_parser().parse_args(list(argv))
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig = root or self.tmp / "workspace" / "demo", FakeGitHubRunner(self.g), sig
+        ctx.root, ctx.sig = root or self.tmp / "workspace" / "demo", sig
+        ctx.r = self.make_runner(ctx.root) if getattr(self, "make_runner", None) else FakeGitHubRunner(self.g)
         ctx.labels, ctx.project = LABELS, project or self.project
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
@@ -351,6 +354,177 @@ class RealRunner(unittest.TestCase):
         code, out, _ = ticket.Runner(tmp).run_result(
             [sys.executable, "-c", "import os; print(os.environ['TICKET_CONTRACT_CALL'])"])
         self.assertEqual(out.strip(), "1")
+
+
+class GitRunner(FakeGitHubRunner):
+    """gh answers from the fake; git runs for real in the project's checkout, and its commands are recorded."""
+
+    def __init__(self, gh, root):
+        super().__init__(gh)
+        self.real, self.git_calls = ticket.Runner(root), []
+
+    def run_result(self, args, input=None, env_extra=None):
+        if args[0] == "git":
+            self.git_calls.append(list(args))
+            return self.real.run_result(args, input, env_extra)
+        return super().run_result(args, input, env_extra)
+
+    def run(self, args, write=False, check=True, input=None, env_extra=None):
+        if args[0] == "git":
+            self.git_calls.append(list(args))
+            return self.real.run(args, write, check, input, env_extra)
+        return super().run(args, write, check, input, env_extra)
+
+
+def run_git(*args, cwd) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Tidy(Sim):
+    """`ticket.py tidy` against a real repo (bare origin and a clone) and the fake GitHub."""
+
+    def setUp(self):
+        super().setUp()
+        origin, self.root = self.tmp / "origin.git", self.tmp / "workspace" / "demo"
+        run_git("init", "-q", "--bare", "-b", "main", str(origin), cwd=self.tmp)
+        run_git("clone", "-q", str(origin), str(self.root), cwd=self.tmp)
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):
+            run_git("config", k, v, cwd=self.root)
+        (self.root / "a.txt").write_text("a\n")
+        run_git("add", "-A", cwd=self.root)
+        run_git("commit", "-q", "-m", "init", cwd=self.root)
+        run_git("push", "-q", "origin", "main", cwd=self.root)
+        self.runners = []
+        self.make_runner = lambda root: self.runners.append(GitRunner(self.g, root)) or self.runners[-1]
+
+    def wt(self, branch, commit=True, dirty=False) -> Path:
+        path = self.tmp / ".worktrees" / "demo" / branch.replace("/", "-")
+        run_git("worktree", "add", "-q", "-b", branch, str(path), "main", cwd=self.root)
+        if commit:
+            (path / f"{path.name}.txt").write_text("work\n")
+            run_git("add", "-A", cwd=path)
+            run_git("commit", "-q", "-m", branch, cwd=path)
+        if dirty:
+            (path / "scratch.txt").write_text("unsaved\n")
+        return path
+
+    def land(self, branch):
+        """Merge a branch into main the way GitHub's merge button does, and push."""
+        run_git("merge", "-q", "--no-ff", "-m", f"Merge {branch}", branch, cwd=self.root)
+        run_git("push", "-q", "origin", "main", cwd=self.root)
+
+    def tidy(self, *flags, root=None, project=None):
+        self.cc_root = root
+        self.run_as(SIG_CC, "tidy", *flags, root=root, project=project)
+        return self.last_output
+
+    def git_words(self):
+        return [w for c in self.runners[-1].git_calls for w in c]
+
+    # -- worktrees ----------------------------------------------------------
+    def test_a_merged_branchs_clean_worktree_is_removed_and_the_rest_stay(self):
+        merged, unmerged, fresh = self.wt("feat/merged"), self.wt("feat/open"), self.wt("feat/fresh", commit=False)
+        self.land("feat/merged")
+        (self.root / "b.txt").write_text("b\n")
+        run_git("add", "-A", cwd=self.root); run_git("commit", "-q", "-m", "main moves", cwd=self.root)
+        run_git("push", "-q", "origin", "main", cwd=self.root)
+        out = self.tidy()
+        self.assertFalse(merged.exists())
+        self.assertTrue(unmerged.exists(), "unmerged work stays")
+        self.assertTrue(fresh.exists(), "a branch cut and never committed to sits inside main's history; it stays")
+        self.assertIn("worktrees: removed 1, skipped 0", out)
+        self.assertIn("merged into main", out)
+
+    def test_a_dirty_merged_worktree_is_skipped_and_reported(self):
+        wt = self.wt("feat/dirty", dirty=True)
+        self.land("feat/dirty")
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn("uncommitted changes", out)
+
+    def test_removal_never_forces(self):
+        self.wt("feat/a"); self.land("feat/a")
+        self.tidy()
+        self.assertIn("remove", self.git_words())
+        self.assertNotIn("--force", self.git_words())
+        self.assertNotIn("-f", self.git_words())
+        self.assertIn("prune", self.git_words(), "then git worktree prune")
+
+    def test_the_current_worktree_is_never_removed(self):
+        here = self.wt("feat/here"); self.land("feat/here")
+        out = self.tidy(root=here)
+        self.assertTrue(here.exists())
+        self.assertIn("the current worktree", out)
+
+    def test_a_branch_whose_pr_merged_is_removed_only_if_it_has_nothing_newer(self):
+        squashed, extended = self.wt("feat/squashed"), self.wt("feat/extended")
+        for path, branch in ((squashed, "feat/squashed"), (extended, "feat/extended")):
+            self.g.commit(branch)
+            pr = self.g.open_pr(f"{branch}: change", "Closes #99", branch, "main")
+            self.g.heads[branch] = run_git("rev-parse", "HEAD", cwd=path)
+            self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        (extended / "later.txt").write_text("after the merge\n")
+        run_git("add", "-A", cwd=extended); run_git("commit", "-q", "-m", "later", cwd=extended)
+        self.tidy()
+        self.assertFalse(squashed.exists())
+        self.assertTrue(extended.exists(), "commits newer than the merged PR's head stay")
+
+    def test_dry_run_removes_nothing_and_says_what_it_would(self):
+        wt = self.wt("feat/a"); self.land("feat/a")
+        out = self.tidy("--dry-run")
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: would remove 1", out)
+        self.assertIn("would remove", out)
+        self.assertNotIn("prune", self.git_words())
+
+    # -- ticket dirs, receipts, logs ----------------------------------------
+    def test_only_closed_tickets_lose_their_work_dir(self):
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.cc("new", "--title", "Other", "--file", self.file(SPEC))
+        for n in (1, 2):
+            d = self.root / ".work" / "tickets" / str(n)
+            d.mkdir(parents=True); (d / "body.md").write_text("x")
+        self.g.items[1]["state"] = "CLOSED"
+        out = self.tidy()
+        self.assertFalse((self.root / ".work/tickets/1").exists())
+        self.assertTrue((self.root / ".work/tickets/2").exists(), "an open ticket's dir stays")
+        self.assertIn("ticket dirs: removed 1", out)
+
+    def test_receipts_of_unreachable_commits_go(self):
+        tip = run_git("rev-parse", "HEAD", cwd=self.root)
+        run_git("checkout", "-q", "-b", "gone", cwd=self.root)
+        (self.root / "g.txt").write_text("g\n")
+        run_git("add", "-A", cwd=self.root); run_git("commit", "-q", "-m", "orphan", cwd=self.root)
+        orphan = run_git("rev-parse", "HEAD", cwd=self.root)
+        run_git("checkout", "-q", "main", cwd=self.root)
+        run_git("branch", "-q", "-D", "gone", cwd=self.root)
+        absent = "ab" * 20
+        for sha in (tip, orphan, absent):
+            self.receipt(sha)
+        out = self.tidy()
+        left = {p.stem for p in (self.root / ".git/baton/receipts").glob("*.json")}
+        self.assertEqual(left, {tip})
+        self.assertIn("verify receipts: removed 2", out)
+
+    def test_relay_logs_keep_the_newest_n_per_identity_and_paid_runs_stay(self):
+        relay = self.root / ".work" / "relay" / "implementer"
+        relay.mkdir(parents=True)
+        for i in range(1, 26):
+            (relay / f"{i:03d}.md").write_text("p"); (relay / f"{i:03d}.log").write_text("l")
+        (relay / "relay.log").write_text("the relay's own")
+        paid = self.root / ".work" / "paid-runs"
+        paid.mkdir(parents=True); (paid / "7-20261121T000000Z.log").write_text("evidence")
+        out = self.tidy()
+        self.assertEqual(sorted(p.name for p in relay.glob("*.md"))[0], "006.md")
+        self.assertEqual(len(list(relay.glob("*.log"))), 21, "20 session logs and relay.log")
+        self.assertTrue((paid / "7-20261121T000000Z.log").exists())
+        self.assertIn("relay session logs: removed 10 files", out)
+        self.assertIn("paid-run logs: kept 1", out)
+        self.tidy(project=dict(PROJECT, keep_session_logs=3))
+        self.assertEqual(len(list(relay.glob("*.md"))), 3)
+        with self.assertRaisesRegex(ticket.ContractError, "keep_session_logs"):
+            self.tidy(project=dict(PROJECT, keep_session_logs=0))
 
 
 class SetupPRs(Sim):

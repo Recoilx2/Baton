@@ -6,6 +6,7 @@ suite failed to catch. Run: python3 tests/mutation_check.py [-j N] [--only TEXT]
 mutants run N at a time, default CPU count minus one).
 Nothing in the real master copy is changed.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import os
 import shutil
@@ -561,6 +562,15 @@ MUTATIONS += [
     ("guard refuses the ls and co aliases", G, "        verb = canon\n", "        pass\n"),
     ("a stuck handoff anchors the owner approval", TL + "approval.py", '        if fields.get("Status", "").lower() != "done":', "        if False:"),
     ("a question approves a paid run", TL + "decisions.py", 'r"\\s*approved\\b(?!\\s*\\?)"', 'r"\\s*approved\\b"'),
+    # ticket.py tidy: its safety rules
+    ("tidy removes worktrees with --force", TL + "tidy.py", 'code, out = _git(ctx, "worktree", "remove", row["path"])     # no --force', 'code, out = _git(ctx, "worktree", "remove", "--force", row["path"])'),
+    ("tidy removes a dirty worktree", TL + "tidy.py", '            if code or out.strip():\n                skip(row, f"uncommitted', '            if False:\n                skip(row, f"uncommitted'),
+    ("tidy removes the current worktree", TL + "tidy.py", '        if Path(row["path"]).resolve() == here:', '        if False:'),
+    ("tidy removes the ticket dir of an open ticket", TL + "tidy.py", '        if state != "CLOSED":', '        if False:'),
+    ("tidy treats a branch never committed to as merged", TL + "tidy.py", '    return code == 0 and len(out.split()) > 1', '    return True'),
+    ("tidy removes a worktree whose branch has commits after its merged PR", TL + "tidy.py", '    if tip in pr_heads.get(branch, ()):', '    if branch in pr_heads:'),
+    ("tidy dry run removes anyway", TL + "tidy.py", '            elif dry:\n                removed.append', '            elif False:\n                removed.append'),
+    ("tidy deletes paid-run logs", TL + "tidy.py", '    n_paid = len(list(paid.glob("*.log"))) if paid.is_dir() else 0', '    n_paid = len([p.unlink() for p in paid.glob("*.log")]) if paid.is_dir() else 0'),
 ]
 
 

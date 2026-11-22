@@ -119,6 +119,7 @@ Allowed moves (anything else is refused):
 | Wait for verify | `job.py wait verify --max 9m` (repeat while it says "running") |
 | Relay (two-harness mode) | `relay.py start --as implementer#<n> [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
+| Tidy | `ticket.py tidy [--dry-run]` (removes clean worktrees of merged branches, never forced and never the current one; `.work/tickets/<n>/` of closed tickets; receipts of unreachable commits; relay logs beyond the newest `keep_session_logs`; paid-run logs stay) |
 
 Put `--dry-run` before the subcommand to print the `gh` calls instead of making
 them: `ticket.py --dry-run merge <pr>`.
@@ -189,7 +190,7 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   versions), which is reported instead.
 - Worktrees: the path `ticket.py worktree <branch>` prints
   (`<workspace>/.worktrees/<repo>/<branch>`). Remove only after merge, with
-  `git worktree remove` (no force), then `git worktree prune`.
+  `ticket.py tidy`.
 - One session pushes a branch. Bring the base in with `git merge
   origin/<base>`, never a rebase or force-push of a pushed branch. Push fixes
   to the open PR's branch; one PR per ticket.

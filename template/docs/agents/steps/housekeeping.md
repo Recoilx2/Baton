@@ -20,7 +20,8 @@
    Triage every issue still labelled `needs-triage` with `bt-triage`.
 4. Find and fix:
    - blocker edges onto landed tickets;
-   - leftover branches and worktrees (`git worktree list`);
+   - leftover branches, after `ticket.py tidy` has cleared worktrees, ticket
+     dirs, receipts and relay logs;
    - `prototype/*` and `research/*` branches whose ticket has closed.
 5. Re-ask: everything still waiting on the owner (`ticket.py next --role
    owner`) goes in the next report, oldest first.

@@ -3,6 +3,7 @@
 ticket.py commands run against a fake gh (FakeRunner), so nothing reaches
 GitHub. setup.py runs against throwaway git repos in a temp directory.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import contextlib
 import importlib.machinery
@@ -1416,6 +1417,29 @@ class MaintainingNumbers(unittest.TestCase):
         for e in expected:
             with self.subTest(expected=e):
                 self.assertIn(e, table, "MAINTAINING.md word counts are stale; recompute them")
+
+
+class TestHygiene(unittest.TestCase):
+    """Tests leave nothing in the system temp dir, even when a run is killed."""
+
+    def test_every_test_module_imports_the_temp_root_first(self):
+        for p in sorted((MASTER / "tests").glob("test_*.py")) + [MASTER / "tests/mutation_check.py"]:
+            with self.subTest(module=p.name):
+                import ast
+                first = next(n for n in ast.parse(p.read_text()).body if isinstance(n, (ast.Import, ast.ImportFrom)))
+                self.assertEqual([a.name for a in first.names], ["_tmp"], f"{p.name} must import _tmp before anything else")
+
+    def test_temp_root_is_per_process_and_sweeps_dead_ones(self):
+        import _tmp
+        self.assertEqual(tempfile.gettempdir(), _tmp.ROOT)
+        self.assertEqual(os.environ["TMPDIR"], _tmp.ROOT)
+        base = Path(tempfile.mkdtemp())
+        dead = base / "baton-tests-999999999-x"; live = base / f"baton-tests-{os.getpid()}-x"; other = base / "keep"
+        for d in (dead, live, other):
+            (d / "sub").mkdir(parents=True)
+        _tmp.sweep_stale(str(base))
+        self.assertFalse(dead.exists())
+        self.assertTrue(live.exists() and other.exists())
 
 
 class Receipts(unittest.TestCase):

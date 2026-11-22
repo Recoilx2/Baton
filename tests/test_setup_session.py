@@ -3,6 +3,7 @@
 The smoke test runs a fake harness (a small Python script) against a throwaway project and a fake `gh`;
 nothing here can write to GitHub (the fake `gh` records every call and the tests assert on it).
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import contextlib
 import importlib.machinery
 import importlib.util

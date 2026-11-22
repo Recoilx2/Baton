@@ -15,9 +15,10 @@ When a ticket merges, or before a session ends:
 2. When `next` says "Restart due": post your Report
    (`docs/agents/templates/report.md`), tell the owner, and continue in a fresh
    session.
-3. Remove worktrees whose branches have merged (`git worktree remove`, no
-   force; then `git worktree prune`). Clean `.work/tickets/<n>/` for closed
-   tickets.
+3. `ticket.py tidy` (add `--dry-run` to preview): clears merged worktrees,
+   closed tickets' `.work/tickets/<n>/`, stale verify receipts and old relay
+   logs; it names every worktree it skips (uncommitted changes), which stay
+   for their owner.
 4. Hand off: the implementer with `ticket.py handoff` on its ticket. The
    orchestrator holds no ticket, so it posts its session-end report on the
    open spec instead (`ticket.py note <spec> --keyword Report --file

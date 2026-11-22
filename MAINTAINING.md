@@ -14,7 +14,7 @@ the suite when it goes stale:
 | One step file | At that step | 201–782 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 945 |
-| `contract.md` | Looking up a GitHub rule | 2,734 |
+| `contract.md` | Looking up a GitHub rule | 2,764 |
 | `DESIGN.md` | Never | 16,081 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
@@ -28,7 +28,7 @@ read them; the scripts refuse the wrong move and say what to do instead.
 - `github.py`: `Runner`, `Ctx`, gh access; `verify.py`: verify receipts and the merge proof.
 - `claims.py`: claim, handoff, tried, release; `batch.py`: batches, integration, small-fixes; `nextjob.py`: what `next` offers (owner answers, due housekeeping).
 - `decisions.py`: set, close, decide, paid-run; `review.py`; `merge.py`: merge, base merge, failing checks.
-- `tickets.py`: lint, new, quick, check, block, note, labels, worktree, sync; `reports.py`: next, status, report, stale; `audit.py`; `cli.py`: parser and `main`.
+- `tickets.py`: lint, new, quick, check, block, note, labels, worktree, sync; `tidy.py`: tidy; `reports.py`: next, status, report, stale; `audit.py`; `cli.py`: parser and `main`.
 
 A function looks names up in its own module, so a test that patches a name patches it where it is used. `mutation_check.py` targets the module the code sits in.
 

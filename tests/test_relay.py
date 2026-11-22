@@ -5,6 +5,7 @@ The relay runs a real child process: a tiny Python script standing in for a
 harness. GitHub is the in-memory fake; since the child can't reach it, a test
 makes the "session's work" happen right after the child exits (see `session`).
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import contextlib
 import hashlib
