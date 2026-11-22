@@ -1699,6 +1699,40 @@ class RealRunFindings(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
             self.cc("merge", str(pr))
 
+    def test_resume_after_the_label_moved_but_the_note_is_missing(self):
+        """transition moves the label, then posts Landed; a death between left every rerun refusing."""
+        self.plan()
+        pr = self.ready_pr()
+        self.half_land(pr)
+        self.g.items[2]["labels"].discard("needs-review")
+        self.g.raw_label(2, "landed-on-integration")         # the state ticket.py itself left behind
+        self.cc("merge", str(pr))
+        landed = ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)
+        self.assertEqual(len(landed), 1)
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
+            self.cc("merge", str(pr))                        # no second Landed note
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)), 1)
+
+    def test_resume_into_main_after_github_closed_the_ticket_and_it_lost_its_status(self):
+        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1").replace("Parent: #1", "Parent: none")))
+        self.cc("check", "1", "--promote")
+        pr = self.ready_pr(1)
+        self.half_land(pr)                                   # GitHub merged into main and closed #1
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
+        self.g.items[1]["labels"].discard("needs-review")
+        self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
+        self.assertEqual(len(ticket.keyword_comments(self.g.items[1]["comments"], "Completed")), 1)
+
+    def test_resume_still_refuses_a_ticket_in_any_other_state(self):
+        self.plan()
+        pr = self.ready_pr()
+        self.half_land(pr)
+        self.g.items[2]["labels"].discard("needs-review")
+        self.g.raw_label(2, "in-progress")
+        with self.assertRaisesRegex(ticket.ContractError, "not needs-review"):
+            self.cc("merge", str(pr))
+
     def test_a_raw_merge_is_not_laundered_by_the_resume_path(self):
         """A PR merged outside ticket.py still needs the gates that don't need an open PR."""
         self.plan()
@@ -2651,17 +2685,58 @@ class DecisionDoorsAndReports(Sim):
         run(n)
         self.assertEqual(len(self.g.paid_runs), 1)
 
-    def test_an_owner_comment_before_the_reviewers_approval_does_not_count(self):
+    def test_a_second_review_of_the_same_head_keeps_the_owners_approval(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         self.plan()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["files"] = ["src/engine.py"]
-        self.g.raw_comment(pr, "Approved")              # before the reviewer's Approved for this head
+        self.approve(pr)
+        self.g.raw_comment(pr, "Approved")
+        self.approve(pr)                                 # another review round on the same head
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def test_the_owner_approves_a_batch_ticket_pr_that_gets_no_review(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        target = self.last_output.strip()
+        pr = self.claim_and_pr(2)                        # the done handoff names the head
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        with self.assertRaisesRegex(ticket.ContractError, "done handoff"):
+            self.oc("merge", str(pr), "--batch")
+        self.g.raw_comment(pr, "Approved")
+        self.g.commit(self.g.items[pr]["headRefName"])   # a push: no note names the new head
+        self.g.items[pr]["headRefOid"] = self.g.heads[self.g.items[pr]["headRefName"]]
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.oc("merge", str(pr), "--batch")
+
+    def test_an_owner_comment_after_the_batch_handoff_counts(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.g.raw_comment(pr, "Approved")               # before the handoff names the head
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
+            self.oc("merge", str(pr), "--batch")
+        self.g.raw_comment(pr, "Approved")
+        self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def test_an_owner_comment_before_any_note_names_the_head_does_not_count(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.g.raw_comment(pr, "Approved")              # before the handoff or the review names this head
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.approve(pr)
         self.g.commit_time[self.head_of(pr)] = "2000-01-01T00:00:00Z"   # a committer can backdate this
         with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
             self.cc("merge", str(pr))
-        self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after the reviewer's note
+        self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after both notes
         self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
