@@ -115,18 +115,26 @@ Decisions made while building (2026-11-13):
     be recorded as `Landed`. The resume path now runs every gate that
     doesn't need an open PR.
   - An owner `Approved` counted if posted after the head's committer date,
-    which a committer sets. It must now follow the reviewer's `Approved` for
-    that head; both are GitHub timestamps.
+    which a committer sets. It must now follow the first ticket.py note that
+    names that head (the reviewer's `Approved`, or the done handoff in a
+    batch, whose ticket PRs get no review); both are GitHub timestamps.
   - Guard gaps: `/merges`, `/contents/`, GraphQL `mergeBranch` and
-    `createCommitOnBranch`; comment bodies from stdin, `--input` files or
-    GraphQL `addComment`; status labels in other cases.
+    `createCommitOnBranch`; status labels in other cases. Parsing comment
+    bodies for keywords kept leaking (stdin, `--input`, GraphQL variables,
+    block strings), so the guard now refuses every raw comment write;
+    comments go through `ticket.py note`, which they already did.
+  - The merge resume path finishes a merge whose label already moved, and
+    a paid-run approval needs a quoted `Owner:` line or the owner's own
+    comment starting `Approved`.
   - The receipt code was forked between `job.py` and `ticketlib/verify.py`,
     and the tests covered the copy production didn't use. One copy now.
   - Docs contradicted the code (bug red proof), the raw-`gh` rule was stated
-    three ways, and rules were repeated across files and skills (27
+    three ways (now four writes, listed once in the contract), and rules were repeated across files and skills (27
     near-duplicate sentence pairs, counted by script; 6 left, 4 of them
     Matt's own text). Each rule has one home; skills keep every Baton
-    behaviour but lost restated plumbing (skill text 18,758 to 16,148 words).
+    behaviour but lost restated plumbing. A second fresh review compared
+    1,035 rules before and after by script and found 6 dropped; all were
+    restored.
     The README needs only ticket, spec, review and ship.
   - Owner commands (owner's request): `bt-think`, `bt-plan`, `bt-build`,
     `bt-fix`, `bt-review`, `bt-ship`, `bt-status`, `bt-architecture`. The
