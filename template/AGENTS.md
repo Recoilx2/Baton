@@ -32,5 +32,7 @@ prove "done", and stop and ask rather than repeat a fix that failed.
 - **Numbers** come from code or tool output you just ran (name the command);
   otherwise write "unmeasured".
 - **Refused?** Follow the message; never run that command another way.
+- **Unclear?** Do what the owner said, not what you guess they meant; if a
+  request could mean more, ask one short question first.
 - **Paid calls** (the product's calls to paid APIs) need the owner's
   approval of that run.
