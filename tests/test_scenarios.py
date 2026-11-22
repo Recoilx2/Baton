@@ -2552,29 +2552,46 @@ class DecisionDoorsAndReports(Sim):
         self.plan()
         project = dict(self.project, paid_run_switch="PAID_RUN")
         n = self.file_decision("one-way", tick=True)
-        run = lambda *extra: self.run_as(SIG_CC, "paid-run", str(n), *extra, "--", "paid-job", "examples/sample.txt",
-                                         project=project)
-        with self.assertRaisesRegex(ticket.ContractError, "no owner approval"):
+        run = lambda sig=SIG_CC, num=n: self.run_as(sig, "paid-run", str(num), "--", "paid-job", "examples/sample.txt",
+                                                    project=project)
+        with self.assertRaisesRegex(ticket.ContractError, "no owner approval on it"):
             run()
+        # The 6.9 pilot's slip: an approval recorded on another decision doesn't carry over.
+        other = self.file_decision("one-way", tick=True)
+        self.cc("note", str(other), "--keyword", "Decided", "--file", self.file('Owner: "approved, one run".'))
+        with self.assertRaisesRegex(ticket.ContractError, "never reuse an approval|Never reuse an approval"):
+            run()
+        with self.assertRaisesRegex(SystemExit, "2"):
+            with redirect_stderr(StringIO()):
+                self.run_as(SIG_CC, "paid-run", str(n), "--owner", "ok", "--", "paid-job", project=project)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner (this session): "run it once".'))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
-            self.run_as(SIG_OC, "paid-run", str(n), "--owner", "ok", "--", "paid-job", project=project)
+            run(sig=SIG_OC)
         self.g.dirty = " M tally/cli.py\n"
         with self.assertRaisesRegex(ticket.ContractError, "never share a branch with code changes"):
-            run("--owner", "run it once")
+            run()
         self.g.dirty = ""
         self.assertEqual(getattr(self.g, "paid_runs", []), [], "nothing ran before every check passed")
-        run("--owner", "run it once")
+        run()
         (argv, env), = self.g.paid_runs
         self.assertEqual((argv, env.get("PAID_RUN"), env.get("TICKET_CONTRACT_CALL")), (["examples/sample.txt"], "1", "0"))
         note = self.g.items[n]["comments"][-1]["body"]
         self.assertTrue(note.startswith("Paid run"))
-        self.assertIn('Owner: "run it once"', note)
+        self.assertIn("Approval: the Decided note above", note)
         self.assertIn("enriched 4 lines", note)
         with self.assertRaisesRegex(ticket.ContractError, "already used"):
-            run("--owner", "again")
+            run()
         with self.assertRaisesRegex(ticket.ContractError, "isn't a decision"):
-            self.run_as(SIG_CC, "paid-run", "2", "--owner", "ok", "--", "paid-job", project=project)
+            run(num=2)
         self.assert_clean()
+
+    def test_paid_run_on_the_owners_own_comment(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        n = self.file_decision("one-way", tick=True)
+        self.g.raw_comment(n, "Approved, run it once.")
+        self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
 
     def test_two_way_decision_can_be_decided(self):
         self.plan()

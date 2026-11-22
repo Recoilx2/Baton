@@ -14,7 +14,8 @@ signed Decided note and closes the ticket as completed.
 
 1. Record the answer where it was asked: `ticket.py note <n> --keyword
    Decided --file <answer>` on the decision ticket or the stuck ticket. Quote
-   the owner's words. One note per ticket; it prints the note's URL.
+   the owner's words, given for this ticket; never copy them from another.
+   One note per ticket; it prints the note's URL.
 2. Close a decision ticket: `ticket.py close <n> --reason completed --answer
    <URL of a comment on that ticket>`. A paid-run approval closes after its
    `Paid run` note (`steps/paid-run.md`).

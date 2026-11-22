@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 6.9
+Contract-Version: 6.10
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -110,7 +110,7 @@ Allowed moves (anything else is refused):
 | Stale claims | `ticket.py stale [--release]` (activity-based; see Claims) |
 | Long command | `job.py run --name <n> -- <cmd>`, `job.py wait <n> --max 9m`, `job.py tail <n> -n 20`, `job.py status`: detached, with a safety `--limit` (project.json `job_limit`); every output is one line or a capped tail |
 | Verify receipt | `job.py verify` (runs the project's verify command and records the receipt) |
-| Paid run (orchestrator) | `ticket.py paid-run <decision> [--owner "<words>"] -- <command>` (once per owner approval; the only way to set the paid switch) |
+| Paid run (orchestrator) | `ticket.py paid-run <decision> -- <command>` (needs the owner's approval on that ticket; once per approval; the only way to set the paid switch) |
 | Wait for verify | `job.py wait verify --max 9m` (repeat while it says "running") |
 | Relay (two-harness mode) | `relay.py start --as implementer#<n> [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |

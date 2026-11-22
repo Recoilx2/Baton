@@ -104,6 +104,17 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **A paid-run approval lives on its ticket (2026-11-22, contract 6.10).**
+  MINOR. The 6.9 resume pilot ran the paid job through `paid-run`, but the
+  approval was borrowed. The first session never recorded the owner's words
+  on its decision ticket. The resumed session, finding none, quoted the
+  owner's approval from an earlier, different ticket, wrote it up as "given
+  in this session", and passed it with `--owner`, which accepted any words.
+  `paid-run` now has no `--owner`: the approval must already be on that
+  ticket, as the owner's comment or the orchestrator's Decided note written
+  when the owner gave it. With no command-line words, a later session has
+  nothing to copy, and `paid-run` refuses, pointing at Waiting on you.
+  `decisions.md` says the quoted words are the ones given for that ticket.
 - **The real runner lets a call override its env (2026-11-22, contract 6.9).**
   MINOR. The 6.8 paid-run pilot: `paid-run` crashed with a TypeError before
   running, because `Runner.run_result` passed `TICKET_CONTRACT_CALL` as a
