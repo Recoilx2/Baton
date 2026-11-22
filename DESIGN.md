@@ -104,6 +104,21 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **No loop, no fix (2026-11-22, contract 6.11).** MINOR. The stuck pilot
+  gave one unreachable reporter's bug: macOS, an SMB share, the last line
+  dropped one time in three. It can't be reproduced here, so the docs say
+  hand off stuck. Instead the agent mocked the cause it suspected (a short
+  read), called the red mock its reproduction, and landed two rounds of
+  guess-fix. The guess broke pipes and `/dev/stdin`, a new bug it then fixed
+  too. The fresh reviewer caught vacuous tests but not the missing
+  reproduction. Fixes, in the files loaded at that moment:
+  - bt-diagnosing-bugs: a loop that fakes the suspected cause is not a loop;
+    mock what surrounds the bug, never the fault; a trigger we don't have
+    here means "cannot build a loop": hand off stuck.
+  - bt-triage: an unreachable reporter plus a missing environment goes to
+    `needs-info` for the owner, not onto a bug ticket.
+  - setup: the allowlist names `gh pr edit` (the guard already allows it).
+    Without it, the round-2 PR body was committed as an evidence file.
 - **A paid-run approval lives on its ticket (2026-11-22, contract 6.10).**
   MINOR. The 6.9 resume pilot ran the paid job through `paid-run`, but the
   approval was borrowed. The first session never recorded the owner's words
