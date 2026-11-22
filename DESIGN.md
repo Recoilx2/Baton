@@ -168,6 +168,10 @@ Decisions made while building (2026-11-13):
     recommends a reviewer on a different model from the implementer (LLM
     judges favour their own outputs) and offers CI when a project has none
     (checks the coding agent can't fake).
+  - Full mutation run: 403 of 409 caught. Five breaks had gone stale (their
+    target text changed in later rounds) and one test passed without decoding
+    the JSON escape it was for; all six fixed and caught. A test now fails when
+    a break's target text is missing.
 - **Two mutation gaps closed (2026-11-22, contract 6.15).** MINOR, tests
   only. The full mutation run on 6.11 caught 343 of 345. The first
   claimant in a claim race was never checked to win, so a version that
