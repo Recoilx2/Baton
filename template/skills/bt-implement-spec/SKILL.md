@@ -30,7 +30,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 6. Once every ticket is merged or stuck, post the batch report (`batch.md`). Review of the whole batch belongs to the orchestrator.
 
-7. Clean up the worktrees of merged tickets.
+7. Clean up the worktrees of merged tickets. Keep stuck tickets' worktrees and name them in their handoffs.
 
 ## No sub-agents available
 
