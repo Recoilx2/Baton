@@ -80,11 +80,21 @@ def merged_reason(ctx, row: dict, pr_heads: dict[str, set[str]]) -> str | None:
     return None
 
 
+def _named(paths: list[str]) -> str:
+    return ", ".join(paths[:SHOWN]) + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
+
+
 def leftovers(ctx, wt: str, main: str) -> dict | str:
     """What removing worktree `wt` would lose: {"move": [(src, dst)], "delete": [file]}, or the reason it
     must stay. Tidy never deletes a file it can't recreate: only closed tickets' `.work/tickets/<n>/`,
     `.work/jobs/` and bytecode are disposable; paid-run logs move to the main worktree; anything else
     untracked or ignored (or a change to a tracked file) keeps the worktree."""
+    code, out = _git(ctx, "-C", wt, "ls-files", "-v", "-z")
+    if code:
+        return f"unreadable: {out.strip()}"
+    hidden = [e[2:] for e in out.split("\0") if len(e) > 2 and (e[0] == "S" or e[0].islower())]
+    if hidden:                                              # edits to these are invisible to status and to `worktree remove`
+        return f"files hidden from git status (skip-worktree or assume-unchanged): {_named(hidden)}"
     code, out = _git(ctx, "-C", wt, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored")
     if code:
         return f"unreadable: {out.strip()}"
@@ -100,6 +110,9 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
             i += 1                                          # the rename's source path
         if xy not in ("??", "!!"):
             return "uncommitted changes"
+        if rel.endswith("/"):                               # a nested repo: git lists it as one entry
+            keep.append(rel)
+            continue
         parts = rel.split("/")
         m = re.fullmatch(r"\d+", parts[2]) if parts[:2] == [".work", "tickets"] and len(parts) > 3 else None
         if m:
@@ -110,15 +123,14 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
                 except ContractError:
                     states[n] = ""
             (delete if states[n] == "CLOSED" else keep).append(rel)
-        elif parts[:2] == [".work", "jobs"] or "__pycache__" in parts[:-1] or rel.endswith(".pyc"):
+        elif parts[:2] == [".work", "jobs"] or rel.endswith((".pyc", ".pyo")):
             delete.append(rel)
         elif len(parts) == 3 and parts[:2] == [".work", "paid-runs"]:
             move.append(rel)
         else:
             keep.append(rel)
     if keep:
-        shown = ", ".join(keep[:SHOWN]) + (f" and {len(keep) - SHOWN} more" if len(keep) > SHOWN else "")
-        return f"untracked or ignored files it can't recreate: {shown}"
+        return f"untracked or ignored files it can't recreate: {_named(keep)}"
     root, dest = Path(wt), Path(main) / ".work" / "paid-runs"
     return {"move": [(root / r, dest / Path(r).name) for r in move], "delete": [root / r for r in delete]}
 
@@ -157,11 +169,18 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
                 if clash:
                     skip(row, f"paid-run log already in the main worktree: {clash[0].name}")
                     continue
-                for src, dst in plan["move"]:
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(src), str(dst))
-                for f in plan["delete"]:
-                    f.unlink(missing_ok=True)
+                moved = []
+                try:
+                    for src, dst in plan["move"]:
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(src), str(dst))
+                        moved.append(dst.name)
+                    for f in plan["delete"]:
+                        f.unlink(missing_ok=True)
+                except OSError as e:
+                    done = f"; paid-run logs already moved to the main worktree: {', '.join(moved)}" if moved else ""
+                    skip(row, f"clearing its files failed ({e}); kept{done}")
+                    continue
                 code, out = _git(ctx, "worktree", "remove", row["path"])     # no --force
                 if code:
                     skip(row, f"git refused: {out.strip()}")

@@ -200,6 +200,19 @@ class RelayLoop(RelayBase):
         wd = self.proj / ".work/relay/implementer#1"
         self.assertTrue((wd / "001.md").exists() and (wd / "001.log").exists() and (wd / "002.md").exists())
 
+    def test_the_relay_prunes_to_the_projects_keep_session_logs(self):
+        self.write_project(keep_session_logs=2)
+        wd = self.proj / ".work/relay/implementer#1"
+        wd.mkdir(parents=True, exist_ok=True)
+        for n in range(1, 6):
+            (wd / f"{n:03d}.md").write_text("prompt")
+            (wd / f"{n:03d}.log").write_text("log")
+        self.plan()
+        self.session(lambda n: self.say_progress())
+        rc, out = self.relay("--max-jobs", "1")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(p.name for p in wd.glob("*.md")), ["005.md", "006.md"])
+
     def test_a_session_that_does_nothing_halts_the_relay_and_tells_the_owner(self):
         self.plan()
         rc, out = self.relay("--max-jobs", "6")

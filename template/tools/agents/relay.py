@@ -469,7 +469,7 @@ class Relay:
             failures = failures + 1 if rc != 0 else 0
             result = f"exit {rc}, {'progress' if progressed else 'no progress'}"
             files.update(state="idle", last=f"session {seq}: {result}", result=result)
-            files.prune()
+            files.prune(ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS))
             say(f"session {seq} done: {result}")
             if not progressed:
                 return self.halt("session ended without progress", watch, log,

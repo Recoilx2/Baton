@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -511,6 +512,55 @@ class Tidy(Sim):
         self.put(wt, "fixture.pyc", "v2")
         self.tidy()
         self.assertEqual((wt / "fixture.pyc").read_text(), "v2")
+
+    def test_a_nested_repo_keeps_the_worktree_and_tidy_goes_on(self):
+        wt, other = self.merged_wt("feat/x"), self.merged_wt("feat/y")
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.g.items[1]["state"] = "CLOSED"
+        for d, rel in ((wt, ".work/jobs/clone"), (wt, ".work/tickets/1/repo")):
+            run_git("init", "-q", str(d / rel), cwd=self.tmp)
+            self.put(d, rel + "/f.txt")
+            run_git("-c", "user.name=t", "-c", "user.email=t@t", "add", "-A", cwd=d / rel)
+            run_git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "n", cwd=d / rel)
+        out = self.tidy()
+        self.assertTrue(wt.exists(), "a nested repo can't be recreated")
+        self.assertIn(".work/jobs/clone/", out)
+        self.assertFalse(other.exists(), "tidy went on to the next worktree")
+
+    def test_an_error_clearing_one_worktree_keeps_it_and_tidy_goes_on(self):
+        wt, other = self.merged_wt("feat/x"), self.merged_wt("feat/y")
+        f = self.put(wt, ".work/jobs/a.log")
+        real = Path.unlink
+
+        def flaky(p, *a, **k):
+            if p == f:
+                raise PermissionError("denied")
+            return real(p, *a, **k)
+        with mock.patch.object(Path, "unlink", flaky):
+            out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("denied", out)
+        self.assertFalse(other.exists())
+
+    def test_only_bytecode_files_are_disposable_under_pycache(self):
+        wt = self.merged_wt()
+        self.put(wt, "data/__pycache__/notes.txt")
+        self.tidy()
+        self.assertTrue((wt / "data/__pycache__/notes.txt").exists())
+
+    def test_a_skip_worktree_or_assume_unchanged_edit_keeps_the_worktree(self):
+        for flag in ("--skip-worktree", "--assume-unchanged"):
+            with self.subTest(flag=flag):
+                name = flag[2:6] + ".txt"
+                wt = self.wt("feat/" + flag[2:6])
+                self.put(wt, name, "v1")
+                run_git("add", "-A", cwd=wt); run_git("commit", "-q", "-m", "t", cwd=wt)
+                self.land("feat/" + flag[2:6])
+                run_git("update-index", flag, name, cwd=wt)
+                self.put(wt, name, "v2")
+                out = self.tidy()
+                self.assertEqual((wt / name).read_text(), "v2")
+                self.assertIn(name, out)
 
     def test_an_open_tickets_dir_keeps_the_worktree(self):
         wt = self.merged_wt()
