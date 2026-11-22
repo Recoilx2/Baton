@@ -10,6 +10,7 @@ catches each break.
 import json
 import re
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -325,6 +326,22 @@ class MainLoop(Sim):
         self.cc("merge", str(bpr))
         self.assertEqual(self.g.items[bpr]["state"], "MERGED")
         self.assert_clean()
+
+
+class RealRunner(unittest.TestCase):
+    """The fake runner hid this: the real Runner built env with a keyword, so an env_extra naming
+    TICKET_CONTRACT_CALL raised TypeError (6.8 pilot: `paid-run` crashed before running)."""
+
+    def test_env_extra_overrides_the_contract_call_flag(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        code, out, _ = ticket.Runner(tmp).run_result(
+            [sys.executable, "-c", "import os; print(os.environ['TICKET_CONTRACT_CALL'], os.environ['PAID_RUN'])"],
+            env_extra={"PAID_RUN": "1", "TICKET_CONTRACT_CALL": "0"})
+        self.assertEqual((code, out.split()), (0, ["0", "1"]))
+        code, out, _ = ticket.Runner(tmp).run_result(
+            [sys.executable, "-c", "import os; print(os.environ['TICKET_CONTRACT_CALL'])"])
+        self.assertEqual(out.strip(), "1")
 
 
 class SetupPRs(Sim):

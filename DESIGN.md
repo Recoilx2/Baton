@@ -104,6 +104,13 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **The real runner lets a call override its env (2026-11-22, contract 6.9).**
+  MINOR. The 6.8 paid-run pilot: `paid-run` crashed with a TypeError before
+  running, because `Runner.run_result` passed `TICKET_CONTRACT_CALL` as a
+  keyword and `paid-run` passed it again (to keep the product's gh calls
+  guarded). The fake runner hid it. The agent filed a precise bug ticket and
+  left the approval unused, as the paid-run step says. A test now drives the
+  real `Runner`.
 - **Owner answers stay on their ticket; paid runs get a route (2026-11-22,
   contract 6.8).** MINOR. From the decisions-answered pilot (the owner's
   answers to the escalation pilot's three decisions). It shipped the
