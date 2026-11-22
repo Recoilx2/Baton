@@ -1318,3 +1318,41 @@ class OpenCodeShellBypass(unittest.TestCase):
         (self.home / ".config/opencode").mkdir(parents=True)
         (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"serena": {"type": "local"}}}))
         self.assertEqual(self.run_check([self.DENY], shared=[])[0][0], "FAIL")
+
+
+class VersionedHarnessPaths(unittest.TestCase):
+    """A VS Code-bundled CLI lives in a folder named for its version; a pinned path breaks on update."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for v in ("2.1.99", "2.1.330", "2.1.326"):
+            b = self.tmp / f"anthropic.claude-code-{v}-x64/bin/claude"
+            b.parent.mkdir(parents=True)
+            b.write_text("#!/bin/sh\n")
+            b.chmod(0o755)
+        self.glob = str(self.tmp / "anthropic.claude-code-*-x64/bin/claude")
+
+    def test_a_glob_resolves_to_the_newest_version(self):
+        words = setup.command_words([self.glob, "-p", "{prompt}"])
+        self.assertIn("2.1.330", words[0])
+        self.assertEqual(words[1:], ["-p", "{prompt}"])
+
+    def test_no_glob_or_no_match_is_left_alone(self):
+        self.assertEqual(setup.newest_match("claude"), "claude")
+        missing = str(self.tmp / "nothing-*/claude")
+        self.assertEqual(setup.newest_match(missing), missing)
+
+    def check(self, first):
+        root = self.tmp / "proj"
+        (root / "docs/agents").mkdir(parents=True, exist_ok=True)
+        (root / "docs/agents/project.json").write_text(json.dumps({"harness_commands": {"Claude Code": [first, "-p", "{prompt}"]}}))
+        rep = setup.Report()
+        setup.check_harness_commands(root, rep)
+        return rep.lines
+
+    def test_a_pinned_version_folder_warns_and_a_glob_does_not(self):
+        pinned = self.check(str(self.tmp / "anthropic.claude-code-2.1.326-x64/bin/claude"))
+        self.assertEqual([l[0] for l in pinned], ["OK", "WARN"])
+        self.assertIn("put `*` for the version", pinned[1][1])
+        self.assertEqual([l[0] for l in self.check(self.glob)], ["OK"])
