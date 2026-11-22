@@ -1,6 +1,6 @@
 # The owner answered (orchestrator)
 
-Use this when the owner answers a decision request or a stuck halt, in a
+Use this when the owner answers a decision request or a stuck ticket, in a
 session or on a ticket.
 
 **Door:** every decision ticket states `Door: one-way` or `two-way` and ticks

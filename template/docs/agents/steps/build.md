@@ -2,8 +2,9 @@
 
 Done means a passing verify receipt on the pushed head; `handoff done` refuses without one.
 
-1. `ticket.py claim <n>`. It prints the branch, its **Base** (the spec's
-   integration branch, or `main`), the worktree path and the verify command.
+1. `ticket.py claim <n>`. It prints the branch, its **Base** (the active
+   batch's branch, else the spec's integration branch, else `main`), the
+   worktree path and the verify command.
    If the ticket has an earlier handoff (a released claim, `partial`, a
    resumed `stuck`, or changes requested), it also prints that handoff's
    **Next**: start there, on the same branch.
@@ -15,7 +16,8 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
    it's your failing test. Carry on. Already failing otherwise → stop: one bug
    per failure, blocked on an open bug (`ticket.py block <n> --by <bug>`) or
    filed as one (`ticket.py new --from <n>`). Hand off `partial`.
-4. `bt-implement`, which uses `bt-tdd`. The spec's testing decisions and the
+4. `bt-implement` (it uses `bt-tdd`). A bug ticket writes its failing test
+   first (`steps/bugs.md` step 2). The spec's testing decisions and the
    ticket's Behaviour and Verify sections are the agreed seams. A new seam →
    `ticket.py set <n> needs-info --note "<the question>"`.
 5. If the base moved and `merge` refused it (conflict, changed diff or failing
@@ -28,21 +30,23 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
    are advisory. Build only what Behaviour asks, nothing from Out of scope,
    and don't restructure outside the task. This doesn't replace the review in
    `steps/review.md`.
-7. **Verify:** in the ticket's worktree, at the commit you will push, run
-   `python3 tools/agents/job.py verify` (it runs the project's verify command
-   and records the receipt), then `job.py wait verify --max 9m` (one line;
-   repeat while it says "running"), then `job.py tail verify -n 40` and read
-   the output; new warnings count as failures. Only a passing receipt for the
-   PR head counts. No sleep or
-   `pgrep` loops. For a bug ticket only, prove the test can fail: commit the
-   failing test, run `job.py verify` on it (the failure is recorded), then
-   commit the fix and verify again; `handoff done` needs both receipts unless
-   `--no-red-proof '<why>'` (the owner sees it in `report`). A fix needs no
-   failing receipt. Paste the real command output in
-   the PR's Evidence (a signed comment if long; committed only if `evidence_dir`
-   is set) and the handoff's Proof. After any fix — a self-check finding, a
-   review finding or a base merge — verify again. Unexpected failure →
-   `steps/failure-ladder.md`.
+7. **Verify**, in the ticket's worktree:
+   - **Green:** at the commit you will push, run
+     `python3 tools/agents/job.py verify` (it runs the project's verify command
+     and records the receipt), then `job.py wait verify --max 9m` (one line;
+     repeat while it says "running"), then `job.py tail verify -n 40` and read
+     the output. New warnings count as failures. Only a passing receipt for the PR head counts.
+     No sleep or `pgrep` loops.
+   - **Bug ticket only, red proof first:** commit the failing test alone and
+     run `job.py verify` on it (the failure is recorded), then commit the fix
+     and run the green verify. `handoff done` needs both receipts unless
+     `--no-red-proof '<why>'` (the owner sees it in `report`). Other ticket
+     types need no failing receipt.
+   - **Evidence:** Paste the real command output in the PR's Evidence (a signed
+     comment if long; committed only if `evidence_dir` is set) and the
+     handoff's Proof.
+   - After any fix (a self-check finding, a review finding or a base merge),
+     verify again. Unexpected failure → `steps/failure-ladder.md`.
 8. Push. If the ticket already has an open PR, pushing updates it; otherwise
    open one with `bt-pr` (body from `templates/pr.md`; `ticket.py lint pr
    <file>` first), based on Base.

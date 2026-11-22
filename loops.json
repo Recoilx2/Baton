@@ -9,7 +9,7 @@
     "decision": "owner decisions",
     "merge-main": "merges into `main`",
     "paid-run": "paid runs",
-    "stuck": "stuck halts"
+    "stuck": "stuck tickets"
   },
   "loops": {
     "session-start": {
