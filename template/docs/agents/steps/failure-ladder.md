@@ -15,9 +15,7 @@ new ladder. From the first ladder on, the ticket runs at the hard role
    `project.json` sets `evidence_dir`, commit them there instead. Read earlier
    `Ladder` notes first; never retry a fix they list. The note refuses once
    the ticket has used `ladders_per_ticket` (default 2): hand off `stuck`.
-2. **Diagnose in a fresh sub-agent** following `bt-diagnosing-bugs`. Paste the
-   ticket's or spec's body into the brief; a sub-agent may not be able to read
-   GitHub. In single-session mode, give the sub-agent the hard role's model and
+2. **Diagnose in a fresh sub-agent** following `bt-diagnosing-bugs`. In single-session mode, give the sub-agent the hard role's model and
    effort in its brief, not in `AGENTS.md`. It only diagnoses; it makes no fix.
    It returns 200 words or fewer
    with: the command that reproduces the bug, the root cause, whether the fix

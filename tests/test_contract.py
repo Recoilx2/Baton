@@ -1001,7 +1001,6 @@ class LlmCentricDocs(unittest.TestCase):
                        "the batch PR is the one reviewed",
                        "in single-session mode and in two-harness mode alike",
                        "Never review in your own context",
-                       "roles.reviewer.agent_file",
                        "use the role's `agent_file` from `project.json` when set"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
@@ -1030,8 +1029,7 @@ class LlmCentricDocs(unittest.TestCase):
     def test_sub_agent_briefs_carry_the_ticket_body(self):
         line = ("Paste the ticket's or spec's body into the brief; "
                 "a sub-agent may not be able to read GitHub.")
-        for rel in ("docs/agents/orchestrator.md", "docs/agents/steps/review.md",
-                    "docs/agents/steps/failure-ladder.md"):
+        for rel in ("docs/agents/orchestrator.md",):
             with self.subTest(doc=rel):
                 self.assertIn(line, self.doc(rel))
 
@@ -1047,12 +1045,14 @@ class LlmCentricDocs(unittest.TestCase):
     def test_diagnosis_only_diagnoses_and_tried_counts_attempts(self):
         ladder = self.doc("docs/agents/steps/failure-ladder.md")
         bugs = self.doc("docs/agents/steps/bugs.md")
-        for text in (ladder, bugs):
-            for phrase in ("It only diagnoses", "returns 200 words or fewer",
-                           "the command that reproduces the bug", "root fix",
-                           "No sub-agents in this harness", "`ticket.py tried <n> --file <f>`"):
-                with self.subTest(phrase=phrase):
-                    self.assertIn(phrase, text)
+        for phrase in ("It only diagnoses", "returns 200 words or fewer",
+                       "the command that reproduces the bug", "root fix",
+                       "No sub-agents in this harness", "`ticket.py tried <n> --file <f>`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ladder)
+        self.assertIn("`ticket.py tried <n> --file <f>`", bugs)
+        self.assertIn("`steps/failure-ladder.md` step 1", bugs)
+        self.assertIn("as its step 2 says", bugs)
         for phrase in ("Start when", "counts attempts from the claim",
                        "the claimant makes the fix", "records every attempt"):
             with self.subTest(phrase=phrase):
@@ -1088,7 +1088,7 @@ class LlmCentricDocs(unittest.TestCase):
         self.assertTrue(ticket.lint_handoff(handoff), "the blank handoff must still fail lint")
 
     def test_reporting_hands_off_to_a_fresh_context(self):
-        self.assertIn("A Report is the hand-off to a fresh context",
+        self.assertIn("A Report is the handoff to a fresh context",
                       self.doc("docs/agents/reporting.md"))
 
     def test_audit_doc_rules_agree_with_the_code(self):
@@ -1135,19 +1135,12 @@ class LlmCentricDocs(unittest.TestCase):
             ],
             "docs/agents/issue-tracker.md": ["Read by the bt- skills"],
             "docs/agents/templates/handoff.md": [".work/tickets/42/findings.md"],
-            "skills/bt-implement-spec/SKILL.md": [
-                "`Probes:` is required by lint, not a merge gate",
-                "in a fresh sub-agent when the harness allows one, inline otherwise",
-                "then verify, then one PR",
-            ],
-            "skills/bt-implement/SKILL.md": ["build.md` steps 8–10"],
-            "skills/bt-diagnosing-bugs/SKILL.md": [
-                "On the third failure, climb the failure ladder",
+            "docs/agents/steps/build.md": [
+                "in a fresh sub-agent when the harness has sub-agents, inline otherwise",
             ],
             "skills/bt-pr/SKILL.md": ["build.md step 8"],
             "skills/bt-wayfinder/SKILL.md": [
                 "more than one spec's worth of decisions",
-                "ticket.py new --title <title> --file <file> --label wayfinder:map",
             ],
             "docs/agents/templates/report.md": [
                 "open a fresh interactive session as orchestrator",
@@ -1615,14 +1608,9 @@ class SkillTightening(unittest.TestCase):
 
     def test_diagnosing_bugs_is_bounded_and_diagnose_only(self):
         text = self.text("bt-diagnosing-bugs/SKILL.md")
-        self.assertIn("## Diagnose-only mode", text)
-        self.assertLess(text.index("## Diagnose-only mode"), text.index("## Three hard rules")
-                        if "## Three hard rules" in text else len(text))
-        self.assertIn("200 words", text)
-        self.assertIn("tried.md", text)
-        self.assertIn("ticket.py tried", text)
+        self.assertIn("diagnose through Phase 4 and **return**", text)
+        self.assertIn("Fix nothing and write nothing to GitHub", text)
         self.assertNotIn("Refuse to give up", text)
-        self.assertNotIn("Spend disproportionate effort", text)
         self.assertIn("each applicable loop type", text)
 
     def test_tdd_allows_throwaway_tests_but_keeps_committed_seams(self):
@@ -1632,7 +1620,7 @@ class SkillTightening(unittest.TestCase):
         self.assertIn("Throwaway tests", text)
         self.assertIn("deleted before commit", text)
         self.assertIn("any seam that reaches the bug", text)
-        self.assertIn("needs-info", text)
+        self.assertIn("A new committed seam is an owner question", text)
 
     def test_pr_evidence_pastes_real_output(self):
         text = self.text("bt-pr/SKILL.md")
@@ -1640,37 +1628,35 @@ class SkillTightening(unittest.TestCase):
         self.assertIn("paste the command", text)
         self.assertIn("trimmed real output", text)
         self.assertIn("red then green", text)
-        self.assertIn("evidence_dir", text)
 
     def test_to_spec_stories_and_children(self):
         text = self.text("bt-to-spec/SKILL.md")
         self.assertNotIn("extremely extensive", text)
         self.assertNotIn("A LONG", text)
         self.assertIn("one user story per distinct behaviour", text)
-        self.assertIn("`ticket.py` fills in the spec's Children section as it files each ticket", text)
+        self.assertIn("Pending to-tickets", (TPL / "docs/agents/templates/spec.md").read_text())
 
     def test_to_tickets_updates_children_and_sizes_by_limits(self):
         text = self.text("bt-to-tickets/SKILL.md")
         self.assertNotIn("Do NOT close or modify any parent issue.", text)
         self.assertNotIn("gh issue edit <spec> --body-file", text)
         self.assertIn("`ticket.py` fills in the spec's Children section as it files each ticket", text)
-        self.assertIn("## Children", text)
         self.assertIn("not by what fits a context window", text)
         self.assertIn("one seam and one verify command", text)
 
     def test_implement_order_is_self_check_verify_handoff(self):
         text = self.text("bt-implement/SKILL.md")
-        self.assertLess(text.index("## Self-check"), text.index("## Verify"))
-        self.assertLess(text.index("## Verify"), text.index("## Handoff"))
+        self.assertLess(text.index("`bt-code-review`"), text.index("then verify"))
         self.assertIn("passing verify receipt", text)
 
     def test_implement_spec_uses_batch_next_and_no_merger(self):
         text = self.text("bt-implement-spec/SKILL.md")
         self.assertNotIn("merger sub-agent", text)
-        self.assertIn("ticket.py batch next <spec>", text)
-        self.assertIn("200 words", text)
-        self.assertIn("no sub-agents", text)
-        self.assertIn("ticket.py merge <pr> --batch", text)
+        self.assertIn("docs/agents/steps/batch.md", text)
+        self.assertIn("No sub-agents available", text)
+        batch = (TPL / "docs/agents/steps/batch.md").read_text()
+        self.assertIn("ticket.py batch next <spec>", batch)
+        self.assertIn("ticket.py merge <pr> --batch", batch)
 
     def test_triage_skill_is_a_procedure_with_named_references(self):
         skill = self.text("bt-triage/SKILL.md")
@@ -1680,7 +1666,8 @@ class SkillTightening(unittest.TestCase):
             self.assertTrue((SKILLS / "bt-triage" / ref).exists(), f"{ref} missing")
         roles = self.text("bt-triage/ROLES.md")
         self.assertIn("needs-triage", roles)
-        self.assertIn("| Role in triage | Label", roles)
+        self.assertIn("triage-labels.md", roles)
+        self.assertIn("| Role in the skills | Label here", (TPL / "docs/agents/triage-labels.md").read_text())
         self.assertIn("wontfix", roles)
         edge = self.text("bt-triage/EDGE-CASES.md")
         self.assertIn("Quick state override", edge)
@@ -1840,7 +1827,7 @@ class Defaults(unittest.TestCase):
         self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
         self.assertEqual(cfg["restart_after_jobs"], 8)
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md",
-                    "skills/bt-diagnosing-bugs/SKILL.md", "skills/bt-pr/SKILL.md", "docs/agents/contract.md"):
+                    "docs/agents/contract.md"):
             with self.subTest(rel=rel):
                 self.assertIn("evidence_dir", (TPL / rel).read_text())
 

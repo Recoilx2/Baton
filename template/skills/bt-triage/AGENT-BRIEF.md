@@ -4,7 +4,7 @@ An agent brief is the body of a new ticket, filed on `docs/agents/templates/bug.
 
 The brief states **what the agent should do**, which stretches to both surfaces: for an issue, that's building the change from nothing; for a PR, it's what's left to do *to the existing diff*: finish it, close gaps, address review points. Same principles either way; the PR example below shows the difference.
 
-Follow the template's lines and sections exactly: `Type:`, `Part of:`, `Blocked by:`, its sections, `## Acceptance criteria` and `## Out of scope`, with no `TBD`, `TODO` or `<...>` left in. Check the draft with `python3 tools/agents/ticket.py lint ticket <file>` before filing. End the body with the triage disclaimer; `ticket.py` adds the signature below it.
+Follow the template exactly, with no `TBD`, `TODO` or `<...>` left in; `ticket.py lint` checks it.
 
 ## Principles
 

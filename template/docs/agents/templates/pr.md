@@ -1,6 +1,7 @@
 Closes #<n>
 Part of #<parent>
 Probes: <command> <green|red + reason>
+<!-- Probes: the command you ran and its result; it becomes the merge commit's body. -->
 
 ## Summary
 <!-- The smallest picture of the change: call tree, file tree, shaped diff or a short diagram, plus a few lines. -->

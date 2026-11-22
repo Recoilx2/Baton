@@ -35,7 +35,7 @@ the `bt-` skills it names. No outside skills: Baton owns all of them.
 | A bug report, or "X is broken" | `bugs.md` |
 | A ticket merged, or the session is ending | `after.md` |
 | "Ship it", or a bad change on `main` | `ship.md` |
-| The owner answered a decision or a stuck halt | `decisions.md` |
+| The owner answered a decision or a stuck ticket | `decisions.md` |
 | A paid run is wanted | `paid-run.md` |
 | Code getting hard to change, or "look at the architecture" | `architecture.md` |
 | After a ship or batch (orchestrator) | `housekeeping.md` |

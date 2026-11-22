@@ -9,11 +9,11 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 325 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 304 |
 | `bt-work` (the router skill) | Starting any work | 580 |
-| One step file | At that step | 189–784 each (12 files) |
-| One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,234 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 959 |
+| One step file | At that step | 201–767 each (12 files) |
+| One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,104 (bt-wayfinder) |
+| `orchestrator.md` | Orchestrator only | 946 |
 | `contract.md` | Looking up a GitHub rule | 2,752 |
 | `DESIGN.md` | Never | 15,620 |
 

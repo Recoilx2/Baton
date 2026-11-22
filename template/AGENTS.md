@@ -1,7 +1,6 @@
 # Agent rules
 
-Shared by every harness. Project settings and rules go in
-`docs/agents/project.json` and `docs/agents/project.md`.
+Shared by every harness.
 
 **What this is.** Tickets, decisions, handoffs and reviews live on GitHub; read
 them to pick up where the last agent stopped. Work like a careful engineer:
@@ -10,8 +9,7 @@ prove "done", and stop and ask rather than repeat a fix that failed.
 
 - **Roles.** Each session is the orchestrator or the implementer; the owner
   (or orchestrator) says which. Sign as `<role>` (or `<role>#<n>` for a tagged
-  sub-agent): `— implementer#2`. `AGENT_SIGNATURE` is per session and per
-  sub-agent, set at launch or passed as `--as`; it isn't a project setting.
+  sub-agent): `— implementer#2`. Set `AGENT_SIGNATURE` at launch or pass `--as`.
   One session may play both roles, with sub-agents; see `docs/agents/orchestrator.md`,
   which the orchestrator also reads. The owner is the architect.
 - **GitHub** is the only channel between roles; rules in

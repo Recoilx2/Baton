@@ -8,8 +8,6 @@ description: "Review a branch or PR against its base in four sections: Standards
 
 Review of the diff between `HEAD` and a fixed point, in four deliberately separate sections: **Standards**, **Spec**, **Fit**, **Proof**. The briefs, smell baseline and output formats live in `bt-code-review/SECTIONS.md`: that is the only file a section reviewer reads from this skill. This file decides the mode, runs the sections and aggregates them.
 
-The issue tracker is GitHub Issues via `gh` (`docs/agents/issue-tracker.md`). If setup looks missing, run `python3 tools/agents/setup.py check`.
-
 ## Severity
 
 Put one level on every finding:
@@ -20,12 +18,10 @@ Put one level on every finding:
 
 ## Modes
 
-| Mode | When | Fixed point / spec | Files the outcome |
-|---|---|---|---|
-| PR review | `docs/agents/steps/review.md` | PR base; issue in `Closes #<n>` | Orchestrator, via `ticket.py review` |
-| Self-check | `docs/agents/steps/build.md` step 6 | Branch the ticket was cut from; the ticket | Implementer acts on cited findings |
-| Reviewer sub-agent | Fresh reviewer in `docs/agents/steps/review.md` | Base ref, diff and tickets from the orchestrator's brief | Nobody: return findings |
-| Batch / integration | Whole batch or integration branch | Target's branch point; each ticket in the batch | `.work/reviews/<pr>/` if no single ticket |
+- **PR review** (`docs/agents/steps/review.md`): fixed point is the PR base, the spec is the issue in `Closes #<n>`.
+- **Self-check** (`docs/agents/steps/build.md` step 6): fixed point is the branch the ticket was cut from; the spec is the ticket.
+- **Reviewer sub-agent**: base ref, diff and tickets come from the orchestrator's brief.
+- **Batch / integration**: the target's branch point; each ticket in the batch.
 
 A sub-agent starts fresh and never starts sub-agents. Inside one, run all four briefs inline, one after another, using SECTIONS.md; judge Spec from the ticket and diff, not memory of building it. In a reviewer sub-agent, use the brief's inputs (`docs/agents/steps/review.md` step 2) instead of `gh pr view`, `gh issue view` and `ticket.py`; make no `gh` or `ticket.py` writes and post nothing.
 
@@ -45,15 +41,11 @@ Present the reports under `## Standards`, `## Spec`, `## Fit`, `## Proof`, verba
 
 End with one line: cited findings per section and the worst issue _within each section_; no single winner across sections. Mark each finding Critical, Important or Minor. List Minor and advisory ones under `## Carried forward`: they go in the review comment and on to the ship review (`docs/agents/steps/ship.md`), never dropped.
 
-Write the report to `.work/tickets/<n>/findings.md`; in a reviewer sub-agent, write to its scratch path (for a batch with no ticket, `.work/reviews/<pr>/`) and return it.
+Write the report to `.work/` (the scratch path the brief names) and return it.
 
 ### 4. File the outcome
 
-In a reviewer sub-agent, stop here: the orchestrator files it.
-
-- **Reviewing a PR**: cited findings → `python3 tools/agents/ticket.py review <pr> changes --file .work/tickets/<n>/findings.md`. A clean result follows `docs/agents/steps/review.md`: `ticket.py review <pr> approved --head <sha> --file <evidence>`.
-- **Self-check**: act only on cited findings; smells stay advisory.
-- **Bugs outside the PR**: `python3 tools/agents/ticket.py new --title T --file <body> --from <pr>` on the bug template, never a comment.
+The caller files it: `docs/agents/steps/review.md` for a PR, `docs/agents/steps/build.md` step 6 for a self-check (act only on cited findings; smells stay advisory). A reviewer sub-agent stops after the report. File a bug outside the PR as a ticket, never a comment.
 
 ## Why separate sections
 
