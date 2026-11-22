@@ -62,4 +62,9 @@ if fcntl:
     fcntl.flock(_lock, fcntl.LOCK_EX)
 tempfile.tempdir = ROOT
 os.environ["TMPDIR"] = ROOT
-atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
+def _cleanup():
+    _lock.close()                                            # releases the flock; no ResourceWarning
+    shutil.rmtree(ROOT, ignore_errors=True)
+
+
+atexit.register(_cleanup)
