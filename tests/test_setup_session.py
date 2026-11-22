@@ -346,6 +346,9 @@ class SmokeBase(unittest.TestCase):
         git("init", "-q", "-b", "main", cwd=cls.base)
         git("config", "user.email", "t@example.com", cwd=cls.base)
         git("config", "user.name", "T", cwd=cls.base)
+        # No background gc or maintenance: setUp copies this repo while git could be repacking it.
+        git("config", "gc.auto", "0", cwd=cls.base)
+        git("config", "maintenance.auto", "false", cwd=cls.base)
         git("remote", "add", "origin", str(cls.origin), cwd=cls.base)
         subprocess.run([sys.executable, str(master / "template/tools/agents/setup.py"), "install", "--project",
                         str(cls.base)], cwd=cls.base, capture_output=True, text=True)   # its full check fails offline
