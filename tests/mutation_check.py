@@ -525,6 +525,8 @@ MUTATIONS += [
     ("verify_command calls a corrupt project.json unset", TL + "verify.py",
      "    return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")",
      "    try:\n        return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")\n    except ContractError:\n        return \"\""),
+    ("paid run accepts any Owner-prefixed line", TL + "decisions.py", "OWNER_LINE = re.compile(r'^Owner: \"(.*\\S.*)\"[ \\t]*$', re.M)", "OWNER_LINE = re.compile(r'^Owner\\b[^:\\n]*:[ \\t]*(\\S.*)$', re.M)"),
+    ("paid run accepts any unsigned comment", TL + "decisions.py", "APPROVED_COMMENT.match(c.get(\"body\") or \"\")", "True"),
     ("a detached relay drops --max-jobs 0", R, "if max_jobs is not None else []", "if max_jobs else []"),
 ]
 

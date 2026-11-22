@@ -10,7 +10,7 @@ from .model import (
     parse_signature, ticket_type,
 )
 from .github import read_file, report
-from .nextjob import answer_on_ticket, owner_answer_ok, owner_answered
+from .nextjob import answer_on_ticket, owner_answer_ok
 
 
 # Moves made only by their own commands, never by `set`.
@@ -137,15 +137,22 @@ def cmd_decide(ctx, a):
     return 0
 
 
+OWNER_LINE = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)         # the line ticket.py writes
+APPROVED_COMMENT = re.compile(r"\s*approved\b", re.I)
+
+
 def paid_run_approval(comments: list[dict]) -> str | None:
-    """Where the owner's approval sits: an orchestrator's Decided note that passes close's one-way
-    owner-answer test (the owner's words in an `Owner:` line, or an unsigned owner comment after it),
-    else an unsigned owner comment. None when neither."""
+    """Where the owner's approval sits: an orchestrator's Decided note with the exact `Owner: "<words>"`
+    line ticket.py writes (that passes close's one-way owner-answer test), else an unsigned owner
+    comment that starts with "Approved". None when neither: a comment that says anything else,
+    or a Decided note with no owner words, is no approval."""
     for c in reversed(keyword_comments(comments, KW_DECIDED, by="orchestrator")):
-        words = re.search(r"^Owner\b[^:\n]*:[ \t]*(\S.*)$", c["body"], re.M)
-        if owner_answer_ok(c.get("url") or "", comments, words.group(1) if words else None):
+        words = OWNER_LINE.search(c["body"])
+        if words and owner_answer_ok(c.get("url") or "", comments, words.group(1)):
             return "the Decided note above"
-    return "the owner's comment above" if owner_answered(comments) else None
+    owner = any(not parse_signature(c.get("body")) and APPROVED_COMMENT.match(c.get("body") or "")
+                for c in comments or [])
+    return "the owner's comment above" if owner else None
 
 
 def cmd_paid_run(ctx, a):
