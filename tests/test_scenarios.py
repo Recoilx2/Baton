@@ -2613,7 +2613,7 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(SystemExit, "2"):
             with redirect_stderr(StringIO()):
                 self.run_as(SIG_CC, "paid-run", str(n), "--owner", "ok", "--", "paid-job", project=project)
-        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner (this session): "run it once".'))
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner: "run it once"'))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
             run(sig=SIG_OC)
         self.g.dirty = " M tally/cli.py\n"
@@ -2647,7 +2647,7 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "no owner approval on it"):
             run(n)
         self.assertEqual(getattr(self.g, "paid_runs", []), [])
-        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner (this session): "run it once".'))
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner: "run it once"'))
         run(n)
         self.assertEqual(len(self.g.paid_runs), 1)
 
@@ -2664,6 +2664,21 @@ class DecisionDoorsAndReports(Sim):
         self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after the reviewer's note
         self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_only_a_quoted_owner_line_or_an_approved_comment_approves_a_paid_run(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        n = self.file_decision("one-way", tick=True)
+        run = lambda: self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
+        for text in ("Owner input: none needed", 'Owner: ""', "Owner:   ", "Owner: run it (unquoted)", "Asked the owner."):
+            self.cc("note", str(n), "--keyword", "Decided", "--file", self.file(text))
+            self.g.raw_comment(n, "No, don't run it")          # any unsigned comment after the note
+            with self.assertRaisesRegex(ticket.ContractError, "no owner approval on it"):
+                run()
+        self.assertEqual(getattr(self.g, "paid_runs", []), [])
+        self.g.raw_comment(n, "approved, one run")
+        run()
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
 
     def test_paid_run_on_the_owners_own_comment(self):
         self.plan()
