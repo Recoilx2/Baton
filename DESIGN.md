@@ -104,6 +104,15 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **ticket.py split into modules (2026-11-22, contract 6.14).** MINOR, no
+  behaviour change. The owner maintains Baton as a programmer, and one
+  3,300-line file was hard to read and change. `ticket.py` is now a 44-line
+  entry (still the only command the docs name) re-exporting the `ticketlib`
+  package: model, approval, github, verify, claims, batch, nextjob,
+  decisions, review, merge, tickets, reports, audit and cli, each under 700
+  lines, acyclic. Every one of the 153 functions and classes is identical to
+  before (AST-compared); 158 mutation targets were repointed and none
+  dropped. Sync ships the package (the manifest walks the template).
 - **Review gains a Proof section (2026-11-22, contract 6.13).** MINOR. The
   owner: review quality must improve. In the pilots the fresh reviewer
   approved tests that passed without the fix, and a bug "reproduction" that
