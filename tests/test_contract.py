@@ -262,6 +262,8 @@ class Comments(unittest.TestCase):
         self.assertEqual(ticket.identity_of(ticket.parse_signature(holder["body"])), "implementer#1")
         self.assertEqual(ticket.claim_window(cs), cs)
         self.assertEqual(ticket.claim_race_loser(cs, "implementer#2")[1], cs[0])
+        self.assertIsNone(ticket.claim_race_loser(cs, "implementer#1"),
+                          "the first claimant won; a later claim never makes it the loser")
         self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
         cs.append(comment("Claim released", first, "2026-11-13T11:00:00Z"))
         self.assertIsNone(ticket.active_claim(cs), "a release ends the window")
@@ -1176,6 +1178,18 @@ class NoGuessFixes(unittest.TestCase):
     def test_an_unreachable_reporter_and_missing_environment_go_to_the_owner(self):
         text = (TPL / "skills/bt-triage/EDGE-CASES.md").read_text()
         self.assertIn("don't file a bug ticket: move the issue to `needs-info`", text)
+
+
+class DocsNameRealScripts(unittest.TestCase):
+    """A doc that names a missing script sends every agent to a command that fails (mutation run, 6.11)."""
+
+    def test_every_tools_agents_script_named_in_the_docs_exists(self):
+        files = [*TPL.rglob("*.md"), *(MASTER / "setup").rglob("*.md"), MASTER / "README.md"]
+        named = {(f, m) for f in files for m in re.findall(r"tools/agents/([\w/.-]+?\.py)\b", f.read_text())}
+        self.assertTrue(named, "the docs name the scripts")
+        missing = sorted(f"{f.relative_to(MASTER)}: {m}" for f, m in named
+                         if not (TPL / "tools/agents" / m).is_file())
+        self.assertEqual(missing, [])
 
 
 class LocalMirror(unittest.TestCase):
