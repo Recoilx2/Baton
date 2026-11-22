@@ -5,17 +5,15 @@
    the orchestrator posts the verdict from a fresh reviewer sub-agent's findings).
 2. **Use a fresh reviewer sub-agent every time**, in single-session mode and in
    two-harness mode. The orchestrator never reviews in its own context: it
-   briefed the work, so it can't be the fresh check. Brief the reviewer (use
-   `roles.reviewer.agent_file` from `project.json` when set; otherwise name the
-   reviewer model and effort) with:
+   briefed the work, so it can't be the fresh check. Brief the reviewer (model
+   and effort as in `orchestrator.md`, Sub-agents) with:
    - the diff file, the ticket(s) or spec, and the base ref by name;
    - a scratch worktree of the PR head, where the reviewer reads the diff and
      runs the product code on its own inputs — the implementer's probes alone
      aren't evidence;
    - a scratch path for findings (`.work/tickets/<n>/findings.md`;
      `.work/reviews/<pr>/` for a batch or spec review with no single ticket).
-   - Paste the ticket's or spec's body into the brief; a sub-agent may not be
-     able to read GitHub.
+   - the ticket's or spec's body, pasted in;
 
    For a bug ticket, also paste the handoff's reproduce command. The reviewer
    runs `bt-code-review` inline — Standards, Spec, Fit and Proof, one after

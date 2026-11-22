@@ -8,8 +8,6 @@ Spin up a **background agent** to do the research, so you keep working while it 
 
 Its job:
 
-1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), not a secondary write-up of them. Follow every claim back to the source that owns it. Keep scratch notes and downloads in `.work/tickets/<n>/` for the research ticket `<n>`.
+1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), not a secondary write-up of them. Follow every claim back to the source that owns it.
 2. Write the findings to a single Markdown file, citing each claim's source.
 3. Commit it under `docs/research/`, and link it from the research ticket in a signed comment.
-
-When the findings are linked, the orchestrator closes the research ticket with `python3 tools/agents/ticket.py close <n> --reason completed --findings <link>`.

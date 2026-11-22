@@ -12,10 +12,10 @@ Blocked by: none or #<n>, #<n>
 <!-- Numbered. -->
 
 ## Owner decided
-<!-- Their answers from the grill, only theirs. -->
+<!-- Their answers from the grill, in their words, only theirs. -->
 
 ## Agent's calls
-<!-- Choices the agent made that the owner didn't, each marked as such. -->
+<!-- Choices the agent made that the owner didn't, each marked as such with why. Never list one as agreed. -->
 
 ## Approaches considered
 <!-- Two or three, each with why chosen or set aside. -->

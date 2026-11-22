@@ -8,7 +8,7 @@ description: "Scan a codebase for deepening opportunities (shallow modules worth
 
 Surface architectural friction and propose **deepening opportunities**: refactors that turn shallow modules into deep ones. The aim is testability and AI-navigability.
 
-This command ends by grilling the owner, so run it only once the owner has said go (`docs/agents/steps/architecture.md`): the orchestrator proposes it after a ship or enough merged tickets, or when friction shows, or the owner asks.
+Run it only once the owner has said go (`docs/agents/steps/architecture.md`).
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 

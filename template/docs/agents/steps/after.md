@@ -5,7 +5,9 @@ When a ticket merges, or before a session ends:
 1. When `next` says "Retro due" (after a spec ships), run `bt-retro` in a fresh
    sub-agent, not on every ticket merge. Each candidate rule is filed as a
    ticket (`Type: cleanup` for checks and wording; `Type: decision` if it
-   changes roles, merging, spending or who decides what). Nothing found → post
+   changes roles, merging, spending or who decides what), drafted in `.work/`,
+   linted, filed with `ticket.py new --from <n>`, naming the incident that
+   prompted it. Nothing found → post
    "retro: no candidates" with `ticket.py note <n> --keyword Retro --file <file>`.
    A candidate about Baton itself (not this project) goes to the master copy's
    issue tracker: `master_repo` in `.contract-manifest.json`; if that's null,

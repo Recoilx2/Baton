@@ -28,8 +28,7 @@ Every PR that needs an `Approved` is reviewed by a fresh reviewer sub-agent, in
 single-session mode and in two-harness mode alike. Never review in your own
 context: you briefed the work, so you can't be the fresh check. A batch run's
 ticket PRs are the exception: the implementer merges them unreviewed, and the
-batch PR is the one reviewed. Use `roles.reviewer.agent_file` from
-`project.json` when set; otherwise name the reviewer model and effort. The
+batch PR is the one reviewed. The
 brief, the return format and the ruling are in `steps/review.md`.
 
 ## Sub-agents
@@ -63,8 +62,7 @@ Never run a relay for the orchestrator: you are interactive only.
   next` and `status`: handoffs, PRs, the `Batch report`) and
   `relay.py status` (one line per relay). **Never read relay logs in normal
   running.**
-- A relay halt (exit 3, one notification line with the log path) is a stuck
-  halt: hand a fresh diagnosis sub-agent the log path (`relay.py log --tail
+- A relay halt (exit 3, one notification line with the log path) needs a diagnosis: hand a fresh diagnosis sub-agent the log path (`relay.py log --tail
   100`) and report its 200-word diagnosis (the four answers in
   `steps/failure-ladder.md`) to the owner.
 - `relay.py stop --all` when the spec ships or the owner says stop.
@@ -78,7 +76,7 @@ Only for:
 - owner decisions (below);
 - merges into `main`;
 - paid runs;
-- stuck halts.
+- stuck tickets.
 
 Everything else appears in reports afterwards.
 
@@ -117,5 +115,5 @@ Everything else appears in reports afterwards.
   (baton), bumped MINOR or MAJOR; project-specific rules go in
   `docs/agents/project.md`. After each ship or batch, propose deleting rules that never
   fire.
-- Relay the implementer's stuck halts to the owner. When the owner answers a
-  decision or a halt: `steps/decisions.md`.
+- Relay the implementer's stuck tickets to the owner. When the owner answers a
+  decision or a stuck ticket: `steps/decisions.md`.

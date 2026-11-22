@@ -233,7 +233,7 @@ MUTATIONS = [
     ("install doesn't set the Claude PATH", S, "    ensure_claude_path(proj, rep, True)\n", "    pass\n"),
     ("check writes settings without --fix", S, "    if fix:\n        ensure_claude_path(root, rep, fix=True)", "    if True:\n        ensure_claude_path(root, rep, fix=True)"),
     ("bt-work drops the session-start check", "template/skills/bt-work/SKILL.md", "**Both roles:** run `python3 tools/agents/setup.py check --quick`", "**Both roles:** run `python3 tools/agents/ticket.py status`"),
-    ("README claims the hook alone guards Claude Code", "README.md", "- **The guard works through PATH, in any harness, with no hooks.**", "- **The guard is active in Claude Code** through a PreToolUse hook."),
+    ("README claims the hook alone guards Claude Code", "README.md", "through PATH, with no hooks.", "through a PreToolUse hook. The guard is active in Claude Code."),
     ("project.md omits the Claude PATH route", "template/docs/agents/project.md", "in `.claude/settings.local.json` (machine-local", "in `.claude/settings.json` (machine-local"),
     ("next never prompts batch end", TL + "nextjob.py", "    if job:                                             # ends the batch", "    if False:                                           # ends the batch"),
     ("batch end prompted by an older report", TL + "nextjob.py", 'reported = any(c["createdAt"] > started for c in reports)', "reported = bool(reports)"),

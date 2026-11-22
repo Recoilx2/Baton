@@ -5,19 +5,16 @@ description: Set Baton up in a project, or re-run setup when the harness lineup 
 
 # Baton setup
 
-Read by the **setup session**: a throwaway conversation in any coding CLI,
-including one nobody has profiled yet. Any agent can read a file, even where
-its CLI has no skills support. You are not the orchestrator yet. Work from the
-project's root; report with `docs/agents/templates/report.md` after install.
+Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
 ## 1. Survey the machine
 
 Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` first. It is
 read-only: one `OK`, `MISSING` or `WARN` line per item, with the platform package
-manager's install hint. It installs nothing. Shape the questions below by what
+manager's install hint. Shape the questions by what
 it found, and ask before any machine-wide install. Keep the findings for the
 report's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
-remote exists (`git remote get-url origin`); the survey reports both. If either
+remote exists; the survey reports both. If either
 is missing, stop and ask the owner.
 
 ## 2. Ask the owner one round of questions
@@ -35,9 +32,12 @@ Ask everything at once, each question with a recommended answer:
    It may be the same CLI as the orchestrator. Recommend one session unless
    they want parallel roles.
 4. **Roles:** for orchestrator, implementer and reviewer, which harness, model
-   and effort? Recommend a strong model for orchestrator and reviewer, and a
-   capable coding model at high effort for the implementer. `default` is fine
-   where effort is unknown.
+   and effort? Choose from the harnesses the owner already uses. Recommend a
+   strong model for orchestrator and reviewer, and a capable coding model at
+   high effort for the implementer. Put the reviewer on a different model from the
+   implementer, a different family where available. `default` is fine where
+   effort is unknown. The owner can change roles, models and effort later in
+   `docs/agents/project.json`; say so.
 5. **Extras:** which of RTK, Serena, Context7, DeepWiki and Playwright, for which
    roles? Recommend none unless they ask.
 
@@ -63,9 +63,7 @@ change, and carry the move out as a cleanup ticket breakdown.
 For each harness a role uses, establish and test every fact below. Quote command
 output as evidence; mark each fact `[verified: <command>]` or `[unverified]`.
 Method: the CLI's `--help`, its docs on disk or online, then real trivial runs.
-Start from `harnesses/<name>.md` in the master copy if it exists: it is a head
-start, not a requirement: re-check every fact it states, because a cached fact
-can be stale. Write a new or updated profile back in its own worktree of the
+Start from `harnesses/<name>.md` in the master copy if it exists: a head start, not a requirement. Re-check every fact it states. Write a new or updated profile back in its own worktree of the
 master copy (`git -C <path-to-baton> worktree add <dir> -b profile/<harness>-<date>`),
 commit there and open a PR; the owner's own checkout stays on its branch.
 
@@ -80,7 +78,7 @@ reset it names before the next call.
 3. **Effort:** how to set it and which values that model accepts. If it can't
    be set, effort is `default`.
 4. **Sub-agents:** how they get their own model and effort. Find their agent
-   definition files: where they live and their format.
+   definition files.
 5. **Model that ran:** how to confirm it from a run's output.
 6. **Guard:** how `tools/agents/guard` goes first on PATH. It holds both the
    `gh` and `git` shims; prove both resolve to it.
@@ -89,7 +87,7 @@ reset it names before the next call.
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
    tools/agents/setup.py check`, `git`, the verify command, `gh pr create` and `gh pr edit`;
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
-   project's language tooling and run command (bug repros). An extra or MCP server that can run shell
+   project's language tooling and run command. An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that
    list: deny that tool for every role, or leave the extra off, and prove the
    denial in the smoke test.
@@ -133,8 +131,9 @@ reset it names before the next call.
 - Enable chosen extras with `python3 tools/agents/setup.py extras enable <Extra>
   [--roles a,b]` in project-scope config only. Nothing goes global without the
   owner's OK; say so in the report. The Context7 key stays outside the repo.
-- Offer CI to the owner (recommended): a `pull_request` workflow runs verify on
-  every PR, so the remote run is independent proof. If they accept, run
+- If the project has no CI, offer CI to the owner (recommended): a minimal
+  `pull_request` workflow runs verify on every PR, an independent proof the
+  coding agent cannot fake. If they accept, run
   `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
   step>"` for language setup (for example `actions/setup-python` pinned to a
   commit SHA), then commit the workflow.

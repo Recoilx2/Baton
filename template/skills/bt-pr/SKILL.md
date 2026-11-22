@@ -4,13 +4,9 @@ description: "Write and open a pull request body from docs/agents/templates/pr.m
 ---
 <!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md (computedHash a66195583d0f), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: Evidence now pastes the command and trimmed real output, red then green, including the revert-and-fail run from build.md, because pseudocode cannot prove a test ran. -->
 
-Write the PR body to `.work/tickets/<n>/pr.md` from `docs/agents/templates/pr.md`:
+Write the PR body on `docs/agents/templates/pr.md`, keeping its header lines and signature:
 
 ```markdown
-Closes #<n>
-Part of #<parent>
-Probes: <command> <green|red + reason>
-
 ## Summary
 
 <diagram, diff-sketch, or tree>
@@ -29,26 +25,9 @@ Probes: <command> <green|red + reason>
 **Blast Radius:** <one-word description>
 
 <optional: potential ramifications of merge>
-
-— <role>
 ```
-
-Then check it and open the PR, based on the branch the ticket was cut from:
-
-```bash
-python3 tools/agents/ticket.py lint pr .work/tickets/<n>/pr.md
-gh pr create --base <base> --title "<title>" --body-file .work/tickets/<n>/pr.md
-```
-
-Fix every problem `lint` reports before opening.
-
-## Sections
 
 Skip all preambles and keep prose brief. Use the project's domain language from `GLOSSARY.md`.
-
-### Closes, Part of, Probes
-
-`Closes #<n>` names the ticket; `Part of #<parent>` its parent. The `Probes:` line names the command you ran and its result: `green`, or `red` plus the reason. It becomes the merge commit's body.
 
 ### Summary
 
@@ -171,9 +150,7 @@ You may use one of these, you may use several, it is unlikely you will use all o
 
 ### Evidence
 
-Concrete evidence that the change works: **paste the command and the trimmed real output, red then green** — the failing run before the fix, then the same command passing after it. Trim to the lines that carry the signal; don't retype, invent or turn the output into pseudocode. For a bug fix, revert the fix, watch the test fail, restore it (`docs/agents/steps/build.md` step 5), and paste both runs here. For a long suite, the `job.py wait` receipt line is the green output. "Tests are green" alone isn't evidence.
-
-It lives here, in the PR body (a signed comment for long output), not committed to the repo, unless `docs/agents/project.json` sets `evidence_dir`.
+Concrete evidence that the change works: **paste the command and the trimmed real output, red then green** — the failing run before the fix, then the same command passing after it. Trim to the lines that carry the signal; don't retype, invent or turn the output into pseudocode. For a bug fix, paste the failing run from before the fix. For a long suite, the `job.py wait` receipt line is the green output. "Tests are green" alone isn't evidence.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 
@@ -184,7 +161,3 @@ Execution-based evidence is A-tier: a command and its real output, not a descrip
 Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
 
 The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
-
-### Signature
-
-End with the signature line `— <role>`, as its last line.
