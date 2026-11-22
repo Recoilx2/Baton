@@ -11,19 +11,19 @@ import mirror
 from .model import (
     ContractError, KW_BATCH_END, KW_CLAIMED, KW_DECIDED, KW_HANDOFF, KW_LANDED, OWNER_STATES,
     active_batch, active_claim, blocked_by_line, door_field, first_line, handoff_fields,
-    hours_since, identity_of, keyword_comments, label_names, now, parent_of, parse_signature,
-    status_of, strip_comments, ticket_type, to_time,
+    hours_since, identity_of, keyword_comments, label_names, now, parent_of, parse_duration,
+    parse_signature, status_of, strip_comments, ticket_type, to_time,
 )
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
-from .nextjob import comments_truncated, idle_note, latest_update, next_job, parse_duration
+from .nextjob import comments_truncated, idle_note, latest_update, next_job
 
 
 def cmd_next(ctx, a):
     """Print the job that is this role's turn; print nothing if none. Read-only.
     With --wait, poll until one appears or the time is up. A poll is one cheap
     call; the full check runs again only when something in the repo changed."""
-    deadline = now() + dt.timedelta(seconds=parse_duration(a.wait)) if a.wait else None
+    deadline = now() + dt.timedelta(seconds=parse_duration(a.wait, "--wait")) if a.wait else None
     seen, checked, info = None, False, {}
     while True:
         stamp = latest_update(ctx) if deadline else None

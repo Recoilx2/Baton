@@ -51,12 +51,26 @@ class Runner:
         return subprocess.run(args, cwd=self.cwd, capture_output=True).returncode == 0
 
 
+def read_config(root: Path, name: str, required: bool = False) -> dict:
+    """docs/agents/<name> as a JSON object. A missing optional file is {}; a file that is there but
+    unreadable or not an object is a refusal naming it, never a traceback."""
+    path, shown = root / "docs/agents" / name, f"docs/agents/{name}"
+    if not path.exists() and not required:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:                  # UnicodeDecodeError is a ValueError
+        raise ContractError(f"{shown} can't be read as JSON ({e}); fix the file")
+    if not isinstance(data, dict):
+        raise ContractError(f"{shown} isn't a JSON object; fix the file")
+    return data
+
+
 class Ctx:
     def __init__(self, root: Path, runner: Runner, sig: str | None):
         self.root, self.r, self.sig = root, runner, sig
-        self.labels = json.loads((root / "docs/agents/labels.json").read_text())
-        pj = root / "docs/agents/project.json"
-        self.project = json.loads(pj.read_text()) if pj.exists() else {}
+        self.labels = read_config(root, "labels.json", required=True)
+        self.project = read_config(root, "project.json")
 
     # identity -------------------------------------------------------------
     def need_sig(self) -> str:
@@ -67,10 +81,6 @@ class Ctx:
                                 'optionally tagged: implementer#2) or AGENT_SIGNATURE; '
                                 'e.g. --as implementer#2, written as — implementer#2')
         return sig
-
-    def harness(self) -> str:
-        """Who is acting, for "same actor?" checks: the role."""
-        return role_of(self.need_sig())
 
     def role(self) -> str:
         return role_of(self.need_sig())
@@ -236,7 +246,18 @@ class Ctx:
 def read_file(path: str | None) -> str:
     if not path:
         return ""
-    return sys.stdin.read() if path == "-" else Path(path).read_text()
+    if path == "-":
+        return sys.stdin.read()
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ContractError(f"--file '{path}' doesn't exist")
+    except IsADirectoryError:
+        raise ContractError(f"--file '{path}' is a directory, not a file")
+    except UnicodeDecodeError:
+        raise ContractError(f"--file '{path}' isn't UTF-8 text")
+    except OSError as e:
+        raise ContractError(f"--file '{path}' can't be read: {e.strerror or e}")
 
 
 def report(problems: list[str], what: str):

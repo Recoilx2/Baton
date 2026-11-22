@@ -492,6 +492,14 @@ def keyword_comments(comments: list[dict], keyword: str, by: str | None = None) 
     return sorted(out, key=lambda c: c.get("createdAt", ""))
 
 
+def parse_duration(text, what: str = "a duration") -> float:
+    """Seconds from 90s, 30m, 4h or plain seconds; the one parser for ticket.py, job.py and relay.py."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([smh]?)", str(text).strip())
+    if not m:
+        raise ContractError(f"{what} must look like 90s, 30m, 4h or plain seconds, got '{text}'")
+    return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
 def field(body: str, name: str) -> str | None:
     m = re.search(rf"^{re.escape(name)}:\s*(\S+)", body or "", re.M)
     return m.group(1) if m else None

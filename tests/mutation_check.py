@@ -2,7 +2,7 @@
 
 Copies the master folder to a temp directory, makes one deliberate break at a
 time in the copy, runs the full suite there, and reports every break the
-suite failed to catch. Run: python3 tests/mutation_check.py [-j N] (exit 1 if any survive;
+suite failed to catch. Run: python3 tests/mutation_check.py [-j N] [--only TEXT] (exit 1 if any survive;
 mutants run N at a time, default CPU count minus one).
 Nothing in the real master copy is changed.
 """
@@ -89,7 +89,7 @@ MUTATIONS = [
     ("next offers claimed tickets", TL + "nextjob.py", "            if st(i) != \"ready-for-agent\" or is_wayfinder(i[\"labels\"])", "            if st(i) not in (\"ready-for-agent\", \"in-progress\") or is_wayfinder(i[\"labels\"])"),
     ("next offers blocked tickets", TL + "nextjob.py", "            if not ctx.open_blockers(i):", "            if True:"),
     ("next misses the owner's reply", TL + "nextjob.py", "        if st(i) in OWNER_STATES and owner_answered(i[\"comments\"]):", "        if False:"),
-    ("integration PR merges without a Cleanup note", TL + "merge.py", "        if not done and head.startswith(\"spec/\") and spec and not keyword_comments(",
+    ("integration PR merges without a Cleanup note", TL + "merge.py", "        if head.startswith(\"spec/\") and spec and not keyword_comments(",
      "        if False and head.startswith(\"spec/\") and spec and not keyword_comments("),
     ("anyone posts a Cleanup note", TL + "model.py", "KW_CLEANUP: \"orchestrator\", KW_SURVEY", "KW_CLEANUP: \"any\", KW_SURVEY"),
     ("guard allows keyword comments", G, "        if first in KEYWORDS:", "        if False:"),
@@ -365,7 +365,7 @@ MUTATIONS = [
     ("session killed at its limit counts as success", R, "        return 124\n", "        return 0\n"),
     ("limit not passed to the detached relay", R, '"--every", str(a.every),\n                "--limit", a.limit]', '"--every", str(a.every)]'),
     ("session limit default changed", R, 'SESSION_LIMIT = "8h"', 'SESSION_LIMIT = "2h"'),
-    ("owner review gate ignores approval", TL + "approval.py", "    return matched, manifests, bool(owner_approval(pr, pr_head_time(ctx, pr)))", "    return matched, manifests, True"),
+    ("owner review gate ignores approval", TL + "approval.py", "    return matched, manifests, bool(owner_approval(pr))", "    return matched, manifests, True"),
     ("decision door not required", TL + "model.py", "        door = door_field(text)\n", "        door = door_field(text) or \"two-way\"\n"),
     ("two-way door with one-way ticks allowed", TL + "model.py", "        if ticks and door == \"two-way\":", "        if False:"),
     ("bug handoff skips red proof", TL + "claims.py", "        if ticket_type(issue[\"body\"]) == \"bug\" and not no_red:", "        if False:"),
@@ -466,7 +466,7 @@ MUTATIONS += [
     ("a MAJOR sync skips the go-ahead", TL + "merge.py", "if hM == bM and hm > bm else", "if hm != bm or hM != bM else"),
     ("any setup PR counts as a sync", TL + "merge.py", 'if not head.startswith(SETUP_PREFIX + "sync-"):\n        return ""', 'if not head.startswith(SETUP_PREFIX):\n        return ""'),
     ("an answer from another ticket counts", TL + "decisions.py", "            if not answer_on_ticket(a.answer, issue[\"comments\"]):", "            if False:"),
-    ("a paid run needs no approval", TL + "decisions.py", "    if not (decided or owner_answered(issue[\"comments\"])):", "    if False:"),
+    ("a paid run needs no approval", TL + "decisions.py", "    if not approval:", "    if False:"),
     ("a paid-run approval is reusable", TL + "decisions.py", "    if keyword_comments(issue[\"comments\"], KW_PAID_RUN):", "    if False:"),
     ("a paid run in a dirty worktree", TL + "decisions.py", "    if dirty:\n        raise ContractError(\"the worktree has changes", "    if False:\n        raise ContractError(\"the worktree has changes"),
     ("the paid run bypasses the guard", TL + "decisions.py", '"TICKET_CONTRACT_CALL": "0"', '"TICKET_CONTRACT_CALL": "1"'),
@@ -484,19 +484,70 @@ MUTATIONS += [
 ]
 
 
+# Contract 6.16: paid-run approval, the resume path's gates, server-timed owner approval, guard holes.
+MUTATIONS += [
+    ("a paid run on a closed decision", TL + "decisions.py",
+     "    if issue[\"state\"] != \"OPEN\":\n        raise ContractError(f\"#{a.number} isn't open: a decision",
+     "    if False:\n        raise ContractError(f\"#{a.number} isn't open: a decision"),
+    ("any Decided note is the owner's approval", TL + "decisions.py",
+     "        if owner_answer_ok(c.get(\"url\") or \"\", comments, words.group(1) if words else None):",
+     "        if True:"),
+    ("the resume path skips the approval", TL + "merge.py",
+     "        if not valid_approval(pr, author_may_approve=author_may):",
+     "        if not done and not valid_approval(pr, author_may_approve=author_may):"),
+    ("the resume path skips the owner gate", TL + "merge.py",
+     "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved:",
+     "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved and not done:"),
+    ("the resume path skips the receipt", TL + "merge.py",
+     "        if not passing_receipt(ctx.root, pr[\"headRefOid\"]):\n            raise ContractError(f\"PR #{a.number} was merged",
+     "        if False:\n            raise ContractError(f\"PR #{a.number} was merged"),
+    ("an owner comment needn't follow the reviewer's note", TL + "approval.py",
+     "c[\"createdAt\"] <= reviewed[\"createdAt\"]", "False"),
+    ("an owner comment counts with no reviewer note", TL + "approval.py", "if not reviewed or c[", "if c["),
+    ("guard allows raw merges and file writes", G,
+     "\n                            r\"|/merges/?$|/merge-upstream/?$|/contents/\")", ")"),
+    ("guard allows mergeBranch and createCommitOnBranch", G, "r\"mergeBranch|createCommitOnBranch)\\b\")", "r\"deleteRef)\\b\")"),
+    ("guard lets uninspectable comment bodies through", G,
+     "        if body is None:\n            return (\"the comment body can't be inspected",
+     "        if False:\n            return (\"the comment body can't be inspected"),
+    ("guard ignores --input comment bodies", G,
+     "    for path in _input_paths(args):\n        text = _read_text(path)\n        try:",
+     "    for path in []:\n        text = _read_text(path)\n        try:"),
+    ("guard ignores GraphQL addComment", G,
+     "    if not any(t and GRAPHQL_COMMENT.search(t) for t in texts):\n        return []",
+     "    if True:\n        return []"),
+    ("guard status labels are case-sensitive", G,
+     "found |= {label.strip().lower() for label in args[i + 1].split(\",\")}",
+     "found |= {label.strip() for label in args[i + 1].split(\",\")}"),
+    ("a missing --file crashes", TL + "github.py",
+     "    except FileNotFoundError:\n        raise ContractError(f\"--file '{path}' doesn't exist\")",
+     "    except FileNotFoundError:\n        raise"),
+    ("a malformed project.json crashes Ctx", TL + "github.py",
+     "    except (OSError, ValueError) as e:                  # UnicodeDecodeError is a ValueError",
+     "    except OSError as e:"),
+    ("job.py calls a corrupt project.json unset", J,
+     "        raise JobError(f\"docs/agents/project.json isn't valid JSON ({e}); fix the file\")",
+     "        return {}"),
+    ("a detached relay drops --max-jobs 0", R, "if max_jobs is not None else []", "if max_jobs else []"),
+]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                     help="mutants to run at once (default: CPU count minus one)")
-    jobs = max(1, ap.parse_args(argv).jobs)
+    ap.add_argument("--only", help="run only the breaks whose name contains this text")
+    args = ap.parse_args(argv)
+    jobs = max(1, args.jobs)
+    todo = [m for m in MUTATIONS if not args.only or args.only.lower() in m[0].lower()]
     survivors = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         # map yields in MUTATIONS order, so output and the summary are deterministic whatever finishes first
-        for (line, caught), m in zip(pool.map(run_mutant, MUTATIONS), MUTATIONS):
+        for (line, caught), m in zip(pool.map(run_mutant, todo), todo):
             print(line, flush=True)
             if not caught:
                 survivors.append(m[0])
-    print(f"\n{len(MUTATIONS) - len(survivors)} of {len(MUTATIONS)} breaks caught")
+    print(f"\n{len(todo) - len(survivors)} of {len(todo)} breaks caught")
     for name in survivors:
         print(f"MISSED: {name}")
     return 1 if survivors else 0
