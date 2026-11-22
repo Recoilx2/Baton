@@ -104,6 +104,13 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Two mutation gaps closed (2026-11-22, contract 6.15).** MINOR, tests
+  only. The full mutation run on 6.11 caught 343 of 345. The first
+  claimant in a claim race was never checked to win, so a version that
+  counted later claims too still passed. And nothing checked that the
+  scripts the docs name exist, so `run.py` in place of `job.py` went
+  unnoticed. A test now checks every `tools/agents/*.py` named in a doc
+  exists.
 - **ticket.py split into modules (2026-11-22, contract 6.14).** MINOR, no
   behaviour change. The owner maintains Baton as a programmer, and one
   3,300-line file was hard to read and change. `ticket.py` is now a 44-line
