@@ -17,8 +17,10 @@
    - Paste the ticket's or spec's body into the brief; a sub-agent may not be
      able to read GitHub.
 
-   The reviewer runs `bt-code-review` inline — Standards, Spec and Fit, one
-   after the other — and returns 200 words or fewer, with verify as one line.
+   For a bug ticket, also paste the handoff's reproduce command. The reviewer
+   runs `bt-code-review` inline — Standards, Spec, Fit and Proof, one after
+   the other — and returns 200 words or fewer, with verify and the
+   `Revert check:` line as one line each.
    It runs no `gh` or `ticket.py` writes and posts nothing. You rule on its
    findings and post the review with `ticket.py`. If this harness has no
    sub-agents, give the same brief to a fresh session with no memory of the
@@ -30,7 +32,8 @@
    everything is Critical). Minor and advisory findings go in the review
    comment under `Carried forward` and on to the ship review.
 5. Outcome:
-   - **Clean** → `ticket.py review <pr> approved --head <sha> --file <evidence>`,
+   - **Clean** → `ticket.py review <pr> approved --head <sha> --file <evidence>`
+     (the evidence carries the reviewer's `Revert check:` line),
      where `<sha>` is the commit the reviewer actually read (`git rev-parse
      HEAD` in the scratch worktree; a prefix of 7+ characters is fine). It
      records the head commit you approved and refuses if the PR head moved

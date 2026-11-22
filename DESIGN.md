@@ -104,6 +104,19 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Review gains a Proof section (2026-11-22, contract 6.13).** MINOR. The
+  owner: review quality must improve. In the pilots the fresh reviewer
+  approved tests that passed without the fix, and a bug "reproduction" that
+  mocked the fault it claimed to fix; one probe through a pipe would have
+  shown the regression the guess-fix caused. Standards, Spec and Fit judge
+  the code against something; none asked whether the evidence proves
+  anything. Proof does, with things a model can run rather than judge
+  (adapted from obra/superpowers' testing anti-patterns): a revert check
+  (base source, new tests, they must fail), a mock audit (a mock of the code
+  under test, or of the very fault being fixed, proves nothing), the bug's
+  reproduction run through the real path, boundary probes, test-only code.
+  `review approved` refuses evidence without the `Revert check:` line, so
+  the check can't be skipped silently.
 - **A harness binary can be globbed (2026-11-22, contract 6.12).** MINOR.
   Claude Code installed only as the VS Code extension has its binary in a
   folder named for the version; baton-blind pinned 2.1.326 while 2.1.330 was

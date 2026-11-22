@@ -35,7 +35,7 @@ With no sub-agents available, build the frontier tickets one at a time in your o
 3. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Create ticket worktrees only with `ticket.py worktree`; don't also turn on the harness's own worktree isolation for implementers. Each implementer subagent:
    - claims the ticket with `python3 tools/agents/ticket.py claim <n>`, which prints the branch name;
    - creates its worktree with `python3 tools/agents/ticket.py worktree <branch> --create --base <target>`, confirms it contains the target's latest commit before starting, and if not merges it in (`git merge origin/<target>`; never reset a branch that has pushed commits);
-   - builds it by `docs/agents/steps/build.md` steps 2–10, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), commit, then self-check by running `bt-code-review`'s three sections in a fresh sub-agent when the harness allows one, inline otherwise (as `build.md` says), then verify, then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
+   - builds it by `docs/agents/steps/build.md` steps 2–10, based on the target: clean baseline, `bt-implement` (which uses `bt-tdd`), commit, then self-check by running `bt-code-review`'s four sections in a fresh sub-agent when the harness allows one, inline otherwise (as `build.md` says), then verify, then one PR into the target written with `bt-pr`, proof of each acceptance criterion, then a `done` handoff;
    - keeps its notes and temp files in `.work/tickets/<n>/`;
    - follows `docs/agents/steps/failure-ladder.md` on an unexpected failure.
 
