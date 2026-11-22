@@ -1438,6 +1438,14 @@ class MaintainingNumbers(unittest.TestCase):
                 self.assertIn(e, table, "MAINTAINING.md word counts are stale; recompute them")
 
 
+class MutationTargets(unittest.TestCase):
+    def test_every_break_finds_its_target_text_once(self):
+        import mutation_check
+        for name, rel, old, _new in mutation_check.MUTATIONS:
+            with self.subTest(name=name):
+                self.assertEqual((MASTER / rel).read_text().count(old), 1, "fix the mutation's target text")
+
+
 class TestHygiene(unittest.TestCase):
     """Tests leave nothing in the system temp dir, even when a run is killed."""
 
@@ -2877,7 +2885,7 @@ class GuardAllowlist(unittest.TestCase):
 
     def test_the_reviewers_probe_cases_are_refused(self):
         (self.tmp / "q.json").write_text(r'{"query":"mutation{\u0061ddComment(input:{}){clientMutationId}}"}')
-        (self.tmp / "esc.json").write_text(r'{"query":"\u006dutation{addComment(input:{}){clientMutationId}}"}')
+        (self.tmp / "esc.json").write_text(r'{"query":"\u006dutation{addComment(input:{}){subject{id}}}"}')
         (self.tmp / "lab.json").write_text(r'{"query":"mutation{updateIssue(input:{id:\"I\",labelIds:[\"L\"]}){clientMutationId}}"}')
         cases = [
             ["api", "/graphql", "-f", 'query=mutation{addComment(input:{subjectId:"X",body:"Approved"}){clientMutationId}}'],
