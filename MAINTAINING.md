@@ -20,6 +20,18 @@ the suite when it goes stale:
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
 
+## Where the code lives
+
+`template/tools/agents/ticket.py` is the entry point (`python3 tools/agents/ticket.py <command>`). It re-exports everything from the `ticketlib/` package next to it, so tests and `relay.py` still say `ticket.X`. Modules, bottom to top (each imports only from those above):
+
+- `model.py`: constants, keywords, parsing, signatures, lint, labels; `approval.py`: approval and owner-gate checks.
+- `github.py`: `Runner`, `Ctx`, gh access; `verify.py`: verify receipts and the merge proof.
+- `claims.py`: claim, handoff, tried, release; `batch.py`: batches, integration, small-fixes; `nextjob.py`: what `next` offers (owner answers, due housekeeping).
+- `decisions.py`: set, close, decide, paid-run; `review.py`; `merge.py`: merge, base merge, failing checks.
+- `tickets.py`: lint, new, quick, check, block, note, labels, worktree, sync; `reports.py`: next, status, report, stale; `audit.py`; `cli.py`: parser and `main`.
+
+A function looks names up in its own module, so a test that patches a name patches it where it is used. `mutation_check.py` targets the module the code sits in.
+
 ## Changing the rules
 
 1. Edit `template/`.

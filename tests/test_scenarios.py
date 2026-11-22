@@ -22,6 +22,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, mirror, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
+reports = sys.modules["ticketlib.reports"]   # cmd_next looks next_job and latest_update up here
+
 PROJECT = {"main_branch": "main",
            "review_rounds": 2, "job_limit": "2h", "ladders_per_ticket": 2,
            "verify_command": "pytest -q"}
@@ -114,11 +116,18 @@ class Sim(unittest.TestCase):
         self.g = FakeGitHub()
         self.project = PROJECT
         self.tmp = Path(tempfile.mkdtemp())
-        self._now = ticket.now
-        ticket.now = lambda: self.g.now
+        # `now` is looked up in each ticketlib module that calls it (and ticket re-exports it)
+        self._now = {m: m.now for m in self.now_modules()}
+        for m in self._now:
+            m.now = lambda: self.g.now
+
+    @staticmethod
+    def now_modules():
+        return [ticket] + [m for k, m in sys.modules.items() if k.startswith("ticketlib.") and hasattr(m, "now")]
 
     def tearDown(self):
-        ticket.now = self._now
+        for m, f in self._now.items():
+            m.now = f
 
     def file(self, text: str) -> str:
         p = self.tmp / f"f{len(list(self.tmp.iterdir()))}.md"
@@ -1315,7 +1324,7 @@ class NextLoops(Sim):
     # idle checks: one cheap call per poll, a full check only when the repo changed
     def waiting(self, on_sleep=None, wait="90s", role="implementer"):
         calls, sleeps = [], []
-        real_job, real_sleep = ticket.next_job, ticket.time.sleep
+        real_job, real_sleep = reports.next_job, ticket.time.sleep
 
         def counting(ctx, r, info=None):
             calls.append(1)
@@ -1327,12 +1336,12 @@ class NextLoops(Sim):
             if on_sleep and len(sleeps) == 1:
                 on_sleep()
 
-        ticket.next_job, ticket.time.sleep = counting, fake_sleep
+        reports.next_job, ticket.time.sleep = counting, fake_sleep
         try:
             self.g.probes = 0
             self.next_err(SIG_OC, role, "--wait", wait, "--every", "30")
         finally:
-            ticket.next_job, ticket.time.sleep = real_job, real_sleep
+            reports.next_job, ticket.time.sleep = real_job, real_sleep
         return len(calls), len(sleeps)
 
     def spec_only(self):
@@ -1393,12 +1402,12 @@ class NextLoops(Sim):
 
     def test_an_unreadable_probe_falls_back_to_full_checks(self):
         self.spec_only()
-        real = ticket.latest_update
-        ticket.latest_update = lambda ctx: None
+        real = reports.latest_update
+        reports.latest_update = lambda ctx: None
         try:
             full, slept = self.waiting()
         finally:
-            ticket.latest_update = real
+            reports.latest_update = real
         self.assertEqual((full, slept), (4, 3))
 
 
