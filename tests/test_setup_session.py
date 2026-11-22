@@ -22,7 +22,7 @@ from unittest import mock
 
 MASTER = Path(__file__).resolve().parents[1]
 TPL = MASTER / "template"
-SKILL = MASTER / "setup/SKILL.md"
+SKILL = MASTER / "skills/bt-setup/SKILL.md"
 
 
 def load(name, path):
@@ -895,13 +895,13 @@ class Docs(unittest.TestCase):
 
     def test_readme_setup_is_a_throwaway_session_then_a_fresh_orchestrator(self):
         readme = (MASTER / "README.md").read_text()
-        on = readme[readme.index("## Turn it on"):readme.index("## Using it day to day")]
+        on = readme[readme.index("## What setup does"):readme.index("## The loop")]
         self.assertIn("setup session", on)
         self.assertIn("throwaway", on)
-        self.assertIn("fresh session as orchestrator", on)
+        self.assertIn("fresh session as orchestrator", " ".join(on.split()))
         maint = (MASTER / "MAINTAINING.md").read_text()
         sec = maint[maint.index("## Setting up a project"):maint.index("## What's in a project")]
-        self.assertIn("setup/SKILL.md", sec)
+        self.assertIn("skills/bt-setup/SKILL.md", sec)
         self.assertNotIn("1. **Survey", sec, "the procedure now lives in the skill")
 
     def test_readme_stale_bits_are_fixed(self):
@@ -912,9 +912,8 @@ class Docs(unittest.TestCase):
         self.assertEqual(readme.count("ticket.py --dry-run"), 1)
         self.assertNotIn('AGENT_SIGNATURE="orchestrator ·', readme, "signatures are role-only")
         self.assertIn("AGENT_SIGNATURE=orchestrator claude", readme)
-        on = readme[readme.index("## Turn it on"):readme.index("## Using it day to day")]
+        on = readme[readme.index("## What setup does"):readme.index("## The loop")]
         self.assertEqual(" ".join(on.split()).count("In an existing repo"), 1, "the wording appears once")
-        self.assertIn("Read <path-to-baton>/setup/SKILL.md and set this project up.", on)
         maint = (MASTER / "MAINTAINING.md").read_text()
         self.assertIn("Baton calls no outside skills", " ".join(maint.split()))
         self.assertIn("bt-wait-what", maint)
@@ -1162,6 +1161,33 @@ class Survey(unittest.TestCase):
         self.assertIn("**Machine:**", (TPL / "docs/agents/templates/report.md").read_text())
 
 
+class InstallRoutes(unittest.TestCase):
+    """Setup is one skill under skills/, reachable by the skills CLI or by naming the file."""
+
+    def test_the_repo_has_one_top_level_skill_and_no_setup_folder(self):
+        self.assertEqual(sorted(p.name for p in (MASTER / "skills").iterdir()), ["bt-setup"])
+        self.assertFalse((MASTER / "setup").exists())
+
+    def test_readme_install_lines_name_both_routes(self):
+        readme = (MASTER / "README.md").read_text()
+        on = " ".join(readme[readme.index("## Install"):readme.index("## What setup does")].split())
+        self.assertIn("npx skills add Recoilx2/baton --skill bt-setup -g", on)
+        self.assertIn("Read <path-to-baton>/skills/bt-setup/SKILL.md and set this project up.", on)
+        for tool in ("`/bt-setup`", "`$bt-setup`", "OpenCode", "Gemini"):
+            self.assertIn(tool, on)
+
+    def test_baton_home_comes_before_the_survey_and_is_overridable(self):
+        text = SKILL.read_text()
+        home = text[text.index("## Baton home"):text.index("## 1.")]
+        flat = " ".join(home.split())
+        self.assertIn("two folders up has `template/` and `skills/bt-setup/`", flat)
+        self.assertIn('${BATON_HOME:-~/.cache/baton}', flat)
+        self.assertIn('gh repo clone "${BATON_REPO:-Recoilx2/baton}" "$BATON_HOME"', flat)
+        self.assertIn('git -C "$BATON_HOME" pull --ff-only', flat)
+        self.assertIn("report it and stop", flat)
+        self.assertIn("setup.py sync --master <path-to-baton>", flat)
+
+
 class SetupSkill(unittest.TestCase):
     """The setup procedure moved out of README into a skill any CLI's agent can read."""
     @classmethod
@@ -1278,8 +1304,9 @@ class SetupSkill(unittest.TestCase):
                 self.assertIn(want, sec)
 
     def test_skill_fits_in_one_read(self):
-        # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words).
-        self.assertLessEqual(len(self.text.split()), 1333)
+        # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
+        # 7.1 added the Baton home step and the update path (+122).
+        self.assertLessEqual(len(self.text.split()), 1460)
 
 
 if __name__ == "__main__":

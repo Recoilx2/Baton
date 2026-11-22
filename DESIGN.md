@@ -104,6 +104,16 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup is a skill (2026-11-22, contract 7.1).** MINOR. Owner: setup "would
+  be way easier to install and use" as a skill, with "both ways in" kept: it's
+  universal, so nothing may need a tool that has skills. `setup/SKILL.md` moved
+  to `skills/bt-setup/SKILL.md`, where the `skills` CLI finds it
+  (`npx skills add Recoilx2/baton --skill bt-setup -g`); naming the file in a
+  session still works in any tool. A new Baton home step uses the checkout the
+  skill sits in, else clones or fast-forwards `${BATON_HOME:-~/.cache/baton}`
+  (`BATON_REPO` overrides the source), and a project already installed syncs
+  against it. The README now shows install and the loop, step by step, for
+  the owner; maintainer material stays in MAINTAINING.md.
 - **A shipped spec closes (2026-11-22, contract 7.0).** MAJOR: it changes who
   closes what. The contract said agents never close a spec and the owner
   must, and nothing reminded them, so every shipped spec stayed open. Owner:
@@ -397,7 +407,7 @@ Decisions made while building (2026-11-13):
   DESIGN entry, and a stale target fixed.
 - **Setup re-checks cached facts and keeps to its lane (2026-11-21, contract
   6.1).** MINOR. From the 6.0 pilots, two hy4-flash setup sessions run from
-  `setup/SKILL.md` alone:
+  `skills/bt-setup/SKILL.md` alone:
   - Both loosened their own `opencode.json` to get past a refusal, then put it
     back. Permission files are setup's output for the roles; a refused command
     is noted and worked around, or put to the owner.
@@ -444,7 +454,7 @@ Decisions made while building (2026-11-13):
     `default` where a harness can't set it or setup couldn't prove it. An
     unavailable model halts the relay; there is no silent fallback.
   - **Setup is a skill that researches and proves any harness**
-    (`setup/SKILL.md`). Baton can't carry a table for every CLI, so the setup
+    (`skills/bt-setup/SKILL.md`). Baton can't carry a table for every CLI, so the setup
     session finds and tests headless launch, model, effort, sub-agent
     definitions, model proof, guard, allowlist, signature and logs, quoting
     evidence. `harnesses/*.md` is a cache of what earlier setups proved. A

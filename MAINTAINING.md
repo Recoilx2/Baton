@@ -15,7 +15,7 @@ the suite when it goes stale:
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 945 |
 | `contract.md` | Looking up a GitHub rule | 2,835 |
-| `DESIGN.md` | Never | 16,626 |
+| `DESIGN.md` | Never | 16,740 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -108,7 +108,7 @@ Then migrate existing repos one at a time.
 
 ## Setting up a project
 
-The setup session's full procedure is in [setup/SKILL.md](setup/SKILL.md):
+The setup session's full procedure is in [skills/bt-setup/SKILL.md](skills/bt-setup/SKILL.md):
 survey, ask once, install, prove every harness, then report. Read it before
 running setup; the session that runs it is throwaway and never becomes the
 orchestrator.

@@ -1,119 +1,162 @@
 # baton
 
 Baton is an agent contract that installs into a project. GitHub is the shared
-record, so any agent in any coding tool can pick up where the last one stopped.
-You stay the architect and decide only the questions that are yours.
+record (tickets, decisions, reviews), so any agent in any coding tool can pick
+up where the last one stopped. You stay the architect and decide only the
+questions that are yours.
 
-## What it does
+## Install
 
-- **One record on GitHub:** tickets, decisions and reviews.
-  `AGENTS.md` alone tells an agent the setup.
-- **Engineer-like method:** diagnose first, test first, prove "done" with fresh
-  evidence, and stop and ask instead of repeating a failed fix.
-- **Enforced rules:** `ticket.py` makes every write follow one contract.
-- **Review by a fresh reviewer,** running the code.
-- **Decisions only you make:** anything that can't be undone (data, public
-  interfaces, new dependencies, spending, security) and the work you choose
-  to review comes to you. Agents decide what can be undone and list it under
-  "Decided without you" in every report.
-- **Where it stops:** at a merge to `main`. Deploying and running the software
-  is yours.
+You need `git`, Python 3 (standard library only), `gh` logged in
+(`gh auth status`), and a GitHub remote named `origin` on your project. Baton
+is a private repo, so `gh` (or `GITHUB_TOKEN`) must be able to read it.
 
-## What you need
+**Route A: as a skill.** Get the skill once, then run it in each project.
 
-- `git`, with a GitHub remote named `origin`.
-- Python 3, standard library only (tested on 3.14).
-- `gh` (GitHub CLI), logged in (`gh auth status`); setup check fails without it.
-- Claude Code. OpenCode is also supported, but unverified (see Known limits).
+```
+npx skills add Recoilx2/baton --skill bt-setup -g
+```
 
-## Turn it on
+This installs only `bt-setup`, to `~/.agents/skills/bt-setup` (Codex, OpenCode,
+Gemini CLI), with a link in `~/.claude/skills/bt-setup` (Claude Code). Then,
+in your project:
 
-1. Clone this repo anywhere.
-2. Open your project in your coding CLI (Claude Code, OpenCode, or another).
-3. Say:
+- **Claude Code:** `/bt-setup`
+- **Codex:** `$bt-setup`
+- **OpenCode, Gemini CLI:** they pick skills when the model chooses, so say
+  "set this project up with bt-setup".
 
-   > Read <path-to-baton>/setup/SKILL.md and set this project up.
+The skill clones Baton to `~/.cache/baton` (set `BATON_HOME` to move it,
+`BATON_REPO` to use a fork) and keeps it current.
 
-   `<path-to-baton>` is wherever you cloned this repo.
-4. That session is the **setup session**, a throwaway: it asks a short round of
-   questions, installs everything, tests each coding tool you chose, and
-   reports back. It ends with "open a fresh session as orchestrator: <launch
-   line>" (the orchestrator is the agent that plans and reviews). Run another
-   setup session only when your tools change. In an existing repo it never
-   overwrites the rules already there: it shows what would change, and the
-   install lands as a PR you merge on GitHub. A brand-new repo gets it as its
-   first commit.
-5. Open a fresh session with that launch line. It looks like this:
+**Route B: any tool, no skills.** Clone Baton anywhere, open your project in
+your coding tool and say:
 
-   ```
-   AGENT_SIGNATURE=orchestrator claude
-   ```
+> Read <path-to-baton>/skills/bt-setup/SKILL.md and set this project up.
 
-## Using it day to day
+Both routes run the same procedure.
 
-Use plain requests, or type the command (plain words still work):
+## What setup does
 
-| You say | What happens |
+The agent in that session is the **setup session**, a throwaway. It surveys
+your machine, then asks one round of questions, each with a recommended answer:
+the verify command, notifications, one session or two, which tool, model and
+effort for each role, and optional extras. It installs the contract, proves
+every coding tool you chose, and reports back.
+
+You are left with `AGENTS.md`, `docs/agents/` (contract, step files, project
+settings), the `bt-` skills, a contract check on GitHub, and a report ending
+with a launch line. The report ends with "open a fresh session as
+orchestrator: <launch line>"; the orchestrator is the agent you talk to from
+then on, for example `AGENT_SIGNATURE=orchestrator claude`. In an existing repo
+nothing already there is overwritten: it shows what would change and the install
+arrives as a PR you merge. A brand-new repo gets it as its first commit.
+
+## The loop
+
+You talk to the orchestrator. It plans and reviews; implementers (sub-agents or
+a second tool) build. You can type the command or say the same thing in plain
+words.
+
+**1. Think.** `/bt-think <idea>`
+- Agents: ask every open question in one round, numbered, each with a
+  recommended answer; research or prototype when facts are missing.
+- You: answer, or say "yes" to take the recommendations.
+
+**2. Plan.** `/bt-plan`
+- Agents: write a spec and tickets, lint them and propose them. For a plan with
+  a one-way decision they also propose a batch run: tickets onto one branch,
+  nothing needs you until the end.
+- You decide: approve the spec or plan. Nothing is built before that.
+
+**3. Build.** `/bt-build [ticket]`
+- Agents: the implementer claims a ticket, works in its own worktree, writes
+  tests first, runs verify and opens a PR with the proof. A small change with
+  no spec goes through `/bt-build <change>` as a quick ticket.
+- You: nothing; you hear back when it is done or stuck. In a batch you can
+  leave until the final report.
+
+**4. Review.** `/bt-review <pr>` (agents also do this on their own)
+- Agents: a fresh reviewer, who didn't write the code, reads the diff and
+  runs the product code. Cited findings go back to the implementer; a clean
+  review merges the PR into the spec's branch.
+- You decide: only changes to dependency manifests or paths you listed as
+  yours to review.
+
+**5. Ship.** `/bt-ship`
+- Agents: bring `main` in, run a final review over the whole branch, demo
+  the real product, open the PR to `main` stating whether it can be undone, and
+  wait.
+- You decide: say go. Then the agents merge it. A spec with nothing left open
+  closes on its own (contract 7.0); otherwise they name what is still open.
+
+**Bugs.** `/bt-fix <issue or description>`
+- Agents: reproduce, find the root cause first, write the failing test, fix,
+  review and merge as above. They tell you why it broke and why the fix works.
+- You: describe it. Three failed fixes stop the agents and ask you.
+
+**Anytime.** `/bt-status` for where things stand; "I don't follow" for the last
+point re-explained.
+
+Small fixes don't each ask for a merge: they ship to `main` together, on one
+go-ahead.
+
+| Command | Use it when |
 |---|---|
-| "Let's think about X", or `/bt-think X` | Every open question in one round, each with a recommended answer |
-| "Plan it", or `/bt-plan` | A spec and tickets, for you to approve |
-| "Do this" / "Build it", or `/bt-build` | The work; you hear back when it's done or stuck |
-| "X is broken", or `/bt-fix X` | Root cause first, then a fix with a test that reproduces it |
-| "Where are we?", or `/bt-status` | Done, in progress, blocked, waiting on you |
-| "Review it", or `/bt-review` | A review by a fresh reviewer, running the code |
-| "Ship it", or `/bt-ship` | Final review, demo, then the merge to `main` after your go-ahead |
-| "Look at the architecture", or `/bt-architecture` | A codebase survey, then questions on the candidate you pick |
-| "I don't follow" | The last point, re-explained |
+| `/bt-think <topic>` | You have an idea and open questions |
+| `/bt-plan` | The idea is settled; you want a spec and tickets |
+| `/bt-build [ticket or change]` | A ticket is ready, or the change is small |
+| `/bt-fix <issue or description>` | Something is broken |
+| `/bt-review <pr>` | You want a PR reviewed by a fresh reviewer |
+| `/bt-ship` | The work is ready to go to `main` |
+| `/bt-status` | You want done, in progress, blocked and waiting on you |
+| `/bt-architecture` | The code is getting hard to change; you want a survey |
 
-Small fixes don't each ask for a merge: they ship to `main` together, with one
-go-ahead from you.
+## What only you decide
 
-You're interrupted only to:
+- Approving a spec or plan.
+- Anything that can't be undone: data, public interfaces, new dependencies,
+  security.
+- Anything that spends money (a paid run).
+- The merge to `main`: nothing reaches it without your go-ahead.
+- A task the agents can't finish.
 
-- approve a spec or plan;
-- make your decisions;
-- approve merges to `main`;
-- approve anything that spends money;
-- deal with a task the agents can't finish.
+Agents decide what can be undone and list it under "Decided without you" in
+every report. Baton stops at the merge: deploying and running the software is
+yours.
 
-Everything else shows up in reports.
+## Keeping it current
 
-## Keeping it up to date
-
-A newer contract arrives as a PR you merge on GitHub. Small updates get one
-line in the next report; changes to who decides what are put to you first. The
-steps are in `setup/SKILL.md`.
+Run `/bt-setup` again, or `npx skills update -g` first and then `/bt-setup`
+(Route B: say the same sentence again). It refreshes Baton's copy, then syncs
+your project. The update is a pull request the agents review and merge. A
+change to who decides what (a MAJOR contract update) asks you first.
 
 ## Learn more
 
-- **[DESIGN.md](DESIGN.md):** every decision and its reasoning. For people;
+- [DESIGN.md](DESIGN.md): every decision and its reasoning. For people;
   agents never load it.
-- **[MAINTAINING.md](MAINTAINING.md):** changing Baton itself.
-- **[template/](template/):** what gets copied into each project.
-- **[harnesses/](harnesses/):** one profile per coding tool. Knowledge only; the
-  setup session reads it.
-- **[loops.json](loops.json):** every loop as data, checked against
-  `template/` by the tests.
-- **[tests/](tests/):** run `python3 -m unittest discover -s tests`.
+- [MAINTAINING.md](MAINTAINING.md): changing Baton itself.
+- [template/](template/): what gets copied into each project.
+- [skills/bt-setup/SKILL.md](skills/bt-setup/SKILL.md): the setup procedure.
+- [harnesses/](harnesses/): one profile per coding tool.
+- Tests: `python3 -m unittest discover -s tests`.
 
 ## Known limits
 
-- **Tested on real GitHub:** see [DESIGN.md](DESIGN.md) for the runs and their
-  fixes. `ticket.py --dry-run <command>` prints every write without making it.
-- **OpenCode is unverified:** its session-start hook, how to put the guard on
-  its PATH, and where its session logs live. Setup records what it finds in
-  `project.md`.
+- **Tested on real GitHub:** see [DESIGN.md](DESIGN.md). `ticket.py --dry-run
+  <command>` prints every write without making it.
+- **Claude Code is the verified tool.** OpenCode is supported but unverified:
+  its session-start hook, the guard's PATH and its session logs. Setup records
+  what it finds in `project.md`.
 - **The guard** (a wrapper that stops agents bypassing `ticket.py`) works
-  through PATH, with no hooks. For Claude Code, `setup.py check --fix` writes it
-  to `.claude/settings.local.json`; the session check warns when it isn't
+  through PATH, with no hooks. For Claude Code, `setup.py check --fix` writes
+  it to `.claude/settings.local.json`; the session check warns when it isn't
   active.
 - **Your approvals are typed text.** On one shared GitHub account nothing can
-  check that you said them, so they rest on trust; the guard keeps agents from
-  posting them.
+  check that you said them, so they rest on trust.
 - **Global rule files can contradict the contract.** If one does,
-  `setup.py check` warns and prints the one line to add; whether to edit it is
-  your call.
-- **The guard catches accidents, not deliberate bypass.** On private repos
-  without GitHub Pro there's no branch protection, so the workflow can only
-  flag and repair after the fact.
+  `setup.py check` warns and prints the line to add; editing it is your call.
+- **The guard catches accidents, not deliberate bypass.** Private repos
+  without GitHub Pro have no branch protection.
 - **Notifications** need a `notify_command` set up per project.
