@@ -104,6 +104,39 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Whole-codebase review, owner commands, one home per rule (2026-11-22,
+  contract 6.16).** MINOR. Baton's own review method (four sections) had
+  never been run over Baton itself; two fresh Opus reviews and a blind
+  evaluation found:
+  - `paid-run` took any orchestrator `Decided` note as the owner's approval,
+    even on a two-way decision the orchestrator closed itself. Now the
+    ticket must be open and the note must pass close's one-way owner test.
+  - `merge` on an already-merged PR skipped every gate, so a raw merge could
+    be recorded as `Landed`. The resume path now runs every gate that
+    doesn't need an open PR.
+  - An owner `Approved` counted if posted after the head's committer date,
+    which a committer sets. It must now follow the reviewer's `Approved` for
+    that head; both are GitHub timestamps.
+  - Guard gaps: `/merges`, `/contents/`, GraphQL `mergeBranch` and
+    `createCommitOnBranch`; comment bodies from stdin, `--input` files or
+    GraphQL `addComment`; status labels in other cases.
+  - The receipt code was forked between `job.py` and `ticketlib/verify.py`,
+    and the tests covered the copy production didn't use. One copy now.
+  - Docs contradicted the code (bug red proof), the raw-`gh` rule was stated
+    three ways, and rules were repeated across files and skills (27
+    near-duplicate sentence pairs, counted by script; 6 left, 4 of them
+    Matt's own text). Each rule has one home; skills keep every Baton
+    behaviour but lost restated plumbing (skill text 18,758 to 16,148 words).
+    The README needs only ticket, spec, review and ship.
+  - Owner commands (owner's request): `bt-think`, `bt-plan`, `bt-build`,
+    `bt-fix`, `bt-review`, `bt-ship`, `bt-status`, `bt-architecture`. The
+    owner says which lane instead of the model inferring it. Each is a
+    pointer to its step file, user-invoked only, so harnesses that honour
+    `disable-model-invocation` load nothing for them.
+  - AGENTS.md: "Unclear? ask one short question" (owner's request). Setup
+    recommends a reviewer on a different model from the implementer (LLM
+    judges favour their own outputs) and offers CI when a project has none
+    (checks the coding agent can't fake).
 - **Two mutation gaps closed (2026-11-22, contract 6.15).** MINOR, tests
   only. The full mutation run on 6.11 caught 343 of 345. The first
   claimant in a claim race was never checked to win, so a version that
