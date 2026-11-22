@@ -1907,7 +1907,7 @@ def cmd_paid_run(ctx, a):
     if command[:1] == ["--"]:
         command = command[1:]
     if not command:
-        raise ContractError("give the command after --: ticket.py paid-run <n> [--owner \"<words>\"] -- <command...>")
+        raise ContractError("give the command after --: ticket.py paid-run <n> -- <command...>")
     issue = ctx.issue(a.number)
     if ticket_type(issue["body"]) != "decision":
         raise ContractError(f"#{a.number} isn't a decision ticket: ask for the paid run with one "
@@ -1915,10 +1915,15 @@ def cmd_paid_run(ctx, a):
     if keyword_comments(issue["comments"], KW_PAID_RUN):
         raise ContractError(f"#{a.number}'s approval was already used: one paid run per approval. "
                             "Ask the owner again on a new decision ticket")
-    words = (a.owner or "").strip()
-    if not (words or owner_answered(issue["comments"])):
-        raise ContractError(f"#{a.number} has no owner approval: an unsigned comment from the owner on it, "
-                            "or --owner \"<their words>\" when they answered in the session")
+    # The approval must already be on this ticket: the owner's own comment, or the orchestrator's Decided
+    # note written in the session where the owner gave it. No words on the command line: a later session
+    # could only copy them from somewhere else (the 6.9 pilot copied another ticket's approval).
+    decided = [c for c in keyword_comments(issue["comments"], KW_DECIDED) if role_of(parse_signature(c["body"])) == "orchestrator"]
+    if not (decided or owner_answered(issue["comments"])):
+        raise ContractError(f"#{a.number} has no owner approval on it: the owner's comment there, or, when they "
+                            f"approved in your session, `ticket.py note {a.number} --keyword Decided --file <f>` "
+                            "quoting their words for this run. Never reuse an approval from another ticket or an "
+                            "earlier session; with none, leave it under Waiting on you")
     dirty = [l[3:] for l in ctx.r.run(["git", "status", "--porcelain"], check=False).splitlines()
              if l.strip() and not l[3:].startswith(".work/")]
     if dirty:
@@ -1934,7 +1939,7 @@ def cmd_paid_run(ctx, a):
     log = log_dir / f"{a.number}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
     log.write_text(f"$ {switch}=1 {' '.join(command)}\nexit {code}\n--- stdout\n{out}\n--- stderr\n{err}\n")
     tail = "\n".join((out + err).strip().splitlines()[-10:]) or "(no output)"
-    approval = f'Owner: "{words}"' if words else "Owner: the unsigned comment above"
+    approval = "Approval: the Decided note above" if decided else "Approval: the owner's comment above"
     ctx.comment("issue", a.number, KW_PAID_RUN,
                 f"Ran: `{switch}=1 {' '.join(command)}`\nExit: {code}\nLog: {log.relative_to(ctx.root)}\n"
                 f"{approval}\n\nLast lines:\n```\n{tail}\n```\n\nCost and result: report them from the log "
@@ -3214,7 +3219,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("paid-run", help="run an owner-approved paid run once, with the paid switch on (orchestrator)")
     s.add_argument("number", type=int, help="the decision ticket the owner approved it on")
-    s.add_argument("--owner", help="the owner's words, when they approved in the session")
     s.add_argument("command", nargs="*", help="-- then the command")
     s.set_defaults(fn=cmd_paid_run)
 
