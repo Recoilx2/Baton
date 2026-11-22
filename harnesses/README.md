@@ -25,3 +25,10 @@ session-start and project-scope. `tests/` checks the headings and fields.
 3. **Write the profile** here as `harnesses/<name>.md`, in the same sections, with the verified
    results marked.
 4. **Contribute it back** to the master copy (a PR to the Baton repo), so the next project starts from it.
+
+## Owner commands
+
+The eight owner commands (`bt-think`, `bt-plan`, `bt-build`, `bt-fix`, `bt-review`, `bt-ship`,
+`bt-status`, `bt-architecture`) set `disable-model-invocation: true`, which keeps their descriptions
+out of the model's context. Claude Code and OpenCode honour it. Codex and Gemini CLI read
+`.agents/skills` but don't, so they show the model the eight short descriptions.

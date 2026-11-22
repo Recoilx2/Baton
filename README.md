@@ -51,18 +51,18 @@ You stay the architect and decide only the questions that are yours.
 
 ## Using it day to day
 
-Use plain requests:
+Use plain requests, or type the command (plain words still work):
 
 | You say | What happens |
 |---|---|
-| "Let's think about X" | Every open question in one round, each with a recommended answer |
-| "Plan it" | A spec and tickets, for you to approve |
-| "Do this" / "Build it" | The work; you hear back when it's done or stuck |
-| "X is broken" | Root cause first, then a fix with a test that reproduces it |
-| "Where are we?" | Done, in progress, blocked, waiting on you |
-| "Review it" | A review by a fresh reviewer, running the code |
-| "Ship it" | Final review, demo, then the merge to `main` after your go-ahead |
-| "Look at the architecture" | A codebase survey, then questions on the candidate you pick |
+| "Let's think about X", or `/bt-think X` | Every open question in one round, each with a recommended answer |
+| "Plan it", or `/bt-plan` | A spec and tickets, for you to approve |
+| "Do this" / "Build it", or `/bt-build` | The work; you hear back when it's done or stuck |
+| "X is broken", or `/bt-fix X` | Root cause first, then a fix with a test that reproduces it |
+| "Where are we?", or `/bt-status` | Done, in progress, blocked, waiting on you |
+| "Review it", or `/bt-review` | A review by a fresh reviewer, running the code |
+| "Ship it", or `/bt-ship` | Final review, demo, then the merge to `main` after your go-ahead |
+| "Look at the architecture", or `/bt-architecture` | A codebase survey, then questions on the candidate you pick |
 | "I don't follow" | The last point, re-explained |
 
 Small fixes don't each ask for a merge: they ship to `main` together, with one
