@@ -89,7 +89,7 @@ reset it names before the next call.
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
    tools/agents/setup.py check`, `git`, the verify command and `gh pr create`;
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
-   project's language tooling and its run command (for bug repros). An extra or MCP server that can run shell
+   project's language tooling and run command (bug repros). An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that
    list: deny that tool for every role, or leave the extra off, and prove the
    denial in the smoke test.
@@ -149,8 +149,8 @@ reset it names before the next call.
 - Write the setup report in the `docs/agents/templates/report.md` format. For
   each role, state its harness, model and effort, and what step 4 proved or
   could not prove.
-- A newer contract arrives as a `setup/sync-<version>` PR the owner merges;
-  then merge `main` into every open `spec/*` and `batch/*` branch so their
+- A newer contract arrives as a `setup/sync-<version>` PR (housekeeping
+  merges it); then merge `main` into every open `spec/*` and `batch/*` branch so their
   worktrees read the new rules.
 - End the report with this last line, using the launch line proved in step 4,
   then end this session: don't carry on as orchestrator in it.

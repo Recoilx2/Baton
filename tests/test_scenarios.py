@@ -326,6 +326,57 @@ class MainLoop(Sim):
         self.assert_clean()
 
 
+class SetupPRs(Sim):
+    """Sync and setup PRs (setup/*) carry no ticket but merge through `merge` like any PR into main."""
+
+    def open_setup(self, base="main"):
+        self.g.commit("setup/sync-9.9")
+        return self.g.open_pr("Sync Baton contract 9.9", "Syncs 9.8 to 9.9.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", base)
+
+    def test_setup_pr_merges_with_review_verify_and_go_ahead(self):
+        pr = self.open_setup()
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
+            self.approve(pr)                                     # the author's own role can't review it
+        self.approve(pr, sig=SIG_OC)                             # a fresh reviewer, the other role
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))
+        with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
+            self.oc("merge", str(pr), "--owner-go-ahead", "ok")
+        self.cc("merge", str(pr), "--owner-go-ahead", "land the sync")
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assertIn('Owner go-ahead: "land the sync"', self.last_output)
+
+    def test_a_minor_sync_needs_no_go_ahead_but_a_major_one_does(self):
+        pr = self.open_setup()
+        self.approve(pr, sig=SIG_OC)
+        self.g.contract_versions.update({"main": "9.8", "setup/sync-9.9": "10.0"})
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))                            # MAJOR: the owner decides
+        self.g.contract_versions["setup/sync-9.9"] = "9.7"
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))                            # backwards is never routine
+        self.g.contract_versions["setup/sync-9.9"] = "9.9"
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assertIn("MINOR contract sync 9.8 → 9.9", self.last_output)
+
+    def test_only_sync_branches_skip_the_go_ahead(self):
+        self.g.commit("setup/profile")
+        pr = self.g.open_pr("Profile fix", "Fix.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/profile", "main")
+        self.approve(pr, sig=SIG_OC)
+        self.g.contract_versions.update({"main": "9.8", "setup/profile": "9.9"})
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))
+
+    def test_setup_pr_merges_into_main_only(self):
+        pr = self.open_setup(base=SPEC_BRANCH)
+        self.approve(pr, sig=SIG_OC)
+        with self.assertRaisesRegex(ticket.ContractError, "merges into main only"):
+            self.cc("merge", str(pr))
+
+
 class AuditFindingsFixed(Sim):
     def test_C1_merge_checks_before_writing(self):
         self.plan()

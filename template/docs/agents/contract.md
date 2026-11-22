@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 6.6
+Contract-Version: 6.7
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -177,7 +177,10 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
 - A ticket's base is its active batch's branch, else its spec's integration
   branch, else `main`; `claim` prints it. Commit messages include `#<n>`.
 - The setup PR that installs baton is merged by the owner on GitHub; it's the
-  one PR before the contract applies.
+  one PR before the contract applies. Later `setup/*` PRs merge into `main`
+  through `merge`: a fresh reviewer's `Approved`, verify, and the owner's
+  go-ahead, except a MINOR contract sync (`setup/sync-*`; `merge` reads both
+  versions), which is reported instead.
 - Worktrees: the path `ticket.py worktree <branch>` prints
   (`<workspace>/.worktrees/<repo>/<branch>`). Remove only after merge, with
   `git worktree remove` (no force), then `git worktree prune`.

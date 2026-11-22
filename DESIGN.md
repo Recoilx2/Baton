@@ -104,6 +104,18 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup and sync PRs merge in the flow (2026-11-21, contract 6.7).** MINOR.
+  The owner: "the merging and all that is part of the flow"; they're the
+  brains and are interrupted for problems agents can't fix and bigger
+  questions. `merge` refused `setup/*` PRs (no `Closes`), so syncs waited
+  for the owner on GitHub or an agent bypassed the guard; the auto-mode
+  classifier rightly refused the bypass. Now `setup/*` PRs merge into `main`
+  through `merge`, with a fresh reviewer's `Approved` from the other role,
+  green checks and verify. A MINOR sync (`setup/sync-*`, same MAJOR, newer
+  MINOR, read by `merge` from both branches' contract.md) needs no owner
+  go-ahead and is reported; a MAJOR sync, a backwards one, or any other
+  setup PR still needs `--owner-go-ahead`. The install PR stays the owner's:
+  the contract doesn't exist until it lands.
 - **Two guards on PATH no longer loop (2026-11-21, contract 6.6).** MINOR. Each
   guard found the real `gh` or `git` by skipping only its own folder. With two
   guard folders on PATH (a checkout's and a worktree's, or two repos' in one
