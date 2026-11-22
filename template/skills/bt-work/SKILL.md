@@ -57,6 +57,6 @@ the table.
   `ticket.py new --from <n>`, then carry on.
 - Every label, claim, handoff, review, merge, close and comment goes
   through `python3 tools/agents/ticket.py`; `docs/agents/contract.md` lists the
-  three raw `gh` writes.
+  four raw `gh` writes.
 - Stopping for any reason: post a handoff (`docs/agents/templates/handoff.md`,
   `ticket.py handoff`).

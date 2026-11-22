@@ -15,7 +15,7 @@ prove "done", and stop and ask rather than repeat a fix that failed.
 - **GitHub** is the only channel between roles; rules in
   `docs/agents/contract.md`. Write to it only through
   `python3 tools/agents/ticket.py` (labels, claims, handoffs, reviews,
-  comments, merges, closes); the contract lists the three raw `gh` writes.
+  comments, merges, closes); the contract lists the four raw `gh` writes.
 - **All work** starts with the `bt-work` skill's **Session start** block
   (it runs `setup.py check --quick`; hooks may not); load only the step file
   the router points to. Use the `bt-` skills. Can't load skills? Follow

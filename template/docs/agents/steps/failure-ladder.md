@@ -19,9 +19,9 @@ new ladder. From the first ladder on, the ticket runs at the hard role
    effort in its brief, not in `AGENTS.md`. It only diagnoses; it makes no fix.
    It returns 200 words or fewer
    with: the command that reproduces the bug, the root cause, whether the fix
-   is a patch or a root fix, and whether the spec or rule itself is wrong. No
-   sub-agents in this harness → run those phases inline and write the same four
-   answers.
+   is a patch or a root fix, whether the spec or rule itself is wrong, and the
+   evidence (the loop and `tried.md`). No sub-agents in this harness → run
+   those phases inline and write the same answers.
 3. **Fix:** the claimant makes the fix, not the diagnosing sub-agent, and
    records every attempt with `ticket.py tried <n> --file <f>` (hypothesis and
    result); the count restarts after each `Ladder` note, so record these fixes
