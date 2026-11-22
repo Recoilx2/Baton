@@ -1164,6 +1164,20 @@ class LlmCentricDocs(unittest.TestCase):
                     self.assertIn(" ".join(phrase.split()), " ".join(text.split()))
 
 
+class NoGuessFixes(unittest.TestCase):
+    """The 6.10 stuck pilot: a bug that couldn't be reproduced here was 'reproduced' with a mock of the suspected
+    cause, guess-fixed, and the guess added a new bug."""
+
+    def test_a_faked_cause_is_not_a_loop(self):
+        text = (TPL / "skills/bt-diagnosing-bugs/SKILL.md").read_text()
+        self.assertIn("Mock what surrounds the bug, never the fault itself.", text)
+        self.assertIn("you cannot build a loop: hand off stuck.", text)
+
+    def test_an_unreachable_reporter_and_missing_environment_go_to_the_owner(self):
+        text = (TPL / "skills/bt-triage/EDGE-CASES.md").read_text()
+        self.assertIn("don't file a bug ticket: move the issue to `needs-info`", text)
+
+
 class LocalMirror(unittest.TestCase):
     """The disposable copy: REST deltas from the fake, gh-shaped reads for ticket.py."""
 

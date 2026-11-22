@@ -10,6 +10,8 @@ If this repo treats external pull requests as a request surface (see `docs/agent
 
 When the reporter's steps don't reproduce the bug, post triage notes (template in `SKILL.md`) as a signed `gh issue comment` and leave the issue at `needs-triage` until they reply. Ask specific, actionable questions, never "please provide more info".
 
+If the reporter can't be reached and reproducing needs an environment you don't have (their OS, share, device or file), don't file a bug ticket: move the issue to `needs-info` with the questions and what would let you reproduce it, for the owner. A fix you can't reproduce is a guess, and guesses add new bugs.
+
 ## Product calls
 
 A product call ("is this even wanted?", "how should it behave?") is not a maintainer's routine call. File a decision ticket with your recommendation, move the raw issue to `needs-info` pointing at it, and stop; the owner's answer resumes triage.
