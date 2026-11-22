@@ -6,6 +6,7 @@ and relay.py issue; tests/record_gh_shapes.py rewrites it by hand against the
 sandbox repo. Each command is replayed on a seeded fake and the fake's shape
 must cover the real one. Refresh the fixture when GitHub changes a shape.
 """
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import inspect
 import json
 import os

@@ -13,6 +13,8 @@ per harness; `setup.py smoke` proves it.
 - `restart_after_jobs` (default 8): after this many merges and review verdicts
   on open specs since the orchestrator's last `Report` note, `next` says
   "Restart due".
+- `keep_session_logs` (default 20): `ticket.py tidy` keeps this many newest
+  relay sessions per identity.
 - `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`
   refuses bigger slices and bugs.
 

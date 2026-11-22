@@ -31,6 +31,7 @@ from .tickets import (
 )
 from .reports import cmd_next, cmd_report, cmd_stale, cmd_status
 from .audit import cmd_audit
+from .tidy import cmd_tidy
 
 
 def find_root(start: Path) -> Path:
@@ -161,6 +162,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("worktree", help="print (or create) the worktree path for a branch")
     s.add_argument("branch"); s.add_argument("--create", action="store_true"); s.add_argument("--base")
     s.set_defaults(fn=cmd_worktree)
+
+    s = sub.add_parser("tidy", help="remove merged worktrees, closed tickets' .work dirs, stale receipts and old relay logs")
+    s.add_argument("--dry-run", dest="tidy_dry", action="store_true", help="print what would be removed")
+    s.set_defaults(fn=cmd_tidy)
 
     s = sub.add_parser("sync", help="refresh the local tracker copy (a disposable GitHub cache)")
     s.add_argument("--rebuild", action="store_true", help="delete the copy and fetch everything again")
