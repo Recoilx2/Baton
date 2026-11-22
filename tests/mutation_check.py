@@ -152,7 +152,7 @@ MUTATIONS = [
     ("quick drops --out-of-scope", T, 'scope = "".join(f"- {x.strip()}\\n" for x in a.out_of_scope or []) or \\', 'scope = "" or \\'),
     ("quick drops --touches", T, 'if a.touches else ""', 'if False else ""'),
     ("set is silent", T, '    print(f"#{a.number} → {dst}")\n', "    pass\n"),
-    ("note is silent", T, '    print(f"Posted {a.keyword} note on #{a.number}")\n', "    pass\n"),
+    ("note is silent", T, '    print(f"Posted {a.keyword} note on #{a.number}" + (f": {url}" if url else ""))\n', "    pass\n"),
     ("review start is silent", T, '        print(f"Started review of PR #{a.number}', '        pass  # f"Started review of PR #{a.number}'),
     ("review approved is silent", T, '        print(f"Approved PR #{a.number} at', '        pass  # f"Approved PR #{a.number} at'),
     ("review changes is silent", T, '    print(f"Requested changes on PR #{a.number}', '    pass  # f"Requested changes on PR #{a.number}'),
@@ -191,7 +191,8 @@ MUTATIONS = [
      '        raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")'),
     ("merge note omits the base merge", T, "{probes_note}{verify_note}{base_merged}", "{probes_note}{verify_note}"),
     ("base merge isn't recorded for the approval", T, 'ctx.comment("pr", a.number, KW_BASE_MERGED,', 'ctx.comment("pr", a.number, "Note",'),
-    ("guard allows Base merged comments", G, '"Integration", "Base merged", "Completed"', '"Integration", "Completed"'),
+    ("guard allows Base merged comments", G, '"Integration", "Base merged", "Paid run", "Completed"', '"Integration", "Paid run", "Completed"'),
+    ("guard allows Paid run comments", G, '"Base merged", "Paid run", "Completed"', '"Base merged", "Completed"'),
     ("small-fixes open to anyone", T, 'ctx.need_role("orchestrator", "set up the Small fixes spec")', "pass"),
     ("small-fixes records nothing", T, 'cfg["small_fixes_spec"] = n', 'cfg["small_fixes_spec"] = None'),
     ("small-fixes makes no branch", T, "    cmd_integration(ctx, argparse.Namespace(spec=n))\n    pj =", "    pj ="),
@@ -310,7 +311,7 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.7", "Contract-Version: 6.6"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.8", "Contract-Version: 6.7"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -462,6 +463,11 @@ MUTATIONS += [
     ("setup PRs still need Closes", "template/tools/agents/ticket.py", "if not is_aggregate(head) and not head.startswith(SETUP_PREFIX) and not refs:", "if not is_aggregate(head) and not refs:"),
     ("a MAJOR sync skips the go-ahead", "template/tools/agents/ticket.py", "if hM == bM and hm > bm else", "if hm != bm or hM != bM else"),
     ("any setup PR counts as a sync", "template/tools/agents/ticket.py", 'if not head.startswith(SETUP_PREFIX + "sync-"):\n        return ""', 'if not head.startswith(SETUP_PREFIX):\n        return ""'),
+    ("an answer from another ticket counts", "template/tools/agents/ticket.py", "            if not answer_on_ticket(a.answer, issue[\"comments\"]):", "            if False:"),
+    ("a paid run needs no approval", "template/tools/agents/ticket.py", "    if not (words or owner_answered(issue[\"comments\"])):", "    if False:"),
+    ("a paid-run approval is reusable", "template/tools/agents/ticket.py", "    if keyword_comments(issue[\"comments\"], KW_PAID_RUN):", "    if False:"),
+    ("a paid run in a dirty worktree", "template/tools/agents/ticket.py", "    if dirty:\n        raise ContractError(\"the worktree has changes", "    if False:\n        raise ContractError(\"the worktree has changes"),
+    ("the paid run bypasses the guard", "template/tools/agents/ticket.py", '"TICKET_CONTRACT_CALL": "0"', '"TICKET_CONTRACT_CALL": "1"'),
 ]
 
 

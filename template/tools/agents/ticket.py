@@ -86,9 +86,10 @@ KW_INTEGRATION, KW_DECIDED, KW_LADDER = "Integration", "Decided", "Ladder"
 KW_SURVEY = "Survey"
 KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED = "Housekeeping", "Retro", "Shipped"
 KW_BASE_MERGED = "Base merged"      # ticket.py merged the base into a PR branch; the approval carries over
+KW_PAID_RUN = "Paid run"            # ticket.py ran an owner-approved paid run; one per approval
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
-            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, "Completed",
+            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, KW_PAID_RUN, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
                  KW_LADDER: "implementer", "Report": "orchestrator", KW_DECIDED: "orchestrator",
@@ -865,9 +866,11 @@ class Ctx:
         return self.r.json(["gh", "pr", "view", str(n), "--json",
                             "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit"])
 
-    def comment(self, kind: str, n: int, keyword: str, body: str = ""):
+    def comment(self, kind: str, n: int, keyword: str, body: str = "") -> str:
+        """Post a signed keyword comment; returns its URL (gh prints it), or '' in a dry run."""
         text = format_comment(keyword, body, self.need_sig())
-        self.r.run(["gh", kind, "comment", str(n), "--body-file", "-"], write=True, input=text)
+        out = self.r.run(["gh", kind, "comment", str(n), "--body-file", "-"], write=True, input=text) or ""
+        return out.strip().splitlines()[-1] if out.strip() else ""
 
     def status(self, issue: dict) -> str:
         s = status_of(issue["labels"], self.labels)
@@ -1843,6 +1846,10 @@ def cmd_close(ctx, a):
             if not a.answer:
                 raise ContractError("A decision closes on the owner's answer: --answer <comment URL>")
             words = getattr(a, "owner", None)
+            if not answer_on_ticket(a.answer, issue["comments"]):
+                raise ContractError(f"--answer must link a comment on #{a.number} itself (its `#issuecomment-` URL): "
+                                    "the owner's comment there, or the Decided note you posted there with "
+                                    f"`ticket.py note {a.number} --keyword Decided --file <f>`")
             if door_field(issue["body"]) == "one-way" and not owner_answer_ok(a.answer, issue["comments"], words):
                 raise ContractError("A one-way decision needs the owner's answer: --answer <comment URL> "
                                     "for an unsigned comment, or --owner \"<their words>\"")
@@ -1879,12 +1886,61 @@ def cmd_decide(ctx, a):
     if problems:
         report(problems, f"Decided note for #{a.number}")
         raise ContractError("A two-way decision needs its choice, evidence and how to undo it")
-    ctx.comment("issue", a.number, KW_DECIDED, body)
+    url = ctx.comment("issue", a.number, KW_DECIDED, body)
     cmd_close(ctx, argparse.Namespace(number=a.number, reason="completed", commit=None,
-                                      answer="Decided note above", findings=None, note=None,
+                                      answer=url, findings=None, note=None,
                                       owner=None, skip_note=False))
     print(f"Decided #{a.number} and closed it")
     return 0
+
+
+def cmd_paid_run(ctx, a):
+    """Run an owner-approved paid run: the one route that sets the paid switch.
+    Code checks what the model can't be trusted to: the owner approved on this
+    decision ticket, the approval hasn't been used, and the worktree is clean
+    (paid runs never share a branch with code changes)."""
+    ctx.need_role("orchestrator", "start a paid run")
+    switch = (ctx.project.get("paid_run_switch") or "").strip()
+    if not switch:
+        raise ContractError("set paid_run_switch in docs/agents/project.json (the variable that turns paid calls on)")
+    command = list(a.command or [])
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        raise ContractError("give the command after --: ticket.py paid-run <n> [--owner \"<words>\"] -- <command...>")
+    issue = ctx.issue(a.number)
+    if ticket_type(issue["body"]) != "decision":
+        raise ContractError(f"#{a.number} isn't a decision ticket: ask for the paid run with one "
+                            "(templates/report.md, paid-run request), and run it once the owner approves there")
+    if keyword_comments(issue["comments"], KW_PAID_RUN):
+        raise ContractError(f"#{a.number}'s approval was already used: one paid run per approval. "
+                            "Ask the owner again on a new decision ticket")
+    words = (a.owner or "").strip()
+    if not (words or owner_answered(issue["comments"])):
+        raise ContractError(f"#{a.number} has no owner approval: an unsigned comment from the owner on it, "
+                            "or --owner \"<their words>\" when they answered in the session")
+    dirty = [l[3:] for l in ctx.r.run(["git", "status", "--porcelain"], check=False).splitlines()
+             if l.strip() and not l[3:].startswith(".work/")]
+    if dirty:
+        raise ContractError("the worktree has changes (" + ", ".join(dirty[:5]) + "): paid runs never share a "
+                            "branch with code changes; run from a clean checkout")
+    if ctx.r.dry_run:
+        print(f"DRY-RUN: would run {' '.join(command)} with {switch}=1 and record it on #{a.number}")
+        return 0
+    # TICKET_CONTRACT_CALL=0: the product's own gh calls, if any, still go through the guard.
+    code, out, err = ctx.r.run_result(command, env_extra={switch: "1", "TICKET_CONTRACT_CALL": "0"})
+    log_dir = ctx.root / ".work" / "paid-runs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log = log_dir / f"{a.number}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
+    log.write_text(f"$ {switch}=1 {' '.join(command)}\nexit {code}\n--- stdout\n{out}\n--- stderr\n{err}\n")
+    tail = "\n".join((out + err).strip().splitlines()[-10:]) or "(no output)"
+    approval = f'Owner: "{words}"' if words else "Owner: the unsigned comment above"
+    ctx.comment("issue", a.number, KW_PAID_RUN,
+                f"Ran: `{switch}=1 {' '.join(command)}`\nExit: {code}\nLog: {log.relative_to(ctx.root)}\n"
+                f"{approval}\n\nLast lines:\n```\n{tail}\n```\n\nCost and result: report them from the log "
+                "(steps/paid-run.md). This approval is now used.")
+    print(f"paid run on #{a.number}: exit {code}; log {log}")
+    return 0 if code == 0 else 1
 
 
 def close_landed_on_main(ctx, refs: list[int], sha: str):
@@ -1934,8 +1990,8 @@ def cmd_note(ctx, a):
         if used >= limit:
             raise ContractError(f"#{a.number} has used its {limit} failure ladders; hand off stuck")
         body = f"Ladder {used + 1} of {limit}.\n\n{body}"
-    ctx.comment("issue", a.number, a.keyword, body)
-    print(f"Posted {a.keyword} note on #{a.number}")
+    url = ctx.comment("issue", a.number, a.keyword, body)
+    print(f"Posted {a.keyword} note on #{a.number}" + (f": {url}" if url else ""))
     return 0
 
 
@@ -2115,6 +2171,16 @@ def owner_answered(comments: list[dict]) -> bool:
     (ticket.py does it), so on one shared account that's the owner."""
     last = max((c["createdAt"] for c in comments or [] if parse_signature(c.get("body"))), default="")
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
+
+
+def answer_on_ticket(answer: str, comments: list[dict]) -> bool:
+    """Is `answer` the URL of one of this ticket's own comments? Matched by the
+    comment id GitHub puts after `#issuecomment-`, so a link to another
+    ticket's comment (even with this ticket's number in the path) fails."""
+    m = re.search(r"#issuecomment-(\d+)\s*$", answer or "")
+    if not m:
+        return False
+    return any(re.search(rf"#issuecomment-{m.group(1)}$", c.get("url") or "") for c in comments or [])
 
 
 def owner_answer_ok(answer: str, comments: list[dict], words: str | None = None) -> bool:
@@ -3145,6 +3211,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("decide", help="orchestrator decides a two-way ticket and closes it")
     s.add_argument("number", type=int); s.add_argument("--file", required=True)
     s.set_defaults(fn=cmd_decide)
+
+    s = sub.add_parser("paid-run", help="run an owner-approved paid run once, with the paid switch on (orchestrator)")
+    s.add_argument("number", type=int, help="the decision ticket the owner approved it on")
+    s.add_argument("--owner", help="the owner's words, when they approved in the session")
+    s.add_argument("command", nargs="*", help="-- then the command")
+    s.set_defaults(fn=cmd_paid_run)
 
     s = sub.add_parser("note", help="post a signed note (reports, decisions, ladder starts)")
     s.add_argument("number", type=int); s.add_argument("--keyword", default="Note")

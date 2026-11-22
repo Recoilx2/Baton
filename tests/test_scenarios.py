@@ -8,6 +8,7 @@ it's fixed. The last class breaks rules on purpose and checks the audit
 catches each break.
 """
 import json
+import re
 import os
 import sys
 import tempfile
@@ -1874,7 +1875,7 @@ class TestRunFindings(Sim):
         self.oc("set", "2", "needs-info", "--note", "Which seam?")
         self.assertEqual(self.last_output.strip(), "#2 → needs-info")
         self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
-        self.assertEqual(self.last_output.strip(), "Posted Cleanup note on #1")
+        self.assertRegex(self.last_output.strip(), r"^Posted Cleanup note on #1: https://github\.com/\S+#issuecomment-\d+$")
         self.cc("set", "2", "ready-for-agent", "--note", "Answered", "--owner", "use the seam")
         pr = self.claim_and_pr(2)
         self.cc("review", str(pr), "start")
@@ -2503,7 +2504,8 @@ class DecisionDoorsAndReports(Sim):
     def test_one_way_decision_needs_the_owner(self):
         self.plan()
         n = self.file_decision("one-way", tick=True)
-        url = f"https://github.com/o/demo/issues/{n}#issuecomment-1"
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
+        url = self.g.items[n]["comments"][-1]["url"]
         with self.assertRaisesRegex(ticket.ContractError, "one-way decision needs the owner"):
             self.cc("close", str(n), "--reason", "completed", "--answer", url)
         self.assertEqual(self.g.items[n]["state"], "OPEN")
@@ -2512,15 +2514,49 @@ class DecisionDoorsAndReports(Sim):
             self.cc("next", "--role", "orchestrator")
         self.assertIn(f"#{n}", err.getvalue(), "idle note names the one-way decision as waiting on the owner")
         self.g.raw_comment(n, "Owner: drop the field.")
+        url = self.g.items[n]["comments"][-1]["url"]
         self.cc("close", str(n), "--reason", "completed", "--answer", url)
         self.assertEqual(self.g.items[n]["state"], "CLOSED")
         self.assertIn(url, self.g.items[n]["comments"][-1]["body"])
 
         other = self.file_decision("one-way", tick=True)
-        other_url = f"https://github.com/o/demo/issues/{other}#issuecomment-2"
+        # The pilot's slip: another ticket's comment, with this ticket's number put in the path.
+        forged = re.sub(r"/issues/\d+#", f"/issues/{other}#", url)
+        with self.assertRaisesRegex(ticket.ContractError, f"comment on #{other} itself"):
+            self.cc("close", str(other), "--reason", "completed", "--answer", forged, "--owner", "drop it")
+        self.cc("note", str(other), "--keyword", "Decided", "--file", self.file('Owner (chat): "drop it as the spec says".'))
+        other_url = self.g.items[other]["comments"][-1]["url"]
         self.cc("close", str(other), "--reason", "completed", "--answer", other_url,
                 "--owner", "drop it as the spec says")
         self.assertIn('Owner: "drop it as the spec says"', self.g.items[other]["comments"][-1]["body"])
+        self.assert_clean()
+
+    def test_paid_run_needs_approval_runs_once_and_is_recorded(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        n = self.file_decision("one-way", tick=True)
+        run = lambda *extra: self.run_as(SIG_CC, "paid-run", str(n), *extra, "--", "paid-job", "examples/sample.txt",
+                                         project=project)
+        with self.assertRaisesRegex(ticket.ContractError, "no owner approval"):
+            run()
+        with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
+            self.run_as(SIG_OC, "paid-run", str(n), "--owner", "ok", "--", "paid-job", project=project)
+        self.g.dirty = " M tally/cli.py\n"
+        with self.assertRaisesRegex(ticket.ContractError, "never share a branch with code changes"):
+            run("--owner", "run it once")
+        self.g.dirty = ""
+        self.assertEqual(getattr(self.g, "paid_runs", []), [], "nothing ran before every check passed")
+        run("--owner", "run it once")
+        (argv, env), = self.g.paid_runs
+        self.assertEqual((argv, env.get("PAID_RUN"), env.get("TICKET_CONTRACT_CALL")), (["examples/sample.txt"], "1", "0"))
+        note = self.g.items[n]["comments"][-1]["body"]
+        self.assertTrue(note.startswith("Paid run"))
+        self.assertIn('Owner: "run it once"', note)
+        self.assertIn("enriched 4 lines", note)
+        with self.assertRaisesRegex(ticket.ContractError, "already used"):
+            run("--owner", "again")
+        with self.assertRaisesRegex(ticket.ContractError, "isn't a decision"):
+            self.run_as(SIG_CC, "paid-run", "2", "--owner", "ok", "--", "paid-job", project=project)
         self.assert_clean()
 
     def test_two_way_decision_can_be_decided(self):
