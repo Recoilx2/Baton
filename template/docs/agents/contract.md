@@ -29,7 +29,7 @@ signature always happen together, the same way in every harness.
   `Changes requested`, `Batch`, `Batch ended`, `Landed`, `Tried`,
   `Integration`, `Base merged`, `Paid run`, `Completed`, `Closed`, `Ready`,
   `Status`, `Filed`, `Blocked`, `Resolved`, and the note keywords below. The
-  gh guard refuses a raw comment that starts with one.
+  gh guard refuses every raw comment write; comments go through `ticket.py note`.
 - `AGENT_SIGNATURE` is per session and per sub-agent, set at launch or
   passed as `--as`; it isn't a fixed project setting. `ticket.py` refuses an
   `--as` whose identity differs from it. An orchestrator that spawns
@@ -279,7 +279,7 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
   pushes to `main`, force-pushes, deleting `main`, `spec/*` or `batch/*`, and
   commits that add obvious keys; the guard refuses `--no-verify`.
 - The gh guard refuses raw `gh pr merge`, `gh issue close`, `gh pr review
-  --approve`, status labels (on edit or create), keyword comments, label definitions and raw
+  --approve`, status labels (on edit or create), any raw comment, label definitions and raw
   `gh api` or GraphQL writes to merges, labels, issue state and branches, and says which
   `ticket.py` command to use. The route that works in every harness, with no
   hooks, is `tools/agents/guard` first on the harness's PATH (recorded in
