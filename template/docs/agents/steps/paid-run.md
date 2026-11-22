@@ -11,10 +11,12 @@ OpenRouter or DeepSeek). The harnesses' own model use doesn't count.
 3. Ask with the paid-run request in `templates/report.md`: what it runs, proof
    it's ready (stub runs passing), expected cost (computed from earlier run
    logs, or "unmeasured"), and what counts as success.
-4. Once the owner approves on that decision ticket, from a clean checkout:
-   `python3 tools/agents/ticket.py paid-run <n> [--owner "<their words>"] --
-   <command>`. It checks the approval, runs once with the switch on, keeps the
-   log in `.work/paid-runs/` and posts a `Paid run` note. Paid runs never
+4. The approval lives on that decision ticket: the owner's comment, or, when
+   they approve in your session, a Decided note quoting their words, posted
+   then. An approval for another ticket or session never carries over. From a
+   clean checkout: `python3 tools/agents/ticket.py paid-run <n> -- <command>`.
+   It checks the approval, runs once with the switch on, keeps the log in
+   `.work/paid-runs/` and posts a `Paid run` note. Paid runs never
    share a branch with code changes; they produce evidence only, and any fix
    becomes a ticket.
 5. Report the actual cost and result from that log, then close the decision.
