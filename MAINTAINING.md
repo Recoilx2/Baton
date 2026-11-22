@@ -9,12 +9,12 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 330 |
-| `bt-work` (the router skill) | Starting any work | 660 |
-| One step file | At that step | 189–784 each (12 files) |
-| One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,330 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 1,007 |
-| `contract.md` | Looking up a GitHub rule | 2,725 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 304 |
+| `bt-work` (the router skill) | Starting any work | 580 |
+| One step file | At that step | 201–767 each (12 files) |
+| One `bt-` skill | When that step uses it | 73 (bt-wait-what) to 2,104 (bt-wayfinder) |
+| `orchestrator.md` | Orchestrator only | 946 |
+| `contract.md` | Looking up a GitHub rule | 2,752 |
 | `DESIGN.md` | Never | 15,620 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
@@ -105,3 +105,109 @@ Pilot it on a small throwaway repo, running through every lane once:
 - ship
 
 Then migrate existing repos one at a time.
+
+## Setting up a project
+
+The setup session's full procedure is in [setup/SKILL.md](setup/SKILL.md):
+survey, ask once, install, prove every harness, then report. Read it before
+running setup; the session that runs it is throwaway and never becomes the
+orchestrator.
+
+## What's in a project after install
+
+```
+AGENTS.md                      always loaded: roles and pointers
+CLAUDE.md                      @AGENTS.md
+CODING_STANDARDS.md            the reviewer's rules (project-owned; empty at install)
+.claude/settings.json          optional session-start and PreToolUse hooks (Claude Code)
+.github/workflows/agents-contract.yml   flags issues and PRs that break the contract
+docs/agents/
+  contract.md                  the GitHub contract (versioned)
+  labels.json                  label names, colours and allowed moves
+  project.json, project.md     this project's settings and rules (project-owned)
+  orchestrator.md              loaded by the orchestrator only
+  reporting.md                 how to write to the owner
+  steps/*.md                   one file per situation, loaded only when needed
+  templates/*.md               ticket types, PR body, handoff, report formats
+  issue-tracker.md, triage-labels.md, domain.md   the config our forked skills read
+  skills.json                  our skills, their sources and superseded ones
+.claude/skills/bt-*/, .agents/skills/bt-*/   our skills, one master copy installed for each harness
+tools/agents/
+  ticket.py                    every GitHub action, done the contract's way
+  setup.py                     install, check, sync
+  job.py                       run a long command detached, wait for it in Python (capped output)
+  relay.py                     starts headless implementer sessions for the jobs `next` names
+  guard/gh                     refuses raw merges, closes, approvals and status edits
+  hooks/                       git hooks: no pushes to main or force-pushes, Refs #n, key scan
+.work/                         scratch (gitignored); skills.json resolved by setup
+```
+
+## Our skills
+
+**Skills are ours.** We take the best method from any source, change it
+freely, and drop what we don't use. Where a skill came from is recorded in
+its header and nowhere else.
+
+The `bt-` skills in `template/skills/` are Matt Pocock's skills merged with
+this system's rules, so an agent reads one coherent set of instructions instead
+of his skill plus corrections. They're a fork, under his MIT licence:
+`template/skills/LICENSE-mattpocock-skills` ships with them. Each `SKILL.md`
+records the upstream path and hash it came from.
+
+- `bt-diagnosing-bugs`, `bt-tdd` and `bt-code-review` also carry a few rules
+  adapted from obra/superpowers (MIT), noted in their headers.
+- `bt-work` is our own: the router every session starts from.
+- Matt's `codebase-design`, `wait-what` and `writing-for-agents` are forked as
+  `bt-codebase-design`, `bt-wait-what` and `bt-writing-for-agents`. Baton calls
+  no outside skills: every instruction an agent loads is ours.
+- His originals of the merged skills can stay installed. Setup warns when
+  they're there, and agents are told to use the `bt-` ones.
+- **When Matt updates a skill,** `setup.py check` warns that upstream changed
+  (it compares `skills-lock.json` with the recorded hash). The lock file is in
+  the project root, written by the skills installer; the check is skipped when
+  it's absent, as it is in this master copy. Regenerate that
+  `bt-` skill here from his new version, run the tests, and release it as a
+  MINOR update.
+
+## Relay and guard
+
+These were in the README's Known limits.
+
+- **How the relay works, and where it stops.** `ticket.py next --role …` names
+  each role's next job; in two-harness mode `tools/agents/relay.py` starts the
+  implementer's session for it. It is plain Python, not an agent: it waits for a
+  job, claims a "Build #n" ticket (a refused claim is skipped), writes a prompt,
+  runs the headless command from `project.json` `harness_commands`, and checks
+  that the session left a signed comment or a commit. For an approved batch it
+  runs one session for the whole batch ("Run the batch on spec #n"); the
+  implementer's own sub-agents build the tickets. Each relay is one identity
+  (`implementer#1`; its harness, model and effort come from `roles.implementer`), the orchestrator starts it after you
+  approve a batch (`relay.py start --detach --as implementer#1`), and that approval is the
+  go-ahead for the spend. The method is the loop: the session follows `bt-work`,
+  and a failure goes up the failure ladder and ends in a stuck handoff.
+  - **Limits.** It halts and tells you (exit 3, `notify_command`) when a session
+    ends with no progress or two sessions in a row fail; it never releases a
+    claim itself. A halted relay leaves a signed `Relay halted` note, which makes
+    its claim stale for `ticket.py stale --release`. It stops when the spec
+    ships or you say stop (`relay.py stop`). A session that outlasts `--limit`
+    (default 8h) is killed, logged and counted as failed, so a hung harness
+    can't stall it. The session's output goes to
+    `.work/relay/<identity>/<n>.log` only; the orchestrator never reads it,
+    and after a halt a fresh sub-agent summarises it.
+  - **Permissions are an allowlist, not `--auto`.** `harness_commands` names the
+    tools a session may run (`ticket.py`, `git`, the verify command, the language
+    tooling). The relay refuses a harness without a passing smoke test
+    (`setup.py smoke`; see Smoke test results in `project.md`). Whether an
+    enterprise policy restricts the CLI flags is unverified until that test runs.
+    The orchestrator is interactive only: nothing starts it.
+  - **Long commands.** `job.py run` starts a command detached and `job.py wait`
+    waits for it in Python (one line out, capped tails), so no agent polls.
+- **The guard works through PATH, in any harness, with no hooks.** `tools/agents/guard`
+  (a `gh` shim and a `git` shim that refuses `--no-verify`) first on PATH is the primary route; for Claude Code, `setup.py check --fix` writes it
+  to `.claude/settings.local.json` (empirically checked with the VS Code extension's
+  binary; see DESIGN.md). Claude's PreToolUse hook is an optional second route and
+  never runs under a managed-hooks-only policy. Both leave a marker in the git common
+  dir, and `setup.py check` reports OK only when it sees the shim on PATH or the hook
+  having run; otherwise it warns and prints how to fix it. Nothing is assumed.
+- **One API call is best effort:** listing the issues a landed ticket blocks.
+  If it fails, `merge` prints a note to remove those edges by hand.

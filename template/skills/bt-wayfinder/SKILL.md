@@ -1,6 +1,6 @@
 ---
 name: bt-wayfinder
-description: Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on GitHub, and resolve them one at a time until the way to the destination is clear. Use when a fuzzy idea spans more than one spec's worth of decisions, or more slices than the lint limits allow in one spec, when steps/planning.md points here, or when you're handed a wayfinder:map issue to work through.
+description: "Plan work too big for one agent session as a shared map of decision tickets on GitHub, resolved one at a time until the way is clear. Use when a fuzzy idea spans more decisions or slices than one spec holds, when steps/planning.md points here, or when handed a wayfinder:map issue."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/wayfinder/SKILL.md (computedHash bd82983c1058), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 
@@ -22,7 +22,7 @@ The map is a single issue on this repo's GitHub tracker, labelled `wayfinder:map
 
 The map is an **index**, not a store. It lists the decisions made and points at the tickets that hold their detail; a decision lives in exactly one place, its ticket, so the map never restates it, only gists it and links.
 
-How the map, its child tickets, blocking, claims and frontier queries work in this repo is set out in the "Wayfinding operations" section of `docs/agents/issue-tracker.md`. If that file is missing, run `python3 tools/agents/setup.py check`. Every write goes through `python3 tools/agents/ticket.py`; reads may use `gh`.
+How the map, its child tickets, blocking, claims and frontier queries work in this repo is set out in the "Wayfinding operations" section of `docs/agents/issue-tracker.md`.
 
 ### The map body
 
@@ -54,7 +54,7 @@ The whole map at low resolution, loaded once per session. Open tickets are **not
 
 ### Tickets
 
-Each ticket is a **sub-issue** of the map; its issue number is its identity. Its body is the question, sized by observable limits rather than a token count: `lint` enforces at most 8 acceptance criteria and 10 Touches entries; one seam; one verify command. Wayfinder issues use no ticket template and carry no `Type:` line; their `wayfinder:*` label marks them:
+Each ticket is a **sub-issue** of the map; its issue number is its identity. Its body is the question, sized by observable limits, not a token count: at most 8 acceptance criteria, one seam, one verify command. It uses no ticket template and no `Type:` line:
 
 ```markdown
 ## Question
@@ -62,11 +62,11 @@ Each ticket is a **sub-issue** of the map; its issue number is its identity. Its
 <the decision or investigation this ticket resolves>
 ```
 
-Each ticket carries a `wayfinder:<type>` label, one of `research`, `prototype`, `grilling`, `task` (see [Ticket Types](#ticket-types)). The `wayfinder:*` labels are defined in `docs/agents/labels.json` and are the only labels a map and its tickets carry: they are exempt from the status count, so never give them a status label like `ready-for-agent`. They are decisions, not implementation work.
+Each ticket carries a `wayfinder:<type>` label, one of `research`, `prototype`, `grilling`, `task` (see [Ticket Types](#ticket-types)). The `wayfinder:*` labels are the only labels a map and its tickets carry, never a status label like `ready-for-agent`: they are decisions, not implementation work.
 
-A session **claims** a ticket with `python3 tools/agents/ticket.py claim <n>`, **first**, before any work, so concurrent sessions skip it. That signed "Claimed" comment _is_ the claim; never use an assignee (all agents share one GitHub account). An open ticket with no active signed claim is unclaimed.
+A session **claims** a ticket **first**, before any work, so concurrent sessions skip it. The signed claim _is_ the claim, never an assignee. An open ticket with no active signed claim is unclaimed.
 
-Blocking uses GitHub's **native** issue dependencies (`ticket.py new --blocked-by` at creation, `ticket.py block <n> --by <m>` for an edge onto an issue that already exists): essential because it renders the frontier _visually_ in GitHub's own UI, so the owner sees what's takeable without opening the map. A ticket is **unblocked** when every ticket blocking it is closed; the **frontier** is the open, unblocked children with no active signed claim, the edge of the known.
+Blocking uses GitHub's **native** issue dependencies: essential because it renders the frontier _visually_ in GitHub's own UI, so the owner sees what's takeable without opening the map. A ticket is **unblocked** when every ticket blocking it is closed; the **frontier** is the open, unblocked children with no active signed claim, the edge of the known.
 
 The answer isn't part of the body; it's recorded on resolution (see [Work through the map](#work-through-the-map)). Assets created while resolving a ticket are linked from the issue, not pasted in.
 
@@ -74,9 +74,9 @@ The answer isn't part of the body; it's recorded on resolution (see [Work throug
 
 Every ticket is either **HITL** (human in the loop, worked _with_ the owner, who speaks for themselves) or **AFK**, driven by the agent alone. A HITL ticket only resolves through that live exchange; the agent never stands in for the owner's side of it (a grilling agent that answers its own questions has broken this).
 
-- **Research** (AFK): Reading documentation, third-party APIs, or local resources like knowledge bases to surface a fact a decision waits on. Resolved by a subagent that uses the `bt-research` skill (if your tool can't load skills, read `.agents/skills/bt-research/SKILL.md`). Use when knowledge outside the current working directory is required.
-- **Prototype** (HITL): Raise the fidelity of the discussion by making a cheap, rough, concrete artifact to react to (an outline, a rough take, a stub, or UI/logic code) using the `bt-prototype` skill (if your tool can't load skills, read `.agents/skills/bt-prototype/SKILL.md`). Links the prototype as an asset. Use when "how should it look" or "how should it behave" is the key question.
-- **Grilling** (HITL): Conversation. The default case. Use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`). Use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`).
+- **Research** (AFK): Reading documentation, third-party APIs, or local resources like knowledge bases to surface a fact a decision waits on. Resolved by a subagent that uses the `bt-research` skill. Use when knowledge outside the current working directory is required.
+- **Prototype** (HITL): Raise the fidelity of the discussion by making a cheap, rough, concrete artifact to react to (an outline, a rough take, a stub, or UI/logic code) using the `bt-prototype` skill. Links the prototype as an asset. Use when "how should it look" or "how should it behave" is the key question.
+- **Grilling** (HITL): Conversation. The default case. Use the `bt-grilling` skill. Use the `bt-domain-modeling` skill.
 - **Task** (HITL or AFK): Manual work that must happen before a _decision_ can be made: nothing to decide, prototype, or research, but the discussion is blocked until it's done. Signing up for a service so its API can be judged, provisioning access, moving data so its shape can be seen. This is the one type that _does_ rather than decides, and it earns its place by unblocking a decision, not by delivering the destination. The agent drives it alone where it can (AFK); otherwise it hands the owner a precise checklist (HITL). Resolved when the work is done; the answer records what was done and any resulting facts (where credentials are kept, new URLs, row counts) later tickets depend on, never the secrets themselves.
 
 ## Fog of war
@@ -98,7 +98,7 @@ Fog only ever gathers _toward_ the destination. The destination fixes the scope,
 
 Out-of-scope work never graduates (the frontier stops at the destination), so it returns only if the destination is redrawn, and then as a fresh effort, not a resumption.
 
-Ruling something out of scope is a scoping act, not a step on the route. When a ticket that already exists turns out to sit past the destination (mis-scoped in while charting, or exposed by a resolution), **close it** with `python3 tools/agents/ticket.py close <n> --reason not-planned --note "<why it's out of scope>"` (a closed ticket is unambiguously off the frontier) and leave one line in the **Out of scope** section: the gist plus why it's out of scope, linking the closed ticket. It stays out of **Decisions so far**, which records the route actually walked; a scope boundary isn't a step on it.
+Ruling something out of scope is a scoping act, not a step on the route. When a ticket that already exists turns out to sit past the destination (mis-scoped in while charting, or exposed by a resolution), **close it** (a closed ticket is unambiguously off the frontier) and leave one line in the **Out of scope** section: the gist plus why it's out of scope, linking the closed ticket. It stays out of **Decisions so far**, which records the route actually walked; a scope boundary isn't a step on it.
 
 ## Invocation
 
@@ -108,11 +108,11 @@ Two modes. Either way, **never resolve more than one ticket per session**, with 
 
 Invoked with a loose idea.
 
-1. **Name the destination.** Use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`). Use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`). Pin down what this map is finding its way to: the spec, decision, or change. The destination fixes the scope, so it's settled first.
+1. **Name the destination.** Use the `bt-grilling` skill. Use the `bt-domain-modeling` skill. Pin down what this map is finding its way to: the spec, decision, or change. The destination fixes the scope, so it's settled first.
 2. **Map the frontier.** Grill again, **breadth-first** this time: fan out across the whole space rather than deep on any one thread, surfacing the open decisions and the first steps takeable now. **If this surfaces no fog** (the way to the destination is already clear, within one spec's worth of decisions and the lint limits), you don't need a map: return to `docs/agents/steps/planning.md` and go on to "bt-to-spec" and "bt-to-tickets", or one slice ticket for a small change.
-3. **Create the map** with `ticket.py new --title <title> --file <file> --label wayfinder:map`: Destination and Notes filled in, Decisions-so-far empty, the fog sketched into **Not yet specified**.
-4. **Create the tickets you can specify now** as sub-issues of the map, blockers first, with `ticket.py new --parent <map> --label wayfinder:<type> --blocked-by <n>,<n>`, so every blocking edge and cross-reference names a real issue number: a placeholder `#<n>` auto-links to an unrelated issue. Wiring sorts them into the frontier and the blocked; everything you can't yet specify stays in the fog: the **Not yet specified** section.
-5. **Fire the research subagents.** For each `research` ticket you just created, spin up a subagent with a fresh context window that uses the `bt-research` skill (if your tool can't load skills, read `.agents/skills/bt-research/SKILL.md`) to resolve it in parallel, committing its findings under `docs/research/` on a throwaway `research/<name>` branch, with a link from the ticket. Push the branch but open no PR: it is never merged, and it is deleted when its ticket closes.
+3. **Create the map**: Destination and Notes filled in, Decisions-so-far empty, the fog sketched into **Not yet specified**.
+4. **Create the tickets you can specify now** as sub-issues of the map, blockers first, so every blocking edge and cross-reference names a real issue number: a placeholder `#<n>` auto-links to an unrelated issue. Wiring sorts them into the frontier and the blocked; everything you can't yet specify stays in the fog: the **Not yet specified** section.
+5. **Fire the research subagents.** For each `research` ticket you just created, spin up a subagent with a fresh context window that uses the `bt-research` skill to resolve it in parallel, committing its findings under `docs/research/` on a throwaway `research/<name>` branch, with a link from the ticket. Push the branch but open no PR: it is never merged, and it is deleted when its ticket closes.
 6. Stop: charting is one session's work; it hand-resolves nothing.
 
 ### Work through the map
@@ -120,9 +120,9 @@ Invoked with a loose idea.
 Invoked with a map (URL or number). A ticket is **optional**: without one, you pick the next decision, not the owner.
 
 1. Load the **map**: the low-res view, not every ticket body.
-2. Choose the ticket. If one was named, use it. Otherwise take the first frontier ticket in map order. **Claim it** with `ticket.py claim <n>` before any work.
-3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the wayfinder type. **Zoom as needed**: fetch the full body of any related or closed ticket on demand (`gh issue view`); use the skills the `## Notes` block names. If in doubt, use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`). Use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`).
-4. Record the resolution: post the answer as a signed **resolution comment**, close the issue with `python3 tools/agents/ticket.py close <n> --reason completed --answer <resolution comment URL>` (`--findings <link>` for research), and **append a context pointer** to the map's Decisions-so-far. Delete a closed ticket's `research/*` branch.
+2. Choose the ticket. If one was named, use it. Otherwise take the first frontier ticket in map order. **Claim it** before any work.
+3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the wayfinder type. **Zoom as needed**: fetch the full body of any related or closed ticket on demand (`gh issue view`); use the skills the `## Notes` block names. If in doubt, use the `bt-grilling` skill. Use the `bt-domain-modeling` skill.
+4. Record the resolution: post the answer as a signed **resolution comment**, close the issue, and **append a context pointer** to the map's Decisions-so-far. Delete a closed ticket's `research/*` branch.
 5. Add newly-surfaced tickets (blockers first, as in charting); graduate any fog the answer has made specifiable, clearing each graduated patch from **Not yet specified** so it lives only as its new ticket. If the answer reveals that a ticket (this one or another) sits beyond the destination, **rule it out of scope** rather than resolving it on the route. If the decision invalidates other parts of the map, update those tickets, or close them as not-planned with the reason.
 
 Unblocked tickets may run in parallel, so expect other sessions to be editing the tracker concurrently.

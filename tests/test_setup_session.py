@@ -895,7 +895,8 @@ class Docs(unittest.TestCase):
         self.assertIn("setup session", on)
         self.assertIn("throwaway", on)
         self.assertIn("fresh session as orchestrator", on)
-        sec = readme[readme.index("## For the orchestrator: setting up a project"):readme.index("## What's in a project")]
+        maint = (MASTER / "MAINTAINING.md").read_text()
+        sec = maint[maint.index("## Setting up a project"):maint.index("## What's in a project")]
         self.assertIn("setup/SKILL.md", sec)
         self.assertNotIn("1. **Survey", sec, "the procedure now lives in the skill")
 
@@ -910,8 +911,9 @@ class Docs(unittest.TestCase):
         on = readme[readme.index("## Turn it on"):readme.index("## Using it day to day")]
         self.assertEqual(" ".join(on.split()).count("In an existing repo"), 1, "the wording appears once")
         self.assertIn("Read <path-to-baton>/setup/SKILL.md and set this project up.", on)
-        self.assertIn("Baton calls no outside skills", " ".join(readme.split()))
-        self.assertIn("bt-wait-what", readme)
+        maint = (MASTER / "MAINTAINING.md").read_text()
+        self.assertIn("Baton calls no outside skills", " ".join(maint.split()))
+        self.assertIn("bt-wait-what", maint)
 
     def test_project_json_template_keys(self):
         cfg = json.loads((TPL / "docs/agents/project.json").read_text())

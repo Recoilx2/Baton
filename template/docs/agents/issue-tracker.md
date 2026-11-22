@@ -18,8 +18,8 @@ write below; `gh` for reads.
 - **Count open blockers:**
   `gh api repos/{owner}/{repo}/issues/<n> --jq .issue_dependencies_summary.blocked_by`
   (0 means startable).
-- **Comment:** `gh issue comment <n> --body "..."`, signed `— <role>`.
-- **Labels and status:** `ticket.py claim | handoff | set`, never `gh issue edit --add-label`.
+- **Comment:** `ticket.py note <n> --file <f>` (adds the signature).
+- **Labels and status:** `ticket.py claim | handoff | set`.
 - **Close:** `ticket.py close <n> --reason ...` (the close rule for its type).
 
 Infer the repo from `git remote -v`. File issues only into this repo.
@@ -38,12 +38,17 @@ Read it as in **Read an issue**.
 
 ## Wayfinding operations
 
-- **Map:** an issue labelled `wayfinder:map` holding Notes / Decisions so far / Fog.
+- **Map:** an issue labelled `wayfinder:map` holding Notes / Decisions so far / Fog,
+  created with `ticket.py new --label wayfinder:map`.
 - **Child ticket:** a sub-issue of the map, labelled `wayfinder:<type>`
-  (research, prototype, grilling, task).
+  (research, prototype, grilling, task): `ticket.py new --parent <map> --label
+  wayfinder:<type> --blocked-by <n>,<n>`, blockers first; `ticket.py block <n>
+  --by <m>` for an edge onto an existing issue. They are exempt from the status
+  count and never get a status label.
 - **Claim:** `ticket.py claim <n>`: a signed "Claimed" comment, never an
   assignee (one shared account).
 - **Frontier:** the map's open children with no open blocker and no active
   signed claim; first in map order wins.
-- **Resolve:** comment the answer, then `ticket.py close <n>` per its type, then
+- **Resolve:** comment the answer, then `ticket.py close <n> --reason completed --answer <comment URL>` (`--findings
+  <link>` for research; `--reason not-planned --note` for a ruled-out ticket), then
   add a context pointer to the map's Decisions so far.

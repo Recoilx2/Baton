@@ -1,6 +1,6 @@
 ---
 name: bt-improve-codebase-architecture
-description: Scan a codebase for deepening opportunities (shallow modules worth turning into deep ones), present them as a visual HTML report, then grill the owner through whichever one they pick. Use once the owner has said go: when they ask to "look at the architecture" or say the code is getting hard to change, or after the orchestrator proposed it (after a ship to `main`, after enough merged tickets, a large spec about to be planned, bt-diagnosing-bugs found no sensible place to test, bt-retro found agents repeatedly struggling in one area, or an area keeps hitting its failure-ladder ceiling or the review-round limit).
+description: "Scan a codebase for deepening opportunities (shallow modules worth deepening), present them as a visual HTML report, then grill the owner through the one they pick. Use once the owner has said go: \"look at the architecture\", code getting hard to change, or after the orchestrator proposed it (docs/agents/steps/architecture.md)."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/improve-codebase-architecture/SKILL.md (computedHash f0820b18426a), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 
@@ -8,11 +8,11 @@ description: Scan a codebase for deepening opportunities (shallow modules worth 
 
 Surface architectural friction and propose **deepening opportunities**: refactors that turn shallow modules into deep ones. The aim is testability and AI-navigability.
 
-This command ends by grilling the owner, so run it only once the owner has said go (`docs/agents/steps/architecture.md`): the orchestrator proposes it after a ship or enough merged tickets, or when friction shows, or the owner asks.
+Run it only once the owner has said go (`docs/agents/steps/architecture.md`).
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 
-- Use the `bt-codebase-design` skill (if your tool can't load skills, read `.agents/skills/bt-codebase-design/SKILL.md`) for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use these terms exactly in every suggestion, and don't drift into "component," "service," "API," or "boundary."
+- Use the `bt-codebase-design` skill for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use these terms exactly in every suggestion, and don't drift into "component," "service," "API," or "boundary."
 - The domain language in `GLOSSARY.md` gives names to good seams; ADRs in `docs/adr/` record decisions this command should not re-litigate.
 
 ## Process
@@ -63,13 +63,13 @@ Do NOT propose interfaces yet. After the file is written, ask the owner: "Which 
 
 ### 3. Grilling loop
 
-Once the owner picks a candidate, use the `bt-grilling` skill (if your tool can't load skills, read `.agents/skills/bt-grilling/SKILL.md`) to walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive.
+Once the owner picks a candidate, use the `bt-grilling` skill to walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive.
 
-Side effects happen inline as decisions crystallise; use the `bt-domain-modeling` skill (if your tool can't load skills, read `.agents/skills/bt-domain-modeling/SKILL.md`) to keep the domain model current as you go (committed on a ticket or spec branch, never straight to `main`):
+Side effects happen inline as decisions crystallise; use the `bt-domain-modeling` skill to keep the domain model current as you go (committed on a ticket or spec branch, never straight to `main`):
 
 - **Naming a deepened module after a concept not in `GLOSSARY.md`?** Add the term to `GLOSSARY.md`. Create the file lazily if it doesn't exist.
 - **Sharpening a fuzzy term during the conversation?** Update `GLOSSARY.md` right there.
 - **Owner rejects a candidate with a load-bearing reason?** Offer an ADR with that reason ("Want me to record this as an ADR so future architecture reviews don't re-suggest it?"). Only when a future survey would need the reason to avoid re-suggesting it; skip ephemeral reasons ("not worth it right now") and self-evident ones.
-- **Want to explore alternative interfaces for the deepened module?** Use the `bt-codebase-design` skill (if your tool can't load skills, read `.agents/skills/bt-codebase-design/SKILL.md`) and its design-it-twice parallel sub-agent pattern.
+- **Want to explore alternative interfaces for the deepened module?** Use the `bt-codebase-design` skill and its design-it-twice parallel sub-agent pattern.
 
 When the grilling lands a decision, carry it on: "bt-to-spec", then "bt-to-tickets".
