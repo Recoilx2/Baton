@@ -97,7 +97,7 @@ NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implemente
 # Ticket-size limits from project.json, used when linting without a project (offline, audit).
 DEFAULT_TICKET_LIMITS = {"acceptance_criteria": 8, "touches": 10}
 AGGREGATE_PREFIXES = ("spec/", "batch/")    # branches made of already-handled tickets
-SETUP_PREFIX = "setup/"                     # the owner merges the setup PR on GitHub themselves
+SETUP_PREFIX = "setup/"                     # setup and sync PRs: no ticket; the install PR the owner merges
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
 # Dependency manifests are owner-review files even when owner_review_paths is empty.
 DEPENDENCY_MANIFESTS = ("package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
@@ -1608,6 +1608,26 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
 
 
+def minor_sync(ctx, pr: dict) -> str:
+    """'a.b → a.c' when this `setup/sync-*` PR moves the contract forward within one MAJOR version,
+    read from both branches' contract.md on origin; '' otherwise, or if anything can't be read.
+    A MINOR sync is routine (one line in the next report); a MAJOR one needs the owner."""
+    head, base = pr["headRefName"], pr["baseRefName"]
+    if not head.startswith(SETUP_PREFIX + "sync-"):
+        return ""
+    if ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])[0]:
+        return ""
+    vers = []
+    for ref in (base, head):
+        code, out, _ = ctx.r.run_result(["git", "show", f"origin/{ref}:docs/agents/contract.md"])
+        m = re.search(r"^Contract-Version:\s*(\d+)\.(\d+)\s*$", out, re.M) if code == 0 else None
+        if not m:
+            return ""
+        vers.append((int(m.group(1)), int(m.group(2))))
+    (bM, bm), (hM, hm) = vers
+    return f"{bM}.{bm} → {hM}.{hm}" if hM == bM and hm > bm else ""
+
+
 def cmd_merge(ctx, a):
     pr = ctx.pr(a.number)
     if not (ctx.project.get("verify_command") or "").strip():
@@ -1634,8 +1654,10 @@ def cmd_merge(ctx, a):
             raise ContractError(f"PR #{a.number} would close spec #{issue['number']}; use 'Part of', never 'Closes', for a spec")
     if base == ctx.main:
         ctx.need_role("orchestrator", "merge into main")
-        if not a.owner_go_ahead:
-            raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>'")
+        sync = "" if a.owner_go_ahead else minor_sync(ctx, pr)
+        if not a.owner_go_ahead and not sync:
+            raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>' "
+                                "(only a MINOR contract sync, setup/sync-*, merges without it)")
         if not done and head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
@@ -1658,7 +1680,9 @@ def cmd_merge(ctx, a):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
                                 + ("" if author_may else ", from a different role than the author"))
-    if not is_aggregate(head) and not refs:
+    if head.startswith(SETUP_PREFIX) and base != ctx.main:
+        raise ContractError(f"A setup/* PR merges into {ctx.main} only, not '{base}'")
+    if not is_aggregate(head) and not head.startswith(SETUP_PREFIX) and not refs:
         raise ContractError("A ticket PR must say 'Closes #<n>'")
     if done:
         issues = [i for i in issues if not landing_recorded(i, a.number)]
@@ -1737,6 +1761,8 @@ def cmd_merge(ctx, a):
     note = f"PR #{a.number} merged into {base} as {sha}. {probes_note}{verify_note}{base_merged}"
     if a.owner_go_ahead:
         note += f"\nOwner go-ahead: \"{a.owner_go_ahead}\""
+    elif base == ctx.main and sync:
+        note += f"\nMINOR contract sync {sync}: no owner go-ahead needed; one line in the next report."
     for issue in issues:
         if base == ctx.main:
             ctx.comment("issue", issue["number"], "Completed", f"Completed in {sha} on {ctx.main}. {note}")
@@ -2952,7 +2978,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     out, n = [], pr["number"]
     merged = bool(pr.get("mergedAt"))
     head = pr.get("headRefName")
-    if (head or "").startswith(SETUP_PREFIX):       # the owner merges the setup PR on GitHub themselves
+    if (head or "").startswith(SETUP_PREFIX):       # no ticket; merge gates checked by `merge` itself
         return out
     if pr.get("state", "").upper() == "OPEN" or merged:
         problems = lint_pr(pr.get("body", ""), head)

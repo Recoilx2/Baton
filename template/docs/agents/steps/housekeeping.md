@@ -4,8 +4,9 @@
    hooks, guard, secrets, contract version. A newer master contract →
    `setup.py sync` (MINOR applies with one line in the next report; MAJOR asks
    the owner). Land a sync like setup: commit on `setup/sync-<version>`, open
-   a PR from the sync block of `templates/setup-pr.md`, and the owner merges it on GitHub
-   (audit exempts `setup/*`). Once it lands, merge `main` into every open
+   a PR from the sync block of `templates/setup-pr.md`; a fresh reviewer
+   approves, then `merge <pr>`. A MAJOR sync also needs `--owner-go-ahead`
+   (until the owner answers, it's in the report's Waiting on you). Once it lands, merge `main` into every open
    `spec/*` and `batch/*` branch, so worktrees cut from them read the new
    rules; worktrees cut before the sync keep the old rules until their branch
    merges the base in.

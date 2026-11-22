@@ -36,8 +36,8 @@ Syncs the agent contract (baton) from <from> to <to> (master commit <hash>).
   retired ones, and `.gitignore` gains missing entries; list each in the PR.
 - **After it lands:** `main` gets merged into every open `spec/*` and
   `batch/*` branch.
-- **Merge:** the owner merges this PR on GitHub. The contract applies only
-  once it's merged; agents don't merge it.
+- **Merge:** a fresh reviewer approves; the orchestrator runs `ticket.py
+  merge <pr>` (MAJOR: add `--owner-go-ahead '<the owner's words>'`).
 
 — <role>
 ```

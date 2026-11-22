@@ -46,6 +46,7 @@ class FakeGitHub:
         self.auto_close = True                    # GitHub closes 'Closes #n' on a main merge
         self.checks_code = 0                      # gh pr checks exit code (1 failed or no checks, 8 pending)
         self.checks_err = ""                      # stderr from a failed gh pr checks
+        self.contract_versions: dict[str, str] = {}   # branch → Contract-Version, for `git show`
         self.fetch_fails = False                  # make `git fetch origin <base> <head>` fail
 
     # clock -----------------------------------------------------------------
@@ -215,6 +216,11 @@ class FakeGitHubRunner(ticket.Runner):
                 raise ticket.ContractError("`sh -c …` failed: 1 test failed")
             return g.verify_output
         if args[0] == "git":
+            if args[1] == "show" and args[2].endswith(":docs/agents/contract.md"):
+                ref = args[2].split(":")[0].removeprefix("origin/")
+                if ref not in g.contract_versions:
+                    raise ticket.ContractError(f"fatal: path 'docs/agents/contract.md' does not exist in '{ref}'")
+                return f"# Contract\n\nContract-Version: {g.contract_versions[ref]}\n"
             if args[1:4] == ["remote", "get-url", "origin"]:
                 return "git@github.com:o/demo.git\n"
             if args[1] == "fetch":
