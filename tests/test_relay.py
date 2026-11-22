@@ -862,7 +862,7 @@ class DocsSayIt(unittest.TestCase):
             self.assertIn(phrase, text)
 
     def test_readme_explains_the_relay_and_its_limits(self):
-        text = " ".join((TPL.parent / "README.md").read_text().split())
+        text = " ".join((TPL.parent / "MAINTAINING.md").read_text().split())
         self.assertIn("How the relay works, and where it stops", text)
         self.assertNotIn("Waking up is pull, not push", text)
 

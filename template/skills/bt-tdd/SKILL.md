@@ -1,6 +1,6 @@
 ---
 name: bt-tdd
-description: Test-driven development, red → green: committed tests at the ticket's agreed seams, throwaway reproductions at any seam that reaches the bug. Use whenever building a ticket or fixing a bug test-first (bt-implement uses it; docs/agents/steps/build.md step 4; docs/agents/steps/bugs.md step 2 writes the failing reproduction first), when someone mentions "red-green-refactor" or TDD, or when writing integration tests.
+description: Test-driven development, red → green: committed tests at the ticket's agreed seams, throwaway reproductions at any seam that reaches the bug. Use whenever building a ticket or fixing a bug test-first (bt-implement uses it, at docs/agents/steps/build.md step 4), when someone mentions "red-green-refactor" or TDD, or when writing integration tests.
 ---
 <!-- Derived from mattpocock/skills skills/engineering/tdd/SKILL.md (computedHash e3e0f78ff1c2), merged with the baton override card, 2026-11-13; the anti-patterns on mocks, test-only methods, partial mocks and change detectors, and the refactor, fail-for-the-right-reason and clean-output rules of the loop, adapted from obra/superpowers (MIT) test-driven-development and its writing-good-tests reference, 2026-11-14 and 2026-11-15. Regenerate when upstream changes. 2026-11-21: throwaway tests may start at any seam that reaches the bug, then move to the agreed seam before commit, because a hard "no other seam" rule stalls reproduction. -->
 
@@ -24,7 +24,7 @@ A **seam** is the public boundary you test at: the interface where you observe b
 
 **Throwaway tests may use any seam while you work.** A bug reproduction may start at any seam that reaches the bug — unit, integration, e2e, or a temporary script in `.work/tickets/<n>/` — whichever gives the fastest red signal, even when it isn't the agreed seam. Use it to find and fix the bug, then move the regression test to the agreed seam; the throwaway is deleted before commit. A throwaway follows the same red → green loop; it just never ships. If the bug cannot be reproduced at the agreed seam, that missing seam is itself a finding: `python3 tools/agents/ticket.py set <n> needs-info --note "<proposed seam: what it catches, what it misses>"`. A new committed seam is an owner question, not a guess.
 
-When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), use the `bt-codebase-design` skill (if your tool can't load skills, read `.agents/skills/bt-codebase-design/SKILL.md`) for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
+When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), use the `bt-codebase-design` skill for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
 
 ## Anti-patterns
 

@@ -1,6 +1,6 @@
 ---
 name: bt-pr
-description: "Write and open a pull request body from docs/agents/templates/pr.md: Closes, Part of, a Probes line, Summary, Evidence, Merge Danger and the signature. Use whenever opening or rewriting a PR: at docs/agents/steps/build.md step 8 (after verify and the self-check), for each ticket's PR in a batch run, for the integration-branch PR to main in docs/agents/steps/ship.md, or when asked to write a PR description."
+description: "Write and open a pull request body from docs/agents/templates/pr.md. Use whenever opening or rewriting a PR: steps/build.md step 8, each ticket PR in a batch, the integration PR to main (steps/ship.md), or when asked for a PR description."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md (computedHash a66195583d0f), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: Evidence now pastes the command and trimmed real output, red then green, including the revert-and-fail run from build.md, because pseudocode cannot prove a test ran. -->
 

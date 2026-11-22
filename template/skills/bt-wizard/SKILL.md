@@ -1,6 +1,6 @@
 ---
 name: bt-wizard
-description: Generate an interactive bash wizard that walks a human (usually the owner) through steps only they can perform. Use when provisioning infrastructure, setting up API keys, credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover, or when a ticket or handoff says a step needs a human. Don't invoke this for steps the agent can perform itself.
+description: "Generate an interactive bash wizard that walks a human through steps only they can perform. Use for provisioning, API keys, credentials or CI secrets, an unfamiliar dashboard, or a one-off migration, or when a ticket or handoff says a step needs a human. Not for steps the agent can do itself."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/wizard/SKILL.md (computedHash 806f7f746182), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 

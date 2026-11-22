@@ -17,13 +17,13 @@ prove "done", and stop and ask rather than repeat a fix that failed.
 - **GitHub** is the only channel between roles; rules in
   `docs/agents/contract.md`. Write to it only through
   `python3 tools/agents/ticket.py` (labels, claims, handoffs, reviews,
-  merges, closes). The one exception is `gh pr create` (`bt-pr`); the
-  guard allows it.
-- **All work** starts with `python3 tools/agents/setup.py check --quick`
-  (hooks may not run it), then the `bt-work` skill's **Session start** block;
-  load only the step file the router points to. Use the `bt-` skills. Can't load skills? Follow
-  `.agents/skills/<name>/SKILL.md` (or `.claude/skills/<name>/SKILL.md`). State your role, model and
-  effort to the owner, from the `Roles:` line the check prints.
+  comments, merges, closes); the contract lists the three raw `gh` writes.
+- **All work** starts with the `bt-work` skill's **Session start** block
+  (it runs `setup.py check --quick`; hooks may not); load only the step file
+  the router points to. Use the `bt-` skills. Can't load skills? Follow
+  `.agents/skills/<name>/SKILL.md` (or `.claude/skills/<name>/SKILL.md`). State
+  your role, model and effort to the owner, from the `Roles:` line the check
+  prints.
 - **Context.** Hand reading, searching, building and reviewing to fresh
   sub-agents with a short brief; they return 200 words or fewer. Restart when
   `next` says Restart due.

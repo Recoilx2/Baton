@@ -1,6 +1,6 @@
 ---
 name: bt-retro
-description: Run a retrospective on a coding session and file each improvement to the agents' environment (navigation, automated checks, coding standards, steering files, tooling, information access) as a ticket. Use when a ticket merges, before a session ends, after a bug fix (what kind of bug, what check would catch it), when asked for a "retro" or "what could have gone better", or in a fresh session on a long or messy session's log.
+description: "Run a retrospective on a coding session and file each improvement to the agents' environment (checks, standards, steering files, tooling, navigation) as a ticket. Use when a ticket merges, before a session ends, after a bug fix (what check would catch that kind of bug), or when asked for a \"retro\"."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/retro/SKILL.md (computedHash e260aefb7b75), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
 
@@ -8,7 +8,7 @@ You are running a **retrospective**. You are suggesting improvements to the codi
 
 ## Steps
 
-1. Use the `bt-writing-for-agents` skill (if your tool can't load skills, read `.agents/skills/bt-writing-for-agents/SKILL.md`) for the writing style guide.
+1. Use the `bt-writing-for-agents` skill for the writing style guide.
 
 2. Read the primary sources for the session: the session logs of both harnesses (their paths are in `docs/agents/project.md`, **Harness locations**), plus the session's tickets, PRs and signed comments. If no session is named, default to the current one. For a long or messy session, run the retro in a fresh session on the old session's log.
 
@@ -29,7 +29,7 @@ You are running a **retrospective**. You are suggesting improvements to the codi
    - Name the incident that prompted it (the session, ticket or PR, and what went wrong), so the rule can carry it once adopted.
    - Draft the body in `.work/tickets/<n>/` for the ticket the session worked on (otherwise `.work/`), check it with `python3 tools/agents/ticket.py lint ticket <file>`, then file it with `ticket.py new --title "..." --file <file> --from <n>`.
 
-   A candidate about Baton itself (the rules, templates, skills or scripts, not this project) goes to the master copy's issue tracker, not this repo's: `master_repo` in `.contract-manifest.json` (`gh issue create -R <master_repo>`). If it's null, tell the owner.
+   A candidate about Baton itself (the rules, templates, skills or scripts, not this project) goes to the master copy's issue tracker, not this repo's: `master_repo` in `.contract-manifest.json` (`gh issue create -R <master_repo>`, a raw write the contract allows). If it's null, tell the owner.
 
    Nothing found → post a signed comment `retro: no candidates` on the ticket or spec issue the session worked on.
 
