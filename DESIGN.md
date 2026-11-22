@@ -154,7 +154,11 @@ Decisions made while building (2026-11-13):
     worktrees of merged branches (never `--force`, never a dirty or current
     one), scratch dirs of closed tickets, receipts for unreachable commits
     and relay logs beyond the newest `keep_session_logs`; paid-run logs stay
-    as evidence. The test suite had leaked about 745,000 temp dirs and run
+    as evidence. A review showed `git worktree remove` deletes ignored files
+    (`.env`, paid-run logs) and, with `status.showUntrackedFiles=no`,
+    untracked ones, so tidy lists every untracked and ignored file first: it
+    deletes only what it can recreate, moves paid-run logs to the main
+    checkout, and otherwise keeps the worktree and names what's in it. The test suite had leaked about 745,000 temp dirs and run
     the machine out of inodes; every test module now uses one per-process
     temp root that is removed at exit and swept if a run was killed.
   - AGENTS.md: "Unclear? ask one short question" (owner's request). Setup
