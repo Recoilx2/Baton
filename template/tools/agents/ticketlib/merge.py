@@ -183,7 +183,12 @@ def cmd_merge(ctx, a):
         if not issues and base != ctx.main:
             raise ContractError(f"PR #{a.number} is already merged and its tickets are recorded; nothing to do")
     for issue in issues:
-        if ctx.status(issue) != "needs-review":
+        # Resuming, the ticket may already be where this merge leaves it: transition moves the label
+        # before it posts Landed, and GitHub closes a ticket merged into main. Only ticket.py moves
+        # status labels, so that state can't be set by hand to skip the review.
+        already = done and (issue["state"] == "CLOSED" if base == ctx.main
+                            else ctx.status(issue) == "landed-on-integration")
+        if ctx.status(issue) != "needs-review" and not already:
             raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
                                 "finish the handoff (or review round) first")
         expected = ctx.spec_branch(issue)
