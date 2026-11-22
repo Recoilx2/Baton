@@ -708,6 +708,25 @@ class Fixes(unittest.TestCase):
                 self.assertTrue(guard.refusal(argv))
         self.assertIsNone(guard.refusal(["issue", "edit", "5", "--add-label", " Needs-Triage "]))
 
+    def test_guard_stdin_is_uninspectable_even_with_a_file_named_dash(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "-").write_text("{ viewer { login } }")
+        cwd = os.getcwd()
+        try:
+            os.chdir(tmp)
+            for argv in (["api", "graphql", "-F", "query=@-"], ["api", "graphql", "--input", "-"],
+                         ["api", "graphql", "--input=-"]):
+                with self.subTest(argv=argv):
+                    self.assertTrue(guard.refusal(argv))
+        finally:
+            os.chdir(cwd)
+
+    def test_guard_accepts_any_case_of_get(self):
+        for m in ("get", "Get", "GET"):
+            self.assertIsNone(guard.refusal(["api", "-X", m, "repos/o/r/issues/5"]))
+            self.assertIsNone(guard.refusal(["api", "--method=" + m, "search/issues", "-f", "q=x"]))
+
     def test_guard_graphql_query_file(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
@@ -1440,6 +1459,21 @@ class TestHygiene(unittest.TestCase):
         _tmp.sweep_stale(str(base))
         self.assertFalse(dead.exists())
         self.assertTrue(live.exists() and other.exists())
+
+    @unittest.skipUnless(sys.platform != "win32", "flock")
+    def test_temp_sweep_respects_a_held_lock_whatever_the_pid_says(self):
+        import fcntl
+        import _tmp
+        base = Path(tempfile.mkdtemp())
+        held, free = base / "baton-tests-999999998-a", base / "baton-tests-999999999-b"
+        for d in (held, free):
+            d.mkdir()
+            (d / _tmp.LOCK_NAME).write_text("")
+        with open(held / _tmp.LOCK_NAME) as f:
+            fcntl.flock(f, fcntl.LOCK_EX)           # a live run in another pid namespace
+            _tmp.sweep_stale(str(base))
+        self.assertTrue(held.exists(), "a locked root is a live run")
+        self.assertFalse(free.exists())
 
 
 class Receipts(unittest.TestCase):

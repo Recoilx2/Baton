@@ -1,8 +1,10 @@
 """Import first in every test module: all temp files of this process go under one root that is removed at exit.
 
 The root is `baton-tests-<pid>-*` in the system temp dir. tempfile.tempdir and TMPDIR point at it, so child
-processes (git, python, the tools under test) write there too. A killed run leaves its root behind; the next
-import removes any such root whose pid is no longer running.
+processes (git, python, the tools under test) write there too. Each live run holds an exclusive flock on
+`.lock` inside its root; a killed run leaves its root behind, and the next import removes any such root it can
+lock (a pid says nothing across containers sharing /tmp). Where fcntl is missing, or a root has no lock file,
+the pid decides.
 """
 import atexit
 import os
@@ -10,6 +12,12 @@ import re
 import shutil
 import tempfile
 
+try:
+    import fcntl
+except ImportError:             # not POSIX
+    fcntl = None
+
+LOCK_NAME = ".lock"
 _SYSTEM = tempfile.gettempdir()
 _ROOT_RE = re.compile(r"^baton-tests-(\d+)-")
 
@@ -24,6 +32,18 @@ def _running(pid: int) -> bool:
     return True
 
 
+def _stale(path: str, pid: int) -> bool:
+    lock = os.path.join(path, LOCK_NAME)
+    if fcntl is None or not os.path.exists(lock):
+        return not _running(pid)
+    try:
+        with open(lock) as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)       # released when `f` closes
+            return True
+    except OSError:
+        return False
+
+
 def sweep_stale(base: str = _SYSTEM) -> None:
     try:
         entries = list(os.scandir(base))
@@ -31,12 +51,15 @@ def sweep_stale(base: str = _SYSTEM) -> None:
         return
     for e in entries:
         m = _ROOT_RE.match(e.name)
-        if m and e.is_dir(follow_symlinks=False) and not _running(int(m.group(1))):
+        if m and e.is_dir(follow_symlinks=False) and _stale(e.path, int(m.group(1))):
             shutil.rmtree(e.path, ignore_errors=True)
 
 
 sweep_stale()
 ROOT = tempfile.mkdtemp(prefix=f"baton-tests-{os.getpid()}-")
+_lock = open(os.path.join(ROOT, LOCK_NAME), "w")             # held for the process lifetime
+if fcntl:
+    fcntl.flock(_lock, fcntl.LOCK_EX)
 tempfile.tempdir = ROOT
 os.environ["TMPDIR"] = ROOT
 atexit.register(shutil.rmtree, ROOT, ignore_errors=True)

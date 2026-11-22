@@ -17,8 +17,9 @@ When a ticket merges, or before a session ends:
    session.
 3. `ticket.py tidy` (add `--dry-run` to preview): clears merged worktrees,
    closed tickets' `.work/tickets/<n>/`, stale verify receipts and old relay
-   logs; it names every worktree it skips (uncommitted changes), which stay
-   for their owner.
+   logs; it names every worktree it skips (uncommitted changes, or untracked
+   or ignored files such as `.env` or an open ticket's dir), which stay for
+   their owner to sort out.
 4. Hand off: the implementer with `ticket.py handoff` on its ticket. The
    orchestrator holds no ticket, so it posts its session-end report on the
    open spec instead (`ticket.py note <spec> --keyword Report --file

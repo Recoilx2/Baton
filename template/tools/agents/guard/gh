@@ -199,9 +199,11 @@ def _json_strings(node) -> list[str]:
 def _graphql_has_write(fields: list[str], inputs: list[str | None]) -> bool:
     """Does a GraphQL request contain a mutation? A `@file` field value and every --input file are
     read from the current directory (JSON escapes decoded, so `\\u006dutation` is still seen); one
-    that can't be read counts as a write, so it can't hide a mutation from the check."""
+    that can't be read, and stdin (`-`, `@-`), count as a write, so they can't hide a mutation."""
     for value in fields:
         body = value.split("=", 1)[1] if "=" in value else value
+        if body == "@-":
+            return True                                 # stdin can't be inspected, whatever file is named `-`
         if body.startswith("@"):
             try:
                 body = Path(body[1:]).read_text()
@@ -210,6 +212,8 @@ def _graphql_has_write(fields: list[str], inputs: list[str | None]) -> bool:
         if _text_has_mutation(value) or _text_has_mutation(body):
             return True
     for name in inputs:
+        if name == "-":
+            return True
         try:
             raw = Path(name or "").read_text()
         except (OSError, UnicodeError):
@@ -235,7 +239,7 @@ def _api_refusal(args: list[str]) -> str | None:
     method, fields, inputs = None, [], []
     for f, v in flags:
         if f in ("-X", "--method"):
-            method = v
+            method = (v or "").upper()                  # gh takes the method in any case
         elif f in API_FIELD_FLAGS:
             fields.append(v or "")
         elif f == "--input":

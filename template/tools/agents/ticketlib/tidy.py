@@ -5,9 +5,10 @@ import shutil
 from pathlib import Path
 
 from .model import ContractError
+from .sessions import KEEP_SESSION_LOGS, prune_sessions
 from .verify import receipts_dir
 
-KEEP_SESSION_LOGS = 20          # project.json keep_session_logs overrides
+SHOWN = 4                       # paths named per skipped worktree
 
 
 def _git(ctx, *args: str) -> tuple[int, str]:
@@ -79,6 +80,49 @@ def merged_reason(ctx, row: dict, pr_heads: dict[str, set[str]]) -> str | None:
     return None
 
 
+def leftovers(ctx, wt: str, main: str) -> dict | str:
+    """What removing worktree `wt` would lose: {"move": [(src, dst)], "delete": [file]}, or the reason it
+    must stay. Tidy never deletes a file it can't recreate: only closed tickets' `.work/tickets/<n>/`,
+    `.work/jobs/` and bytecode are disposable; paid-run logs move to the main worktree; anything else
+    untracked or ignored (or a change to a tracked file) keeps the worktree."""
+    code, out = _git(ctx, "-C", wt, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored")
+    if code:
+        return f"unreadable: {out.strip()}"
+    fields, move, delete, keep, states = out.split("\0"), [], [], [], {}
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        xy, rel = entry[:2], entry[3:]
+        if xy[0] in "RC":
+            i += 1                                          # the rename's source path
+        if xy not in ("??", "!!"):
+            return "uncommitted changes"
+        parts = rel.split("/")
+        m = re.fullmatch(r"\d+", parts[2]) if parts[:2] == [".work", "tickets"] and len(parts) > 3 else None
+        if m:
+            n = int(parts[2])
+            if n not in states:
+                try:
+                    states[n] = (ctx.issue(n).get("state") or "").upper()
+                except ContractError:
+                    states[n] = ""
+            (delete if states[n] == "CLOSED" else keep).append(rel)
+        elif parts[:2] == [".work", "jobs"] or "__pycache__" in parts[:-1] or rel.endswith(".pyc"):
+            delete.append(rel)
+        elif len(parts) == 3 and parts[:2] == [".work", "paid-runs"]:
+            move.append(rel)
+        else:
+            keep.append(rel)
+    if keep:
+        shown = ", ".join(keep[:SHOWN]) + (f" and {len(keep) - SHOWN} more" if len(keep) > SHOWN else "")
+        return f"untracked or ignored files it can't recreate: {shown}"
+    root, dest = Path(wt), Path(main) / ".work" / "paid-runs"
+    return {"move": [(root / r, dest / Path(r).name) for r in move], "delete": [root / r for r in delete]}
+
+
 def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     """(removed, skipped, detail lines). Never --force, never the current worktree."""
     ctx.r.run(["git", "fetch", "--quiet", "origin"], check=False)
@@ -102,13 +146,22 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
         elif not (why := merged_reason(ctx, row, pr_heads)):
             continue                                       # unmerged work: left alone, not news
         else:
-            code, out = _git(ctx, "-C", row["path"], "status", "--porcelain")
-            if code or out.strip():
-                skip(row, f"uncommitted changes, or unreadable ({row['branch']}, {why})")
+            plan = leftovers(ctx, row["path"], rows[0]["path"])
+            if isinstance(plan, str):
+                skip(row, f"{plan} ({row['branch']}, {why})")
             elif dry:
                 removed.append(row["path"])
                 lines.append(f"  would remove {row['path']} ({row['branch']}: {why})")
             else:
+                clash = [dst for _, dst in plan["move"] if dst.exists()]
+                if clash:
+                    skip(row, f"paid-run log already in the main worktree: {clash[0].name}")
+                    continue
+                for src, dst in plan["move"]:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(src), str(dst))
+                for f in plan["delete"]:
+                    f.unlink(missing_ok=True)
                 code, out = _git(ctx, "worktree", "remove", row["path"])     # no --force
                 if code:
                     skip(row, f"git refused: {out.strip()}")
@@ -144,18 +197,21 @@ def tidy_ticket_dirs(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
 
 def tidy_receipts(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     removed, kept, lines = [], [], []
+    reachable, failure = None, ""
     for p in sorted(receipts_dir(ctx.root).glob("*.json")):
         sha = p.stem
         if not re.fullmatch(r"[0-9a-f]{7,64}", sha):
             kept.append(sha)
             continue
-        if _git(ctx, "cat-file", "-e", f"{sha}^{{commit}}")[0] == 0:
-            code, out = _git(ctx, "for-each-ref", "--contains", sha, "--format=%(refname)",
-                             "refs/heads", "refs/remotes/origin")
-            if code or out.strip():
+        code, full = _git(ctx, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
+        if code == 0:                                       # the commit exists: keep it while any ref reaches it
+            if reachable is None and not failure:
+                code, out = _git(ctx, "rev-list", "--all")  # every ref, tags and each worktree's HEAD included
+                reachable, failure = (set(out.split()), "") if code == 0 else (None, out.strip())
+            if reachable is None or full.strip() in reachable:
                 kept.append(sha)
-                if code:
-                    lines.append(f"  skipped receipt {sha[:12]}: can't tell if it is reachable ({out.strip()})")
+                if reachable is None:
+                    lines.append(f"  skipped receipt {sha[:12]}: can't tell if it is reachable ({failure})")
                 continue
         removed.append(sha)
         lines.append(f"  {'would remove' if dry else 'removed'} receipt {sha[:12]}")
@@ -165,20 +221,13 @@ def tidy_receipts(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
 
 
 def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
-    """Keep the newest `keep` sessions (by sequence number) per identity; relay.log is the relay's own."""
+    """Keep the newest `keep` sessions (by sequence number) per identity."""
     removed, lines = [], []
     base = ctx.root / ".work" / "relay"
     for ident in sorted(base.iterdir()) if base.is_dir() else []:
-        if not ident.is_dir():
-            continue
-        files = [p for p in sorted(ident.iterdir()) if p.suffix in (".md", ".log") and p.stem.isdigit()]
-        old = set(sorted({int(p.stem) for p in files})[:-keep])
-        for p in files:
-            if int(p.stem) in old:
-                removed.append(str(p))
-                lines.append(f"  {'would remove' if dry else 'removed'} {p}")
-                if not dry:
-                    p.unlink(missing_ok=True)
+        for p in prune_sessions(ident, keep, dry):
+            removed.append(str(p))
+            lines.append(f"  {'would remove' if dry else 'removed'} {p}")
     return removed, lines
 
 
@@ -198,7 +247,7 @@ def cmd_tidy(ctx, a):
     print("\n".join([
         f"worktrees: {verb} {len(wt)}, skipped {len(wt_skip)}", *wt_lines,
         f"ticket dirs: {verb} {len(td)} (closed tickets), kept {len(td_kept)}", *td_lines,
-        f"verify receipts: {verb} {len(rc)} (commit on no local or origin branch), kept {len(rc_kept)}", *rc_lines,
+        f"verify receipts: {verb} {len(rc)} (commit reachable from no ref), kept {len(rc_kept)}", *rc_lines,
         f"relay session logs: {verb} {len(rl)} files, newest {keep} sessions per identity kept", *rl_lines,
         f"paid-run logs: kept {n_paid} (evidence)",
     ]))
