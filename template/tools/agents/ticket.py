@@ -745,7 +745,7 @@ class Runner:
                    env_extra: dict | None = None) -> tuple[int, str, str]:
         """Run a command without raising, returning (exit code, stdout, stderr).
         Some checks need the failure detail that `run` turns into an exception."""
-        env = dict(os.environ, TICKET_CONTRACT_CALL="1", **(env_extra or {}))
+        env = {**os.environ, "TICKET_CONTRACT_CALL": "1", **(env_extra or {})}   # env_extra may override
         r = subprocess.run(args, cwd=self.cwd, encoding="utf-8", errors="replace",
                            capture_output=True, input=input, env=env)
         return r.returncode, r.stdout, r.stderr
