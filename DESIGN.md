@@ -145,6 +145,18 @@ Decisions made while building (2026-11-13):
     owner says which lane instead of the model inferring it. Each is a
     pointer to its step file, user-invoked only, so harnesses that honour
     `disable-model-invocation` load nothing for them.
+  - The guard's parser was made value-aware after a fourth round found
+    flags hidden as other flags' values (`api -p -R -X PUT …/merge`) and
+    `…/schema.graphql` paths read as GraphQL: a flag value that looks like a
+    flag is refused, and only the exact `graphql` endpoint is GraphQL.
+  - Tidy-up is code (owner's request: Baton must clean up after itself in
+    a real repo). `ticket.py tidy`, run by housekeeping, removes clean
+    worktrees of merged branches (never `--force`, never a dirty or current
+    one), scratch dirs of closed tickets, receipts for unreachable commits
+    and relay logs beyond the newest `keep_session_logs`; paid-run logs stay
+    as evidence. The test suite had leaked about 745,000 temp dirs and run
+    the machine out of inodes; every test module now uses one per-process
+    temp root that is removed at exit and swept if a run was killed.
   - AGENTS.md: "Unclear? ask one short question" (owner's request). Setup
     recommends a reviewer on a different model from the implementer (LLM
     judges favour their own outputs) and offers CI when a project has none
