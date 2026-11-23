@@ -30,8 +30,9 @@
 5. Post the final review on the PR: `ticket.py review <pr> start`, then
    `approved --head <sha> --file <review>` (the commit you read).
 6. Owner says go → `ticket.py merge <pr> --owner-go-ahead "<their words>"`.
-   This closes the landed tickets now on `main`. Then post
-   `ticket.py note <spec> --keyword Shipped --file <report>` on the spec; it
+   This closes the landed tickets now on `main`, and the spec when it is done
+   (otherwise it names the tickets still open). Then post
+   `ticket.py note <spec> --keyword Shipped --file <report>` on the spec, closed or not; it
    starts the housekeeping and retro duties `next` names when due.
 7. Propose an architecture survey of the areas the spec touched
    (`steps/architecture.md`), delivered as the HTML report, not an

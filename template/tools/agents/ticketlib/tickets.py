@@ -9,6 +9,7 @@ from pathlib import Path
 import mirror
 
 from .model import (
+    parent_of,
     CLOSE_ON_MAIN, ContractError, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line,
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
     label_problems, lint_handoff, lint_pr, lint_ticket, status_of, ticket_type, worktree_path,
@@ -37,6 +38,9 @@ def cmd_new(ctx, a):
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
+    if a.parent is not None and not a.label and parent_of(body) != a.parent:
+        raise ContractError(f"--parent {a.parent} but the body's `Part of:` says "
+                            f"{('#%d' % parent_of(body)) if parent_of(body) else 'none'}; make them agree")
     url = file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
     if url and not a.label and ticket_type(body) != "spec":
         print(f"Next: `ticket.py check {url.rstrip('/').split('/')[-1]} --promote` to make it ready")

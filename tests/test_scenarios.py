@@ -169,7 +169,7 @@ class Sim(unittest.TestCase):
         for n, x in g.items.items():
             if x["kind"] == "pr":
                 found += ticket.audit_pr(g.pr_view(n), by_number, "main", "orchestrator")
-        return found
+        return found + ticket.audit_closed_specs(issues)
 
     def assert_clean(self):
         self.assertEqual(self.audit(), [], "audit found contract violations")
@@ -302,7 +302,10 @@ class MainLoop(Sim):
         self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
         self.assertEqual(self.g.items[2]["state"], "CLOSED")
         self.assertEqual(self.g.items[3]["state"], "CLOSED")
-        self.assertEqual(self.g.items[1]["state"], "OPEN", "agents never close the spec")
+        self.assertEqual((self.g.items[1]["state"], self.g.items[1]["stateReason"]), ("CLOSED", "COMPLETED"),
+                         "the spec is done, so merge closes it")
+        closed = ticket.keyword_comments(self.g.items[1]["comments"], "Closed")[-1]["body"]
+        self.assertIn(f"ship PR #{ship}", closed)
         self.assert_clean()
 
     def test_filing_tickets_lists_children_once_each(self):
@@ -443,6 +446,69 @@ class Tidy(Sim):
         self.assertTrue(wt.exists())
         self.assertIn("worktrees: removed 0, skipped 1", out)
         self.assertIn("scratch.txt", out)
+
+    # -- abandoned tickets --------------------------------------------------
+    def abandoned(self, commit=True, dirty=False, reason="NOT_PLANNED"):
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))          # ticket #1
+        self.g.items[1].update(state="CLOSED", stateReason=reason)
+        return self.wt("ticket/1-chapters", commit=commit, dirty=dirty)
+
+    def test_an_abandoned_tickets_worktree_goes_and_git_keeps_unmerged_work_on_its_branch(self):
+        wt = self.abandoned()
+        out = self.tidy()
+        self.assertFalse(wt.exists())
+        self.assertIn("worktrees: removed 1, skipped 0", out)
+        self.assertIn("ticket #1 was closed as not planned", out)
+        self.assertIn("kept branch ticket/1-chapters: git won't delete it safely", out)
+        self.assertIn("ticket/1-chapters", run_git("branch", "--list", "ticket/1-chapters", cwd=self.root))
+        self.assertNotIn("--force", self.git_words())
+        self.assertNotIn("push", self.git_words())
+
+    def test_an_abandoned_branch_with_nothing_on_it_is_deleted_safely(self):
+        wt = self.abandoned(commit=False)
+        out = self.tidy()
+        self.assertFalse(wt.exists())
+        self.assertIn("deleted branch ticket/1-chapters", out)
+        self.assertEqual(run_git("branch", "--list", "ticket/1-chapters", cwd=self.root), "")
+
+    def test_an_abandoned_worktree_whose_pr_closed_unmerged_goes(self):
+        wt = self.abandoned()
+        pr = self.g.open_pr("ticket/1-chapters: x", pr_body(1, 1), "ticket/1-chapters", "main")
+        self.g.items[pr]["state"] = "CLOSED"
+        self.tidy()
+        self.assertFalse(wt.exists())
+
+    def test_an_abandoned_worktree_whose_pr_is_still_open_stays(self):
+        wt = self.abandoned()
+        self.g.open_pr("ticket/1-chapters: x", pr_body(1, 1), "ticket/1-chapters", "main")
+        self.tidy()
+        self.assertTrue(wt.exists())
+
+    def test_a_ticket_closed_as_completed_keeps_its_worktree(self):
+        wt = self.abandoned(reason="COMPLETED")
+        self.tidy()
+        self.assertTrue(wt.exists())
+
+    def test_a_ticket_still_open_keeps_its_worktree(self):
+        wt = self.abandoned()
+        self.g.items[1].update(state="OPEN", stateReason=None)
+        self.tidy()
+        self.assertTrue(wt.exists())
+
+    def test_an_abandoned_worktree_with_unsaved_files_stays_and_says_why(self):
+        wt = self.abandoned(dirty=True)
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        wt2 = self.tmp / ".worktrees" / "demo" / "ticket-1-chapters"
+        self.assertIn(str(wt2), out)
+
+    def test_dry_run_leaves_an_abandoned_worktree_and_its_branch(self):
+        wt = self.abandoned()
+        out = self.tidy("--dry-run")
+        self.assertTrue(wt.exists())
+        self.assertIn("would remove", out)
+        self.assertNotIn("deleted branch", out)
 
     # -- files git can't bring back -----------------------------------------
     def merged_wt(self, name="feat/x"):
@@ -1886,6 +1952,176 @@ class Duties(Sim):
         self.assertTrue(self.next_with(project).startswith("Retro due"))
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("done"))
         self.assertTrue(self.next_with(project).startswith("Restart due"))
+
+
+class SpecCloses(Sim):
+    """A shipped spec closes: `merge` does it when the spec is done, `close` for the rest."""
+
+    def land(self, n: int):
+        pr = self.claim_and_pr(n)
+        self.approve(pr)
+        self.cc("merge", str(pr))
+
+    def ship(self, project=None, tickets=(2, 3)):
+        self.plan()
+        for n in tickets:
+            self.land(n)
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.run_as(SIG_CC, "merge", str(ship), "--owner-go-ahead", "ship it", project=project)
+        return ship
+
+    def test_merge_leaves_the_spec_open_and_names_what_keeps_it_open(self):
+        self.ship(tickets=(2,))
+        self.assertEqual(self.g.items[1]["state"], "OPEN")
+        self.assertIn("Spec #1 stays open: #3 still open", self.last_output)
+
+    def test_close_refuses_a_spec_with_open_tickets_then_allows_it_once_they_close(self):
+        self.ship(tickets=(2,))
+        with self.assertRaisesRegex(ticket.ContractError, "still open under it: #3"):
+            self.cc("close", "1", "--reason", "completed")
+        self.cc("close", "3", "--reason", "not-planned", "--note", "no longer needed")
+        self.cc("close", "1", "--reason", "completed")
+        self.assertEqual((self.g.items[1]["state"], self.g.items[1]["stateReason"]), ("CLOSED", "COMPLETED"))
+        self.assertIn("Closed", self.g.items[1]["comments"][-1]["body"])
+        self.assert_clean()
+
+    def test_close_refuses_a_spec_before_its_ship_pr_merges(self):
+        self.plan()
+        with self.assertRaisesRegex(ticket.ContractError, "ship PR .* hasn't merged"):
+            self.cc("close", "1", "--reason", "completed")
+
+    def test_a_pr_that_only_names_the_spec_is_no_ship_pr(self):
+        self.plan()
+        pr = self.g.open_pr("batch", pr_body(None, 1, SIG_CC), "batch/1-x", "main")
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        with self.assertRaisesRegex(ticket.ContractError, "ship PR .* hasn't merged"):
+            self.cc("close", "1", "--reason", "completed")
+
+    def test_other_reasons_and_the_implementer_cannot_close_a_spec(self):
+        self.ship(tickets=(2,))
+        for reason in ("not-planned", "duplicate", "wontfix"):
+            with self.assertRaisesRegex(ticket.ContractError, "only as completed"):
+                self.cc("close", "1", "--reason", reason, "--note", "x")
+        with self.assertRaises(ticket.ContractError):
+            self.oc("close", "1", "--reason", "completed")
+
+    def test_the_small_fixes_spec_never_closes(self):
+        project = dict(PROJECT, small_fixes_spec=1)
+        self.ship(project=project)
+        self.assertEqual(self.g.items[1]["state"], "OPEN")
+        with self.assertRaisesRegex(ticket.ContractError, "Small fixes spec"):
+            self.run_as(SIG_CC, "close", "1", "--reason", "completed", project=project)
+
+    def test_a_ship_pr_into_another_base_does_not_make_the_spec_done(self):
+        self.plan()
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "release")
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        with self.assertRaisesRegex(ticket.ContractError, "ship PR .* hasn't merged"):
+            self.cc("close", "1", "--reason", "completed")
+
+    def test_a_ticket_listed_in_children_keeps_the_spec_open_though_its_body_says_part_of_none(self):
+        self.plan()
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("Part of: #1", "Part of: none")
+        self.land(2)
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.cc("merge", str(ship), "--owner-go-ahead", "ship it")
+        self.assertEqual(self.g.items[1]["state"], "OPEN")
+        self.assertIn("#3 still open", self.last_output)
+        self.g.items[1]["state"] = "CLOSED"
+        self.g.items[1]["stateReason"] = "COMPLETED"
+        self.assertEqual([c for c, _ in self.audit()], ["spec-closed-with-open-tickets"])
+
+    def test_new_refuses_a_parent_the_body_does_not_name(self):
+        self.plan()
+        for body in (SLICE.replace("#10", "#1").replace("Part of: #1", "Part of: none"),
+                     SLICE.replace("#10", "#5")):
+            with self.assertRaisesRegex(ticket.ContractError, "make them agree"):
+                self.cc("new", "--title", "Loose", "--file", self.file(body), "--parent", "1")
+
+    def test_restart_counts_a_report_on_a_spec_closed_since(self):
+        project = dict(PROJECT, restart_after_jobs=2)
+        self.ship()
+        self.cc("new", "--title", "Next spec", "--file", self.file(SPEC))
+        n = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
+        self.housekeep(n)
+        self.cc("note", str(n), "--keyword", "Report", "--file", self.file("old report"))
+        pr = self.g.open_pr("spec/x", pr_body(None, n, SIG_CC), "spec/x", "main")
+        for h in ("aaaaaaa", "bbbbbbb"):
+            self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, f"Head: {h}", SIG_CC))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertIn("Restart due", self.last_output)
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("report on the closed spec"))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertNotIn("Restart due", self.last_output)
+
+    def test_next_still_names_housekeeping_then_retro_after_the_spec_closed(self):
+        self.ship()
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Housekeeping due"))
+        self.housekeep()
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
+                         "Retro due on spec #1: run bt-retro in a fresh sub-agent, "
+                         "then ticket.py note 1 --keyword Retro")
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
+        self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_housekeeping_stays_due_when_the_retro_was_posted_first(self):
+        self.ship()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Housekeeping due"))
+        self.housekeep()
+        self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_a_spec_the_owner_closed_leaves_no_duty(self):
+        self.plan()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
+        self.housekeep()
+        self.g.items[1]["state"] = "CLOSED"
+        self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_audit_flags_a_spec_closed_with_open_tickets_but_not_one_merge_closed(self):
+        self.ship()
+        self.assert_clean()
+        self.g.items[3]["state"] = "OPEN"
+        self.assertEqual([c for c, _ in self.audit()], ["spec-closed-with-open-tickets"])
+
+
+class AbandonedTickets(Sim):
+    """A ticket closed as not planned takes its open PR with it."""
+
+    def test_closing_not_planned_closes_the_tickets_open_pr_and_no_other(self):
+        self.plan()
+        pr2, pr3 = self.claim_and_pr(2), None
+        self.g.items[3]["state"] = "OPEN"
+        other = self.g.open_pr("ticket/3-x", pr_body(3, 1), "ticket/3-delete-phase-size-rules", SPEC_BRANCH)
+        self.cc("close", "2", "--reason", "not-planned", "--note", "dropped")
+        self.assertEqual(self.g.items[pr2]["state"], "CLOSED")
+        self.assertIn("Ticket #2 was closed", self.g.items[pr2]["comments"][-1]["body"])
+        self.assertEqual(self.g.items[other]["state"], "OPEN")
+
+    def test_a_duplicate_keeps_its_pr_open_and_says_so_but_wontfix_closes_it(self):
+        self.plan()
+        pr2 = self.claim_and_pr(2)
+        self.cc("close", "2", "--reason", "duplicate", "--note", "same as #3")
+        self.assertEqual(self.g.items[pr2]["state"], "OPEN")
+        self.assertIn(f"left PR #{pr2} open", self.last_output)
+        self.cc("new", "--title", "Third", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        t = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
+        other = self.g.open_pr(f"ticket/{t}-third", pr_body(t, 1), f"ticket/{t}-third", SPEC_BRANCH)
+        self.cc("close", str(t), "--reason", "wontfix", "--note", "no")
+        self.assertEqual(self.g.items[other]["state"], "CLOSED")
+
+    def test_closing_a_ticket_with_no_pr_still_works(self):
+        self.plan()
+        self.cc("close", "2", "--reason", "duplicate", "--note", "same as #3")
+        self.assertEqual(self.g.items[2]["state"], "CLOSED")
 
 
 class ActionAndCli(Sim):

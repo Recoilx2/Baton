@@ -194,6 +194,16 @@ def parent_of(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+CHILD_LINE = r"^[ \t]*(?:[-*][ \t]*)?(?:\[[ xX]\][ \t]*)?#({n})\b"
+
+
+def children_of(spec: dict) -> set[int]:
+    """The ticket numbers leading the list lines of a spec's Children section
+    (a `#n` inside a child's title doesn't count)."""
+    section = parse_body(spec.get("body", ""))["sections"].get("children", "")
+    return {int(n) for n in re.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)}
+
+
 def add_blocker_line(body: str, by: int) -> str:
     """The body with `#<by>` on its header `Blocked by:` line: `none` is replaced,
     existing entries kept. Unchanged if there's no such line or it already names it."""
@@ -222,7 +232,7 @@ def add_child_line(body: str, child: int, title: str) -> str:
     nxt = re.search(r"^##[ \t]", body[m.end():], re.M)
     end = m.end() + nxt.start() if nxt else len(body)
     section = body[m.start():end]
-    if re.search(rf"^[ \t]*(?:[-*][ \t]*)?#{child}\b", section, re.M):
+    if re.search(CHILD_LINE.format(n=child), section, re.M):
         return body
     lines = section.split("\n")
     placeholder = re.compile(r"^[ \t]*Pending to-tickets\.[ \t]*$", re.I)
