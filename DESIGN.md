@@ -104,6 +104,41 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Revert check, checkpoints, resume (2026-11-23, contract 7.3).** MINOR. Eight owner decisions.
+  - *Survey on update.* The update path skipped the machine survey. It now runs
+    the project's own `setup.py survey` first (read-only; OpenCode's ask rule
+    covers the project's copy), asks before any install, and reports MISSING and
+    WARN items on the report's Machine line.
+  - *`ticket.py revert-check <pr>`.* The reviewer's `Revert check:` line was a
+    manual procedure that weaker models skipped or faked. The command puts every
+    changed non-test file back as it was where the PR branched (added files go,
+    deleted ones return), keeps the test files as on the head, runs the verify
+    command in a scratch worktree and expects it to fail. Test files come from
+    `test_paths` in `project.json`, else the usual layouts. It prints one line to
+    paste (`verify fails with the change reverted`, `FAILED`, or `n/a`), always
+    removes the worktree, and exits 1 only on FAILED. The review step and
+    `bt-code-review` name it as the way to get the line.
+  - *Main into open branches.* Merging a `setup/*` PR now merges `origin/main`
+    into every open remote `spec/*` and `batch/*` branch and pushes each; a
+    conflict aborts that branch, names it and carries on. It was a housekeeping
+    instruction agents did by hand and forgot.
+  - *Habits.* One-line engineering habits for weaker implementers, naming no
+    tools: break the covered line once after green, assert the exact result, try
+    awkward inputs (bt-tdd); find other callers, use the project's own tooling
+    (bt-implement); undo the fix and see the loop go red (bt-diagnosing-bugs);
+    check a sub-agent's claims against the output it quotes (orchestrator).
+    Reading why a test fails, and running the full verify before handoff, were
+    already said. Proof gained two lines: a break counts as caught only when the
+    test fails on its assertion, and a test that only checks something happened
+    can pass for the wrong reason.
+  - *"Restart due" is "Checkpoint due".* The orchestrator told the owner and
+    stopped, which broke the loop. It now posts its Report and keeps working;
+    `/bt-resume` starts a fresh session where the last stopped. The setting is
+    `checkpoint_after_jobs`; `restart_after_jobs` is still read, and `sync` moves
+    a project's own value to the new name.
+  - *`/bt-resume`.* A ninth owner command: Session start if not run, read the
+    latest Report, then the `next` loop. The README gained a Restarts note.
+
 - **Setup commands ask under OpenCode (2026-11-23, contract 7.2).** MINOR.
   Owner on Baton: "the whole point is that it asks and the llm does it". An
   OpenCode project's broad shell deny refused the update path's `home.py` and

@@ -6,13 +6,17 @@ are in `project.json`.
 ## Settings
 
 In `project.json`; the code reads them and prints what you need (`batch start`
-prints `max_parallel_implementers`; `next` says when a survey, housekeeping or
-restart is due). Setup writes `harness_commands`, the relay's headless command
+prints `max_parallel_implementers`; `next` says when a survey, housekeeping, retro or
+checkpoint is due). Setup writes `harness_commands`, the relay's headless command
 per harness; `setup.py smoke` proves it.
 
-- `restart_after_jobs` (default 8): after this many merges and review verdicts
-  on open specs since the orchestrator's last `Report` note, `next` says
-  "Restart due".
+- `checkpoint_after_jobs` (default 8; projects set up earlier have it as
+  `restart_after_jobs`, which is still read): after this many merges and review
+  verdicts on open specs since the orchestrator's last `Report` note, `next`
+  says "Checkpoint due": post a Report and keep working.
+- `test_paths` (optional): globs for the test files `ticket.py revert-check`
+  keeps as on the PR head. Unset: `tests/**`, `test/**`, `spec/**`,
+  `__tests__/**`, `**/test_*.*`, `**/*_test.*`, `**/*.test.*`, `**/*.spec.*`.
 - `keep_session_logs` (default 20): `ticket.py tidy` keeps this many newest
   relay sessions per identity.
 - `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`

@@ -25,7 +25,7 @@ the `bt-` skills it names. No outside skills: Baton owns all of them.
    wakes when a job appears).
 
 An owner command (`bt-think`, `bt-plan`, `bt-build`, `bt-fix`, `bt-review`,
-`bt-ship`, `bt-status`, `bt-architecture`) names its step file directly: skip
+`bt-ship`, `bt-status`, `bt-resume`, `bt-architecture`) names its step file directly: skip
 the table.
 
 | Situation | Step file |

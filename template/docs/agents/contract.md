@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 7.2
+Contract-Version: 7.3
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -102,7 +102,8 @@ Allowed moves (anything else is refused):
 | Tried (claimant only) | `ticket.py tried <n> --file <f>` (counts fix attempts; a `Ladder` note restarts the count) |
 | Other status moves | `ticket.py set <n> <status> --note "<why>" [--owner "<owner's words>"]` |
 | Review | `ticket.py review <pr> start`, then `approved --head <sha> --file evidence.md` or `changes --file findings.md` (`--head` is the commit you read, 7+ characters) |
-| Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` |
+| Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` (after a `setup/*` PR it also merges `main` into every open `spec/*` and `batch/*` branch and pushes each) |
+| Revert check | `ticket.py revert-check <pr>` (read-only: verify on the PR head with its non-test files put back as on the base; prints the `Revert check:` line, exits 1 if verify still passes) |
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Decide a two-way ticket (orchestrator) | `ticket.py decide <n> --file f` (`Choice:`, `Evidence:`, `Undo:`; posts `Decided` and closes; see `steps/decisions.md`) |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |

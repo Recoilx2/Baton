@@ -9,13 +9,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 328 |
-| `bt-work` (the router skill) | Starting any work | 599 |
-| One step file | At that step | 201–782 each (12 files) |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 330 |
+| `bt-work` (the router skill) | Starting any work | 600 |
+| One step file | At that step | 201–806 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 945 |
-| `contract.md` | Looking up a GitHub rule | 2,835 |
-| `DESIGN.md` | Never | 16,960 |
+| `orchestrator.md` | Orchestrator only | 963 |
+| `contract.md` | Looking up a GitHub rule | 2,888 |
+| `DESIGN.md` | Never | 17,349 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -27,7 +27,7 @@ read them; the scripts refuse the wrong move and say what to do instead.
 - `model.py`: constants, keywords, parsing, signatures, lint, labels; `approval.py`: approval and owner-gate checks.
 - `github.py`: `Runner`, `Ctx`, gh access; `verify.py`: verify receipts and the merge proof.
 - `claims.py`: claim, handoff, tried, release; `batch.py`: batches, integration, small-fixes; `nextjob.py`: what `next` offers (owner answers, due housekeeping).
-- `decisions.py`: set, close, decide, paid-run; `review.py`; `merge.py`: merge, base merge, failing checks.
+- `decisions.py`: set, close, decide, paid-run; `review.py`; `merge.py`: merge, base merge, main into open branches, failing checks; `revert.py`: revert-check.
 - `tickets.py`: lint, new, quick, check, block, note, labels, worktree, sync; `tidy.py`: tidy; `reports.py`: next, status, report, stale; `audit.py`; `cli.py`: parser and `main`.
 
 A function looks names up in its own module, so a test that patches a name patches it where it is used. `mutation_check.py` targets the module the code sits in.
@@ -56,7 +56,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 38 entries and changed 1 (contract version); all 39 were run with `--only` on the release head, each caught. |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 

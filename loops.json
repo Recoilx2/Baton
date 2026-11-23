@@ -23,7 +23,7 @@
         "routed": "router",
         "housekeeping": "housekeeping",
         "retro": "after",
-        "restart": "end",
+        "checkpoint": "after",
         "owner-only": "end"
       }
     },
@@ -51,6 +51,7 @@
         "bt-review",
         "bt-ship",
         "bt-status",
+        "bt-resume",
         "bt-architecture"
       ],
       "commands": [
