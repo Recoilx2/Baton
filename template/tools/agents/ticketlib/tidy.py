@@ -17,19 +17,21 @@ def _git(ctx, *args: str) -> tuple[int, str]:
 
 
 def worktrees(ctx) -> list[dict]:
-    """`git worktree list --porcelain` as dicts: path, head, branch (None when detached)."""
+    """`git worktree list --porcelain` as dicts: path, head, branch (None when detached), prunable (git's reason, or "")."""
     code, out = _git(ctx, "worktree", "list", "--porcelain")
     if code:
         raise ContractError(f"git worktree list failed: {out.strip()}")
     found = []
     for block in out.strip().split("\n\n"):
-        row = {"path": "", "head": "", "branch": None}
+        row = {"path": "", "head": "", "branch": None, "prunable": ""}
         for line in block.splitlines():
             key, _, val = line.partition(" ")
             if key == "worktree":
                 row["path"] = val
             elif key == "HEAD":
                 row["head"] = val
+            elif key == "prunable":
+                row["prunable"] = val or "its files are gone"
             elif key == "branch":
                 row["branch"] = val.removeprefix("refs/heads/")
         if row["path"]:
@@ -175,6 +177,8 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     for row in rows[1:]:                                  # the first entry is the main checkout
         if Path(row["path"]).resolve() == here:
             skip(row, "the current worktree")
+        elif row["prunable"]:                              # `git worktree prune` would delete its admin dir and reflog, the only record of a commit made there
+            skip(row, f"prunable ({row['prunable']}); left for the owner: if nothing in it is needed, `git worktree remove --force {row['path']}`")
         elif not row["branch"]:
             skip(row, "detached HEAD, no branch to judge")
         elif row["branch"] == ctx.main:
@@ -215,8 +219,6 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
                         code, out = _git(ctx, "branch", "-d", row["branch"])
                         lines.append(f"  deleted branch {row['branch']}" if code == 0 else
                                      f"  kept branch {row['branch']}: git won't delete it safely ({out.strip().splitlines()[0]})")
-    if not dry:
-        ctx.r.run(["git", "worktree", "prune"], write=True, check=False)
     return removed, skipped, lines
 
 

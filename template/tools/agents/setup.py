@@ -312,20 +312,37 @@ SETUP_SAMPLES = ["python3 tools/agents/setup.py sync --master /x", "python3 /hom
 OPENCODE_SHARED = [Path("/etc/opencode/opencode.json"), Path("/etc/opencode/opencode.jsonc")]
 
 CHECK_SAMPLE = "python3 tools/agents/setup.py check --quick"
+GH_SAMPLE = "gh issue view 1"
+
+
+def opencode_allowlist(root: Path) -> list[dict] | None:
+    """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
+    try:
+        perms = json.loads((root / "opencode.json").read_text()).get("permissions", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(perms, list):
+        return None
+    rules = [p for p in perms if isinstance(p, dict)]
+    denied = any(opencode_glob(str(p.get("action", "")), "shell") and p.get("effect") == "deny" for p in rules)
+    return rules if denied else None
+
+
+def check_opencode_gh_reads(root: Path, rep: Report):
+    """Agents see tickets and PRs through `gh`; the gh guard on PATH refuses the writes the contract doesn't allow."""
+    rules = opencode_allowlist(root)
+    if rules is not None and opencode_effect(rules, GH_SAMPLE, "") != "allow":
+        rep.warn('opencode.json "permissions" do not allow `gh` reads, so agents can\'t see tickets or PRs: add '
+                 '{"action": "shell", "resource": "gh *", "effect": "allow"} after the broad deny, in a setup PR '
+                 "(the gh guard on PATH still refuses every gh write the contract doesn't allow; harnesses/opencode.md, Permission allowlist)")
 
 
 def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):
     """A project that allowlists OpenCode's shell must also deny Serena's tools, whose shell bypasses that list.
     Serena may come from the managed or global config, so those are read too."""
     proj = root / "opencode.json"
-    try:
-        perms = json.loads(proj.read_text()).get("permissions", [])
-    except (OSError, ValueError, AttributeError):
-        return
-    if not isinstance(perms, list):
-        return
-    rules = [p for p in perms if isinstance(p, dict)]
-    if not any(opencode_glob(str(p.get("action", "")), "shell") and p.get("effect") == "deny" for p in rules):
+    rules = opencode_allowlist(root)
+    if rules is None:
         return
     if any(opencode_effect(rules, c) == "deny" for c in SETUP_SAMPLES):
         rep.warn('opencode.json "permissions" deny setup\'s commands, so the owner can\'t approve an update: add '
@@ -1159,8 +1176,8 @@ def survey_items(os_release_path: str = "/etc/os-release") -> list[tuple[str, st
     libc = "musl" if musl else ("n/a (macOS)" if sys.platform == "darwin" else "glibc")
     out.append(("OK", "libc", f"{libc}{' (' + rel['PRETTY_NAME'] + ')' if rel.get('PRETTY_NAME') else ''}"))
 
-    claude = which("claude") or next(iter(sorted(home.glob(
-        ".vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude"))), None)
+    bundled = newest_match(str(home / ".vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude"))
+    claude = which("claude") or (bundled if os.path.exists(bundled) else None)
     item(claude, "claude (Claude Code)", str(claude), "install: see https://claude.com/claude-code")
     oc = which("opencode")
     if oc:
@@ -1309,6 +1326,7 @@ def cmd_check(a, root: Path | None = None) -> int:
     if not a.quick and not recorded:
         rep.warn("OpenCode session-start hook and guard PATH: unverified; look them up and record in docs/agents/project.md")
     check_opencode_shell_bypass(root, rep)
+    check_opencode_gh_reads(root, rep)
 
     # 6b. headless commands and extras (contract 5.0): the full check only, since a session at start
     # can't fix another harness's binary or an unset key

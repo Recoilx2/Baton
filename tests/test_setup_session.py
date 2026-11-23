@@ -1107,6 +1107,14 @@ class Survey(unittest.TestCase):
         self.tool("gh", "#!/bin/sh\nexit 0\n")
         self.assertEqual(self.survey()[0]["gh"][0], "OK")
 
+    def test_the_newest_bundled_claude_is_the_one_reported(self):
+        for v in ("2.1.99", "2.1.330", "2.0.5"):
+            c = self.home / f".vscode-server/extensions/anthropic.claude-code-{v}-linux-x64/resources/native-binary/claude"
+            c.parent.mkdir(parents=True)
+            c.write_text("")
+        got, _ = self.survey()
+        self.assertIn("claude-code-2.1.330-", got["claude (Claude Code)"][1])
+
     def test_the_vscode_bundled_claude_counts_and_an_opencode_wrapper_is_noted(self):
         c = self.home / ".vscode-server/extensions/anthropic.claude-code-9.9-x/resources/native-binary/claude"
         c.parent.mkdir(parents=True)
@@ -1313,6 +1321,12 @@ class SetupSkill(unittest.TestCase):
         self.assertIn("Give the owner the exact command and why", flat)
         self.assertNotIn("note it for the report and carry on", flat)
 
+    def test_setup_prs_are_signed_orchestrator_and_linted(self):
+        for phrase in ("Setup runs as the orchestrator role.",
+                       "python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes",
+                       "end it with `— orchestrator` as the last line, after any other footer"):
+            self.assertEqual(" ".join(self.text.split()).count(phrase), 1, phrase)
+
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
@@ -1470,10 +1484,42 @@ class OpenCodeSetupAsks(unittest.TestCase):
 
     def test_skill_update_path_names_the_two_ask_rules(self):
         text = " ".join(SKILL.read_text().split())
-        for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output", "carry on once they say it is done",
+        for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output (any line before the printed path, any MAJOR prompt)", "<the last line it prints>", "carry on once they say it is done",
                      '"resource": "python3 tools/agents/setup.py *", "effect": "ask"',
                      '"resource": "python3 *bt-setup/home.py*", "effect": "ask"'):
             self.assertIn(want, text)
+
+    GH = "gh issue view 1"
+
+    def gh_warnings(self, perms):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
+        rep = setup.Report()
+        setup.check_opencode_gh_reads(tmp, rep)
+        return rep.lines
+
+    def test_a_broad_deny_without_a_gh_allow_warns_and_names_the_rule(self):
+        for perms in ([self.DENY], [self.DENY, self.rule("gh pr create *", "allow")],
+                      [self.DENY, self.rule("gh *", "ask")]):
+            with self.subTest(perms):
+                got = self.gh_warnings(perms)
+                self.assertEqual([l[0] for l in got], ["WARN"])
+                self.assertIn('"resource": "gh *", "effect": "allow"', got[0][1])
+                self.assertIn("setup PR", got[0][1])
+
+    def test_a_gh_allow_after_the_deny_is_quiet_and_one_before_it_is_not(self):
+        self.assertEqual(self.gh_warnings([self.DENY, self.rule("gh *", "allow")]), [])
+        self.assertEqual([l[0] for l in self.gh_warnings([self.rule("gh *", "allow"), self.DENY])], ["WARN"],
+                         "a deny placed after the allow wins: the last matching rule decides")
+        self.assertEqual(self.gh_warnings([]), [], "no shell allowlist, nothing to say")
+
+    def test_opencode_example_allows_gh_whole_after_the_deny(self):
+        text = (Path(__file__).resolve().parents[1] / "harnesses/opencode.md").read_text()
+        block = text[text.index('"permissions": ['):text.index("```", text.index('"permissions": ['))]
+        self.assertEqual(block.count('"resource": "gh *", "effect": "allow"'), 1)
+        self.assertLess(block.index('"resource": "*", "effect": "deny"'), block.index('"resource": "gh *"'))
+        self.assertNotIn("gh pr create *", block)
 
     def test_skill_refusal_rule_allows_proposing_rules_in_a_setup_pr(self):
         text = " ".join(SKILL.read_text().split())

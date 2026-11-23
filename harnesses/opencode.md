@@ -88,6 +88,7 @@ are split and each part checked [verified: opencode.ai/docs/permissions, for V2:
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
+    { "action": "shell", "resource": "gh *", "effect": "allow" },
     { "action": "shell", "resource": "<verify command> *", "effect": "allow" }
   ]
 }
@@ -99,8 +100,8 @@ their own rules in headless mode is [unverified: the smoke test edits nothing]: 
 if the smoke test shows edits refused. A `policies` entry set globally or by managed config overrides
 project config and can only block [verified: same page].
 
-Each raw gh write the contract allows (its Identity section lists them) needs its own narrow rule,
-e.g. `{ "action": "shell", "resource": "gh pr create *", "effect": "allow" }`, or the broad deny blocks it.
+`gh *` is allowed whole: the `gh` guard, first on PATH, decides which gh writes pass (the contract's raw
+writes; it refuses every other one), and reads are how agents see tickets and PRs. The broad deny alone blocks them. A `VAR=` prefix doesn't match it: under an `echo *` allow, `FOO=1 echo x` and `env FOO=1 echo x` were refused [verified: scratch test 2026-11-23], so `TICKET_CONTRACT_CALL=1 gh …` can't slip past the guard.
 On a shared account GraphQL can still refuse `gh pr create` with "API rate limit already exceeded"
 while REST has quota; `gh api repos/<owner>/<repo>/pulls --method POST -f title=… -f head=… -f base=…
 -F body=@file` creates the same PR and the guard permits it [verified: setup run, 2026-11-21].
