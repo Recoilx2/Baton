@@ -84,7 +84,9 @@ words.
 **4. Review.** `/bt-review <pr>` (agents also do this on their own)
 - Agents: a fresh reviewer, who didn't write the code, reads the diff and
   runs the product code. Cited findings go back to the implementer; a clean
-  review merges the PR into the spec's branch.
+  review merges the PR into the spec's branch. In a batch, implementers merge
+  their own PRs after verify, and one fresh review covers the whole batch
+  diff at the end.
 - You decide: only changes to dependency manifests or paths you listed as
   yours to review.
 
@@ -98,7 +100,8 @@ words.
 **Bugs.** `/bt-fix <issue or description>`
 - Agents: reproduce, find the root cause first, write the failing test, fix,
   review and merge as above. They tell you why it broke and why the fix works.
-- You: describe it. Three failed fixes stop the agents and ask you.
+- You: describe it. Three failed fixes start the failure ladder (fresh
+  diagnosis, a harder role). You hear only if it ends in a stuck handoff.
 
 **Anytime.** `/bt-status` for where things stand; "I don't follow" for the last
 point re-explained.
@@ -133,8 +136,9 @@ yours.
 ## Keeping it current
 
 Run `/bt-setup` again, or `npx skills update -g` first and then `/bt-setup`
-(Route B: say the same sentence again). It refreshes Baton's copy, then syncs
-your project. The update is a pull request the agents review and merge. A
+(Route B: `git pull` your clone first, then say the same sentence again; the
+skill notes it if the clone is behind). It refreshes Baton's copy, then syncs
+your project; to change tools, models or roles, say so and it asks again. The update is a pull request the agents review and merge. A
 change to who decides what (a MAJOR contract update) asks you first.
 
 ## Learn more
