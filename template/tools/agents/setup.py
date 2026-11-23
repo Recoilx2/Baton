@@ -309,6 +309,8 @@ SETUP_SAMPLES = ["python3 tools/agents/setup.py sync --master /x", "python3 /hom
 
 OPENCODE_SHARED = [Path("/etc/opencode/opencode.json"), Path("/etc/opencode/opencode.jsonc")]
 
+CHECK_SAMPLE = "python3 tools/agents/setup.py check --quick"
+
 
 def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):
     """A project that allowlists OpenCode's shell must also deny Serena's tools, whose shell bypasses that list.
@@ -328,6 +330,10 @@ def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | No
                  '{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"} and '
                  '{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"} after the broad deny, '
                  "before the setup.py check allow, in a setup PR (harnesses/opencode.md, Permission allowlist)")
+    elif opencode_effect(rules, CHECK_SAMPLE) != "allow":
+        rep.warn('opencode.json "permissions" do not allow `setup.py check` (a headless run rejects an ask): put the '
+                 '{"action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow"} rule '
+                 "after the setup.py * ask rule, in a setup PR (harnesses/opencode.md, Permission allowlist)")
     files = [proj] + (OPENCODE_SHARED if shared is None else shared) + [
         Path.home() / ".config/opencode/opencode.json", Path.home() / ".config/opencode/opencode.jsonc"]
     serena = False

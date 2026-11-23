@@ -109,7 +109,7 @@ Decisions made while building (2026-11-13):
   OpenCode project's broad shell deny refused the update path's `home.py` and
   `setup.py sync`, and the owner couldn't approve them; the agent then edited
   `opencode.json` to get past it. The example allowlist now has `ask` rules for
-  `setup.py *` and `*/bt-setup/home.py` before the `check` allow (last match
+  `setup.py *` and `python3 *bt-setup/home.py*` before the `check` allow (last match
   wins), verified in a scratch test: a headless run refuses an ask, `--auto`
   approves it. `setup.py check` warns when the project's rules deny either
   command. The skill says a refused command is reported, never worked around.
