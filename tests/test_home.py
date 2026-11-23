@@ -62,6 +62,26 @@ class HomeScript(unittest.TestCase):
         self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
         self.assertTrue((self.cache / "f.txt").exists())
 
+    def test_baton_home_tilde_is_expanded_and_absolute(self):
+        env = {**self.env, "BATON_HOME": "~/bh"}
+        (self.tmp / "home").mkdir()
+        r = self.run_home(env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        want = (self.tmp / "home" / "bh").resolve()
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(want))
+        self.assertTrue((want / "f.txt").exists())
+        self.assertFalse((self.tmp / "~").exists())
+
+    def test_undeterminable_default_branch_says_so(self):
+        self.run_home()
+        sh("remote", "set-head", "origin", "-d", cwd=self.cache)
+        sh("update-ref", "-d", "refs/remotes/origin/main", cwd=self.cache)
+        r = self.run_home()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("could not determine the default branch", r.stderr)
+        self.assertIn("remote set-head origin --auto", r.stderr)
+        self.assertNotIn("None", r.stderr)
+
     def test_clean_checkout_on_default_branch_pulls(self):
         self.run_home()
         self.push_new_commit()

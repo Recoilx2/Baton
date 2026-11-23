@@ -9,8 +9,8 @@ Read by the **setup session**: a throwaway conversation in any coding CLI. Any a
 
 ## Baton home
 
-Run `python3 <this skill's folder>/home.py` (Claude Code: `${CLAUDE_SKILL_DIR}`;
-other tools: the folder you read this SKILL.md from). It finds or refreshes
+Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
+in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
 command. If it refuses (local changes, wrong branch, no network), report that
 and stop.

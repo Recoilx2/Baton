@@ -38,7 +38,9 @@ def refresh(path):
     if git(path, "status", "--porcelain").stdout.strip():
         return f"{path} has local changes; commit or clear them, or set BATON_HOME elsewhere"
     want, have = default_branch(path), git(path, "branch", "--show-current").stdout.strip()
-    if want is None or have != want:
+    if want is None:
+        return f"{path}: could not determine the default branch (no origin/HEAD, no main or master); run git -C {path} remote set-head origin --auto, or set BATON_HOME elsewhere"
+    if have != want:
         return f"{path} is on {have or 'a detached HEAD'}, not the default branch {want}; switch it or set BATON_HOME elsewhere"
     r = git(path, "pull", "--ff-only")
     return None if r.returncode == 0 else f"git pull --ff-only failed in {path}: {(r.stderr.strip().splitlines() or ['no detail'])[-1]}"
@@ -58,7 +60,7 @@ def main():
         note_if_behind(here)
         print(here)
         return 0
-    home = Path(os.environ.get("BATON_HOME") or Path.home() / ".cache" / "baton")
+    home = Path(os.environ.get("BATON_HOME") or Path.home() / ".cache" / "baton").expanduser().resolve()
     if home.exists():
         why = refresh(home)
         if why:

@@ -1181,6 +1181,7 @@ class InstallRoutes(unittest.TestCase):
         home = text[text.index("## Baton home"):text.index("## 1.")]
         flat = " ".join(home.split())
         self.assertIn("home.py", flat)
+        self.assertIn("python3 <the folder this SKILL.md is in>/home.py", flat)
         self.assertIn("${CLAUDE_SKILL_DIR}", flat)
         self.assertIn("<path-to-baton>", flat)
         self.assertIn("setup.py sync --master <path-to-baton>", flat)
