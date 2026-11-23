@@ -136,6 +136,11 @@ Decisions made while building (2026-11-13):
     tidy's own removals. A `prunable` worktree is listed as skipped for the
     owner. Instead, `steps/review.md` has the orchestrator remove the review's
     scratch worktree itself with `git worktree remove <path>`, never forced.
+  - *OpenCode agents may run `gh`.* Owner: "so yes they should be able to see
+    for sure. They should be able to read/write to github tickets and all that".
+    The example allowlist has one `gh *` allow instead of per-write rules, since the
+    guard on PATH already passes reads and the contract's writes and refuses the
+    rest; `setup.py check` warns when `gh issue view` isn't allowed.
   - *Fixes.* `setup.py survey` took the oldest bundled Claude Code binary; it
     uses `newest_match()` like `check` (#46). The gh shape probe's sandbox
     comment is signed and deleted after recording, so `next` no longer hands it
