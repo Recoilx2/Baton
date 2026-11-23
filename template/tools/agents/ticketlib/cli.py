@@ -103,7 +103,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--owner-go-ahead"); s.set_defaults(fn=cmd_merge)
 
     s = sub.add_parser("revert-check", help="prove a PR's tests fail without its fix; prints the `Revert check:` line")
-    s.add_argument("number", type=int); s.set_defaults(fn=cmd_revert_check)
+    s.add_argument("number", type=int, nargs="?")
+    s.add_argument("--base", help="without a PR: the ref the change branched from (git and verify only, no GitHub)")
+    s.add_argument("--head", help="without a PR: the ref with the change")
+    s.set_defaults(fn=cmd_revert_check)
 
     s = sub.add_parser("close", help="close a ticket under its type's close rule (orchestrator)")
     s.add_argument("number", type=int)

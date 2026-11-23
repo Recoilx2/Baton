@@ -116,7 +116,7 @@ Decisions made while building (2026-11-13):
     command in a scratch worktree and expects it to fail. Test files come from
     `test_paths` in `project.json`, else the usual layouts. It prints one line to
     paste (`verify fails with the change reverted`, `FAILED`, or `n/a`), always
-    removes the worktree, and exits 1 only on FAILED. The review step and
+    removes the worktree, and exits 1 when the check can't prove it: FAILED, verify failing on the head, or a command that can't run. It runs verify on the head first and prints the last lines of the output after the revert; `--base <ref> --head <ref>` does the same with git alone, for a sub-agent with no GitHub. The review step and
     `bt-code-review` name it as the way to get the line.
   - *Main into open branches.* Merging a `setup/*` PR now merges `origin/main`
     into every open remote `spec/*` and `batch/*` branch and pushes each; a

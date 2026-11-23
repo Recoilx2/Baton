@@ -18,7 +18,7 @@
    For a bug ticket, also paste the handoff's reproduce command. The reviewer
    runs `bt-code-review` inline — Standards, Spec, Fit and Proof, one after
    the other — and returns 200 words or fewer, with verify and the
-   `Revert check:` line as one line each. `ticket.py revert-check <pr>` prints
+   `Revert check:` line as one line each. `ticket.py revert-check <pr>` (or `--base <ref> --head <ref>`, git only) prints
    that line: it runs verify on the PR head with every changed non-test file put
    back as on the base.
    It runs no `gh` or `ticket.py` writes and posts nothing. You rule on its
