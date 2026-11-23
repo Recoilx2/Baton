@@ -1315,7 +1315,7 @@ class SetupSkill(unittest.TestCase):
 
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
-        # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+150).
+        # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155).
         self.assertLessEqual(len(self.text.split()), 1640)
 
 
@@ -1457,6 +1457,10 @@ class OpenCodeSetupAsks(unittest.TestCase):
         lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
                                 self.rule("python3 *bt-setup/home.py*", "ask")])
         self.assertEqual(lines[0][0], "WARN")
+        self.assertIn("do not allow `setup.py check`", lines[0][1])
+
+    def test_unrelated_deny_does_not_warn_about_check(self):
+        self.assertEqual(self.run_check([{"action": "*", "resource": "*.env", "effect": "deny"}]), [])
 
     def test_check_quick_is_allowed_by_the_doc_example(self):
         doc = (MASTER / "harnesses/opencode.md").read_text()
@@ -1466,7 +1470,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
 
     def test_skill_update_path_names_the_two_ask_rules(self):
         text = " ".join(SKILL.read_text().split())
-        for want in ("set up before 7.2 refuses", "to run themselves", "Carry on once they say it is done",
+        for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output", "carry on once they say it is done",
                      '"resource": "python3 tools/agents/setup.py *", "effect": "ask"',
                      '"resource": "python3 *bt-setup/home.py*", "effect": "ask"'):
             self.assertIn(want, text)

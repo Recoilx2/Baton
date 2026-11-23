@@ -293,10 +293,10 @@ def opencode_glob(pattern: str, text: str) -> bool:
     return re.fullmatch(rx(pattern), text, re.S) is not None
 
 
-def opencode_effect(rules: list[dict], command: str) -> str:
+def opencode_effect(rules: list[dict], command: str, default: str = "ask") -> str:
     """OpenCode's effect for a shell command: `*` matches anything (`/` too), a pattern ending in ` *` also
     matches the bare command, the last matching rule wins, and no match asks."""
-    effect = "ask"
+    effect = default
     for p in rules:
         if opencode_glob(str(p.get("action", "")), "shell") and opencode_glob(str(p.get("resource", "")), command):
             effect = str(p.get("effect", "ask"))
@@ -330,7 +330,7 @@ def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | No
                  '{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"} and '
                  '{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"} after the broad deny, '
                  "before the setup.py check allow, in a setup PR (harnesses/opencode.md, Permission allowlist)")
-    elif opencode_effect(rules, CHECK_SAMPLE) != "allow":
+    elif opencode_effect(rules, CHECK_SAMPLE, "") in ("deny", "ask"):
         rep.warn('opencode.json "permissions" do not allow `setup.py check` (a headless run rejects an ask): put the '
                  '{"action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow"} rule '
                  "after the setup.py * ask rule, in a setup PR (harnesses/opencode.md, Permission allowlist)")

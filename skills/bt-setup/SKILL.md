@@ -14,8 +14,8 @@ If the harness refuses a command, never change its permission rules or settings 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
-command. If it refuses (local changes, wrong branch, no network), report that
-and stop.
+command. If `home.py` itself fails (local changes, wrong branch, no network),
+report that and stop.
 
 If `docs/agents/.contract-manifest.json` already exists, this is an update:
 run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
@@ -24,11 +24,13 @@ re-run with `--accept-major`). Put the result in a `setup/sync-<version>` PR,
 then do step 7's last two bullets. Then, if the owner asked to change tools,
 models or roles, carry on with steps 2 and 4 to 6; otherwise stop here.
 
-If an OpenCode project set up before 7.2 refuses `home.py` or `sync`, it lacks the
-ask rules. Give the owner these to run themselves:
-`python3 <this skill's folder>/home.py`, then
-`python3 tools/agents/setup.py sync --master <the path it prints>`. Carry on once
-they say it is done. Put these two rules in the setup PR, after the broad shell
+If the harness refuses `home.py` or `sync` in an OpenCode project set up before
+7.2, it lacks the ask rules. Give the owner these to run themselves, with the real
+folder path filled in: `python3 <the folder this SKILL.md is in>/home.py`, then
+`python3 tools/agents/setup.py sync --master <the path it prints>`. Ask the owner
+for the output (the printed Baton path, and any MAJOR prompt),
+and carry on once they say it is done.
+Put these two rules in the setup PR, after the broad shell
 deny and before the `setup.py check *` allow:
 `{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"}` and
 `{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.
