@@ -1313,6 +1313,12 @@ class SetupSkill(unittest.TestCase):
         self.assertIn("Give the owner the exact command and why", flat)
         self.assertNotIn("note it for the report and carry on", flat)
 
+    def test_setup_prs_are_signed_orchestrator_and_linted(self):
+        for phrase in ("Setup runs as the orchestrator role.",
+                       "python3 tools/agents/ticket.py lint pr <file>",
+                       "end it with `— orchestrator` as the last line, after any other footer"):
+            self.assertEqual(" ".join(self.text.split()).count(phrase), 1, phrase)
+
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).

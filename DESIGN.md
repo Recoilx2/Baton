@@ -104,6 +104,18 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **An installed setup skill says when it is stale (2026-11-23, skill only).**
+  `npx skills add` copies `SKILL.md` and `home.py` once, so a Baton release that
+  changes `skills/bt-setup/` left the installed copy's instructions silently old
+  while `home.py` kept the Baton home itself current. After refreshing the home,
+  and only when not running from a checkout (which is the skill), `home.py`
+  compares its own `SKILL.md` and `home.py` with `<home>/skills/bt-setup/`. If
+  they differ it prints one line, before the path, telling the agent to follow
+  Baton's `SKILL.md` for this run and giving the `npx skills add` command to
+  update the install. The path stays the last line; the exit code is unchanged.
+  The skill also has the setup session sign its PRs `— orchestrator` (a
+  `— setup` signature is rejected by `ticket.py`, so the review couldn't be
+  posted) and lint the body first. The shape probe's sandbox comment is now signed and deleted after recording, so `next` no longer hands it out. The template is unchanged, so no contract bump.
 - **Revert check, checkpoints, resume (2026-11-23, contract 7.3).** MINOR. Eight owner decisions.
   - *Survey on update.* The update path skipped the machine survey. It now runs
     the project's own `setup.py survey` first (read-only; OpenCode's ask rule

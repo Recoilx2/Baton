@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import ticket  # noqa: E402,I001  (puts ticket.py on the path first)
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
-from record_gh_shapes import shape  # noqa: E402
+from record_gh_shapes import COMMENT_BODY, comment_id, shape  # noqa: E402
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "gh_shapes.json").read_text())
 
@@ -218,6 +218,19 @@ class RunnerParity(unittest.TestCase):
                 os.environ.pop("DRIFT_B", None)
             else:
                 os.environ["DRIFT_B"] = saved
+
+
+class ProbeComment(unittest.TestCase):
+    def test_comment_id_is_read_from_the_url(self):
+        self.assertEqual(comment_id("https://github.com/o/r/issues/96#issuecomment-4412345678"), "4412345678")
+        with self.assertRaises(ValueError):
+            comment_id("https://github.com/o/r/issues/96")
+
+    def test_probe_body_is_signed_on_its_own_last_line(self):
+        lines = COMMENT_BODY.splitlines()
+        self.assertEqual(lines[-1], "— orchestrator")
+        self.assertEqual(lines[-2], "")
+        self.assertTrue(lines[0].strip())
 
 
 if __name__ == "__main__":
