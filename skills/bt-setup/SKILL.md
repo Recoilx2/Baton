@@ -7,7 +7,7 @@ description: Set Baton up in a project, update it, or re-run setup when the harn
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
-If the harness refuses a command, don't edit its permission rules or settings and don't run the command another way. Tell the owner the exact command and why, and stop.
+If the harness refuses a command, never edit its permission rules or settings and never run the command another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise carry on and list it in the report.
 
 ## Baton home
 
@@ -84,9 +84,8 @@ Start from `harnesses/<name>.md` in the master copy if it exists: a head start, 
 master copy (`git -C <path-to-baton> worktree add <dir> -b profile/<harness>-<date>`),
 commit there and open a PR; the owner's own checkout stays on its branch.
 
-When a permission refuses one of your own commands, note it for the report and
-carry on without that command, or ask the owner; your permission files are
-setup's output, so change them only to record the allowlist for the roles. When
+Your permission files are setup's output: change them only to record the
+allowlist for the roles. When
 GitHub says "API rate limit exceeded", read `gh api rate_limit` and wait for the
 reset it names before the next call.
 
