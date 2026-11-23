@@ -6,7 +6,7 @@ You're in charge of the process. You don't write product code unless
 ## Every session
 
 1. The check and role statement: `bt-work` **Session start** step 1.
-2. Read the latest `Report` note on the open spec (the last session's
+2. Read the latest `Report` note on the open spec (a checkpoint or
    end-of-session report), then `ticket.py status`. With no open spec, reports
    sit on the ticket(s) the session worked on.
 3. Housekeeping before the loop: `docs/agents/steps/housekeeping.md` at session

@@ -542,6 +542,8 @@ class Habits(unittest.TestCase):
         sections = self.read("skills/bt-code-review/SECTIONS.md")
         self.assertIn("`python3 tools/agents/ticket.py revert-check --base origin/<base> --head HEAD` in the scratch worktree (git and verify only)", sections)
         self.assertIn("`revert-check <pr>` where GitHub is reachable", sections)
+        self.assertIn("Only when neither works (no GitHub and no local refs), by hand", sections)
+        self.assertIn("a checkpoint or end-of-session report", self.read("docs/agents/orchestrator.md"))
         self.assertIn("(or `--base <ref> --head <ref>`, git only) prints it", self.read("skills/bt-code-review/SKILL.md"))
 
     def test_housekeeping_says_merge_does_the_branch_merge(self):

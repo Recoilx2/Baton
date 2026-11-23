@@ -3415,6 +3415,14 @@ class DecisionDoorsAndReports(Sim):
                      "Revert check: n/a (verify can't run with the change reverted: exit 127)"):
             with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
                 self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+        for line in ("- **Revert check:** FAILED: verify passes with the change reverted",
+                     "Revert check: `FAILED: verify passes with the change reverted`",
+                     "1. _Revert check:_ n/a (verify can’t run with the change reverted: exit 127)",
+                     "* Revert check: `n/a (verify fails on the head: exit 2)`",
+                     "Revert check: git checkout origin/spec/1 -- src/; python3 -m unittest → still green",
+                     "> **Revert check:** `python3 -m unittest` → Still Green"):
+            with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
+                self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
         self.assertFalse(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
         for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
                      "Revert check: verify fails with the change reverted (exit 1)"):
