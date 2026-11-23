@@ -129,13 +129,19 @@ def open_integration_branches(ctx) -> list[str]:
 
 def main_into_open_branches(ctx):
     """After a setup PR lands: merge origin/main into each open spec/* and batch/* branch and push it, so
-    worktrees cut from them read the new rules. A conflict aborts that branch (it is named for a
-    human or agent to resolve) and the others carry on. One line per branch."""
+    worktrees cut from them read the new rules. A branch that is the head of an open PR into main goes
+    through `merge_base_in` and gets its `Base merged` note, so the PR's approval still covers it. A conflict
+    aborts that branch (it is named for a human or agent to resolve) and the others carry on. One line per branch."""
     r, main = ctx.r, ctx.main
     if r.dry_run:
         print(f"DRY-RUN: would merge origin/{main} into every open spec/* and batch/* branch and push each")
         return
-    branches = open_integration_branches(ctx)
+    try:
+        branches = open_integration_branches(ctx)
+    except ContractError as e:
+        print(f"{main} into open branches: FAILED, couldn't list the branches ({' '.join(str(e).split())[-300:]}); "
+              f"merge {main} into each spec/* and batch/* branch by hand")
+        return
     if not branches:
         print(f"{main} into open branches: no open spec/* or batch/* branches")
         return
@@ -144,21 +150,44 @@ def main_into_open_branches(ctx):
         print(f"{main} into open branches: FAILED, fetching from origin failed ({err.strip() or f'git exited {code}'}); "
               f"merge {main} into each spec/* and batch/* branch by hand")
         return
+    try:
+        prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                               ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                                "number,headRefName,headRefOid,baseRefName"])
+    except (ContractError, OSError, ValueError) as e:
+        print(f"{main} into open branches: FAILED, couldn't list the open PRs ({' '.join(str(e).split())[-300:]}); "
+              f"merge {main} into each spec/* and batch/* branch by hand")
+        return
+    by_head = {p["headRefName"]: p for p in prs if p.get("baseRefName") == main}
     for b in branches:
         if r.ok(["git", "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{b}"]):
             print(f"{b}: already has {main}")
             continue
         try:
+            if b in by_head:
+                pr = dict(by_head[b], headRefOid=r.run(["git", "rev-parse", f"origin/{b}"]).strip())
+                new, pid = merge_base_in(ctx, pr)
+                ctx.comment("pr", pr["number"], KW_BASE_MERGED,
+                            f"From: {pr['headRefOid']}\nHead: {new}\nBase: {main}\nPatch-id: {pid}\nVerify: green")
+                print(f"{b}: merged {main} and pushed; PR #{pr['number']}'s approval still holds (Base merged noted)")
+                continue
             with scratch_worktree(ctx, "main-into-" + b.replace("/", "-"), f"origin/{b}") as wt:
-                if not r.ok(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{main}"]):
+                code, _, err = r.run_result(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{main}"])
+                if code:
+                    conflicted = r.run(["git", "-C", str(wt), "diff", "--name-only", "--diff-filter=U"], check=False).strip()
                     r.run(["git", "-C", str(wt), "merge", "--abort"], check=False)
+                    if not conflicted:
+                        print(f"{b}: FAILED merging {main} ({err.strip()[-300:] or f'git exited {code}'}); nothing pushed. "
+                              f"Merge origin/{main} into it by hand")
+                        continue
                     print(f"{b}: CONFLICT merging {main}; nothing pushed. Resolve it: merge origin/{main} "
                           f"into {b} in its worktree, fix the conflicts, verify, push")
                     continue
                 r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)
             print(f"{b}: merged {main} and pushed")
         except ContractError as e:
-            print(f"{b}: FAILED ({str(e)[-300:]}); merge {main} into it by hand")
+            word = "CONFLICT" if "conflicts" in str(e) else "FAILED"
+            print(f"{b}: {word} ({' '.join(str(e).split())[-300:]}); nothing pushed. Merge {main} into it by hand")
 
 
 def cmd_merge(ctx, a):

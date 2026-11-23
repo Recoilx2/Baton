@@ -10,6 +10,6 @@ If you're passed a ticket reference, fetch it and state its title before startin
 
 Use the `bt-tdd` skill where possible, at the agreed seams: the spec's testing decisions and the ticket's Behaviour and Verify sections. Throwaway tests may start anywhere that reaches the bug; the committed regression goes at the agreed seam.
 
-Run typechecking regularly and single test files regularly. Use the project's own linters, type checker, test runner and debugger, and the extras set up for your role, before improvising your own checks. Before changing a function, find its other callers. Once done, use the `bt-code-review` skill to review the work, then verify: "done" needs a passing verify receipt for the PR head.
+Run typechecking and single test files regularly, using the project's own linters, type checker, test runner and debugger, and the extras set up for your role, before improvising your own checks. Before changing a function, find its other callers. Once done, use the `bt-code-review` skill to review the work, then verify: "done" needs a passing verify receipt for the PR head.
 
 Commit your work to the ticket branch.
