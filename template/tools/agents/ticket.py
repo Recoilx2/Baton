@@ -25,6 +25,7 @@ from ticketlib.nextjob import *  # noqa: E402,F401,F403
 from ticketlib.decisions import *  # noqa: E402,F401,F403
 from ticketlib.review import *  # noqa: E402,F401,F403
 from ticketlib.merge import *  # noqa: E402,F401,F403
+from ticketlib.revert import *  # noqa: E402,F401,F403
 from ticketlib.tickets import *  # noqa: E402,F401,F403
 from ticketlib.reports import *  # noqa: E402,F401,F403
 from ticketlib.audit import *  # noqa: E402,F401,F403
