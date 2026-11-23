@@ -3406,6 +3406,20 @@ class DecisionDoorsAndReports(Sim):
                 "--file", self.file("- Revert check: `git checkout origin/spec/1 -- src/` then tests → 2 failed (red)."))
         self.assertTrue(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
 
+    def test_an_approval_refuses_a_revert_check_that_proved_nothing(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.cc("review", str(pr), "start")
+        for line in ("Revert check: FAILED: verify passes with the change reverted",
+                     "Revert check: n/a (verify fails on the head: exit 2)",
+                     "Revert check: n/a (verify can't run with the change reverted: exit 127)"):
+            with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
+                self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+        self.assertFalse(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
+        for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
+                     "Revert check: verify fails with the change reverted (exit 1)"):
+            self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+
     def test_only_the_orchestrator_may_record_the_owners_words(self):
         self.plan()
         self.g.commit(SPEC_BRANCH)

@@ -103,7 +103,7 @@ Allowed moves (anything else is refused):
 | Other status moves | `ticket.py set <n> <status> --note "<why>" [--owner "<owner's words>"]` |
 | Review | `ticket.py review <pr> start`, then `approved --head <sha> --file evidence.md` or `changes --file findings.md` (`--head` is the commit you read, 7+ characters) |
 | Merge | `ticket.py merge <pr> [--batch] [--owner-go-ahead "<owner's words>"]` (after a `setup/*` PR it also merges `main` into every open `spec/*` and `batch/*` branch and pushes each) |
-| Revert check | `ticket.py revert-check <pr>` or `revert-check --base <ref> --head <ref>` (`<pr>` reads GitHub; `--base/--head` uses git and verify only; verify on the head with its non-test files put back as on the base; prints the `Revert check:` line, exits 1 unless verify fails with the change reverted) |
+| Revert check | `ticket.py revert-check <pr>` or `revert-check --base <ref> --head <ref>` (`<pr>` reads GitHub; `--base/--head` uses git and verify only; verify on the head with its non-test files put back as on the base; prints the `Revert check:` line, exits 1 when it can't prove it: FAILED, verify failing on the head, or a command that can't run; the two "no test files" and "no non-test files" results exit 0; `review approved` refuses the three) |
 | Close | `ticket.py close <n> --reason completed\|not-planned\|duplicate\|wontfix [...]` |
 | Decide a two-way ticket (orchestrator) | `ticket.py decide <n> --file f` (`Choice:`, `Evidence:`, `Undo:`; posts `Decided` and closes; see `steps/decisions.md`) |
 | Integration branch | `ticket.py integration --spec <n>` (orchestrator) |
