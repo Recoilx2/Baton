@@ -104,6 +104,15 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup commands ask under OpenCode (2026-11-23, contract 7.2).** MINOR.
+  Owner on Baton: "the whole point is that it asks and the llm does it". An
+  OpenCode project's broad shell deny refused the update path's `home.py` and
+  `setup.py sync`, and the owner couldn't approve them; the agent then edited
+  `opencode.json` to get past it. The example allowlist now has `ask` rules for
+  `setup.py *` and `*/bt-setup/home.py` before the `check` allow (last match
+  wins), verified in a scratch test: a headless run refuses an ask, `--auto`
+  approves it. `setup.py check` warns when the project's rules deny either
+  command. The skill says a refused command is reported, never worked around.
 - **Setup is a skill (2026-11-22, contract 7.1).** MINOR. Owner: setup "would
   be way easier to install and use" as a skill, with "both ways in" kept: it's
   universal, so nothing may need a tool that has skills. `setup/SKILL.md` moved

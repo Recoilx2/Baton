@@ -83,6 +83,8 @@ are split and each part checked [verified: opencode.ai/docs/permissions, for V2:
 {
   "permissions": [
     { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask" },
+    { "action": "shell", "resource": "python3 */bt-setup/home.py", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
@@ -91,7 +93,7 @@ are split and each part checked [verified: opencode.ai/docs/permissions, for V2:
 }
 ```
 
-The first rule matters for headless: "if no rule matches, OpenCode asks" [verified: same page]. With the deny first, a `touch` outside the allowlist was refused at once ("Permission denied: shell") and the run carried on, exit 0, no hang; `ticket.py` and `setup.py check` ran under the allow rules [verified: smoke test 2026-11-16]. What `opencode run` does for an ask with no deny rule is still [unverified].
+The first rule matters for headless: "if no rule matches, OpenCode asks" [verified: same page]. With the deny first, a `touch` outside the allowlist was refused at once ("Permission denied: shell") and the run carried on, exit 0, no hang; `ticket.py` and `setup.py check` ran under the allow rules [verified: smoke test 2026-11-16]. The two `ask` rules sit before the `setup.py check *` allow, so `check` stays allowed. Setup is attended: the owner approves these in the session, and a headless run refuses them. An `ask` rule works; `opencode run` without `--auto` rejects an ask ("This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action."); `--auto` approves an ask and a deny stays denied [verified: scratch test 2026-11-23].
 `git *` includes `git push`; the git hooks keep pushes off `main`. Whether `edit` and `read` need
 their own rules in headless mode is [unverified: the smoke test edits nothing]: add `{ "action": "edit", "resource": "*", "effect": "allow" }`
 if the smoke test shows edits refused. A `policies` entry set globally or by managed config overrides
