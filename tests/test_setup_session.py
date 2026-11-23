@@ -1523,7 +1523,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
 
     def test_skill_refusal_rule_allows_proposing_rules_in_a_setup_pr(self):
         text = " ".join(SKILL.read_text().split())
-        self.assertIn("propose the rules it names in the setup PR", text)
+        self.assertIn("add them to that file in the setup PR", text)
 
     def test_warning_says_setup_pr(self):
         lines = self.run_check([self.DENY])
