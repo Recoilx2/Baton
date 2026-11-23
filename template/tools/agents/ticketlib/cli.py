@@ -170,7 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("branch"); s.add_argument("--create", action="store_true"); s.add_argument("--base")
     s.set_defaults(fn=cmd_worktree)
 
-    s = sub.add_parser("tidy", help="remove merged and pushed detached worktrees, closed tickets' .work dirs, stale receipts and old relay logs")
+    s = sub.add_parser("tidy", help="remove merged worktrees, closed tickets' .work dirs, stale receipts and old relay logs")
     s.add_argument("--dry-run", dest="tidy_dry", action="store_true", help="print what would be removed")
     s.set_defaults(fn=cmd_tidy)
 

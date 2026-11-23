@@ -14,8 +14,7 @@ When a ticket merges, or before a session ends:
    tell the owner.
 2. When `next` says "Checkpoint due": post your Report
    (`docs/agents/templates/report.md`) as in step 4, and keep working.
-3. `ticket.py tidy` (add `--dry-run` to preview): clears merged worktrees (and detached
-   ones, such as a reviewer's scratch checkout, whose commits are all pushed),
+3. `ticket.py tidy` (add `--dry-run` to preview): clears merged worktrees,
    closed tickets' `.work/tickets/<n>/`, stale verify receipts and old relay
    logs; it names every worktree it skips (uncommitted changes, or untracked
    or ignored files such as `.env` or an open ticket's dir), which stay for

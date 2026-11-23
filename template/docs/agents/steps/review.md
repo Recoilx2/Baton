@@ -57,6 +57,7 @@
      nobody would hear about changes) → file one fix ticket for the whole
      review, listing every finding
      (`ticket.py new --from <pr> --parent <spec>`). Merge once it lands.
+   - **After the verdict**, remove the review's scratch worktree: `git worktree remove <path>`, never `--force`; if git refuses, leave it and name it in your report.
 
 6. **Owner review paths** (`owner_review_paths` in `project.json`, plus every
    dependency manifest): `ticket.py merge` refuses a PR that changes one of
