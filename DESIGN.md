@@ -1565,7 +1565,7 @@ Rules:
    main folder?".
 4. **Remove a worktree only after its branch merges.** Use
    `git worktree remove` without force, so git refuses if there's uncommitted
-   work. Run `git worktree prune` at session end.
+   work.
 
 ## Setup, run by the orchestrator
 
