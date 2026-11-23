@@ -104,7 +104,7 @@ def merged_reason(ctx, row: dict, pr_heads: dict[str, set[str]]) -> str | None:
     return None
 
 
-IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer")
 
 
 def _on_origin(ctx, sha: str) -> str | None:
@@ -112,19 +112,34 @@ def _on_origin(ctx, sha: str) -> str | None:
     return out.strip().removeprefix("refs/remotes/") if code == 0 and out.strip() else None
 
 
-def detached_verdict(ctx, row: dict) -> tuple[str | None, str]:
+def reflog_shas(gitdir: Path) -> set[str]:
+    """Every commit the worktree's HEAD log names: both the old and the new column of each line, not the
+    all-zero one. A commit left behind by `checkout --detach` survives only as an old SHA."""
+    try:
+        text = (gitdir / "logs" / "HEAD").read_text(errors="replace")
+    except OSError:
+        return set()
+    return {w for line in text.splitlines() for w in line.split(None, 2)[:2] if re.fullmatch(r"[0-9a-f]{40,64}", w) and set(w) != {"0"}}
+
+
+def detached_verdict(ctx, row: dict, fetch_error: str = "") -> tuple[str | None, str]:
     """(why it may go, why it must stay) for a detached worktree (a reviewer's scratch checkout of a PR head).
     It may go only when every commit its HEAD reflog names is on an origin/* ref (a commit made here and then
     left behind by `checkout --detach` is lost with the reflog) and no rebase, merge, bisect, cherry-pick or
-    revert is in progress."""
+    revert is in progress, and no `refs/worktree/*` ref is its own. With no fresh fetch the remote refs may
+    be stale, so nothing detached goes."""
+    if fetch_error:
+        return None, f"detached HEAD kept: `git fetch --prune origin` failed ({fetch_error}), so origin/* may be stale"
     code, gitdir = _git(ctx, "-C", row["path"], "rev-parse", "--absolute-git-dir")
     if code:
         return None, f"unreadable: {gitdir.strip()}"
     busy = [n for n in IN_PROGRESS if (Path(gitdir.strip()) / n).exists()]
     if busy:
         return None, f"detached HEAD in the middle of {busy[0]}"
-    code, log = _git(ctx, "-C", row["path"], "reflog", "show", "--format=%H", "HEAD")
-    shas = set(log.split()) | {row["head"]} if code == 0 else {row["head"]}
+    code, own = _git(ctx, "-C", row["path"], "for-each-ref", "--count=1", "refs/worktree")
+    if code or own.strip():
+        return None, "detached HEAD with refs/worktree/* refs of its own" if not code else f"unreadable: {own.strip()}"
+    shas = reflog_shas(Path(gitdir.strip())) | {row["head"]}
     where = _on_origin(ctx, row["head"])
     if not where or not all(_on_origin(ctx, s) for s in shas):
         return None, "detached HEAD whose history has commits on no origin/* branch"
@@ -188,21 +203,26 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
 
 def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     """(removed, skipped, detail lines). Never --force, never the current worktree."""
-    ctx.r.run(["git", "fetch", "--quiet", "--prune", "origin"], check=False)
+    fcode, ferr = _git(ctx, "fetch", "--quiet", "--prune", "origin")
+    fetch_error = "" if fcode == 0 else ((ferr.strip().splitlines() or ["no detail"])[-1])
     rows = worktrees(ctx)
     code, top = _git(ctx, "rev-parse", "--show-toplevel")
     here = Path(top.strip()).resolve() if code == 0 and top.strip() else Path(ctx.root).resolve()
     pr_heads, states = merged_pr_heads(ctx), pr_states(ctx)
     removed, skipped, lines = [], [], []
 
+    unreadable = []
+
     def skip(row, why):
+        if why.startswith("unreadable"):
+            unreadable.append(row["path"])
         skipped.append(row["path"])
         lines.append(f"  skipped {row['path']}: {why}")
 
     for row in rows[1:]:                                  # the first entry is the main checkout
         if Path(row["path"]).resolve() == here:
             skip(row, "the current worktree")
-        elif not row["branch"] and not (why := (verdict := detached_verdict(ctx, row))[0]):
+        elif not row["branch"] and not (why := (verdict := detached_verdict(ctx, row, fetch_error))[0]):
             skip(row, verdict[1])
         elif row["branch"] == ctx.main:
             skip(row, f"it holds {ctx.main}")
@@ -242,8 +262,10 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
                         code, out = _git(ctx, "branch", "-d", row["branch"])
                         lines.append(f"  deleted branch {row['branch']}" if code == 0 else
                                      f"  kept branch {row['branch']}: git won't delete it safely ({out.strip().splitlines()[0]})")
-    if not dry:
+    if not dry and not unreadable:                         # prune would delete the admin dir and reflog of a worktree whose files it can't see
         ctx.r.run(["git", "worktree", "prune"], write=True, check=False)
+    elif unreadable and not dry:
+        lines.append("  git worktree prune skipped: a worktree above was unreadable")
     return removed, skipped, lines
 
 

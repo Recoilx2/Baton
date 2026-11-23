@@ -132,7 +132,10 @@ Decisions made while building (2026-11-13):
     head are detached and piled up, because tidy skipped every one. It now
     removes one only when every commit in its HEAD reflog is on an `origin/*` ref
     (tidy fetches with `--prune` first, so a deleted remote branch doesn't
-    count) and no rebase, merge, bisect, cherry-pick or revert is in progress,
+    count) and no rebase, merge, bisect, cherry-pick, revert or sequencer is in progress (and no
+    `refs/worktree/*` ref is its own; both the old and new commit of each HEAD log line
+    count; a failed fetch keeps every detached worktree and says why; `git worktree
+    prune` doesn't run after an unreadable worktree),
     with the same leftovers rules as a branch worktree (a file it can't
     recreate keeps it).
   - *Fixes.* `setup.py survey` took the oldest bundled Claude Code binary; it

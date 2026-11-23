@@ -204,6 +204,11 @@ Other fields.
         self.assertEqual(flat.count("`Part of` the Small fixes spec (`small_fixes_spec` in project.json)"), 1)
         self.assertIn("with none, this spec stays their parent", flat)
 
+    def test_the_setup_pr_template_signs_as_the_orchestrator(self):
+        t = (TPL / "docs/agents/templates/setup-pr.md").read_text()
+        self.assertEqual(t.count("\n— orchestrator\n"), 2)
+        self.assertNotIn("— <role>", t)
+
     def test_a_setup_pr_still_needs_a_role_signature_last(self):
         body = "## Summary\n\nInstalls the contract.\n"
         head = "setup/baton"
