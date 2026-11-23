@@ -518,7 +518,7 @@ MUTATIONS += [
     ("check sample never matches the allow", S, 'CHECK_SAMPLE = "python3 tools/agents/setup.py check --quick"', 'CHECK_SAMPLE = "python3 tools/agents/setup.py"'),
     ("skill update path stops naming the home.py ask rule", "skills/bt-setup/SKILL.md", '`{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.', ""),
     ("skill update path stops saying to carry on", "skills/bt-setup/SKILL.md", "carry on once they say it is done.", ""),
-    ("skill stops sending rule changes through the setup PR", "skills/bt-setup/SKILL.md", "add them to that file in the setup PR; ", ""),
+    ("skill stops sending rule changes through the setup PR", "skills/bt-setup/SKILL.md", "add them to the file it names in the setup PR; ", ""),
     ("home.py ask rule loses its trailing star", HO, '"python3 *bt-setup/home.py*"', '"python3 *bt-setup/home.py"'),
     ("setup deny skips the quoted home sample", S, 'for c in SETUP_SAMPLES):', 'for c in SETUP_SAMPLES[:2]):'),
     ("setup deny skips the sync sample", S, 'for c in SETUP_SAMPLES):', 'for c in SETUP_SAMPLES[1:]):'),
