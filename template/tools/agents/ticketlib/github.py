@@ -153,7 +153,7 @@ class Ctx:
 
     def issue(self, n: int) -> dict:
         return self.r.json(["gh", "issue", "view", str(n), "--json",
-                            "number,title,body,labels,comments,state,createdAt"])
+                            "number,title,body,labels,comments,state,stateReason,createdAt"])
 
     def pr(self, n: int) -> dict:
         return self.r.json(["gh", "pr", "view", str(n), "--json",

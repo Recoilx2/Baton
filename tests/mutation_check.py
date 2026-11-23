@@ -300,7 +300,34 @@ MUTATIONS = [
     ("build.md drops job.py", "template/docs/agents/steps/build.md", "`python3 tools/agents/job.py verify`", "`python3 tools/agents/run.py verify`"),
     ("orchestrator may read relay logs", "template/docs/agents/orchestrator.md", "Never read relay logs in normal", "Read relay logs in normal"),
     ("batch step doesn't start the relay", "template/docs/agents/steps/batch.md", "relay.py start\n--detach --as", "relay.py status\n--detach --as"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 6.16", "Contract-Version: 6.15"),
+    # contract 7.0: a shipped spec closes; an abandoned ticket takes its PR and worktree with it
+    ("close allows a spec with no merged ship PR", TL + "decisions.py", "        if not spec_pr:\n", "        if False:\n"),
+    ("close allows a spec with open tickets", TL + "decisions.py", "        if still_open:\n            raise ContractError(", "        if False:\n            raise ContractError("),
+    ("close allows a spec any reason", TL + "decisions.py", "        if a.reason != \"completed\":\n            raise ContractError(\"Agents close a spec", "        if False:\n            raise ContractError(\"Agents close a spec"),
+    ("close allows the Small fixes spec", TL + "decisions.py", "        if ctx.project.get(\"small_fixes_spec\") == a.number:", "        if False:"),
+    ("merge never closes the spec", TL + "merge.py", "        if spec and head.startswith(\"spec/\"):\n            close_spec_if_done(", "        if False:\n            close_spec_if_done("),
+    ("merge closes a spec with open tickets", TL + "decisions.py", "    if still_open:\n        print(f\"Spec #{n} stays open", "    if False:\n        print(f\"Spec #{n} stays open"),
+    ("merge closes the Small fixes spec", TL + "decisions.py", "            or ctx.project.get(\"small_fixes_spec\") == n):", "            or False):"),
+    ("ship PR may be into any base", TL + "decisions.py", "    ship = next((p for p in prs if p.get(\"baseRefName\") == ctx.main", "    ship = next((p for p in prs if True"),
+    ("ship PR needs no Part of", TL + "decisions.py", "and re.search(rf\"^\\s*Part of", "and not re.search(rf\"^\\s*Part of"),
+    ("spec's open tickets not looked up", TL + "decisions.py", "    return sorted(i[\"number\"] for i in issues if \"spec\" not in", "    return [] if True else sorted(i[\"number\"] for i in issues if \"spec\" not in"),
+    ("closed spec note omits the ship PR", TL + "decisions.py", "note = f\"Completed: ship PR #{spec_pr['number']} merged", "note = f\"Completed: ship PR merged"),
+    ("next ignores closed specs", TL + "nextjob.py", "    return [r for r in rows if keyword_comments(r[\"comments\"], \"Closed\", by=ctx.orch)]", "    return []"),
+    ("next forgets housekeeping once a retro is posted", TL + "nextjob.py", "                        or shipped[-1][\"createdAt\"] > housekept):", "                        or False):"),
+    ("next counts specs the owner closed", TL + "nextjob.py", "    return [r for r in rows if keyword_comments(r[\"comments\"], \"Closed\", by=ctx.orch)]", "    return rows"),
+    ("close not-planned leaves the PR open", TL + "decisions.py", "    if a.reason != \"completed\":\n        close_open_pr(ctx, a.number, a.reason)", "    if False:\n        close_open_pr(ctx, a.number, a.reason)"),
+    ("closing a ticket closes every PR", TL + "decisions.py", "        if (p.get(\"headRefName\") or \"\").startswith(f\"ticket/{n}-\"):", "        if True:"),
+    ("tidy removes a completed ticket's worktree", TL + "tidy.py", "== \"NOT_PLANNED\":", "!= \"\":"),
+    ("tidy removes an abandoned ticket's open-PR worktree", TL + "tidy.py", "<= {\"CLOSED\"}:", "<= {\"CLOSED\", \"OPEN\"}:"),
+    ("tidy force-deletes an abandoned branch", TL + "tidy.py", "_git(ctx, \"branch\", \"-d\", row[\"branch\"])", "_git(ctx, \"branch\", \"-D\", row[\"branch\"])"),
+    ("audit ignores a spec closed with open tickets", TL + "audit.py", "        if open_:\n            out.append((\"spec-closed-with-open-tickets\"", "        if False:\n            out.append((\"spec-closed-with-open-tickets\""),
+    ("duplicate closes its PR", TL + "decisions.py", "            if reason == \"duplicate\":", "            if False:"),
+    ("close forgets Children-listed tickets", TL + "decisions.py", "or i[\"number\"] in listed))", "or False))"),
+    ("audit forgets Children-listed tickets", TL + "audit.py", "or i[\"number\"] in children_of(spec))]", "or False)]"),
+    ("children_of counts numbers inside a title", TL + "model.py", r're.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)', r're.findall(r"#(\d+)", section)'),
+    ("new accepts a parent its body doesn't name", TL + "tickets.py", "    if a.parent is not None and not a.label and parent_of(body) != a.parent:", "    if False:"),
+    ("restart forgets Reports on closed specs", TL + "nextjob.py", "    reports += [c[\"createdAt\"] for i in closed_specs", "    reports += [c[\"createdAt\"] for i in []"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.0", "Contract-Version: 6.16"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -375,7 +402,8 @@ def run_mutant(mutation) -> tuple[str, bool]:
         f.write_text(text.replace(old, new))
         try:
             r = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
-                               cwd=copy, capture_output=True, text=True, timeout=TIMEOUT)
+                               cwd=copy, capture_output=True, text=True, timeout=TIMEOUT,
+                               env={**os.environ, "BATON_MUTANT": "1"})   # MutationTargets would fail on every changed target
             caught, how = r.returncode != 0, ""
         except subprocess.TimeoutExpired:           # a mutant that makes the suite spin is caught too
             caught, how = True, " (timeout)"

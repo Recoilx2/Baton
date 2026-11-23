@@ -35,7 +35,7 @@
     {
       "name": "spec",
       "color": "000000",
-      "description": "Parent spec: never claimed, implemented or closed by agents"
+      "description": "Parent spec: never claimed or implemented; agents close it only when shipped and done"
     },
     {
       "name": "needs-triage",

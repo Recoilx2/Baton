@@ -7,7 +7,7 @@ import re
 from .model import (
     CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_LANDED, KW_PAID_RUN, active_claim,
     decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names,
-    parse_signature, ticket_type,
+    children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
 from .nextjob import answer_on_ticket, owner_answer_ok
@@ -73,9 +73,20 @@ def cmd_close(ctx, a):
     ctx.need_role("orchestrator", "close tickets")
     issue = ctx.issue(a.number)
     ttype = ticket_type(issue["body"])
+    spec_pr = None
     if "spec" in label_names(issue["labels"]):
-        raise ContractError("Agents never close a spec; the owner does")
-    if a.reason == "completed" and is_wayfinder(issue["labels"]) and ttype is None:
+        if a.reason != "completed":
+            raise ContractError("Agents close a spec only as completed, when it is done; any other close is the owner's")
+        if ctx.project.get("small_fixes_spec") == a.number:
+            raise ContractError(f"#{a.number} is the standing Small fixes spec: a queue reused across ships, never closed")
+        given = getattr(a, "ship_pr", None)           # merge hands over the PR it just merged
+        spec_pr, still_open = spec_state(ctx, issue, [given] if given else None)
+        if not spec_pr:
+            raise ContractError(f"Spec #{a.number} isn't done: its ship PR (Part of #{a.number}, into {ctx.main}) hasn't merged")
+        if still_open:
+            raise ContractError(f"Spec #{a.number} isn't done: still open under it: {', '.join(f'#{n}' for n in still_open)}")
+        note = f"Completed: ship PR #{spec_pr['number']} merged into {ctx.main}; no ticket under it is open."
+    elif a.reason == "completed" and is_wayfinder(issue["labels"]) and ttype is None:
         if not (a.answer or a.findings):
             raise ContractError("A wayfinder ticket resolves on its answer: --answer <comment URL> "
                                 "(or --findings for research)")
@@ -111,7 +122,71 @@ def cmd_close(ctx, a):
         ctx.comment("issue", a.number, "Closed", note)
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
+    if a.reason != "completed":
+        close_open_pr(ctx, a.number, a.reason)
     return 0
+
+
+def close_open_pr(ctx, n: int, reason: str = "not-planned"):
+    """A ticket closed as not planned or wontfix leaves no open PR behind: agents can't close a PR
+    themselves, so this is the one route. A duplicate's PR may hold the work, so it stays open."""
+    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "number,headRefName"])
+    for p in prs:
+        if (p.get("headRefName") or "").startswith(f"ticket/{n}-"):
+            if reason == "duplicate":
+                print(f"left PR #{p['number']} open: the work may live in it; close it yourself if not")
+                continue
+            ctx.comment("pr", p["number"], "Closed", f"Ticket #{n} was closed; see its Closed note. This PR will not merge.")
+            ctx.r.run(["gh", "pr", "close", str(p["number"])], write=True)
+            print(f"closed PR #{p['number']} with ticket #{n}")
+
+
+def open_tickets_under(ctx, branch: str | None, spec: int | None, fresh: bool = False,
+                       listed: set[int] = frozenset()) -> list[int]:
+    """Numbers of open tickets under a spec: cut from its integration `branch`, `Part of` the spec,
+    or among the `listed` entries of its Children section.
+    `fresh` reads GitHub itself, for a check made right after this process closed tickets."""
+    args = ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json", "number,body,labels,comments"]
+    issues = ctx.r.json(args) or [] if fresh else ctx.mirror_or_gh(lambda m: m.issues("open", limit=300), args)
+    return sorted(i["number"] for i in issues if "spec" not in label_names(i["labels"])
+                  and ((branch and ctx.spec_branch(i) == branch) or (spec and parent_of(i["body"]) == spec) or i["number"] in listed))
+
+
+def spec_state(ctx, spec: dict, prs: list[dict] | None = None) -> tuple[dict | None, list[int]]:
+    """(the spec's merged ship PR or None, open tickets under it). A ship PR has head `spec/<n>-...`
+    or the spec's integration branch, base main, and `Part of #<n>`. A spec is done when it has
+    one and nothing under it is open."""
+    n, integ = spec["number"], integration_branch(spec["comments"])
+    prs = prs if prs is not None else ctx.mirror_or_gh(
+        lambda m: m.prs("merged", limit=300),
+        ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json", "number,body,headRefName,baseRefName"])
+    ship = next((p for p in prs if p.get("baseRefName") == ctx.main
+                 and ((p.get("headRefName") or "").startswith(f"spec/{n}-") or p.get("headRefName") == integ)
+                 and re.search(rf"^\s*Part of\s+#{n}\b", strip_comments(p.get("body") or ""), re.M | re.I)), None)
+    return ship, (open_tickets_under(ctx, integ, n, fresh=True, listed=children_of(spec)) if ship else [])
+
+
+def close_spec_if_done(ctx, n: int, pr: dict):
+    """After a ship PR merges into main: close its spec when done, else say what keeps it open.
+    The standing Small fixes spec is a queue reused across ships and never closes."""
+    spec = ctx.issue(n)
+    if ("spec" not in label_names(spec["labels"]) or spec["state"] != "OPEN"
+            or ctx.project.get("small_fixes_spec") == n):
+        return
+    ship, still_open = spec_state(ctx, spec, [pr])
+    if not ship:
+        return                                       # a batch or other PR that names the spec, not its ship
+    if still_open:
+        print(f"Spec #{n} stays open: {', '.join(f'#{t}' for t in still_open)} still open under it; "
+              f"close it with `ticket.py close {n} --reason completed` once they are done")
+    elif ctx.r.dry_run:
+        print(f"DRY-RUN: would close spec #{n} as completed")
+    else:
+        cmd_close(ctx, argparse.Namespace(number=n, reason="completed", commit=None, answer=None,
+                                          findings=None, note=None, owner=None, skip_note=False,
+                                          ship_pr=pr))
+        print(f"Closed spec #{n}: ship PR #{pr['number']} merged and nothing under it is open")
 
 
 def cmd_decide(ctx, a):

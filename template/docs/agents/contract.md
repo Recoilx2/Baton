@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 6.16
+Contract-Version: 7.0
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -148,10 +148,10 @@ them: `ticket.py --dry-run merge <pr>`.
 | slice, bug, cleanup | Its commit is on `main` (`--commit <sha>`) |
 | decision | The owner has answered (`--answer <comment URL>`) |
 | research | The findings are linked (`--findings <link>`) |
-| spec | Never by agents; the owner closes it |
+| spec | Its ship PR has merged and no ticket under it is open: `merge` closes it, else `close <spec> --reason completed`. Never the standing Small fixes spec; any other reason is the owner's |
 | wayfinder ticket | Its answer is posted (`--answer <comment URL>`, or `--findings`) |
 
-Not-planned, duplicate and wontfix closes need `--note` with the reason.
+Not-planned, duplicate and wontfix closes need `--note` with the reason, and close the ticket's open PR (not for a duplicate).
 Merging into `main` closes its tickets and any landed tickets now on `main`.
 
 ## Status moves

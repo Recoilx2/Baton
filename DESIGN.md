@@ -104,6 +104,30 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **A shipped spec closes (2026-11-22, contract 7.0).** MAJOR: it changes who
+  closes what. The contract said agents never close a spec and the owner
+  must, and nothing reminded them, so every shipped spec stayed open. Owner:
+  "yes it should close - that makes no sense. so yes i agree - the whole point
+  is that it asks and the llm does it." and "if its done its done." The
+  owner's go-ahead to ship is the decision; the agent then closes what is
+  done:
+  - `merge` of a ship PR closes its spec as completed when no ticket under it
+    is open, else leaves it open and names the tickets; `close <spec>
+    --reason completed` covers a spec whose last ticket closes later and specs
+    shipped before 7.0. Other reasons stay the owner's. The standing Small
+    fixes spec is a queue reused across ships and never closes.
+  - `next` finds the retro, housekeeping and restart duties through notes on
+    specs, so it now also reads closed specs that `ticket.py` closed while a
+    duty on them is still due (one more list read, from the copy). Specs the
+    owner closed before 7.0 are left out.
+  - Closing a ticket as not planned or wontfix closes its open PR (a duplicate's
+    stays: the work may live in it), since agents can't close a PR themselves, and `tidy` removes the worktree
+    of an abandoned ticket on the same safety rules as a merged one (the local
+    branch only if git deletes it safely).
+  - The audit flags a spec closed with tickets still open under it. "Under"
+    means `Part of`, the integration branch or the Children section; `new`
+    refuses a `--parent` its body's `Part of` doesn't name.
+
 - **Whole-codebase review, owner commands, one home per rule (2026-11-22,
   contract 6.16).** MINOR. Baton's own review method (four sections) had
   never been run over Baton itself; two fresh Opus reviews and a blind
