@@ -504,17 +504,55 @@ class Tidy(Sim):
         run_git("checkout", "-q", "main", cwd=self.root)
         wt = self.detached("review-7", "feat/gone")
         self.assertIn("would remove 1", self.tidy("--dry-run"), "while origin has the branch it is safe")
-        run_git("push", "-q", "origin", "--delete", "feat/gone", cwd=self.root)       # origin/feat/gone is stale until a pruning fetch
+        run_git("update-ref", "-d", "refs/heads/feat/gone", cwd=self.tmp / "origin.git")     # deleted on the remote; origin/feat/gone here is stale until a pruning fetch
         out = self.tidy()
         self.assertTrue(wt.exists())
         self.assertIn("worktrees: removed 0, skipped 1", out)
 
+    def test_a_commit_that_survives_only_as_an_old_reflog_sha_keeps_the_worktree(self):
+        wt = self.detached("review-8", "main")
+        (wt / "fix.txt").write_text("only here\n")
+        run_git("add", "-A", cwd=wt)
+        run_git("commit", "-q", "-m", "old work", cwd=wt)
+        lost = run_git("rev-parse", "HEAD", cwd=wt)
+        run_git("checkout", "-q", "--detach", "origin/main", cwd=wt)
+        log = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt)) / "logs" / "HEAD"
+        log.write_text("".join(l + "\n" for l in log.read_text().splitlines() if l.split()[1] != lost))   # the commit's own entry expired
+        self.assertIn(lost, log.read_text(), "it is still the old SHA of the checkout entry")
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("on no origin/* branch", out)
+
+    def test_a_failed_fetch_keeps_every_detached_worktree_and_says_why(self):
+        wt = self.detached("review-9", "main")
+        run_git("remote", "set-url", "origin", str(self.tmp / "nowhere.git"), cwd=self.root)
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("`git fetch --prune origin` failed", out)
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+
+    def test_a_worktree_whose_git_file_is_missing_is_not_pruned_away(self):
+        wt = self.detached("review-10", "main")
+        admin = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
+        (wt / ".git").unlink()
+        out = self.tidy()
+        self.assertIn("unreadable", out)
+        self.assertTrue(admin.is_dir(), "git worktree prune would have deleted its admin dir and reflog")
+        self.assertIn("prune skipped", out)
+
+    def test_a_detached_worktree_with_its_own_worktree_ref_stays(self):
+        wt = self.detached("review-11", "main")
+        run_git("update-ref", "refs/worktree/keepme", "HEAD", cwd=wt)
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("refs/worktree/* refs of its own", out)
+
     def test_a_detached_worktree_in_the_middle_of_something_stays(self):
-        for state in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        for state in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"):
             with self.subTest(state):
                 wt = self.detached(f"busy-{state.lower()}", "main")
                 gitdir = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
-                (gitdir / state).mkdir() if state.startswith("rebase") else (gitdir / state).write_text("x\n")
+                (gitdir / state).mkdir() if state.startswith(("rebase", "sequencer")) else (gitdir / state).write_text("x\n")
                 out = self.tidy()
                 self.assertTrue(wt.exists())
                 self.assertIn(f"in the middle of {state}", out)
