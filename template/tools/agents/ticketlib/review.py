@@ -36,13 +36,19 @@ def plain_line(line: str) -> str:
 
 
 def revert_check_proved_nothing(line: str) -> bool:
-    """A `Revert check:` line that says FAILED, still green, or n/a because verify failed on the head or couldn't
-    run, after markdown list markers, emphasis and backticks are stripped and either apostrophe is accepted."""
-    text = plain_line(line)
-    if not re.match(r"\W*Revert check:", text, re.I):
+    """Does a `Revert check:` line say the check proved nothing? Judged on the result, not the whole line, after
+    markdown markers are stripped and either apostrophe is accepted: it starts FAILED, says verify failed on the
+    head or can't run, or says it passes with the change reverted; else the text after its last arrow must not
+    start with "still green" or "pass"."""
+    text = plain_line(line).replace("’", "'").strip().lower()
+    if not re.match(r"\W*revert check:", text):
         return False
-    return bool(re.match(r"\W*Revert check:\s*(FAILED|n/a \(verify (fails on the head|can['’]t run))", text, re.I)
-                or re.search(r"still green", text, re.I))
+    if re.match(r"\W*revert check:\s*failed", text) or any(
+            say in text for say in ("verify fails on the head", "verify can't run", "passes with the change reverted")):
+        return True
+    if "→" in text or "->" in text:
+        return bool(re.match(r"(still green|pass)", re.split(r"→|->", text)[-1].strip()))
+    return False
 
 
 def cmd_review(ctx, a):
