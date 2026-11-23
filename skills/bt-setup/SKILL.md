@@ -30,7 +30,7 @@ folder path filled in: `python3 <the folder this SKILL.md is in>/home.py`, then
 `python3 tools/agents/setup.py sync --master <the path it prints>`. Ask the owner
 for the output (the printed Baton path, and any MAJOR prompt),
 and carry on once they say it is done.
-Put these two rules in the same `setup/sync-<version>` PR, after the broad shell
+Put these two rules in the `setup/sync-<version>` PR, after the broad shell
 deny and before the `setup.py check *` allow:
 `{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"}` and
 `{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.
