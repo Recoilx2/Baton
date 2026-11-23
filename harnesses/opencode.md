@@ -84,7 +84,7 @@ are split and each part checked [verified: opencode.ai/docs/permissions, for V2:
   "permissions": [
     { "action": "shell", "resource": "*", "effect": "deny" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask" },
-    { "action": "shell", "resource": "python3 */bt-setup/home.py", "effect": "ask" },
+    { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
