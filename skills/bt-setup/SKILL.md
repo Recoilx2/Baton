@@ -113,7 +113,7 @@ reset it names before the next call.
    never blanket auto-approve. For OpenCode, include the `ask` rules for setup's own commands
    (`harnesses/opencode.md`, Permission allowlist). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
-   tools/agents/setup.py check`, `git`, the verify command, `gh pr create` and `gh pr edit`;
+   tools/agents/setup.py check`, `git`, the verify command, `gh` (the guard decides which writes pass);
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
    project's language tooling and run command. An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that
