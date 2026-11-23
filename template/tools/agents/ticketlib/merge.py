@@ -12,7 +12,7 @@ from .model import (
 )
 from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval
 from .github import report
-from .verify import passing_receipt, verify_for_merge, verify_hint, write_receipt
+from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .decisions import (
     close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under, unblock_dependants,
@@ -118,6 +118,47 @@ def minor_sync(ctx, pr: dict) -> str:
         vers.append((int(m.group(1)), int(m.group(2))))
     (bM, bm), (hM, hm) = vers
     return f"{bM}.{bm} → {hM}.{hm}" if hM == bM and hm > bm else ""
+
+
+def open_integration_branches(ctx) -> list[str]:
+    """Every spec/* and batch/* branch that exists on origin."""
+    out = ctx.r.run(["git", "ls-remote", "--heads", "origin", "spec/*", "batch/*"])
+    names = [line.split("\trefs/heads/", 1)[1] for line in out.splitlines() if "\trefs/heads/" in line]
+    return sorted(n for n in names if n.startswith(("spec/", "batch/")))
+
+
+def main_into_open_branches(ctx):
+    """After a setup PR lands: merge origin/main into each open spec/* and batch/* branch and push it, so
+    worktrees cut from them read the new rules. A conflict aborts that branch (it is named for a
+    human or agent to resolve) and the others carry on. One line per branch."""
+    r, main = ctx.r, ctx.main
+    if r.dry_run:
+        print(f"DRY-RUN: would merge origin/{main} into every open spec/* and batch/* branch and push each")
+        return
+    branches = open_integration_branches(ctx)
+    if not branches:
+        print(f"{main} into open branches: no open spec/* or batch/* branches")
+        return
+    code, _, err = r.run_result(["git", "fetch", "--quiet", "origin", main, *branches])
+    if code:
+        print(f"{main} into open branches: FAILED, fetching from origin failed ({err.strip() or f'git exited {code}'}); "
+              f"merge {main} into each spec/* and batch/* branch by hand")
+        return
+    for b in branches:
+        if r.ok(["git", "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{b}"]):
+            print(f"{b}: already has {main}")
+            continue
+        try:
+            with scratch_worktree(ctx, "main-into-" + b.replace("/", "-"), f"origin/{b}") as wt:
+                if not r.ok(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{main}"]):
+                    r.run(["git", "-C", str(wt), "merge", "--abort"], check=False)
+                    print(f"{b}: CONFLICT merging {main}; nothing pushed. Resolve it: merge origin/{main} "
+                          f"into {b} in its worktree, fix the conflicts, verify, push")
+                    continue
+                r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)
+            print(f"{b}: merged {main} and pushed")
+        except ContractError as e:
+            print(f"{b}: FAILED ({str(e)[-300:]}); merge {main} into it by hand")
 
 
 def cmd_merge(ctx, a):
@@ -278,6 +319,8 @@ def cmd_merge(ctx, a):
         if spec and head.startswith("spec/"):
             close_spec_if_done(ctx, int(spec.group(1)), pr)
     print(note)
+    if head.startswith(SETUP_PREFIX):
+        main_into_open_branches(ctx)
     return 0
 
 
