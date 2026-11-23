@@ -7,13 +7,15 @@ description: Set Baton up in a project, update it, or re-run setup when the harn
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
+If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise carry on and list it in the report. When `setup.py check` warns that the allowlist blocks setup's commands, propose the rules it names in the setup PR for the owner to review; the owner then runs or approves the refused command.
+
 ## Baton home
 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
-command. If it refuses (local changes, wrong branch, no network), report that
-and stop.
+command. If `home.py` itself fails (local changes, wrong branch, no network),
+report that and stop.
 
 If `docs/agents/.contract-manifest.json` already exists, this is an update:
 run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
@@ -21,6 +23,17 @@ project and follow its output (a MAJOR update waits for the owner's answer;
 re-run with `--accept-major`). Put the result in a `setup/sync-<version>` PR,
 then do step 7's last two bullets. Then, if the owner asked to change tools,
 models or roles, carry on with steps 2 and 4 to 6; otherwise stop here.
+
+If the harness refuses `home.py` or `sync` in an OpenCode project set up before
+7.2, it lacks the ask rules. Give the owner these to run themselves, with the real
+folder path filled in: `python3 <the folder this SKILL.md is in>/home.py`, then
+`python3 tools/agents/setup.py sync --master <the path it prints>`. Ask the owner
+for the output (the printed Baton path, and any MAJOR prompt),
+and carry on once they say it is done.
+Put these two rules in the `setup/sync-<version>` PR, after the broad shell
+deny and before the `setup.py check *` allow:
+`{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"}` and
+`{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.
 
 ## 1. Survey the machine
 
@@ -82,9 +95,8 @@ Start from `harnesses/<name>.md` in the master copy if it exists: a head start, 
 master copy (`git -C <path-to-baton> worktree add <dir> -b profile/<harness>-<date>`),
 commit there and open a PR; the owner's own checkout stays on its branch.
 
-When a permission refuses one of your own commands, note it for the report and
-carry on without that command, or ask the owner; your permission files are
-setup's output, so change them only to record the allowlist for the roles. When
+Your permission files are setup's output: change them only to record the
+allowlist for the roles and setup's ask rules. When
 GitHub says "API rate limit exceeded", read `gh api rate_limit` and wait for the
 reset it names before the next call.
 
@@ -98,7 +110,8 @@ reset it names before the next call.
 6. **Guard:** how `tools/agents/guard` goes first on PATH. It holds both the
    `gh` and `git` shims; prove both resolve to it.
 7. **Allowlist:** which commands a session may run. Allowlist them narrowly;
-   never blanket auto-approve. Every role needs `python3
+   never blanket auto-approve. For OpenCode, include the `ask` rules for setup's own commands
+   (`harnesses/opencode.md`, Permission allowlist). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
    tools/agents/setup.py check`, `git`, the verify command, `gh pr create` and `gh pr edit`;
    the orchestrator also needs `python3 tools/agents/relay.py`; add the

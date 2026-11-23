@@ -1632,6 +1632,7 @@ class Skills(unittest.TestCase):
     def test_named_bt_skills_all_have_folders(self):
         """A bt- skill named in the template is one the template ships."""
         names = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+        names.add("bt-setup")  # setup is installed from the master (skills/bt-setup), not shipped in the template
         for p in TPL.rglob("*"):
             if not p.is_file():
                 continue
