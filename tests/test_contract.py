@@ -199,6 +199,34 @@ Other fields.
             PR + "\n## Dependencies\n- widget (no link)\n", files=["poetry.lock"])))
         self.assertEqual(ticket.lint_pr(PR, head="setup/1-install"), [])
 
+    def test_ship_files_cleanup_tickets_under_the_small_fixes_spec(self):
+        flat = " ".join((TPL / "docs/agents/steps/ship.md").read_text().split())
+        self.assertEqual(flat.count("`Part of` the Small fixes spec (`small_fixes_spec` in project.json)"), 1)
+        self.assertIn("with none, this spec stays their parent", flat)
+
+    def test_review_has_the_orchestrator_remove_the_scratch_worktree_unforced(self):
+        flat = " ".join((TPL / "docs/agents/steps/review.md").read_text().split())
+        self.assertEqual(flat.count("remove the review's scratch worktree: `git worktree remove <path>`, never `--force`"), 1)
+
+    def test_the_setup_pr_template_signs_as_the_orchestrator(self):
+        t = (TPL / "docs/agents/templates/setup-pr.md").read_text()
+        self.assertEqual(t.count("\n— orchestrator\n"), 2)
+        self.assertNotIn("— <role>", t)
+
+    def test_a_setup_pr_still_needs_a_role_signature_last(self):
+        body = "## Summary\n\nInstalls the contract.\n"
+        head = "setup/baton"
+        self.assertEqual(ticket.lint_pr(body + "\n— orchestrator\n", head), [])
+        self.assertEqual(ticket.lint_pr(body + "\n— implementer#2\n", head), [])
+        self.assertEqual(ticket.lint_pr(body + "\n— orchestrator\n\n\n", head), [], "trailing blank lines are fine")
+        for bad in (body + "\n— setup\n", body, "", body + "\n— orchestrator\n\nTrailing footer\n",
+                    body + "\n— orchestrator\n\n— setup\n", body + "\n— <role>\n"):
+            with self.subTest(bad=bad):
+                self.assertTrue(ticket.lint_pr(bad, head), "must name the signature")
+        self.assertEqual(ticket.lint_pr(body + "\n— orchestrator\n", "setup/sync-7.4"), [])
+        self.assertTrue(any("Closes" in x for x in ticket.lint_pr(body + "\n— orchestrator\n", "ticket/1-x")),
+                        "only setup heads skip the ticket rules")
+
     def test_owner_review_file_groups(self):
         ctx = argparse.Namespace(project={"owner_review_paths": ["src/**", "docs/agents/*.md"]})
         matched, manifests = ticket.review_file_groups(ctx, ["src/app.py", "pyproject.toml", "tests/x.py"])

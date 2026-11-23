@@ -2,7 +2,7 @@
 
 Used for the setup PR (`setup/baton`) and for contract syncs
 (`setup/sync-<version>`). No `Closes` or Probes line: lint
-exempts `setup/*` heads.
+exempts `setup/*` heads from the ticket rules, not from the `— orchestrator` last line.
 
 Install:
 
@@ -17,7 +17,7 @@ Installs the agent contract (baton): `AGENTS.md`, `docs/agents/`,
 - **Merge:** the owner merges this PR on GitHub. The contract applies only
   once it's merged; agents don't merge it.
 
-— <role>
+— orchestrator
 ```
 
 Sync:
@@ -39,5 +39,5 @@ Syncs the agent contract (baton) from <from> to <to> (master commit <hash>).
 - **Merge:** a fresh reviewer approves; the orchestrator runs `ticket.py
   merge <pr>` (MAJOR: add `--owner-go-ahead '<the owner's words>'`).
 
-— <role>
+— orchestrator
 ```

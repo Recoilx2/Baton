@@ -447,6 +447,26 @@ class Tidy(Sim):
         self.assertIn("worktrees: removed 0, skipped 1", out)
         self.assertIn("scratch.txt", out)
 
+    # -- detached and prunable worktrees ------------------------------------
+    def test_a_detached_worktree_is_never_removed_and_is_named(self):
+        wt = self.tmp / ".worktrees" / "demo" / "review-1"
+        run_git("worktree", "add", "-q", "--detach", str(wt), "main", cwd=self.root)
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn("detached HEAD, no branch to judge", out)
+
+    def test_a_prunable_worktree_is_listed_and_its_admin_dir_and_reflog_survive(self):
+        wt = self.tmp / ".worktrees" / "demo" / "review-2"
+        run_git("worktree", "add", "-q", "--detach", str(wt), "main", cwd=self.root)
+        admin = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
+        (wt / ".git").unlink()                                 # git now calls it prunable
+        out = self.tidy()
+        self.assertTrue((admin / "logs" / "HEAD").is_file(), "`git worktree prune` would have deleted this reflog")
+        self.assertIn("skipped", out)
+        self.assertIn("prunable", out)
+        self.assertNotIn("prune", self.git_words())
+
     # -- abandoned tickets --------------------------------------------------
     def abandoned(self, commit=True, dirty=False, reason="NOT_PLANNED"):
         self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))          # ticket #1
@@ -641,7 +661,7 @@ class Tidy(Sim):
         self.assertIn("remove", self.git_words())
         self.assertNotIn("--force", self.git_words())
         self.assertNotIn("-f", self.git_words())
-        self.assertIn("prune", self.git_words(), "then git worktree prune")
+        self.assertNotIn("prune", self.git_words(), "git worktree remove cleans up after itself; tidy never prunes")
 
     def test_the_current_worktree_is_never_removed(self):
         here = self.wt("feat/here"); self.land("feat/here")
@@ -2065,6 +2085,26 @@ class SpecCloses(Sim):
             with self.assertRaisesRegex(ticket.ContractError, "make them agree"):
                 self.cc("new", "--title", "Loose", "--file", self.file(body), "--parent", "1")
 
+    def test_new_refuses_a_closed_parent_and_names_the_small_fixes_spec(self):
+        self.plan()
+        body = SLICE.replace("#10", "#1")
+        self.cc("new", "--title", "Under an open spec", "--file", self.file(body), "--parent", "1")   # open: accepted
+        self.g.items[1].update(state="CLOSED", stateReason="COMPLETED")
+        before = len(self.g.items)
+        with self.assertRaisesRegex(ticket.ContractError, r"#1 is closed.*pick an open parent") as e:
+            self.cc("new", "--title", "Late", "--file", self.file(body), "--parent", "1")
+        self.assertNotIn("Small fixes", str(e.exception))
+        with self.assertRaisesRegex(ticket.ContractError, "#1 is closed"):                         # the body's Part of alone
+            self.cc("new", "--title", "Late", "--file", self.file(body))
+        project = dict(self.project, small_fixes_spec=7)
+        with self.assertRaisesRegex(ticket.ContractError, r"#1 is closed.*--parent 7"):
+            self.run_as(SIG_CC, "new", "--title", "Late", "--file", self.file(body), "--parent", "1", project=project)
+        project = dict(self.project, small_fixes_spec=1)
+        with self.assertRaisesRegex(ticket.ContractError, r"Small fixes spec, which should never be closed: reopen it") as e:
+            self.run_as(SIG_CC, "new", "--title", "Late", "--file", self.file(body), "--parent", "1", project=project)
+        self.assertNotIn("--parent 1", str(e.exception))
+        self.assertEqual(len(self.g.items), before, "nothing was filed")
+
     def test_checkpoint_counts_a_report_on_a_spec_closed_since(self):
         project = dict(PROJECT, checkpoint_after_jobs=2)
         self.ship()
@@ -2197,8 +2237,10 @@ class ActionAndCli(Sim):
         self.assertEqual(self.event("pull_request", {"pull_request": bad}), 1)
         good = {"number": 9, "body": pr_body(2, 1), "head": {"ref": "ticket/2-x"}}
         self.assertEqual(self.event("pull_request", {"pull_request": good}), 0)
-        setup_pr = {"number": 9, "body": "Installs the contract.", "head": {"ref": "setup/sync-3.2"}}
+        setup_pr = {"number": 9, "body": "Installs the contract.\n\n— orchestrator", "head": {"ref": "setup/sync-3.2"}}
         self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 0, "setup and sync PRs carry no ticket")
+        setup_pr["body"] = "Installs the contract.\n\n— setup"
+        self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 1, "but they are signed by a role")
 
     def test_main_cli_status_audit_dry_run(self):
         proj = self.tmp / "proj"
@@ -2292,7 +2334,7 @@ class RealRunFindings(Sim):
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)), 1)
 
     def test_resume_into_main_after_github_closed_the_ticket_and_it_lost_its_status(self):
-        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1").replace("Parent: #1", "Parent: none")))
+        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1").replace("Part of: #1", "Part of: none")))
         self.cc("check", "1", "--promote")
         pr = self.ready_pr(1)
         self.half_land(pr)                                   # GitHub merged into main and closed #1

@@ -104,6 +104,47 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Installed setup skill, signed setup PRs (2026-11-23, contract 7.4).** MINOR.
+  - *A stale installed skill says so.* `npx skills add` copies `SKILL.md` and
+    `home.py` once, so a release that changes `skills/bt-setup/` left the
+    installed copy's instructions silently old while `home.py` kept the Baton
+    home current. After refreshing the home, and only when not running from a
+    checkout (which is the skill), `home.py` compares its own `SKILL.md` and
+    `home.py` with `<home>/skills/bt-setup/`. If they differ it prints one line
+    before the path: follow Baton's `SKILL.md` for this run, and the
+    `npx skills add` command that updates the install. The path stays last;
+    the exit code is unchanged. The OpenCode hand-run path asks the owner for
+    any line printed before the path.
+  - *Setup PRs are signed `— orchestrator`.* A setup session signed `— setup`,
+    which `ticket.py` rejects, so the review couldn't be posted. The skill has
+    setup run as the orchestrator role and lint each body with
+    `ticket.py lint pr <file> --head setup/<branch>`. `lint_pr` kept skipping
+    the ticket rules for `setup/*` heads, but now still requires a role
+    signature on the last non-blank line.
+  - *Cleanup tickets from a ship review.* After spec #55 shipped and closed,
+    the orchestrator filed the review's cleanup tickets `Part of: #55`, and
+    the audit flagged `spec-closed-with-open-tickets`. `steps/ship.md` now files
+    them `Part of` the Small fixes spec (or the shipped spec when there is
+    none), and `ticket.py new` refuses a `--parent` or body `Part of` that is
+    closed, naming the Small fixes spec when project.json has one (and saying to
+    reopen it when the closed parent is the Small fixes spec itself).
+  - *Tidy never removes detached worktrees, and no longer prunes.* A
+    worktree's reflog may be the only record of a commit made there, so tidy
+    still skips every detached worktree (it names each). It also stopped running
+    `git worktree prune`, which deletes the admin dir and reflog of a worktree
+    whose files are missing; `git worktree remove` already cleans up after
+    tidy's own removals. A `prunable` worktree is listed as skipped for the
+    owner. Instead, `steps/review.md` has the orchestrator remove the review's
+    scratch worktree itself with `git worktree remove <path>`, never forced.
+  - *OpenCode agents may run `gh`.* Owner: "so yes they should be able to see
+    for sure. They should be able to read/write to github tickets and all that".
+    The example allowlist has one `gh *` allow instead of per-write rules, since the
+    guard on PATH already passes reads and the contract's writes and refuses the
+    rest; `setup.py check` warns when `gh issue view` isn't allowed.
+  - *Fixes.* `setup.py survey` took the oldest bundled Claude Code binary; it
+    uses `newest_match()` like `check` (#46). The gh shape probe's sandbox
+    comment is signed and deleted after recording, so `next` no longer hands it
+    out as an owner reply.
 - **Revert check, checkpoints, resume (2026-11-23, contract 7.3).** MINOR. Eight owner decisions.
   - *Survey on update.* The update path skipped the machine survey. It now runs
     the project's own `setup.py survey` first (read-only; OpenCode's ask rule
@@ -1529,7 +1570,7 @@ Rules:
    main folder?".
 4. **Remove a worktree only after its branch merges.** Use
    `git worktree remove` without force, so git refuses if there's uncommitted
-   work. Run `git worktree prune` at session end.
+   work.
 
 ## Setup, run by the orchestrator
 
