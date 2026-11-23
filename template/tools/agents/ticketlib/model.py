@@ -407,9 +407,12 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None) 
     """PR body problems. A PR of one ticket must close it; an aggregate
     (spec/* or batch/* head) names its spec with 'Part of'. A manifest change
     lists its new dependencies, with registry URLs, under '## Dependencies'."""
-    if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket
-        return []
     text = strip_comments(text or "")
+    if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket, but still need a role signature last
+        lines = [l for l in text.splitlines() if l.strip()]
+        sig = SIG_LINE.match(lines[-1]) if lines else None
+        return [] if sig and IDENTITY.match(identity_of(sig.group("sig"))) else \
+            ["A setup PR body must end with a signature line: — orchestrator"]
     problems = []
     if is_aggregate(head):
         if not re.search(r"^\s*Part of\s+#\d+", text, re.M | re.I):

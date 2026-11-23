@@ -14,7 +14,9 @@
      superseded and left behind;
    - feed it every Minor and advisory finding carried forward in the spec's
      ticket reviews (their `Approved` and `Changes requested` comments);
-   - file the findings as `cleanup` tickets (one per theme). An Important
+   - file the findings as `cleanup` tickets (one per theme), `Part of` the Small fixes
+     spec (`small_fixes_spec` in project.json) so they ship later and this spec
+     can close; with none, this spec stays their parent. An Important
      finding that changes behaviour can't be a cleanup: file it as a bug
      ticket (`steps/bugs.md`) for the owner to rule on. Only Critical findings
      block shipping. Then post a `Cleanup` note on the spec: `ticket.py note <spec> --keyword Cleanup

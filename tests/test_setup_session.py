@@ -1107,6 +1107,14 @@ class Survey(unittest.TestCase):
         self.tool("gh", "#!/bin/sh\nexit 0\n")
         self.assertEqual(self.survey()[0]["gh"][0], "OK")
 
+    def test_the_newest_bundled_claude_is_the_one_reported(self):
+        for v in ("2.1.99", "2.1.330", "2.0.5"):
+            c = self.home / f".vscode-server/extensions/anthropic.claude-code-{v}-linux-x64/resources/native-binary/claude"
+            c.parent.mkdir(parents=True)
+            c.write_text("")
+        got, _ = self.survey()
+        self.assertIn("claude-code-2.1.330-", got["claude (Claude Code)"][1])
+
     def test_the_vscode_bundled_claude_counts_and_an_opencode_wrapper_is_noted(self):
         c = self.home / ".vscode-server/extensions/anthropic.claude-code-9.9-x/resources/native-binary/claude"
         c.parent.mkdir(parents=True)
@@ -1315,7 +1323,7 @@ class SetupSkill(unittest.TestCase):
 
     def test_setup_prs_are_signed_orchestrator_and_linted(self):
         for phrase in ("Setup runs as the orchestrator role.",
-                       "python3 tools/agents/ticket.py lint pr <file>",
+                       "python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes",
                        "end it with `— orchestrator` as the last line, after any other footer"):
             self.assertEqual(" ".join(self.text.split()).count(phrase), 1, phrase)
 

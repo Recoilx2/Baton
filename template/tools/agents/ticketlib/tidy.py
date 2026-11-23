@@ -104,6 +104,12 @@ def merged_reason(ctx, row: dict, pr_heads: dict[str, set[str]]) -> str | None:
     return None
 
 
+def detached_reason(ctx, row: dict) -> str | None:
+    """A detached worktree (a reviewer's scratch checkout of a PR head) whose commit some origin/* ref holds."""
+    code, out = _git(ctx, "for-each-ref", "--contains", row["head"], "--count=1", "--format=%(refname)", "refs/remotes/origin")
+    return f"commit reachable from {out.strip().removeprefix('refs/remotes/')}" if code == 0 and out.strip() else None
+
+
 def _named(paths: list[str]) -> str:
     return ", ".join(paths[:SHOWN]) + (f" and {len(paths) - SHOWN} more" if len(paths) > SHOWN else "")
 
@@ -175,19 +181,19 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     for row in rows[1:]:                                  # the first entry is the main checkout
         if Path(row["path"]).resolve() == here:
             skip(row, "the current worktree")
-        elif not row["branch"]:
-            skip(row, "detached HEAD, no branch to judge")
+        elif not row["branch"] and not (why := detached_reason(ctx, row)):
+            skip(row, "detached HEAD whose commit is on no origin/* branch")
         elif row["branch"] == ctx.main:
             skip(row, f"it holds {ctx.main}")
-        elif not (why := merged_reason(ctx, row, pr_heads) or abandoned_reason(ctx, row["branch"], states)):
+        elif row["branch"] and not (why := merged_reason(ctx, row, pr_heads) or abandoned_reason(ctx, row["branch"], states)):
             continue                                       # unmerged work: left alone, not news
         else:
             plan = leftovers(ctx, row["path"], rows[0]["path"])
             if isinstance(plan, str):
-                skip(row, f"{plan} ({row['branch']}, {why})")
+                skip(row, f"{plan} ({row['branch'] or 'detached'}, {why})")
             elif dry:
                 removed.append(row["path"])
-                lines.append(f"  would remove {row['path']} ({row['branch']}: {why})")
+                lines.append(f"  would remove {row['path']} ({row['branch'] or 'detached'}: {why})")
             else:
                 clash = [dst for _, dst in plan["move"] if dst.exists()]
                 if clash:
@@ -210,7 +216,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
                     skip(row, f"git refused: {out.strip()}")
                 else:
                     removed.append(row["path"])
-                    lines.append(f"  removed {row['path']} ({row['branch']}: {why})")
+                    lines.append(f"  removed {row['path']} ({row['branch'] or 'detached'}: {why})")
                     if "not planned" in why:                   # git decides whether the unmerged branch may go
                         code, out = _git(ctx, "branch", "-d", row["branch"])
                         lines.append(f"  deleted branch {row['branch']}" if code == 0 else
