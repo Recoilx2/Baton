@@ -112,7 +112,8 @@ Decisions made while building (2026-11-13):
   `setup.py *` and `python3 *bt-setup/home.py*` before the `check` allow (last match
   wins), verified in a scratch test: a headless run refuses an ask, `--auto`
   approves it. `setup.py check` warns when the project's rules deny either
-  command. The skill says a refused command is reported, never worked around.
+  command, or when `check` itself isn't allowed (its allow rule must come after
+  the ask rules). The skill says a refused command is reported, never worked around.
 - **Setup is a skill (2026-11-22, contract 7.1).** MINOR. Owner: setup "would
   be way easier to install and use" as a skill, with "both ways in" kept: it's
   universal, so nothing may need a tool that has skills. `setup/SKILL.md` moved

@@ -24,6 +24,15 @@ re-run with `--accept-major`). Put the result in a `setup/sync-<version>` PR,
 then do step 7's last two bullets. Then, if the owner asked to change tools,
 models or roles, carry on with steps 2 and 4 to 6; otherwise stop here.
 
+If an OpenCode project set up before 7.2 refuses `home.py` or `sync`, it lacks the
+ask rules. Give the owner these to run themselves:
+`python3 <this skill's folder>/home.py`, then
+`python3 tools/agents/setup.py sync --master <the path it prints>`. Carry on once
+they say it is done. Put these two rules in the setup PR, after the broad shell
+deny and before the `setup.py check *` allow:
+`{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"}` and
+`{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.
+
 ## 1. Survey the machine
 
 Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` first. It is
@@ -85,7 +94,7 @@ master copy (`git -C <path-to-baton> worktree add <dir> -b profile/<harness>-<da
 commit there and open a PR; the owner's own checkout stays on its branch.
 
 Your permission files are setup's output: change them only to record the
-allowlist for the roles. When
+allowlist for the roles and setup's ask rules. When
 GitHub says "API rate limit exceeded", read `gh api rate_limit` and wait for the
 reset it names before the next call.
 
