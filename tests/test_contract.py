@@ -1171,7 +1171,7 @@ class DocsNameRealScripts(unittest.TestCase):
     """A doc that names a missing script sends every agent to a command that fails (mutation run, 6.11)."""
 
     def test_every_tools_agents_script_named_in_the_docs_exists(self):
-        files = [*TPL.rglob("*.md"), *(MASTER / "setup").rglob("*.md"), MASTER / "README.md"]
+        files = [*TPL.rglob("*.md"), *(MASTER / "skills").rglob("*.md"), MASTER / "README.md"]
         named = {(f, m) for f in files for m in re.findall(r"tools/agents/([\w/.-]+?\.py)\b", f.read_text())}
         self.assertTrue(named, "the docs name the scripts")
         missing = sorted(f"{f.relative_to(MASTER)}: {m}" for f, m in named
