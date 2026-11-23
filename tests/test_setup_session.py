@@ -1489,6 +1489,38 @@ class OpenCodeSetupAsks(unittest.TestCase):
                      '"resource": "python3 *bt-setup/home.py*", "effect": "ask"'):
             self.assertIn(want, text)
 
+    GH = "gh issue view 1"
+
+    def gh_warnings(self, perms):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
+        rep = setup.Report()
+        setup.check_opencode_gh_reads(tmp, rep)
+        return rep.lines
+
+    def test_a_broad_deny_without_a_gh_allow_warns_and_names_the_rule(self):
+        for perms in ([self.DENY], [self.DENY, self.rule("gh pr create *", "allow")],
+                      [self.DENY, self.rule("gh *", "ask")]):
+            with self.subTest(perms):
+                got = self.gh_warnings(perms)
+                self.assertEqual([l[0] for l in got], ["WARN"])
+                self.assertIn('"resource": "gh *", "effect": "allow"', got[0][1])
+                self.assertIn("setup PR", got[0][1])
+
+    def test_a_gh_allow_after_the_deny_is_quiet_and_one_before_it_is_not(self):
+        self.assertEqual(self.gh_warnings([self.DENY, self.rule("gh *", "allow")]), [])
+        self.assertEqual([l[0] for l in self.gh_warnings([self.rule("gh *", "allow"), self.DENY])], ["WARN"],
+                         "a deny placed after the allow wins: the last matching rule decides")
+        self.assertEqual(self.gh_warnings([]), [], "no shell allowlist, nothing to say")
+
+    def test_opencode_example_allows_gh_whole_after_the_deny(self):
+        text = (Path(__file__).resolve().parents[1] / "harnesses/opencode.md").read_text()
+        block = text[text.index('"permissions": ['):text.index("```", text.index('"permissions": ['))]
+        self.assertEqual(block.count('"resource": "gh *", "effect": "allow"'), 1)
+        self.assertLess(block.index('"resource": "*", "effect": "deny"'), block.index('"resource": "gh *"'))
+        self.assertNotIn("gh pr create *", block)
+
     def test_skill_refusal_rule_allows_proposing_rules_in_a_setup_pr(self):
         text = " ".join(SKILL.read_text().split())
         self.assertIn("propose the rules it names in the setup PR", text)
