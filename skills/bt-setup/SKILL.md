@@ -7,7 +7,7 @@ description: Set Baton up in a project, update it, or re-run setup when the harn
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
-If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. When `setup.py check` warns that the allowlist blocks setup's commands, propose the rules it names in the setup PR; the owner then runs or approves the refused command.
+If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. When `setup.py check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them, then runs or approves the refused command.
 
 ## Baton home
 
