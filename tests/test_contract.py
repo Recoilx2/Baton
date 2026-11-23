@@ -478,6 +478,13 @@ class Fixes(unittest.TestCase):
                          "a retry adds no duplicate")
         self.assertEqual(ticket.add_child_line("## Notes\nhello\n", 2, "x"), "## Notes\nhello\n")
 
+    def test_children_of_takes_only_the_leading_number(self):
+        spec = {"body": "Type: spec\nPart of: none\nBlocked by: none\n\n## Children\n"
+                        "- #12 Fix crash seen in #9\n\n## Acceptance criteria\n- [ ] gate (probe)\n"}
+        self.assertEqual(ticket.children_of(spec), {12})
+        spec["body"] = spec["body"].replace("- #12 Fix crash seen in #9", "- [ ] #13 Title mentions #9")
+        self.assertEqual(ticket.children_of(spec), {13})
+
     def test_lint_ticket_size_limits(self):
         self.assertEqual(ticket.lint_ticket(self.sized_slice(criteria=8, touches=10)), [])
         big = ticket.lint_ticket(self.sized_slice(criteria=9))

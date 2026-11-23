@@ -324,6 +324,7 @@ MUTATIONS = [
     ("duplicate closes its PR", TL + "decisions.py", "            if reason == \"duplicate\":", "            if False:"),
     ("close forgets Children-listed tickets", TL + "decisions.py", "or i[\"number\"] in listed))", "or False))"),
     ("audit forgets Children-listed tickets", TL + "audit.py", "or i[\"number\"] in children_of(spec))]", "or False)]"),
+    ("children_of counts numbers inside a title", TL + "model.py", r're.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)', r're.findall(r"#(\d+)", section)'),
     ("new accepts a parent its body doesn't name", TL + "tickets.py", "    if a.parent is not None and not a.label and parent_of(body) != a.parent:", "    if False:"),
     ("restart forgets Reports on closed specs", TL + "nextjob.py", "    reports += [c[\"createdAt\"] for i in closed_specs", "    reports += [c[\"createdAt\"] for i in []"),
     ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.0", "Contract-Version: 6.16"),
