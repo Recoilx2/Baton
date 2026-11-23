@@ -52,9 +52,9 @@ class RealRepo(unittest.TestCase):
         git("add", "-A", cwd=self.clone)
         git("commit", "-q", "-m", msg, cwd=self.clone)
 
-    def push_branch(self, name, edits, deletes=()):
-        """Branch from main, apply edits ({path: text}) and deletes, push, return to main."""
-        git("checkout", "-q", "-b", name, "main", cwd=self.clone)
+    def push_branch(self, name, edits, deletes=(), base="main"):
+        """Branch from `base`, apply edits ({path: text}) and deletes, push, return to main."""
+        git("checkout", "-q", "-b", name, base, cwd=self.clone)
         for rel, text in edits.items():
             self.write(rel, text)
         for rel in deletes:
@@ -194,6 +194,37 @@ class RevertCheck(RealRepo):
             else:
                 self.assertIn("Last lines of verify's output", out.getvalue())
 
+    def run_cli(self, *argv, project=None):
+        ctx = self.ctx(project or {"verify_command": "grep -q 'VALUE = 2' src/app.py"})
+        ctx.pr = mock.Mock(side_effect=AssertionError("local mode must not ask GitHub"))
+        a = ticket.build_parser().parse_args(["revert-check", *argv])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = a.fn(ctx, a)
+        return rc, out.getvalue()
+
+    def test_local_mode_uses_git_and_verify_only(self):
+        self.push_branch("ticket/1-x", self.FIX)
+        git("fetch", "-q", "origin", cwd=self.clone)
+        rc, out = self.run_cli("--base", "origin/main", "--head", "origin/ticket/1-x")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.startswith("Revert check: verify fails with the change reverted (exit 1)\n"))
+        rc, out = self.run_cli("--base", "origin/main", "--head", "origin/ticket/1-x", project={"verify_command": "true"})
+        self.assertEqual((rc, out), (1, "Revert check: FAILED: verify passes with the change reverted\n"))
+        self.assertEqual(self.scratch_dirs(), [])
+
+    def test_local_mode_takes_any_ref_for_the_head(self):
+        self.push_branch("ticket/1-x", self.FIX)
+        git("checkout", "-q", "ticket/1-x", cwd=self.clone)
+        rc, out = self.run_cli("--base", "main", "--head", "HEAD")
+        self.assertEqual(rc, 0)
+        self.assertIn("verify fails with the change reverted", out)
+
+    def test_it_needs_a_pr_or_both_refs(self):
+        for argv in ((), ("--base", "main"), ("--head", "HEAD")):
+            with self.subTest(argv=argv), self.assertRaisesRegex(ticket.ContractError, "PR number, or --base"):
+                self.run_cli(*argv)
+
     def test_it_needs_a_verify_command(self):
         self.push_branch("ticket/1-x", self.FIX)
         with self.assertRaisesRegex(ticket.ContractError, "verify_command"):
@@ -232,7 +263,10 @@ class MainIntoOpenBranches(RealRepo):
         self.push_branch("other/spec/9", {"src/d.py": "D\n"})
         self.advance_main()
         lines = self.run_it()
-        self.assertEqual(lines, ["batch/1-a: merged main and pushed", "spec/1-a: merged main and pushed"])
+        self.assertEqual(lines, ["spec/1-a: merged main and pushed", "batch/1-a: merged spec/1-a and pushed"],
+                         "specs first; a batch with no PR gets its spec branch, which now has main")
+        self.assertEqual(git("merge-base", "--all", "origin/spec/1-a", "origin/batch/1-a", cwd=self.clone).count("\n"), 0,
+                         "one merge-base between the batch and its spec")
         self.assertFalse(self.remote_has_main("other/spec/9"), "a branch only ending in spec/* is no spec branch")
         self.assertTrue(self.remote_has_main("spec/1-a") and self.remote_has_main("batch/1-a"))
         self.assertFalse(self.remote_has_main("ticket/2-x"), "only spec/* and batch/* branches")
@@ -252,20 +286,77 @@ class MainIntoOpenBranches(RealRepo):
         self.assertEqual(self.scratch_dirs(), [])
         self.assertEqual(len(self.worktrees()), 1)
 
-    def test_a_branch_that_heads_an_open_pr_keeps_its_approval_through_a_base_merged_note(self):
+    def approved_pr(self, ctx, n, branch, base, role="implementer"):
+        """An open PR for `branch` with an Approved on its current head; ctx.comment records Base merged notes on it."""
+        git("fetch", "-q", "origin", cwd=self.clone)
+        head = git("rev-parse", f"origin/{branch}", cwd=self.clone)
+        comments = [{"body": ticket.format_comment(ticket.KW_APPROVED, f"Head: {head}", role),
+                     "createdAt": "2026-11-23T10:00:00Z"}]
+        ctx.open_prs.append({"number": n, "headRefName": branch, "baseRefName": base, "headRefOid": head})
+        notes = ctx.notes = getattr(ctx, "notes", {})
+        notes[n] = comments
+
+        def post(kind, number, keyword, body=""):
+            comments.append({"body": ticket.format_comment(keyword, body, "orchestrator"),
+                             "createdAt": f"2026-11-23T11:00:{len(comments):02d}Z"})
+            return ""
+        ctx.comment = mock.Mock(side_effect=post) if not isinstance(ctx.comment, mock.Mock) or not ctx.comment.side_effect else ctx.comment
+        return head
+
+    def still_approved(self, ctx, n, branch):
+        git("fetch", "-q", "origin", cwd=self.clone)
+        pr = {"headRefOid": git("rev-parse", f"origin/{branch}", cwd=self.clone), "comments": ctx.notes[n],
+              "body": "Part of #1\n\n— orchestrator"}
+        return ticket.valid_approval(pr, author_may_approve=False)
+
+    def test_spec_and_batch_prs_keep_their_approvals_whatever_their_base(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.push_branch("batch/1-a", {"src/b.py": "B\n"}, base="spec/1-a")
+        self.advance_main()
+        ctx = self.ctx()
+        posts = []
+        ctx.comment = mock.Mock(side_effect=lambda *a: posts.append(a) or "")
+        spec_old = self.approved_pr(ctx, 5, "spec/1-a", "main")
+        batch_old = self.approved_pr(ctx, 6, "batch/1-a", "spec/1-a")
+        ctx.comment = mock.Mock(side_effect=lambda kind, n, kw, body="": ctx.notes[n].append(
+            {"body": ticket.format_comment(kw, body, "orchestrator"), "createdAt": f"2026-11-23T11:00:{len(ctx.notes[n]):02d}Z"}) or "")
+        lines = self.run_it(ctx)
+        self.assertEqual(lines, ["spec/1-a: merged main and pushed; PR #5's approval still holds (Base merged noted)",
+                                 "batch/1-a: merged spec/1-a and pushed; PR #6's approval still holds (Base merged noted)"])
+        self.assertEqual([c.args[1] for c in ctx.comment.call_args_list], [5, 6], "a note on each PR, spec first")
+        self.assertTrue(self.still_approved(ctx, 5, "spec/1-a"), "spec PR approval holds")
+        self.assertTrue(self.still_approved(ctx, 6, "batch/1-a"), "batch PR approval holds")
+        self.assertNotEqual(git("rev-parse", "origin/batch/1-a", cwd=self.clone), batch_old)
+        self.assertTrue(self.remote_has_main("batch/1-a"))
+        self.assertEqual(git("merge-base", "--all", "origin/spec/1-a", "origin/batch/1-a", cwd=self.clone).count("\n"), 0)
+        # the note is what keeps the approval: without it the new head isn't covered
+        bare = {"headRefOid": git("rev-parse", "origin/batch/1-a", cwd=self.clone), "comments": ctx.notes[6][:1],
+                "body": "Part of #1\n\n— orchestrator"}
+        self.assertIsNone(ticket.valid_approval(bare, author_may_approve=False))
+        self.assertNotEqual(spec_old, git("rev-parse", "origin/spec/1-a", cwd=self.clone))
+
+    def test_a_conflict_on_a_spec_pr_names_the_right_next_step(self):
+        self.push_branch("spec/1-a", {"src/app.py": "VALUE = 'spec'\n"})
+        self.advance_main("src/app.py", "VALUE = 'main'\n")
+        ctx = self.ctx()
+        ctx.comment = mock.Mock()
+        self.approved_pr(ctx, 5, "spec/1-a", "main")
+        line = self.run_it(ctx)[0]
+        self.assertIn("CONFLICT", line)
+        self.assertIn("fresh review", line)
+        self.assertNotIn("ready-for-agent", line)
+
+    def test_a_note_that_fails_to_post_after_the_push_is_said_plainly(self):
         self.push_branch("spec/1-a", {"src/a.py": "A\n"})
         self.advance_main()
-        git("fetch", "-q", "origin", cwd=self.clone)
-        old = git("rev-parse", "origin/spec/1-a", cwd=self.clone)
         ctx = self.ctx()
-        ctx.open_prs = [{"number": 5, "headRefName": "spec/1-a", "baseRefName": "main", "headRefOid": old}]
-        self.assertEqual(self.run_it(ctx), ["spec/1-a: merged main and pushed; PR #5's approval still holds (Base merged noted)"])
-        ctx.comment.assert_called_once()
-        kind, n, keyword, body = ctx.comment.call_args.args
-        self.assertEqual((kind, n, keyword), ("pr", 5, ticket.KW_BASE_MERGED))
-        new = git("rev-parse", "origin/spec/1-a", cwd=self.clone) if git("fetch", "-q", "origin", cwd=self.clone) is not None else ""
-        self.assertIn(f"From: {old}\nHead: {new}\nBase: main\nPatch-id: ", body)
-        self.assertNotEqual(new, old)
+        self.approved_pr(ctx, 5, "spec/1-a", "main")
+        ctx.comment = mock.Mock(side_effect=ticket.ContractError("gh is down"))
+        line = self.run_it(ctx)[0]
+        self.assertRegex(line, r"^spec/1-a: merged main and PUSHED [0-9a-f]{7}, but the Base merged note wasn't posted \(gh is down\)")
+        self.assertIn("approval needs that note", line)
+        self.assertNotIn("nothing pushed", line)
+        self.assertTrue(self.remote_has_main("spec/1-a"))
 
     def test_an_open_pr_branch_whose_verify_fails_is_not_pushed(self):
         self.push_branch("spec/1-a", {"src/a.py": "A\n"})
@@ -328,7 +419,7 @@ class MainIntoOpenBranches(RealRepo):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             ticket.main_into_open_branches(ctx)
-        self.assertIn("DRY-RUN: would merge origin/main into every open spec/* and batch/* branch", out.getvalue())
+        self.assertIn("DRY-RUN: would merge origin/main into every open spec/* branch, then each batch/* branch's base", out.getvalue())
         self.assertFalse(self.remote_has_main("spec/1-a"))
 
 
@@ -445,9 +536,12 @@ class Habits(unittest.TestCase):
             self.assertIn(want, proof)
 
     def test_review_docs_point_at_revert_check(self):
-        for rel in ("docs/agents/steps/review.md", "skills/bt-code-review/SKILL.md", "skills/bt-code-review/SECTIONS.md"):
+        for rel in ("docs/agents/steps/review.md", "skills/bt-code-review/SKILL.md"):
             with self.subTest(file=rel):
                 self.assertIn("ticket.py revert-check <pr>", self.read(rel))
+        sections = self.read("skills/bt-code-review/SECTIONS.md")
+        self.assertIn("`python3 tools/agents/ticket.py revert-check --base origin/<base> --head HEAD` in the scratch worktree (git and verify only)", sections)
+        self.assertIn("`revert-check <pr>` where GitHub is reachable", sections)
 
     def test_housekeeping_says_merge_does_the_branch_merge(self):
         flat = self.read("docs/agents/steps/housekeeping.md")

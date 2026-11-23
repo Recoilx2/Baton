@@ -28,17 +28,27 @@ def restore_base_files(r, wt: Path, base: str, changes: list[tuple[str, str]]):
 
 
 def revert_check(ctx, pr: dict) -> tuple[int, str, list[str]]:
-    """(exit code, the `Revert check:` line, the last lines of verify's output after the revert): does the
-    project's verify fail on the PR's head with every changed non-test file put back as it is where the PR
-    branched from its base? Verify must pass on the head first, and a command that can't run proves nothing."""
-    verify = (ctx.project.get("verify_command") or "").strip()
-    if not verify:
+    """A PR's revert check: fetch its base and head from origin, then `revert_check_refs`."""
+    if not (ctx.project.get("verify_command") or "").strip():
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
-    r, base, head, oid = ctx.r, pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
+    r, base, head = ctx.r, pr["baseRefName"], pr["headRefName"]
     code, _, err = r.run_result(["git", "fetch", "--quiet", "origin", base, head])
     if code:
         raise ContractError(f"fetching '{base}' and '{head}' from origin failed: {err.strip() or f'git exited {code}'}")
-    fork = r.run(["git", "merge-base", f"origin/{base}", oid]).strip()
+    return revert_check_refs(ctx, f"origin/{base}", pr["headRefOid"], f"pr{pr['number']}")
+
+
+def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int, str, list[str]]:
+    """(exit code, the `Revert check:` line, the last lines of verify's output after the revert): does the
+    project's verify fail on `head_ref` with every changed non-test file put back as it is where it branched
+    from `base_ref`? Git and verify only; no GitHub. Verify must pass on the head first, and a command that
+    can't run proves nothing."""
+    verify = (ctx.project.get("verify_command") or "").strip()
+    if not verify:
+        raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
+    r = ctx.r
+    oid = r.run(["git", "rev-parse", "--verify", f"{head_ref}^{{commit}}"]).strip()
+    fork = r.run(["git", "merge-base", base_ref, oid]).strip()
     raw = r.run(["git", "diff", "--name-status", "--no-renames", "-z", fork, oid]).split("\0")
     changed = [(raw[i][:1], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
     source = [(s, p) for s, p in changed if not is_test_file(p, ctx.project)]
@@ -46,7 +56,7 @@ def revert_check(ctx, pr: dict) -> tuple[int, str, list[str]]:
         return 0, "Revert check: n/a (no test files changed)", []
     if not source:
         return 0, "Revert check: n/a (no non-test files changed)", []
-    with scratch_worktree(ctx, f"revert-check-pr{pr['number']}", oid) as wt:
+    with scratch_worktree(ctx, f"revert-check-{name}", oid) as wt:
         on_head, _ = run_verify_in(r, wt, verify)
         if on_head:
             return 1, f"Revert check: n/a (verify fails on the head: exit {on_head})", []
@@ -61,7 +71,12 @@ def revert_check(ctx, pr: dict) -> tuple[int, str, list[str]]:
 
 
 def cmd_revert_check(ctx, a):
-    code, line, tail = revert_check(ctx, ctx.pr(a.number))
+    if a.number is not None:
+        code, line, tail = revert_check(ctx, ctx.pr(a.number))
+    elif a.base and a.head:
+        code, line, tail = revert_check_refs(ctx, a.base, a.head, "local")
+    else:
+        raise ContractError("give a PR number, or --base <ref> and --head <ref> to use git alone")
     print(line)
     if tail:
         print("Last lines of verify's output (an assertion failure shows the tests check the change; a crash doesn't):")
