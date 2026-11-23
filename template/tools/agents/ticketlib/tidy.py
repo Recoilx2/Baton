@@ -178,7 +178,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
         if Path(row["path"]).resolve() == here:
             skip(row, "the current worktree")
         elif row["prunable"]:                              # `git worktree prune` would delete its admin dir and reflog, the only record of a commit made there
-            skip(row, f"prunable ({row['prunable']}); left for the owner: check it, then `git worktree prune`")
+            skip(row, f"prunable ({row['prunable']}); left for the owner: if nothing in it is needed, `git worktree remove --force {row['path']}`")
         elif not row["branch"]:
             skip(row, "detached HEAD, no branch to judge")
         elif row["branch"] == ctx.main:
