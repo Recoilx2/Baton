@@ -18,7 +18,10 @@ command. If `home.py` itself fails (local changes, wrong branch, no network),
 report that and stop.
 
 If `docs/agents/.contract-manifest.json` already exists, this is an update:
-run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
+first run the project's own `python3 tools/agents/setup.py survey` (read-only; OpenCode's
+ask rule covers the project's copy). Ask before any install; carry on unless something
+the project needs is missing; keep its MISSING and WARN items for the report's **Machine**
+line. Then run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
 project and follow its output (a MAJOR update waits for the owner's answer;
 re-run with `--accept-major`). Put the result in a `setup/sync-<version>` PR,
 then do step 7's last two bullets. Then, if the owner asked to change tools,
@@ -177,8 +180,8 @@ reset it names before the next call.
   each role, state its harness, model and effort, and what step 4 proved or
   could not prove.
 - A newer contract arrives as a `setup/sync-<version>` PR (housekeeping
-  merges it); then merge `main` into every open `spec/*` and `batch/*` branch so their
-  worktrees read the new rules.
+  merges it, and `ticket.py merge` then merges `main` into every open `spec/*` and
+  `batch/*` branch so their worktrees read the new rules).
 - End the report with this last line, using the launch line proved in step 4,
   then end this session: don't carry on as orchestrator in it.
 
