@@ -327,7 +327,7 @@ MUTATIONS = [
     ("children_of counts numbers inside a title", TL + "model.py", r're.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)', r're.findall(r"#(\d+)", section)'),
     ("new accepts a parent its body doesn't name", TL + "tickets.py", "    if a.parent is not None and not a.label and parent_of(body) != a.parent:", "    if False:"),
     ("restart forgets Reports on closed specs", TL + "nextjob.py", "    reports += [c[\"createdAt\"] for i in closed_specs", "    reports += [c[\"createdAt\"] for i in []"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.2", "Contract-Version: 7.1"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.3", "Contract-Version: 7.2"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -640,6 +640,52 @@ MUTATIONS += [
     ("tidy removes a worktree whose branch has commits after its merged PR", TL + "tidy.py", '    if tip in pr_heads.get(branch, ()):', '    if branch in pr_heads:'),
     ("tidy dry run removes anyway", TL + "tidy.py", '            elif dry:\n                removed.append', '            elif False:\n                removed.append'),
     ("tidy deletes paid-run logs", TL + "tidy.py", '    n_paid = len(list(paid.glob("*.log"))) if paid.is_dir() else 0', '    n_paid = len([p.unlink() for p in paid.glob("*.log")]) if paid.is_dir() else 0'),
+]
+
+
+# Contract 7.3: revert-check, main into open branches, checkpoints, /bt-resume, habits.
+RVP = TL + "revert.py"
+BR = "template/skills/bt-resume/SKILL.md"
+TDD = "template/skills/bt-tdd/SKILL.md"
+MUTATIONS += [
+    ("7.3 revert-check keeps the PR's source changes", RVP, "        restore_base_files(r, wt, fork, source)\n", "        pass\n"),
+    ("7.3 revert-check passes when verify passes", RVP, "    if code == 0:\n        return 1,", "    if code != 0:\n        return 1,"),
+    ("7.3 revert-check reverts the tests too", RVP, "    source = [(s, p) for s, p in changed if not is_test_file(p, globs)]", "    source = list(changed)"),
+    ("7.3 revert-check ignores test_paths", RVP, '    own = [p for p in (project.get("test_paths") or []) if isinstance(p, str)]', "    own = []"),
+    ("7.3 revert-check leaves its scratch worktree", TL + "verify.py", '    finally:\n        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)\n\n\ndef run_verify_in', '    finally:\n        pass\n\n\ndef run_verify_in'),
+    ("7.3 revert-check keeps files the PR added", RVP, '        if status == "A":', "        if False:"),
+    ("7.3 revert-check calls a PR with no source changes proven", RVP, "    if not source:\n        return 0,", "    if False:\n        return 0,"),
+    ("7.3 revert-check reverts to the moved base", RVP, '    fork = r.run(["git", "merge-base", f"origin/{base}", oid]).strip()', '    fork = f"origin/{base}"'),
+    ("7.3 revert-check exits 0 whatever it found", RVP, "    print(line)\n    return code", "    print(line)\n    return 0"),
+    ("7.3 merging a setup PR leaves the open branches alone", TL + "merge.py", "    if head.startswith(SETUP_PREFIX):\n        main_into_open_branches(ctx)", "    if False:\n        main_into_open_branches(ctx)"),
+    ("7.3 branch merge pushes a conflicted branch", TL + "merge.py", 'if not r.ok(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{main}"]):', "if False:"),
+    ("7.3 a branch conflict stops the other branches", TL + "merge.py", "fix the conflicts, verify, push\")\n                    continue", "fix the conflicts, verify, push\")\n                    return"),
+    ("7.3 branch merge pushes nothing", TL + "merge.py", 'r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)', "pass"),
+    ("7.3 branch merge takes any branch ending in spec", TL + "merge.py", 'return sorted(n for n in names if n.startswith(("spec/", "batch/")))', "return sorted(names)"),
+    ("7.3 branch merge says nothing without branches", TL + "merge.py", '        print(f"{main} into open branches: no open spec/* or batch/* branches")', "        pass"),
+    ("7.3 branch merge redoes a branch that has main", TL + "merge.py", 'if r.ok(["git", "merge-base", "--is-ancestor", f"origin/{main}", f"origin/{b}"]):', "if False:"),
+    ("7.3 checkpoint ignores the old setting name", TL + "nextjob.py", 'ctx.project.get("checkpoint_after_jobs", ctx.project.get("restart_after_jobs", 8))', 'ctx.project.get("checkpoint_after_jobs", 8)'),
+    ("7.3 checkpoint tells the orchestrator to stop", TL + "nextjob.py", 'and keep working"', 'and continue in a fresh session"'),
+    ("7.3 after.md has the checkpoint end the session", "template/docs/agents/steps/after.md", "as in step 4, and keep working.", "as in step 4, and continue in a fresh session."),
+    ("7.3 sync loses a project's restart setting", S, "            cfg[new] = cfg.pop(old)", "            cfg.pop(old)"),
+    ("7.3 resume skips the session start", BR, "If this session hasn't run `bt-work`'s Session start, run it. Then read", "Read"),
+    ("7.3 resume never loops on next", BR, "and loop on `ticket.py next --role orchestrator` as it describes, stopping only where it says to.", "and stop."),
+    ("7.3 resume is offered to the model", BR, "disable-model-invocation: true\n", ""),
+    ("7.3 resume isn't installed", "template/docs/agents/skills.json", '    "bt-status",\n    "bt-resume",\n', '    "bt-status",\n'),
+    ("7.3 README drops the restart note", "README.md", "Start a fresh session whenever you like", "Never start a fresh session"),
+    ("7.3 update path skips the survey", "skills/bt-setup/SKILL.md", "first run the project's own `python3 tools/agents/setup.py survey`", "first run `python3 tools/agents/setup.py check`"),
+    ("7.3 tdd drops break-it-once", TDD, "break the line it covers, confirm the test fails, then restore the line.", "run it again."),
+    ("7.3 tdd drops the exact-result habit", TDD, "- **Assert the exact result.**", "- **Assert something.**"),
+    ("7.3 tdd drops the awkward inputs", TDD, "names or paths with spaces", "names"),
+    ("7.3 implement drops the callers habit", "template/skills/bt-implement/SKILL.md", " Before changing a function, find its other callers.", ""),
+    ("7.3 implement drops the project tooling habit", "template/skills/bt-implement/SKILL.md", "and the extras set up for your role, before improvising your own checks.", "."),
+    ("7.3 diagnosing drops the undo-the-fix step", "template/skills/bt-diagnosing-bugs/SKILL.md", "6. Undo the fix once and watch the loop go red again, then restore it.", "6. Done."),
+    ("7.3 orchestrator trusts sub-agent summaries", "template/docs/agents/orchestrator.md", "against the tool output it quotes, not its summary.", "against its summary."),
+    ("7.3 proof accepts a crash as a caught break", "template/skills/bt-code-review/SECTIONS.md", "A crash, parse error or timeout doesn't show the test checks the rule: Important.", "A crash counts."),
+    ("7.3 proof accepts a something-happened assertion", "template/skills/bt-code-review/SECTIONS.md", "look for an assertion on the specific outcome. None: Important.", "that is enough."),
+    ("7.3 review step doesn't name revert-check", "template/docs/agents/steps/review.md", "`ticket.py revert-check <pr>` prints", "the reviewer writes"),
+    ("7.3 proof doesn't name revert-check", "template/skills/bt-code-review/SECTIONS.md", "run `python3 tools/agents/ticket.py revert-check <pr>`", "run the tests"),
+    ("7.3 housekeeping still merges main by hand", "template/docs/agents/steps/housekeeping.md", "Merging a `setup/*` PR merges `main` into every open", "Once it lands, merge `main` into every open"),
 ]
 
 

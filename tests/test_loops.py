@@ -77,13 +77,13 @@ class Inventory(unittest.TestCase):
         self.assertIn("## Session start", (TPL / LOOPS["implementer-start"]["doc"]).read_text())
 
     def test_session_start_names_the_next_duties(self):
-        """`next` names housekeeping, retro and restart; the inventory must route them."""
+        """`next` names housekeeping, retro and checkpoint; the inventory must route them."""
         exits = LOOPS["session-start"]["exits"]
         self.assertEqual(exits["housekeeping"], "housekeeping")
         self.assertEqual(exits["retro"], "after")
-        self.assertEqual(exits["restart"], "end")
+        self.assertEqual(exits["checkpoint"], "after")
         text = norm((TPL / "docs/agents/orchestrator.md").read_text())
-        for duty in ("housekeeping", "retro", "restart"):
+        for duty in ("housekeeping", "retro", "checkpoint"):
             with self.subTest(duty=duty):
                 self.assertIn(duty, text)
 

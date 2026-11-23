@@ -12,9 +12,8 @@ When a ticket merges, or before a session ends:
    A candidate about Baton itself (not this project) goes to the master copy's
    issue tracker: `master_repo` in `.contract-manifest.json`; if that's null,
    tell the owner.
-2. When `next` says "Restart due": post your Report
-   (`docs/agents/templates/report.md`), tell the owner, and continue in a fresh
-   session.
+2. When `next` says "Checkpoint due": post your Report
+   (`docs/agents/templates/report.md`) as in step 4, and keep working.
 3. `ticket.py tidy` (add `--dry-run` to preview): clears merged worktrees,
    closed tickets' `.work/tickets/<n>/`, stale verify receipts and old relay
    logs; it names every worktree it skips (uncommitted changes, or untracked

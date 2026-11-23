@@ -28,7 +28,7 @@ session-start and project-scope. `tests/` checks the headings and fields.
 
 ## Owner commands
 
-The eight owner commands (`bt-think`, `bt-plan`, `bt-build`, `bt-fix`, `bt-review`, `bt-ship`,
-`bt-status`, `bt-architecture`) set `disable-model-invocation: true`, which keeps their descriptions
+The nine owner commands (`bt-think`, `bt-plan`, `bt-build`, `bt-fix`, `bt-review`, `bt-ship`,
+`bt-status`, `bt-resume`, `bt-architecture`) set `disable-model-invocation: true`, which keeps their descriptions
 out of the model's context. Claude Code and OpenCode honour it. Codex and Gemini CLI read
-`.agents/skills` but don't, so they show the model the eight short descriptions.
+`.agents/skills` but don't, so they show the model the nine short descriptions.

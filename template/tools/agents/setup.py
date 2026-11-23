@@ -39,6 +39,8 @@ SKIP_DIRS = {".git", ".work", "node_modules", ".venv", "venv", "env", "__pycache
 # project.json keys the contract has dropped, with the version that dropped them; sync removes
 # exactly these and never any other key a project may have added.
 RETIRED_KEYS = {"stale_claim_hours": "5.0"}
+# project.json keys renamed, with the version that renamed them; sync moves the value, so a project's own setting survives.
+RENAMED_KEYS = {"restart_after_jobs": ("checkpoint_after_jobs", "7.3")}
 ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
 IGNORED_DIRS = {".work": "Agent scratch (baton)", ".serena": "Serena cache (baton)",
                 ".playwright-mcp": "Playwright MCP snapshots (baton)"}
@@ -1462,6 +1464,10 @@ def migrate_project_json(root: Path, master: Path) -> list[str]:
     cfg = json.loads(pj.read_text())
     tpl = json.loads((master / "template/docs/agents/project.json").read_text())
     lines = []
+    for old, (new, ver) in RENAMED_KEYS.items():
+        if old in cfg and new not in cfg:
+            cfg[new] = cfg.pop(old)
+            lines.append(f"  project.json: renamed {old} to {new} (renamed in {ver}); kept its value")
     for k, v in tpl.items():
         if k not in cfg:
             cfg[k] = v
