@@ -61,6 +61,10 @@ def cmd_review(ctx, a):
             raise ContractError("The approval evidence needs a `Revert check:` line (bt-code-review, Proof): the "
                                 "new or changed tests run against the base's source files and fail, with the command "
                                 "and result; or `Revert check: n/a (<why: no tests, docs only>)`")
+        if re.search(r"^\W*Revert check:\s*(FAILED|n/a \(verify (fails on the head|can't run))", body, re.M | re.I):
+            raise ContractError("The `Revert check:` line says the check didn't prove the tests: FAILED, or verify failing "
+                                "on the head or unable to run. Fix that (the tests must fail with the change reverted) "
+                                "and run `ticket.py revert-check` again before approving")
         if a.owner:
             ctx.need_role("orchestrator", "record the owner's words on a review")
             body = f"{body}\n\nOwner: \"{a.owner}\""

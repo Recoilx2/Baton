@@ -542,11 +542,15 @@ class Habits(unittest.TestCase):
         sections = self.read("skills/bt-code-review/SECTIONS.md")
         self.assertIn("`python3 tools/agents/ticket.py revert-check --base origin/<base> --head HEAD` in the scratch worktree (git and verify only)", sections)
         self.assertIn("`revert-check <pr>` where GitHub is reachable", sections)
+        self.assertIn("(or `--base <ref> --head <ref>`, git only) prints it", self.read("skills/bt-code-review/SKILL.md"))
 
     def test_housekeeping_says_merge_does_the_branch_merge(self):
         flat = self.read("docs/agents/steps/housekeeping.md")
         self.assertIn("Merging a `setup/*` PR merges `main` into every open `spec/*` and `batch/*` branch and pushes each", flat)
         self.assertNotIn("Once it lands, merge `main` into every open", flat)
+        self.assertIn("merge the base it names (`main`, or for a batch its spec branch)", flat)
+        self.assertIn("heads an open PR then needs a fresh review", flat)
+        self.assertIn("the two \"no test files\" and \"no non-test files\" results exit 0", self.read("docs/agents/contract.md"))
 
 
 if __name__ == "__main__":

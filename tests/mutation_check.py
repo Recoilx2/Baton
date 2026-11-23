@@ -676,6 +676,7 @@ MUTATIONS += [
     ("7.3 a batch with no PR takes main, not its spec", TL + "merge.py", "base = mine[0] if len(mine) == 1 else main", "base = main"),
     ("7.3 a failed note says nothing was pushed", TL + "merge.py", "            except (ContractError, OSError) as e:\n                print(f\"{b}: merged {base} and PUSHED", "            except ZeroDivisionError as e:\n                print(f\"{b}: merged {base} and PUSHED"),
     ("7.3 a spec conflict says to send the ticket back", TL + "merge.py", "if is_aggregate(head) else", "if False else"),
+    ("7.3 approval accepts a revert check that proved nothing", TL + "review.py", r'''        if re.search(r"^\W*Revert check:\s*(FAILED|n/a''', r'''        if False and re.search(r"^\W*Revert check:\s*(FAILED|n/a'''),
     ("7.3 revert-check needs a PR", RVP, "    elif a.base and a.head:", "    elif False:"),
     ("7.3 revert-check local mode asks GitHub", RVP, "    if a.number is not None:", "    if True:"),
     ("7.3 branch merge pushes nothing", TL + "merge.py", 'r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)', "pass"),
