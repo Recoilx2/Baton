@@ -109,10 +109,16 @@ Decisions made while building (2026-11-13):
   universal, so nothing may need a tool that has skills. `setup/SKILL.md` moved
   to `skills/bt-setup/SKILL.md`, where the `skills` CLI finds it
   (`npx skills add Recoilx2/baton --skill bt-setup -g`); naming the file in a
-  session still works in any tool. A new Baton home step uses the checkout the
-  skill sits in, else clones or fast-forwards `${BATON_HOME:-~/.cache/baton}`
-  (`BATON_REPO` overrides the source), and a project already installed syncs
-  against it. The README now shows install and the loop, step by step, for
+  session still works in any tool. A new Baton home step runs `skills/bt-setup/home.py`
+  (stdlib; the CLI copies the whole folder): it uses the checkout the script
+  sits in (symlinks resolved first, so a CLI install never counts as one) and
+  only notes when that is behind; else it clones
+  `${BATON_REPO:-Recoilx2/baton}` into `${BATON_HOME:-~/.cache/baton}` or
+  fast-forwards it, refusing on local changes or a non-default branch. It is
+  code because `~` doesn't expand in quotes, tool shells keep no variables
+  between calls, and `pull --ff-only` succeeds on a dirty tree. A project
+  already installed syncs against it, and then stops unless the owner asked
+  to change tools, models or roles: those continue with steps 2 and 4 to 6. The README now shows install and the loop, step by step, for
   the owner; maintainer material stays in MAINTAINING.md.
 - **A shipped spec closes (2026-11-22, contract 7.0).** MAJOR: it changes who
   closes what. The contract said agents never close a spec and the owner
@@ -593,7 +599,8 @@ Decisions made while building (2026-11-13):
     and extra, looks up docs, writes the setup report, and ends with "open a
     fresh session as orchestrator: <launch line>". Its instructions are never
     loaded again; another setup session is needed only when the harness lineup
-    changes. Why: the instructions are long, used once, and would otherwise sit
+    changes (re-running it on an installed project syncs first, then redoes
+    the lineup steps if asked). Why: the instructions are long, used once, and would otherwise sit
     in the orchestrator's context for the life of the project. Syncs stay with
     the orchestrator; `setup.py` keeps everything mechanical.
   - **Harness profiles** live in the master copy as `harnesses/<name>.md` (Claude

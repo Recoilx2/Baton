@@ -1176,16 +1176,17 @@ class InstallRoutes(unittest.TestCase):
         for tool in ("`/bt-setup`", "`$bt-setup`", "OpenCode", "Gemini"):
             self.assertIn(tool, on)
 
-    def test_baton_home_comes_before_the_survey_and_is_overridable(self):
+    def test_baton_home_is_a_script_run_before_the_survey(self):
         text = SKILL.read_text()
         home = text[text.index("## Baton home"):text.index("## 1.")]
         flat = " ".join(home.split())
-        self.assertIn("two folders up has `template/` and `skills/bt-setup/`", flat)
-        self.assertIn('${BATON_HOME:-~/.cache/baton}', flat)
-        self.assertIn('gh repo clone "${BATON_REPO:-Recoilx2/baton}" "$BATON_HOME"', flat)
-        self.assertIn('git -C "$BATON_HOME" pull --ff-only', flat)
-        self.assertIn("report it and stop", flat)
+        self.assertIn("home.py", flat)
+        self.assertIn("${CLAUDE_SKILL_DIR}", flat)
+        self.assertIn("<path-to-baton>", flat)
         self.assertIn("setup.py sync --master <path-to-baton>", flat)
+        self.assertIn("steps 2 and 4 to 6", flat)       # a re-run can still change the lineup
+        self.assertNotIn("pull --ff-only", flat)
+        self.assertTrue((MASTER / "skills/bt-setup/home.py").is_file())
 
 
 class SetupSkill(unittest.TestCase):

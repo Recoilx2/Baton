@@ -1,0 +1,136 @@
+"""skills/bt-setup/home.py: finds or refreshes the Baton checkout, prints its path last."""
+import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+MASTER = Path(__file__).resolve().parents[1]
+HOME_PY = MASTER / "skills/bt-setup/home.py"
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
+
+
+def sh(*args, cwd=None):
+    subprocess.run([*GIT, *args], cwd=cwd, check=True, capture_output=True)
+
+
+class HomeScript(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        seed = self.tmp / "seed"
+        seed.mkdir()
+        (seed / "f.txt").write_text("1\n")
+        sh("init", cwd=seed)
+        sh("add", ".", cwd=seed)
+        sh("commit", "-m", "one", cwd=seed)
+        self.remote = self.tmp / "remote.git"
+        sh("clone", "--bare", str(seed), str(self.remote))
+        self.seed = seed
+        sh("remote", "add", "origin", str(self.remote), cwd=seed)
+        sh("push", "origin", "main", cwd=seed)
+        self.cache = self.tmp / "cache"
+        self.env = {**os.environ, "BATON_HOME": str(self.cache), "BATON_REPO": str(self.remote),
+                    "BATON_CLONE_CMD": "git clone", "HOME": str(self.tmp / "home")}
+
+    def run_home(self, script=None, env=None):
+        if script is None:                                  # a copy outside any checkout, like a plain install
+            script = self.tmp / "plain/skills/bt-setup/home.py"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(HOME_PY, script)
+        return subprocess.run([sys.executable, "-I", str(script)], capture_output=True, text=True,
+                              env=env or self.env, cwd=self.tmp)
+
+    def push_new_commit(self):
+        (self.seed / "f.txt").write_text("2\n")
+        sh("commit", "-am", "two", cwd=self.seed)
+        sh("push", "origin", "main", cwd=self.seed)
+
+    def fake_checkout(self, name="co"):
+        root = self.tmp / name
+        (root / "template").mkdir(parents=True)
+        (root / "skills/bt-setup").mkdir(parents=True)
+        shutil.copy(HOME_PY, root / "skills/bt-setup/home.py")
+        return root
+
+    def test_absent_clones_and_prints_the_path_last(self):
+        r = self.run_home()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
+        self.assertTrue((self.cache / "f.txt").exists())
+
+    def test_clean_checkout_on_default_branch_pulls(self):
+        self.run_home()
+        self.push_new_commit()
+        r = self.run_home()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.cache / "f.txt").read_text(), "2\n")
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
+
+    def test_dirty_tree_refuses_without_pulling(self):
+        self.run_home()
+        self.push_new_commit()
+        (self.cache / "scratch.txt").write_text("x")
+        r = self.run_home()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("local changes", r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+        self.assertEqual((self.cache / "f.txt").read_text(), "1\n")
+
+    def test_wrong_branch_refuses_without_pulling(self):
+        self.run_home()
+        sh("checkout", "-b", "topic", "--track", "origin/main", cwd=self.cache)
+        self.push_new_commit()
+        r = self.run_home()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not the default branch", r.stderr)
+        self.assertEqual((self.cache / "f.txt").read_text(), "1\n")
+
+    def test_checkout_it_sits_in_is_used_and_not_pulled(self):
+        co = self.fake_checkout()
+        r = self.run_home(co / "skills/bt-setup/home.py", {**self.env, "BATON_HOME": str(self.tmp / "unused")})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(co.resolve()))
+        self.assertFalse((self.tmp / "unused").exists())
+
+    def test_symlinked_install_is_not_a_checkout(self):
+        # a CLI install: <home>/.agents/skills/bt-setup holds the files, <home>/.claude/skills/bt-setup links to it
+        agents = self.tmp / "home/.agents/skills/bt-setup"
+        agents.mkdir(parents=True)
+        shutil.copy(HOME_PY, agents / "home.py")
+        link = self.tmp / "home/.claude/skills/bt-setup"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(agents)
+        for decoy in ("home/.claude",):                      # two levels up from the unresolved link
+            (self.tmp / decoy / "template").mkdir(exist_ok=True)
+        for via in (agents, link):
+            r = self.run_home(via / "home.py")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
+        # a link from an install into a real checkout resolves to that checkout
+        co = self.fake_checkout("co2")
+        via = self.tmp / "link2"
+        via.symlink_to(co / "skills/bt-setup")
+        r = self.run_home(via / "home.py")
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(co.resolve()))
+
+    def test_behind_checkout_prints_a_note_but_never_fails(self):
+        co = self.tmp / "co3"
+        sh("clone", str(self.remote), str(co))
+        (co / "template").mkdir()
+        (co / "skills/bt-setup").mkdir(parents=True)
+        shutil.copy(HOME_PY, co / "skills/bt-setup/home.py")
+        self.push_new_commit()
+        r = self.run_home(co / "skills/bt-setup/home.py")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("behind", r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(co.resolve()))
+        sh("remote", "set-url", "origin", str(self.tmp / "gone.git"), cwd=co)      # offline: still no failure
+        self.assertEqual(self.run_home(co / "skills/bt-setup/home.py").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

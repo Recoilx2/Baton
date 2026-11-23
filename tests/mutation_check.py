@@ -367,7 +367,11 @@ MUTATIONS = [
     ("survey accepts uv alone for Serena", S, 'runner = which("serena") or which("uvx") or which("uv")', 'runner = which("serena")'),
     ("survey command unreachable", S, '    if a.cmd == "survey":\n        return cmd_survey(a)', '    if a.cmd == "survey":\n        return 1'),
     ("setup skill skips the survey", "skills/bt-setup/SKILL.md", "`python3 <path-to-baton>/template/tools/agents/setup.py survey`", "`python3 <path-to-baton>/template/tools/agents/setup.py check`"),
-    ("baton home never refreshed", "skills/bt-setup/SKILL.md", '`git -C "$BATON_HOME" pull --ff-only`', '`git -C "$BATON_HOME" status`'),
+    ("baton home pulls over local changes", "skills/bt-setup/home.py", 'if git(path, "status", "--porcelain").stdout.strip():', "if False:"),
+    ("baton home pulls from a side branch", "skills/bt-setup/home.py", "if want is None or have != want:", "if False:"),
+    ("baton home never pulls", "skills/bt-setup/home.py", 'r = git(path, "pull", "--ff-only")', 'r = git(path, "status")'),
+    ("baton home takes a symlinked install for a checkout", "skills/bt-setup/home.py", "Path(__file__).resolve().parents[2]", "Path(__file__).absolute().parents[2]"),
+    ("baton home takes any folder for a checkout", "skills/bt-setup/home.py", 'ok = (root / "template").is_dir() and (root / "skills" / "bt-setup").is_dir()', "ok = True"),
     ("setup report drops the Machine line", "template/docs/agents/templates/report.md", "**Machine:**", "**Hardware:**"),
     ("relay loop unreachable", L, '"approved-batch-two-harness": "relay"', '"approved-batch-two-harness": "batch"'),
     # review fixes: shared parser and command rule, smoke requirement, session limit
