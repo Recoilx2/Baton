@@ -128,16 +128,14 @@ Decisions made while building (2026-11-13):
     none), and `ticket.py new` refuses a `--parent` or body `Part of` that is
     closed, naming the Small fixes spec when project.json has one (and saying to
     reopen it when the closed parent is the Small fixes spec itself).
-  - *Tidy removes detached worktrees.* Reviewers' scratch checkouts of a PR
-    head are detached and piled up, because tidy skipped every one. It now
-    removes one only when every commit in its HEAD reflog is on an `origin/*` ref
-    (tidy fetches with `--prune` first, so a deleted remote branch doesn't
-    count) and no rebase, merge, bisect, cherry-pick, revert or sequencer is in progress (and no
-    `refs/worktree/*` ref is its own; both the old and new commit of each HEAD log line
-    count; a failed fetch keeps every detached worktree and says why; `git worktree
-    prune` doesn't run after an unreadable worktree),
-    with the same leftovers rules as a branch worktree (a file it can't
-    recreate keeps it).
+  - *Tidy never removes detached worktrees, and no longer prunes.* A
+    worktree's reflog may be the only record of a commit made there, so tidy
+    still skips every detached worktree (it names each). It also stopped running
+    `git worktree prune`, which deletes the admin dir and reflog of a worktree
+    whose files are missing; `git worktree remove` already cleans up after
+    tidy's own removals. A `prunable` worktree is listed as skipped for the
+    owner. Instead, `steps/review.md` has the orchestrator remove the review's
+    scratch worktree itself with `git worktree remove <path>`, never forced.
   - *Fixes.* `setup.py survey` took the oldest bundled Claude Code binary; it
     uses `newest_match()` like `check` (#46). The gh shape probe's sandbox
     comment is signed and deleted after recording, so `next` no longer hands it

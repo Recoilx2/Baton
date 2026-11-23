@@ -447,122 +447,25 @@ class Tidy(Sim):
         self.assertIn("worktrees: removed 0, skipped 1", out)
         self.assertIn("scratch.txt", out)
 
-    # -- detached worktrees -------------------------------------------------
-    def detached(self, name, sha):
-        path = self.tmp / ".worktrees" / "demo" / name
-        run_git("worktree", "add", "-q", "--detach", str(path), sha, cwd=self.root)
-        return path
-
-    def test_a_detached_worktree_on_a_pushed_commit_is_removed(self):
-        wt = self.detached("review-1", "main")
-        out = self.tidy()
-        self.assertFalse(wt.exists())
-        self.assertIn("worktrees: removed 1, skipped 0", out)
-        self.assertIn("detached: commit reachable from origin/", out)
-
-    def test_a_detached_worktree_on_an_unpushed_commit_stays(self):
-        run_git("commit", "-q", "--allow-empty", "-m", "local only", cwd=self.root)
-        wt = self.detached("review-2", "HEAD")
+    # -- detached and prunable worktrees ------------------------------------
+    def test_a_detached_worktree_is_never_removed_and_is_named(self):
+        wt = self.tmp / ".worktrees" / "demo" / "review-1"
+        run_git("worktree", "add", "-q", "--detach", str(wt), "main", cwd=self.root)
         out = self.tidy()
         self.assertTrue(wt.exists())
         self.assertIn("worktrees: removed 0, skipped 1", out)
-        self.assertIn("on no origin/* branch", out)
+        self.assertIn("detached HEAD, no branch to judge", out)
 
-    def test_a_detached_worktree_with_untracked_or_changed_files_stays(self):
-        a, b = self.detached("review-3", "main"), self.detached("review-4", "main")
-        (a / "notes.txt").write_text("mine\n")
-        (b / "a.txt").write_text("edited\n")
-        out = self.tidy()
-        self.assertTrue(a.exists() and b.exists())
-        self.assertIn("worktrees: removed 0, skipped 2", out)
-        self.assertIn("notes.txt", out)
-        self.assertIn("uncommitted changes", out)
-
-    def test_a_detached_worktree_nested_under_work_is_removed_when_clean(self):
-        path = self.root / ".work" / "reviews" / "9" / "head"
-        run_git("worktree", "add", "-q", "--detach", str(path), "main", cwd=self.root)
-        self.assertIn("worktrees: removed 1, skipped 0", self.tidy())
-        self.assertFalse(path.exists())
-
-    def test_a_commit_made_in_a_detached_worktree_and_left_behind_keeps_it(self):
-        wt = self.detached("review-6", "main")
-        (wt / "fix.txt").write_text("only here\n")
-        run_git("add", "-A", cwd=wt)
-        run_git("commit", "-q", "-m", "work done in review", cwd=wt)
-        run_git("checkout", "-q", "--detach", "origin/main", cwd=wt)         # HEAD is pushed; the commit is in the reflog only
-        out = self.tidy()
-        self.assertTrue(wt.exists())
-        self.assertIn("worktrees: removed 0, skipped 1", out)
-        self.assertIn("on no origin/* branch", out)
-
-    def test_a_detached_worktree_whose_remote_branch_was_deleted_stays(self):
-        run_git("checkout", "-q", "-b", "feat/gone", cwd=self.root)
-        (self.root / "g.txt").write_text("g\n")
-        run_git("add", "-A", cwd=self.root)
-        run_git("commit", "-q", "-m", "gone", cwd=self.root)
-        run_git("push", "-q", "-u", "origin", "feat/gone", cwd=self.root)
-        run_git("checkout", "-q", "main", cwd=self.root)
-        wt = self.detached("review-7", "feat/gone")
-        self.assertIn("would remove 1", self.tidy("--dry-run"), "while origin has the branch it is safe")
-        run_git("update-ref", "-d", "refs/heads/feat/gone", cwd=self.tmp / "origin.git")     # deleted on the remote; origin/feat/gone here is stale until a pruning fetch
-        out = self.tidy()
-        self.assertTrue(wt.exists())
-        self.assertIn("worktrees: removed 0, skipped 1", out)
-
-    def test_a_commit_that_survives_only_as_an_old_reflog_sha_keeps_the_worktree(self):
-        wt = self.detached("review-8", "main")
-        (wt / "fix.txt").write_text("only here\n")
-        run_git("add", "-A", cwd=wt)
-        run_git("commit", "-q", "-m", "old work", cwd=wt)
-        lost = run_git("rev-parse", "HEAD", cwd=wt)
-        run_git("checkout", "-q", "--detach", "origin/main", cwd=wt)
-        log = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt)) / "logs" / "HEAD"
-        log.write_text("".join(l + "\n" for l in log.read_text().splitlines() if l.split()[1] != lost))   # the commit's own entry expired
-        self.assertIn(lost, log.read_text(), "it is still the old SHA of the checkout entry")
-        out = self.tidy()
-        self.assertTrue(wt.exists())
-        self.assertIn("on no origin/* branch", out)
-
-    def test_a_failed_fetch_keeps_every_detached_worktree_and_says_why(self):
-        wt = self.detached("review-9", "main")
-        run_git("remote", "set-url", "origin", str(self.tmp / "nowhere.git"), cwd=self.root)
-        out = self.tidy()
-        self.assertTrue(wt.exists())
-        self.assertIn("`git fetch --prune origin` failed", out)
-        self.assertIn("worktrees: removed 0, skipped 1", out)
-
-    def test_a_worktree_whose_git_file_is_missing_is_not_pruned_away(self):
-        wt = self.detached("review-10", "main")
+    def test_a_prunable_worktree_is_listed_and_its_admin_dir_and_reflog_survive(self):
+        wt = self.tmp / ".worktrees" / "demo" / "review-2"
+        run_git("worktree", "add", "-q", "--detach", str(wt), "main", cwd=self.root)
         admin = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
-        (wt / ".git").unlink()
+        (wt / ".git").unlink()                                 # git now calls it prunable
         out = self.tidy()
-        self.assertIn("unreadable", out)
-        self.assertTrue(admin.is_dir(), "git worktree prune would have deleted its admin dir and reflog")
-        self.assertIn("prune skipped", out)
-
-    def test_a_detached_worktree_with_its_own_worktree_ref_stays(self):
-        wt = self.detached("review-11", "main")
-        run_git("update-ref", "refs/worktree/keepme", "HEAD", cwd=wt)
-        out = self.tidy()
-        self.assertTrue(wt.exists())
-        self.assertIn("refs/worktree/* refs of its own", out)
-
-    def test_a_detached_worktree_in_the_middle_of_something_stays(self):
-        for state in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"):
-            with self.subTest(state):
-                wt = self.detached(f"busy-{state.lower()}", "main")
-                gitdir = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
-                (gitdir / state).mkdir() if state.startswith(("rebase", "sequencer")) else (gitdir / state).write_text("x\n")
-                out = self.tidy()
-                self.assertTrue(wt.exists())
-                self.assertIn(f"in the middle of {state}", out)
-                run_git("worktree", "remove", "--force", str(wt), cwd=self.root)
-
-    def test_the_current_detached_worktree_is_never_removed(self):
-        wt = self.detached("review-5", "main")
-        out = self.tidy(root=wt)
-        self.assertTrue(wt.exists())
-        self.assertIn("the current worktree", out)
+        self.assertTrue((admin / "logs" / "HEAD").is_file(), "`git worktree prune` would have deleted this reflog")
+        self.assertIn("skipped", out)
+        self.assertIn("prunable", out)
+        self.assertNotIn("prune", self.git_words())
 
     # -- abandoned tickets --------------------------------------------------
     def abandoned(self, commit=True, dirty=False, reason="NOT_PLANNED"):
@@ -758,7 +661,7 @@ class Tidy(Sim):
         self.assertIn("remove", self.git_words())
         self.assertNotIn("--force", self.git_words())
         self.assertNotIn("-f", self.git_words())
-        self.assertIn("prune", self.git_words(), "then git worktree prune")
+        self.assertNotIn("prune", self.git_words(), "git worktree remove cleans up after itself; tidy never prunes")
 
     def test_the_current_worktree_is_never_removed(self):
         here = self.wt("feat/here"); self.land("feat/here")

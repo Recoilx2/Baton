@@ -204,6 +204,10 @@ Other fields.
         self.assertEqual(flat.count("`Part of` the Small fixes spec (`small_fixes_spec` in project.json)"), 1)
         self.assertIn("with none, this spec stays their parent", flat)
 
+    def test_review_has_the_orchestrator_remove_the_scratch_worktree_unforced(self):
+        flat = " ".join((TPL / "docs/agents/steps/review.md").read_text().split())
+        self.assertEqual(flat.count("remove the review's scratch worktree: `git worktree remove <path>`, never `--force`"), 1)
+
     def test_the_setup_pr_template_signs_as_the_orchestrator(self):
         t = (TPL / "docs/agents/templates/setup-pr.md").read_text()
         self.assertEqual(t.count("\n— orchestrator\n"), 2)
