@@ -1,11 +1,26 @@
 ---
 name: bt-setup
-description: Set Baton up in a project, or re-run setup when the harness lineup changes. Researches and proves every harness before recording the project's settings.
+description: Set Baton up in a project, update it, or re-run setup when the harness lineup changes. Researches and proves every harness before recording the project's settings.
 ---
 
 # Baton setup
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
+
+## Baton home
+
+Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
+in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
+Baton and prints its path last: use that as `<path-to-baton>` in every later
+command. If it refuses (local changes, wrong branch, no network), report that
+and stop.
+
+If `docs/agents/.contract-manifest.json` already exists, this is an update:
+run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
+project and follow its output (a MAJOR update waits for the owner's answer;
+re-run with `--accept-major`). Put the result in a `setup/sync-<version>` PR,
+then do step 7's last two bullets. Then, if the owner asked to change tools,
+models or roles, carry on with steps 2 and 4 to 6; otherwise stop here.
 
 ## 1. Survey the machine
 

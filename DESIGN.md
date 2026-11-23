@@ -104,6 +104,22 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup is a skill (2026-11-22, contract 7.1).** MINOR. Owner: setup "would
+  be way easier to install and use" as a skill, with "both ways in" kept: it's
+  universal, so nothing may need a tool that has skills. `setup/SKILL.md` moved
+  to `skills/bt-setup/SKILL.md`, where the `skills` CLI finds it
+  (`npx skills add Recoilx2/baton --skill bt-setup -g`); naming the file in a
+  session still works in any tool. A new Baton home step runs `skills/bt-setup/home.py`
+  (stdlib; the CLI copies the whole folder): it uses the checkout the script
+  sits in (symlinks resolved first, so a CLI install never counts as one) and
+  only notes when that is behind; else it clones
+  `${BATON_REPO:-Recoilx2/baton}` into `${BATON_HOME:-~/.cache/baton}` or
+  fast-forwards it, refusing on local changes or a non-default branch. It is
+  code because `~` doesn't expand in quotes, tool shells keep no variables
+  between calls, and `pull --ff-only` succeeds on a dirty tree. A project
+  already installed syncs against it, and then stops unless the owner asked
+  to change tools, models or roles: those continue with steps 2 and 4 to 6. The README now shows install and the loop, step by step, for
+  the owner; maintainer material stays in MAINTAINING.md.
 - **A shipped spec closes (2026-11-22, contract 7.0).** MAJOR: it changes who
   closes what. The contract said agents never close a spec and the owner
   must, and nothing reminded them, so every shipped spec stayed open. Owner:
@@ -397,7 +413,7 @@ Decisions made while building (2026-11-13):
   DESIGN entry, and a stale target fixed.
 - **Setup re-checks cached facts and keeps to its lane (2026-11-21, contract
   6.1).** MINOR. From the 6.0 pilots, two hy4-flash setup sessions run from
-  `setup/SKILL.md` alone:
+  `skills/bt-setup/SKILL.md` alone:
   - Both loosened their own `opencode.json` to get past a refusal, then put it
     back. Permission files are setup's output for the roles; a refused command
     is noted and worked around, or put to the owner.
@@ -444,7 +460,7 @@ Decisions made while building (2026-11-13):
     `default` where a harness can't set it or setup couldn't prove it. An
     unavailable model halts the relay; there is no silent fallback.
   - **Setup is a skill that researches and proves any harness**
-    (`setup/SKILL.md`). Baton can't carry a table for every CLI, so the setup
+    (`skills/bt-setup/SKILL.md`). Baton can't carry a table for every CLI, so the setup
     session finds and tests headless launch, model, effort, sub-agent
     definitions, model proof, guard, allowlist, signature and logs, quoting
     evidence. `harnesses/*.md` is a cache of what earlier setups proved. A
@@ -583,7 +599,8 @@ Decisions made while building (2026-11-13):
     and extra, looks up docs, writes the setup report, and ends with "open a
     fresh session as orchestrator: <launch line>". Its instructions are never
     loaded again; another setup session is needed only when the harness lineup
-    changes. Why: the instructions are long, used once, and would otherwise sit
+    changes (re-running it on an installed project syncs first, then redoes
+    the lineup steps if asked). Why: the instructions are long, used once, and would otherwise sit
     in the orchestrator's context for the life of the project. Syncs stay with
     the orchestrator; `setup.py` keeps everything mechanical.
   - **Harness profiles** live in the master copy as `harnesses/<name>.md` (Claude
