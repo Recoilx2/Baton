@@ -515,7 +515,7 @@ MUTATIONS += [
     ("unreproducible reports become bug tickets", "template/skills/bt-triage/EDGE-CASES.md", "don't file a bug ticket: move the issue to `needs-info`", "file it as a bug ticket and move on, or move the issue to `needs-info`"),
     ("a globbed harness binary isn't resolved", "template/tools/agents/setup.py", "    return [newest_match(words[0]), *words[1:]]", "    return words"),
     ("the oldest version wins", "template/tools/agents/setup.py", "    return matches[-1] if matches else pattern", "    return matches[0] if matches else pattern"),
-    ("an approval needs no revert check", TL + "review.py", '        if not re.search(r"^\\W*Revert check:\\s*\\S", body, re.M | re.I):', "        if False:"),
+    ("an approval needs no revert check", TL + "review.py", r'        if not any(re.match(r"\W*Revert check:\s*\S", plain_line(l), re.I) for l in body.splitlines()):', "        if False:"),
     ("Proof stops running the revert", "template/skills/bt-code-review/SECTIONS.md", "Run the new or changed tests: they must fail.", "Read the new or changed tests."),
     ("the fake's comments lose their url", FK, '"createdAt": self.iso(),\n                "url": f"https://github.com/o/demo/{kind}/{n}#issuecomment-{self.comment_seq}"}', '"createdAt": self.iso()}'),
     ("the fake's run_result drops env_extra", FK, "out = self.run(args, input=input, env_extra=env_extra)", "out = self.run(args, input=input)"),
@@ -676,7 +676,12 @@ MUTATIONS += [
     ("7.3 a batch with no PR takes main, not its spec", TL + "merge.py", "base = mine[0] if len(mine) == 1 else main", "base = main"),
     ("7.3 a failed note says nothing was pushed", TL + "merge.py", "            except (ContractError, OSError) as e:\n                print(f\"{b}: merged {base} and PUSHED", "            except ZeroDivisionError as e:\n                print(f\"{b}: merged {base} and PUSHED"),
     ("7.3 a spec conflict says to send the ticket back", TL + "merge.py", "if is_aggregate(head) else", "if False else"),
-    ("7.3 approval accepts a revert check that proved nothing", TL + "review.py", r'''        if re.search(r"^\W*Revert check:\s*(FAILED|n/a''', r'''        if False and re.search(r"^\W*Revert check:\s*(FAILED|n/a'''),
+    ("7.3 approval accepts a revert check that proved nothing", TL + "review.py", r'''        return False
+    return bool(''', r'''        return False
+    return False and bool('''),
+    ("7.3 approval accepts a still-green revert check", TL + "review.py", r'''                or re.search(r"still green", text, re.I))''', r''')'''),
+    ("7.3 approval misses markdown around the revert check", TL + "review.py", r'''    return re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s+", "", line))''', "    return line"),
+    ("7.3 approval takes only the straight apostrophe", TL + "review.py", "can['’]t", "can't"),
     ("7.3 revert-check needs a PR", RVP, "    elif a.base and a.head:", "    elif False:"),
     ("7.3 revert-check local mode asks GitHub", RVP, "    if a.number is not None:", "    if True:"),
     ("7.3 branch merge pushes nothing", TL + "merge.py", 'r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)', "pass"),
