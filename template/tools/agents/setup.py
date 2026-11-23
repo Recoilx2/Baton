@@ -1159,8 +1159,8 @@ def survey_items(os_release_path: str = "/etc/os-release") -> list[tuple[str, st
     libc = "musl" if musl else ("n/a (macOS)" if sys.platform == "darwin" else "glibc")
     out.append(("OK", "libc", f"{libc}{' (' + rel['PRETTY_NAME'] + ')' if rel.get('PRETTY_NAME') else ''}"))
 
-    claude = which("claude") or next(iter(sorted(home.glob(
-        ".vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude"))), None)
+    bundled = newest_match(str(home / ".vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude"))
+    claude = which("claude") or (bundled if os.path.exists(bundled) else None)
     item(claude, "claude (Claude Code)", str(claude), "install: see https://claude.com/claude-code")
     oc = which("opencode")
     if oc:

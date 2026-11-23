@@ -127,6 +127,12 @@ def comment_id(url):
     return m.group(1)
 
 
+def delete_comment(url, sandbox):
+    code, _, err = run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{comment_id(url)}"], sandbox)
+    if code != 0:
+        sys.exit(f"could not delete the probe comment {url}; delete it by hand: {err.strip()[:200]}")
+
+
 def fill(argv):
     return [a.replace("{ISSUE}", str(ISSUE)).replace("{PR}", str(PR)).replace("{REPO}", REPO) for a in argv]
 
@@ -181,10 +187,11 @@ def main():
         if not re.match(COMMENT_PATTERN, last):
             sys.exit("gh issue comment printed something that is not a comment URL")
         data["comment_stdout_pattern"] = COMMENT_PATTERN     # the regex, never the URL
-        code, _, err = run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{comment_id(last)}"], a.sandbox)
-        if code != 0:
-            sys.exit(f"could not delete the probe comment {last}; delete it by hand: {err.strip()[:200]}")
-    data["commands"] = {n: {"argv": argv, "shape": record(n, argv, a.sandbox)} for n, argv in COMMANDS.items()}
+    try:
+        data["commands"] = {n: {"argv": argv, "shape": record(n, argv, a.sandbox)} for n, argv in COMMANDS.items()}
+    finally:
+        if a.probe_comment:
+            delete_comment(last, a.sandbox)          # after the comment shapes are recorded, even if recording failed
     for n, c in data["commands"].items():
         audit(c["shape"]["body"] if n == "api_probe" else c["shape"], n)
     OUT.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")

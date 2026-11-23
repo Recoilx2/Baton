@@ -447,6 +447,49 @@ class Tidy(Sim):
         self.assertIn("worktrees: removed 0, skipped 1", out)
         self.assertIn("scratch.txt", out)
 
+    # -- detached worktrees -------------------------------------------------
+    def detached(self, name, sha):
+        path = self.tmp / ".worktrees" / "demo" / name
+        run_git("worktree", "add", "-q", "--detach", str(path), sha, cwd=self.root)
+        return path
+
+    def test_a_detached_worktree_on_a_pushed_commit_is_removed(self):
+        wt = self.detached("review-1", "main")
+        out = self.tidy()
+        self.assertFalse(wt.exists())
+        self.assertIn("worktrees: removed 1, skipped 0", out)
+        self.assertIn("detached: commit reachable from origin/", out)
+
+    def test_a_detached_worktree_on_an_unpushed_commit_stays(self):
+        run_git("commit", "-q", "--allow-empty", "-m", "local only", cwd=self.root)
+        wt = self.detached("review-2", "HEAD")
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn("on no origin/* branch", out)
+
+    def test_a_detached_worktree_with_untracked_or_changed_files_stays(self):
+        a, b = self.detached("review-3", "main"), self.detached("review-4", "main")
+        (a / "notes.txt").write_text("mine\n")
+        (b / "a.txt").write_text("edited\n")
+        out = self.tidy()
+        self.assertTrue(a.exists() and b.exists())
+        self.assertIn("worktrees: removed 0, skipped 2", out)
+        self.assertIn("notes.txt", out)
+        self.assertIn("uncommitted changes", out)
+
+    def test_a_detached_worktree_nested_under_work_is_removed_when_clean(self):
+        path = self.root / ".work" / "reviews" / "9" / "head"
+        run_git("worktree", "add", "-q", "--detach", str(path), "main", cwd=self.root)
+        self.assertIn("worktrees: removed 1, skipped 0", self.tidy())
+        self.assertFalse(path.exists())
+
+    def test_the_current_detached_worktree_is_never_removed(self):
+        wt = self.detached("review-5", "main")
+        out = self.tidy(root=wt)
+        self.assertTrue(wt.exists())
+        self.assertIn("the current worktree", out)
+
     # -- abandoned tickets --------------------------------------------------
     def abandoned(self, commit=True, dirty=False, reason="NOT_PLANNED"):
         self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))          # ticket #1
@@ -2065,6 +2108,22 @@ class SpecCloses(Sim):
             with self.assertRaisesRegex(ticket.ContractError, "make them agree"):
                 self.cc("new", "--title", "Loose", "--file", self.file(body), "--parent", "1")
 
+    def test_new_refuses_a_closed_parent_and_names_the_small_fixes_spec(self):
+        self.plan()
+        body = SLICE.replace("#10", "#1")
+        self.cc("new", "--title", "Under an open spec", "--file", self.file(body), "--parent", "1")   # open: accepted
+        self.g.items[1].update(state="CLOSED", stateReason="COMPLETED")
+        before = len(self.g.items)
+        with self.assertRaisesRegex(ticket.ContractError, r"#1 is closed.*pick an open parent") as e:
+            self.cc("new", "--title", "Late", "--file", self.file(body), "--parent", "1")
+        self.assertNotIn("Small fixes", str(e.exception))
+        with self.assertRaisesRegex(ticket.ContractError, "#1 is closed"):                         # the body's Part of alone
+            self.cc("new", "--title", "Late", "--file", self.file(body))
+        project = dict(self.project, small_fixes_spec=7)
+        with self.assertRaisesRegex(ticket.ContractError, r"#1 is closed.*--parent 7"):
+            self.run_as(SIG_CC, "new", "--title", "Late", "--file", self.file(body), "--parent", "1", project=project)
+        self.assertEqual(len(self.g.items), before, "nothing was filed")
+
     def test_checkpoint_counts_a_report_on_a_spec_closed_since(self):
         project = dict(PROJECT, checkpoint_after_jobs=2)
         self.ship()
@@ -2197,8 +2256,10 @@ class ActionAndCli(Sim):
         self.assertEqual(self.event("pull_request", {"pull_request": bad}), 1)
         good = {"number": 9, "body": pr_body(2, 1), "head": {"ref": "ticket/2-x"}}
         self.assertEqual(self.event("pull_request", {"pull_request": good}), 0)
-        setup_pr = {"number": 9, "body": "Installs the contract.", "head": {"ref": "setup/sync-3.2"}}
+        setup_pr = {"number": 9, "body": "Installs the contract.\n\n— orchestrator", "head": {"ref": "setup/sync-3.2"}}
         self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 0, "setup and sync PRs carry no ticket")
+        setup_pr["body"] = "Installs the contract.\n\n— setup"
+        self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 1, "but they are signed by a role")
 
     def test_main_cli_status_audit_dry_run(self):
         proj = self.tmp / "proj"
@@ -2292,7 +2353,7 @@ class RealRunFindings(Sim):
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)), 1)
 
     def test_resume_into_main_after_github_closed_the_ticket_and_it_lost_its_status(self):
-        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1").replace("Parent: #1", "Parent: none")))
+        self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1").replace("Part of: #1", "Part of: none")))
         self.cc("check", "1", "--promote")
         pr = self.ready_pr(1)
         self.half_land(pr)                                   # GitHub merged into main and closed #1

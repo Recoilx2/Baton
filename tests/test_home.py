@@ -137,6 +137,21 @@ class HomeScript(unittest.TestCase):
         r = self.run_home(via / "home.py")
         self.assertEqual(r.stdout.strip().splitlines()[-1], str(co.resolve()))
 
+    def test_symlinked_install_with_a_stale_copy_gets_the_differs_line(self):
+        agents = self.tmp / "home/.agents/skills/bt-setup"
+        agents.mkdir(parents=True)
+        shutil.copy(HOME_PY, agents / "home.py")
+        (agents / "SKILL.md").write_text("stale\n")
+        link = self.tmp / "home/.claude/skills/bt-setup"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(agents)
+        self.publish_skill(home=HOME_PY.read_text())
+        for via in (agents, link):
+            lines = self.run_home(via / "home.py").stdout.strip().splitlines()
+            self.assertEqual(len(lines), 2, lines)
+            self.assertIn(f"follow {self.cache.resolve()}/skills/bt-setup/SKILL.md", lines[0])
+            self.assertEqual(lines[1], str(self.cache.resolve()))
+
     def test_behind_checkout_prints_a_note_but_never_fails(self):
         co = self.tmp / "co3"
         sh("clone", str(self.remote), str(co))

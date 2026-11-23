@@ -7,7 +7,7 @@ description: Set Baton up in a project, update it, or re-run setup when the harn
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
-If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise carry on and list it in the report. When `setup.py check` warns that the allowlist blocks setup's commands, propose the rules it names in the setup PR for the owner to review; the owner then runs or approves the refused command.
+If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. When `setup.py check` warns that the allowlist blocks setup's commands, propose the rules it names in the setup PR; the owner then runs or approves the refused command.
 
 ## Baton home
 
@@ -31,7 +31,7 @@ If the harness refuses `survey`, `home.py` or `sync` in an OpenCode project set 
 7.2, it lacks the ask rules. Give the owner these to run themselves, with the path
 filled in: `python3 tools/agents/setup.py survey` (update path), `python3 <the folder this SKILL.md is in>/home.py`, then
 `python3 tools/agents/setup.py sync --master <the path it prints>`. Ask the owner
-for the output (the printed path, any MAJOR prompt),
+for the output (any line before the printed path, any MAJOR prompt),
 and carry on once they say it is done.
 Put these two rules in the `setup/sync-<version>` PR, after the broad shell
 deny and before the `setup.py check *` allow:
@@ -149,8 +149,7 @@ reset it names before the next call.
 
 - Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
   each headless role; it must pass. It checks the guard, signature, allowlist,
-  gh reads and guarded writes, logs and enabled extras from inside the
-  harness's shell. A FAILED line is not proof.
+  gh reads and guarded writes, logs and enabled extras. A FAILED line is no proof.
 - Apply the labels with `python3 tools/agents/setup.py check --fix`. In a new
   repo, commit and push the first commit on `main` before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).
@@ -158,19 +157,17 @@ reset it names before the next call.
   `small_fixes_spec` in `project.json`.
 - Enable chosen extras with `python3 tools/agents/setup.py extras enable <Extra>
   [--roles a,b]` in project-scope config only. Nothing goes global without the
-  owner's OK; say so in the report. The Context7 key stays outside the repo.
+  owner's OK; say so in the report. Keep the Context7 key out of the repo.
 - If the project has no CI, offer CI to the owner (recommended): a minimal
   `pull_request` workflow runs verify on every PR, an independent proof. If they accept, run
   `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
-  step>"` for language setup (for example `actions/setup-python` pinned to a
-  commit SHA), then commit the workflow.
+  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow.
 - Commit: in a brand-new repo the first commit is already pushed on `main`;
   commit `project.json` (with `small_fixes_spec`) in a `setup/small-fixes` PR in
   this same session, before the report. An existing repo gets a `setup/baton`
   branch and a PR from `docs/agents/templates/setup-pr.md`. The owner merges
   it; the contract applies once merged.
-- Setup runs as the orchestrator role. Check each setup PR body with
-  `python3 tools/agents/ticket.py lint pr <file>`, and end it with `— orchestrator` as the last line,
+- Setup runs as the orchestrator role. Check each setup PR body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, and end it with `— orchestrator` as the last line,
   after any other footer, so a different role reviews it.
 
 ## 7. Report, then stop

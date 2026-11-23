@@ -104,18 +104,37 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
-- **An installed setup skill says when it is stale (2026-11-23, skill only).**
-  `npx skills add` copies `SKILL.md` and `home.py` once, so a Baton release that
-  changes `skills/bt-setup/` left the installed copy's instructions silently old
-  while `home.py` kept the Baton home itself current. After refreshing the home,
-  and only when not running from a checkout (which is the skill), `home.py`
-  compares its own `SKILL.md` and `home.py` with `<home>/skills/bt-setup/`. If
-  they differ it prints one line, before the path, telling the agent to follow
-  Baton's `SKILL.md` for this run and giving the `npx skills add` command to
-  update the install. The path stays the last line; the exit code is unchanged.
-  The skill also has the setup session sign its PRs `— orchestrator` (a
-  `— setup` signature is rejected by `ticket.py`, so the review couldn't be
-  posted) and lint the body first. The shape probe's sandbox comment is now signed and deleted after recording, so `next` no longer hands it out. The template is unchanged, so no contract bump.
+- **Installed setup skill, signed setup PRs (2026-11-23, contract 7.4).** MINOR.
+  - *A stale installed skill says so.* `npx skills add` copies `SKILL.md` and
+    `home.py` once, so a release that changes `skills/bt-setup/` left the
+    installed copy's instructions silently old while `home.py` kept the Baton
+    home current. After refreshing the home, and only when not running from a
+    checkout (which is the skill), `home.py` compares its own `SKILL.md` and
+    `home.py` with `<home>/skills/bt-setup/`. If they differ it prints one line
+    before the path: follow Baton's `SKILL.md` for this run, and the
+    `npx skills add` command that updates the install. The path stays last;
+    the exit code is unchanged. The OpenCode hand-run path asks the owner for
+    any line printed before the path.
+  - *Setup PRs are signed `— orchestrator`.* A setup session signed `— setup`,
+    which `ticket.py` rejects, so the review couldn't be posted. The skill has
+    setup run as the orchestrator role and lint each body with
+    `ticket.py lint pr <file> --head setup/<branch>`. `lint_pr` kept skipping
+    the ticket rules for `setup/*` heads, but now still requires a role
+    signature on the last non-blank line.
+  - *Cleanup tickets from a ship review.* After spec #55 shipped and closed,
+    the orchestrator filed the review's cleanup tickets `Part of: #55`, and
+    the audit flagged `spec-closed-with-open-tickets`. `steps/ship.md` now files
+    them `Part of` the Small fixes spec (or the shipped spec when there is
+    none), and `ticket.py new` refuses a `--parent` or body `Part of` that is
+    closed, naming the Small fixes spec when project.json has one.
+  - *Tidy removes detached worktrees.* Reviewers' scratch checkouts of a PR
+    head are detached and piled up, because tidy skipped every one. It now
+    removes one whose HEAD commit is on an `origin/*` ref, with the same
+    leftovers rules as a branch worktree (a file it can't recreate keeps it).
+  - *Fixes.* `setup.py survey` took the oldest bundled Claude Code binary; it
+    uses `newest_match()` like `check` (#46). The gh shape probe's sandbox
+    comment is signed and deleted after recording, so `next` no longer hands it
+    out as an owner reply.
 - **Revert check, checkpoints, resume (2026-11-23, contract 7.3).** MINOR. Eight owner decisions.
   - *Survey on update.* The update path skipped the machine survey. It now runs
     the project's own `setup.py survey` first (read-only; OpenCode's ask rule

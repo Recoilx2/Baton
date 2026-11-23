@@ -7,17 +7,23 @@ sandbox repo. Each command is replayed on a seeded fake and the fake's shape
 must cover the real one. Refresh the fixture when GitHub changes a shape.
 """
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
+import contextlib
 import inspect
+import io
+import shutil
+import tempfile
 import json
 import os
 import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import ticket  # noqa: E402,I001  (puts ticket.py on the path first)
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
+import record_gh_shapes  # noqa: E402
 from record_gh_shapes import COMMENT_BODY, comment_id, shape  # noqa: E402
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "gh_shapes.json").read_text())
@@ -231,6 +237,52 @@ class ProbeComment(unittest.TestCase):
         self.assertEqual(lines[-1], "— orchestrator")
         self.assertEqual(lines[-2], "")
         self.assertTrue(lines[0].strip())
+
+    def probe_main(self, delete_code=0, record_raises=False):
+        calls = []
+        url = "https://github.com/o/r/issues/96#issuecomment-777"
+
+        def run(argv, cwd, input=None):
+            calls.append(argv)
+            if argv[:3] == ["gh", "issue", "comment"]:
+                return 0, url + "\n", ""
+            if argv[:2] == ["gh", "api"] and "DELETE" in argv:
+                return delete_code, "", "boom"
+            return 0, "{}", ""
+
+        def record(name, argv, sandbox):
+            calls.append(["record", name])
+            if record_raises:
+                raise RuntimeError("record failed")
+            return {"object": {}}
+
+        out = Path(tempfile.mkdtemp()) / "shapes.json"
+        self.addCleanup(shutil.rmtree, out.parent, True)
+        with mock.patch.object(record_gh_shapes, "run", run), mock.patch.object(record_gh_shapes, "record", record), \
+                mock.patch.object(record_gh_shapes, "COMMANDS", {"x": ["gh"]}), mock.patch.object(record_gh_shapes, "OUT", out), \
+                mock.patch.object(sys, "argv", ["r", "--probe-comment"]), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                record_gh_shapes.main()
+            except (SystemExit, RuntimeError) as e:
+                return calls, e
+        return calls, None
+
+    def test_probe_comment_is_deleted_after_the_shapes_are_recorded(self):
+        calls, err = self.probe_main()
+        self.assertIsNone(err)
+        kinds = [c[0] if c[0] == "record" else ("delete" if "DELETE" in c else "post") for c in calls]
+        self.assertEqual(kinds, ["post", "record", "delete"])
+        self.assertEqual(calls[-1], ["gh", "api", "-X", "DELETE", "repos/Recoilx2/baton-sandbox/issues/comments/777"])
+
+    def test_probe_comment_is_deleted_even_when_recording_fails(self):
+        calls, err = self.probe_main(record_raises=True)
+        self.assertIsInstance(err, RuntimeError)
+        self.assertIn("DELETE", calls[-1])
+
+    def test_a_failed_probe_delete_fails_loudly(self):
+        _, err = self.probe_main(delete_code=1)
+        self.assertIsInstance(err, SystemExit)
+        self.assertIn("could not delete the probe comment", str(err.code))
 
 
 if __name__ == "__main__":
