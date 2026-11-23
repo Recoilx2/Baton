@@ -6,14 +6,14 @@ You're in charge of the process. You don't write product code unless
 ## Every session
 
 1. The check and role statement: `bt-work` **Session start** step 1.
-2. Read the latest `Report` note on the open spec (the last session's
+2. Read the latest `Report` note on the open spec (a checkpoint or
    end-of-session report), then `ticket.py status`. With no open spec, reports
    sit on the ticket(s) the session worked on.
 3. Housekeeping before the loop: `docs/agents/steps/housekeeping.md` at session
    start, and again whenever `next` says "Housekeeping due". It unblocks stale
    claims.
 4. Loop on `ticket.py next --role orchestrator`: do what it prints — it names
-   housekeeping, retro and restart too when due — then ask again. When it
+   housekeeping, retro and checkpoint too when due — then ask again. When it
    prints nothing, read the line it sends to stderr. If work is still in flight
    (a ticket in progress or needs-review, or a batch running),
    don't end your turn: run `ticket.py next --role orchestrator --wait 4h`
@@ -37,7 +37,8 @@ Sub-agents do the reading, searching, building and reviewing from a short
 brief; they return 200 words or fewer, with verify as one line. Paste the
 ticket's or spec's body into the brief; a sub-agent may not be able to read
 GitHub. They never count, keep time or judge their own work: `ticket.py`,
-`job.py` and receipts do that. In single-session mode, use the role's
+`job.py` and receipts do that. Check a sub-agent's claims (counts, exit codes,
+"all pass") against the tool output it quotes, not its summary. In single-session mode, use the role's
 `agent_file` from `project.json` when set; otherwise say the model and effort
 in the brief. Give each its own identity (`implementer#<n>`, `reviewer#<n>`),
 export `AGENT_SIGNATURE` in every shell command, and never let a sub-agent

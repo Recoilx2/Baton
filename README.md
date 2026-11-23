@@ -106,6 +106,11 @@ words.
 **Anytime.** `/bt-status` for where things stand; "I don't follow" for the last
 point re-explained.
 
+**Restarts.** Start a fresh session whenever you like: use the launch line from
+setup, then `/bt-resume`. Nothing is lost: the orchestrator posts a checkpoint
+Report every N jobs (`checkpoint_after_jobs`, default 8) and GitHub holds the
+rest.
+
 Small fixes don't each ask for a merge: they ship to `main` together, on one
 go-ahead.
 
@@ -118,6 +123,7 @@ go-ahead.
 | `/bt-review <pr>` | You want a PR reviewed by a fresh reviewer |
 | `/bt-ship` | The work is ready to go to `main` |
 | `/bt-status` | You want done, in progress, blocked and waiting on you |
+| `/bt-resume` | You started a fresh session and want it to pick up where the last one left off |
 | `/bt-architecture` | The code is getting hard to change; you want a survey |
 
 ## What only you decide

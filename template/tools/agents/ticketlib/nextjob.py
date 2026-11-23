@@ -186,7 +186,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     survey = survey_due(ctx)
     if survey:
         return survey
-    return retro_due(ctx, issues_and_shipped) or restart_due(ctx, issues_and_shipped, closed_specs)
+    return retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs)
 
 
 def agent_closed_specs(ctx) -> list[dict]:
@@ -248,11 +248,12 @@ def retro_due(ctx, issues: list[dict]) -> str | None:
     return None
 
 
-def restart_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> str | None:
+def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> str | None:
     """After this many merges and review verdicts on open specs since the
-    orchestrator's last Report note, start a fresh session. Counted from GitHub
-    activity, not from a model's guess at how full its context is."""
-    every = int(ctx.project.get("restart_after_jobs", 8))
+    orchestrator's last Report note, post a Report and keep working. Counted from
+    GitHub activity, not from a model's guess at how full its context is.
+    `restart_after_jobs` is the old name of the setting; existing projects still have it."""
+    every = int(ctx.project.get("checkpoint_after_jobs", ctx.project.get("restart_after_jobs", 8)))
     if every < 1:
         return None
     spec_issues = [i for i in issues if "spec" in label_names(i["labels"])]
@@ -278,8 +279,7 @@ def restart_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> str |
             events += [c["createdAt"] for c in keyword_comments(p.get("comments"), kw, by=ctx.orch)
                        if c["createdAt"] > since]
     if len(events) >= every:
-        return ("Restart due: post your Report (docs/agents/templates/report.md), "
-                "tell the owner, and continue in a fresh session")
+        return "Checkpoint due: post your Report (docs/agents/templates/report.md) and keep working"
     return None
 
 

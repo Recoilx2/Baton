@@ -23,8 +23,8 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   your role, model and effort to the owner, from the `Roles:` line the check
   prints.
 - **Context.** Hand reading, searching, building and reviewing to fresh
-  sub-agents with a short brief; they return 200 words or fewer. Restart when
-  `next` says Restart due.
+  sub-agents with a short brief; they return 200 words or fewer. Post a
+  Report when `next` says Checkpoint due.
 - **Writing to the owner:** `docs/agents/reporting.md`.
 - **Temp files** go in `.work/` (gitignored); a ticket's `.work/tickets/<n>/`
   is in its worktree. Worktrees go where `ticket.py worktree` says. Name

@@ -6,7 +6,7 @@
   "paid_run_switch": "PAID_RUN",
   "job_limit": "2h",
   "survey_every_merged_tickets": 10,
-  "restart_after_jobs": 8,
+  "checkpoint_after_jobs": 8,
   "keep_session_logs": 20,
   "ticket_limits": {"acceptance_criteria": 8, "touches": 10},
   "review_rounds": 2,

@@ -6,10 +6,13 @@
    the owner). Land a sync like setup: commit on `setup/sync-<version>`, open
    a PR from the sync block of `templates/setup-pr.md`; a fresh reviewer
    approves, then `merge <pr>`. A MAJOR sync also needs `--owner-go-ahead`
-   (until the owner answers, it's in the report's Waiting on you). Once it lands, merge `main` into every open
-   `spec/*` and `batch/*` branch, so worktrees cut from them read the new
-   rules; worktrees cut before the sync keep the old rules until their branch
-   merges the base in.
+   (until the owner answers, it's in the report's Waiting on you). Merging a `setup/*` PR merges `main` into every open
+   `spec/*` and `batch/*` branch and pushes each, so worktrees cut from them
+   read the new rules; it prints one line per branch. Resolve any branch it
+   names as a CONFLICT: merge the base it names (`main`, or for a batch its
+   spec branch) into it in its worktree, fix, verify, push; a branch that
+   heads an open PR then needs a fresh review. Worktrees cut before the sync keep the old rules until their
+   branch merges the base in.
 2. `ticket.py sync --rebuild` refreshes the local tracker copy: `since` cannot
    see deletions, so a full read corrects them. Then `ticket.py stale --release`:
    claims whose batch ended, whose relay halted, or whose claimant moved on

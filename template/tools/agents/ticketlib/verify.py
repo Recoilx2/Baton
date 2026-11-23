@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 from .github import read_config
@@ -106,22 +107,35 @@ def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
     return instruction
 
 
+@contextmanager
+def scratch_worktree(ctx, name: str, ref: str):
+    """A detached worktree of `ref` under .work/tmp, removed on the way out, error or not."""
+    r = ctx.r
+    wt = ctx.root / ".work" / "tmp" / name
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+    r.run(["git", "worktree", "add", "--detach", str(wt), ref])
+    try:
+        yield wt
+    finally:
+        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+
+
+def run_verify_in(r, wt: Path, verify: str) -> tuple[int, str]:
+    """The project's verify command in `wt`: (exit code, output with stderr folded in; test runners report there)."""
+    code, out, _ = r.run_result(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])
+    return code, out
+
+
 def verify_at_head(ctx, head: str) -> str:
     """Run verify at `head` in a scratch worktree; record the result and return its last line."""
     verify = (ctx.project.get("verify_command") or "").strip()
     if not verify or ctx.r.dry_run:
         return ""
-    r = ctx.r
-    wt = ctx.root / ".work" / "tmp" / f"verify-{head[:12]}"
-    wt.parent.mkdir(parents=True, exist_ok=True)
-    r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
-    r.run(["git", "worktree", "add", "--detach", str(wt), head])
-    try:
-        out = r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])  # test runners report on stderr
-    except ContractError as e:
-        raise ContractError(f"Verify fails on {head[:7]}; not merged: {str(e)[-500:]}\n{verify_hint()}")
-    finally:
-        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+    with scratch_worktree(ctx, f"verify-{head[:12]}", head) as wt:
+        code, out = run_verify_in(ctx.r, wt, verify)
+    if code != 0:
+        raise ContractError(f"Verify fails on {head[:7]}; not merged: {out.strip()[-500:]}\n{verify_hint()}")
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
     last = lines[-1] if lines else ""
     write_receipt(ctx.root, {"sha": head, "command": verify, "exit": 0, "dirty": False,

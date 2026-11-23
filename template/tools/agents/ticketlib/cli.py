@@ -25,6 +25,7 @@ from .batch import cmd_batch, cmd_integration, cmd_small_fixes
 from .decisions import cmd_close, cmd_decide, cmd_paid_run, cmd_set
 from .review import cmd_review
 from .merge import cmd_merge
+from .revert import cmd_revert_check
 from .tickets import (
     cmd_block, cmd_check, cmd_labels, cmd_lint, cmd_lint_event, cmd_new, cmd_note, cmd_quick,
     cmd_sync, cmd_worktree,
@@ -100,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("merge", help="merge a PR under the contract's rules")
     s.add_argument("number", type=int); s.add_argument("--batch", action="store_true")
     s.add_argument("--owner-go-ahead"); s.set_defaults(fn=cmd_merge)
+
+    s = sub.add_parser("revert-check", help="prove a PR's tests fail without its fix; prints the `Revert check:` line")
+    s.add_argument("number", type=int, nargs="?")
+    s.add_argument("--base", help="without a PR: the ref the change branched from (git and verify only, no GitHub)")
+    s.add_argument("--head", help="without a PR: the ref with the change")
+    s.set_defaults(fn=cmd_revert_check)
 
     s = sub.add_parser("close", help="close a ticket under its type's close rule (orchestrator)")
     s.add_argument("number", type=int)

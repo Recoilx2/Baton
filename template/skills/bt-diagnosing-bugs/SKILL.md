@@ -151,6 +151,7 @@ If a correct seam exists:
 3. Apply the fix where the bad value or state starts, not where the error shows.
 4. Watch it pass.
 5. Re-run the Phase 1 feedback loop against the original (un-minimised) scenario.
+6. Undo the fix once and watch the loop go red again, then restore it.
 
 ## Phase 6: Cleanup + result
 

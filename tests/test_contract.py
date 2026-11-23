@@ -974,7 +974,7 @@ class SessionStart(unittest.TestCase):
         self.assertIn("**Session start** block", text)
         self.assertIn("Hand reading, searching, building and reviewing to fresh", text)
         self.assertIn("200 words or fewer", text)
-        self.assertIn("Restart when `next` says Restart due", " ".join(text.split()))
+        self.assertIn("Post a Report when `next` says Checkpoint due", " ".join(text.split()))
         self.assertIn("state your role, model and effort", " ".join(text.split()).lower())
         self.assertIn("`Roles:`", text)
         self.assertLess(len(text.split()), 330)
@@ -1099,7 +1099,7 @@ class LlmCentricDocs(unittest.TestCase):
             ],
             "docs/agents/steps/after.md": [
                 'When `next` says "Retro due"', "run `bt-retro` in a fresh sub-agent",
-                'When `next` says "Restart due"', "tell the owner, and continue in a fresh session",
+                'When `next` says "Checkpoint due"', "post your Report", "and keep working",
             ],
             "docs/agents/steps/batch.md": [
                 "`orchestrator.md` step 4", "failure-ladder step 2",
@@ -1557,7 +1557,7 @@ class Receipts(unittest.TestCase):
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
 OWNER_COMMANDS = ["bt-think", "bt-plan", "bt-build", "bt-fix", "bt-review", "bt-ship", "bt-status",
-                  "bt-architecture"]
+                  "bt-resume", "bt-architecture"]
 COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
 
 
@@ -1655,11 +1655,12 @@ class OwnerCommands(unittest.TestCase):
                 self.assertIn(name, SKILLS_CFG["ours"])
                 self.assertEqual(frontmatter(text).get("disable-model-invocation"), "true")
                 self.assertLessEqual(len(text.split()), self.WORD_CAP)
-                named = set(re.findall(r"`(?:docs/agents/(?:steps|templates)/)?([\w-]+\.md)`", text))
+                named = set(re.findall(r"`(?:docs/agents/(?:steps/|templates/)?)?([\w-]+\.md)`", text))
                 self.assertTrue(named, "names no step file")
                 self.assertTrue(all((TPL / "docs/agents/steps" / n).exists()
-                                    or (TPL / "docs/agents/templates" / n).exists() for n in named), named)
-                self.assertTrue(named & steps or "templates/report.md" in text)
+                                    or (TPL / "docs/agents/templates" / n).exists()
+                                    or (TPL / "docs/agents" / n).exists() for n in named), named)
+                self.assertTrue(named & steps or "templates/report.md" in text or "orchestrator.md" in named)
 
     def test_readme_table_names_each_command(self):
         readme = (MASTER / "README.md").read_text()
@@ -1918,7 +1919,7 @@ class Defaults(unittest.TestCase):
         self.assertIsNone(cfg["evidence_dir"])
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
         self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
-        self.assertEqual(cfg["restart_after_jobs"], 8)
+        self.assertEqual(cfg["checkpoint_after_jobs"], 8)
         for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md",
                     "docs/agents/contract.md"):
             with self.subTest(rel=rel):
