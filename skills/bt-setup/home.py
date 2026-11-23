@@ -23,6 +23,14 @@ def checkout_here():
     return root if ok else None
 
 
+def differs_from(home):
+    """True when this folder's SKILL.md or home.py is not the same as <home>/skills/bt-setup/'s."""
+    mine, theirs = Path(__file__).resolve().parent, home / "skills" / "bt-setup"
+    def read(p):
+        return p.read_bytes() if p.is_file() else None
+    return any(read(mine / n) != read(theirs / n) for n in ("SKILL.md", "home.py"))
+
+
 def default_branch(path):
     r = git(path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if r.returncode == 0 and r.stdout.strip():
@@ -60,6 +68,7 @@ def main():
         note_if_behind(here)
         print(here)
         return 0
+    repo = os.environ.get("BATON_REPO") or "Recoilx2/baton"
     home = Path(os.environ.get("BATON_HOME") or Path.home() / ".cache" / "baton").expanduser().resolve()
     if home.exists():
         why = refresh(home)
@@ -68,12 +77,15 @@ def main():
             return 1
     else:
         cmd = shlex.split(os.environ.get("BATON_CLONE_CMD") or "gh repo clone")
-        repo = os.environ.get("BATON_REPO") or "Recoilx2/baton"
         home.parent.mkdir(parents=True, exist_ok=True)
         if subprocess.run([*cmd, repo, str(home)], stdout=sys.stderr).returncode != 0:
             print(f"could not clone {repo} to {home}", file=sys.stderr)
             return 1
-    print(home.resolve())
+    home = home.resolve()
+    if differs_from(home):
+        print(f"This installed bt-setup differs from Baton's: follow {home}/skills/bt-setup/SKILL.md for this run, "
+              f"and update the install with: npx skills add {repo} --skill bt-setup -g")
+    print(home)
     return 0
 
 

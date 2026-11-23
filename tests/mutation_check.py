@@ -374,6 +374,13 @@ MUTATIONS = [
     ("baton home never pulls", "skills/bt-setup/home.py", 'r = git(path, "pull", "--ff-only")', 'r = git(path, "status")'),
     ("baton home takes a symlinked install for a checkout", "skills/bt-setup/home.py", "Path(__file__).resolve().parents[2]", "Path(__file__).absolute().parents[2]"),
     ("baton home takes any folder for a checkout", "skills/bt-setup/home.py", 'ok = (root / "template").is_dir() and (root / "skills" / "bt-setup").is_dir()', "ok = True"),
+    ("shape probe comment is unsigned again", "tests/record_gh_shapes.py", 'COMMENT_BODY = "shape probe\\n\\n— orchestrator"', 'COMMENT_BODY = "shape probe — orchestrator"'),
+    ("setup skill stops signing its PRs as the orchestrator", "skills/bt-setup/SKILL.md", "end it with `— orchestrator` as the last line,", "end it with `— setup` as the last line,"),
+    ("setup skill stops linting its PR body", "skills/bt-setup/SKILL.md", "`python3 tools/agents/ticket.py lint pr <file>`", "`python3 tools/agents/ticket.py status`"),
+    ("baton home never compares the installed skill with Baton's", "skills/bt-setup/home.py", "    if differs_from(home):", "    if False:"),
+    ("baton home compares only SKILL.md", "skills/bt-setup/home.py", 'for n in ("SKILL.md", "home.py"))', 'for n in ("SKILL.md",))'),
+    ("baton home names the wrong repo in the update line", "skills/bt-setup/home.py", "npx skills add {repo} --skill bt-setup -g", "npx skills add Recoilx2/baton --skill bt-setup -g"),
+    ("baton home points the differs line at the wrong file", "skills/bt-setup/home.py", "follow {home}/skills/bt-setup/SKILL.md for this run", "follow {home}/SKILL.md for this run"),
     ("setup report drops the Machine line", "template/docs/agents/templates/report.md", "**Machine:**", "**Hardware:**"),
     ("relay loop unreachable", L, '"approved-batch-two-harness": "relay"', '"approved-batch-two-harness": "batch"'),
     # review fixes: shared parser and command rule, smoke requirement, session limit

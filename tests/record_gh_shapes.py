@@ -12,8 +12,9 @@ types (a list becomes the merged shape of its elements), and writes
 tests/fixtures/gh_shapes.json. Values are never written: no bodies, logins,
 URLs or titles. The script checks its own output for that before saving.
 
---probe-comment posts ONE comment on sandbox issue 96 and records the regex its
-stdout matches (not the URL). Without the flag the stored pattern is kept.
+--probe-comment posts ONE signed comment on sandbox issue 96, records the regex its
+stdout matches (not the URL), then deletes the comment; a failed delete is an error.
+Without the flag the stored pattern is kept.
 
 Shape grammar: "string"|"number"|"boolean"|"null" (joined with "|" when a field
 varies), {"object": {key: shape}}, {"list": shape-or-null} (null = empty list).
@@ -30,7 +31,7 @@ from pathlib import Path
 REPO = "Recoilx2/baton-sandbox"
 ISSUE, PR = 96, 98
 OUT = Path(__file__).parent / "fixtures" / "gh_shapes.json"
-COMMENT_BODY = "shape probe — orchestrator"
+COMMENT_BODY = "shape probe\n\n— orchestrator"      # signed on its own last line, so `next` never reads it as an owner reply
 COMMENT_PATTERN = r"^https://github\.com/[^/\s]+/[^/\s]+/issues/\d+#issuecomment-\d+$"
 SCALARS = {"string", "number", "boolean", "null"}
 
@@ -119,6 +120,13 @@ def audit(s, path="$"):
         raise AssertionError(f"bad shape at {path}")
 
 
+def comment_id(url):
+    m = re.search(r"#issuecomment-(\d+)$", url)
+    if not m:
+        raise ValueError("not a comment URL")
+    return m.group(1)
+
+
 def fill(argv):
     return [a.replace("{ISSUE}", str(ISSUE)).replace("{PR}", str(PR)).replace("{REPO}", REPO) for a in argv]
 
@@ -173,6 +181,9 @@ def main():
         if not re.match(COMMENT_PATTERN, last):
             sys.exit("gh issue comment printed something that is not a comment URL")
         data["comment_stdout_pattern"] = COMMENT_PATTERN     # the regex, never the URL
+        code, _, err = run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{comment_id(last)}"], a.sandbox)
+        if code != 0:
+            sys.exit(f"could not delete the probe comment {last}; delete it by hand: {err.strip()[:200]}")
     data["commands"] = {n: {"argv": argv, "shape": record(n, argv, a.sandbox)} for n, argv in COMMANDS.items()}
     for n, c in data["commands"].items():
         audit(c["shape"]["body"] if n == "api_probe" else c["shape"], n)

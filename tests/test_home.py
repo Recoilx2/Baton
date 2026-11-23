@@ -151,6 +151,63 @@ class HomeScript(unittest.TestCase):
         sh("remote", "set-url", "origin", str(self.tmp / "gone.git"), cwd=co)      # offline: still no failure
         self.assertEqual(self.run_home(co / "skills/bt-setup/home.py").returncode, 0)
 
+    def publish_skill(self, skill="s\n", home="h\n"):
+        """Put skills/bt-setup into the remote, so a clone of it has Baton's own copy."""
+        d = self.seed / "skills/bt-setup"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text(skill)
+        (d / "home.py").write_text(home)
+        sh("add", ".", cwd=self.seed)
+        sh("commit", "-m", "skill", cwd=self.seed)
+        sh("push", "origin", "main", cwd=self.seed)
+
+    def plain_install(self, skill="s\n", home=None):
+        d = self.tmp / "plain/skills/bt-setup"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text(skill)
+        shutil.copy(HOME_PY, d / "home.py")
+        return d / "home.py"
+
+    def test_same_skill_files_print_no_differs_line(self):
+        script = self.plain_install()
+        self.publish_skill(home=script.read_text())
+        r = self.run_home(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines(), [str(self.cache.resolve())])
+
+    def test_different_skill_prints_one_line_with_path_and_repo_before_the_path(self):
+        script = self.plain_install(skill="old\n")
+        self.publish_skill(home=script.read_text())
+        r = self.run_home(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.strip().splitlines()
+        home = self.cache.resolve()
+        self.assertEqual(lines, [
+            f"This installed bt-setup differs from Baton's: follow {home}/skills/bt-setup/SKILL.md for this run, "
+            f"and update the install with: npx skills add {self.remote} --skill bt-setup -g",
+            str(home)])
+
+    def test_different_home_py_alone_prints_the_line(self):
+        script = self.plain_install()
+        self.publish_skill(home="newer\n")
+        self.assertIn("differs from Baton's", self.run_home(script).stdout)
+
+    def test_default_repo_is_named_when_baton_repo_is_unset(self):
+        script = self.plain_install(skill="old\n")
+        self.publish_skill(home=script.read_text())
+        self.run_home(script)                                # clone it first
+        env = {k: v for k, v in self.env.items() if k != "BATON_REPO"}
+        r = self.run_home(script, env)
+        self.assertIn("npx skills add Recoilx2/baton --skill bt-setup -g", r.stdout)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
+
+    def test_checkout_prints_no_differs_line(self):
+        co = self.fake_checkout()
+        (co / "skills/bt-setup/SKILL.md").write_text("mine\n")
+        self.publish_skill(skill="other\n")
+        r = self.run_home(co / "skills/bt-setup/home.py", {**self.env, "BATON_HOME": str(self.tmp / "unused")})
+        self.assertEqual(r.stdout.strip().splitlines(), [str(co.resolve())])
+
 
 if __name__ == "__main__":
     unittest.main()
