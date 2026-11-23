@@ -2,7 +2,7 @@
 
 Used for the setup PR (`setup/baton`) and for contract syncs
 (`setup/sync-<version>`). No `Closes` or Probes line: lint
-exempts `setup/*` heads.
+exempts `setup/*` heads from the ticket rules, not from the `— orchestrator` last line.
 
 Install:
 

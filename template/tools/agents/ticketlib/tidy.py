@@ -104,10 +104,31 @@ def merged_reason(ctx, row: dict, pr_heads: dict[str, set[str]]) -> str | None:
     return None
 
 
-def detached_reason(ctx, row: dict) -> str | None:
-    """A detached worktree (a reviewer's scratch checkout of a PR head) whose commit some origin/* ref holds."""
-    code, out = _git(ctx, "for-each-ref", "--contains", row["head"], "--count=1", "--format=%(refname)", "refs/remotes/origin")
-    return f"commit reachable from {out.strip().removeprefix('refs/remotes/')}" if code == 0 and out.strip() else None
+IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+
+
+def _on_origin(ctx, sha: str) -> str | None:
+    code, out = _git(ctx, "for-each-ref", "--contains", sha, "--count=1", "--format=%(refname)", "refs/remotes/origin")
+    return out.strip().removeprefix("refs/remotes/") if code == 0 and out.strip() else None
+
+
+def detached_verdict(ctx, row: dict) -> tuple[str | None, str]:
+    """(why it may go, why it must stay) for a detached worktree (a reviewer's scratch checkout of a PR head).
+    It may go only when every commit its HEAD reflog names is on an origin/* ref (a commit made here and then
+    left behind by `checkout --detach` is lost with the reflog) and no rebase, merge, bisect, cherry-pick or
+    revert is in progress."""
+    code, gitdir = _git(ctx, "-C", row["path"], "rev-parse", "--absolute-git-dir")
+    if code:
+        return None, f"unreadable: {gitdir.strip()}"
+    busy = [n for n in IN_PROGRESS if (Path(gitdir.strip()) / n).exists()]
+    if busy:
+        return None, f"detached HEAD in the middle of {busy[0]}"
+    code, log = _git(ctx, "-C", row["path"], "reflog", "show", "--format=%H", "HEAD")
+    shas = set(log.split()) | {row["head"]} if code == 0 else {row["head"]}
+    where = _on_origin(ctx, row["head"])
+    if not where or not all(_on_origin(ctx, s) for s in shas):
+        return None, "detached HEAD whose history has commits on no origin/* branch"
+    return f"commit reachable from {where}", ""
 
 
 def _named(paths: list[str]) -> str:
@@ -167,7 +188,7 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
 
 def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     """(removed, skipped, detail lines). Never --force, never the current worktree."""
-    ctx.r.run(["git", "fetch", "--quiet", "origin"], check=False)
+    ctx.r.run(["git", "fetch", "--quiet", "--prune", "origin"], check=False)
     rows = worktrees(ctx)
     code, top = _git(ctx, "rev-parse", "--show-toplevel")
     here = Path(top.strip()).resolve() if code == 0 and top.strip() else Path(ctx.root).resolve()
@@ -181,8 +202,8 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     for row in rows[1:]:                                  # the first entry is the main checkout
         if Path(row["path"]).resolve() == here:
             skip(row, "the current worktree")
-        elif not row["branch"] and not (why := detached_reason(ctx, row)):
-            skip(row, "detached HEAD whose commit is on no origin/* branch")
+        elif not row["branch"] and not (why := (verdict := detached_verdict(ctx, row))[0]):
+            skip(row, verdict[1])
         elif row["branch"] == ctx.main:
             skip(row, f"it holds {ctx.main}")
         elif row["branch"] and not (why := merged_reason(ctx, row, pr_heads) or abandoned_reason(ctx, row["branch"], states)):

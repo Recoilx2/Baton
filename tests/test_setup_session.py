@@ -1484,7 +1484,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
 
     def test_skill_update_path_names_the_two_ask_rules(self):
         text = " ".join(SKILL.read_text().split())
-        for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output", "carry on once they say it is done",
+        for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output (any line before the printed path, any MAJOR prompt)", "<the last line it prints>", "carry on once they say it is done",
                      '"resource": "python3 tools/agents/setup.py *", "effect": "ask"',
                      '"resource": "python3 *bt-setup/home.py*", "effect": "ask"'):
             self.assertIn(want, text)
