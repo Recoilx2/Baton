@@ -56,7 +56,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 59 entries and changed 1 (contract version); all 60 were run with `--only` on the release head, each caught. |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 65 entries and changed 1 (contract version); all 66 were run with `--only` on the release head, each caught. |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
