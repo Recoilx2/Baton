@@ -1315,8 +1315,8 @@ class SetupSkill(unittest.TestCase):
 
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
-        # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule and the OpenCode ask rules and refusal rule (+80).
-        self.assertLessEqual(len(self.text.split()), 1540)
+        # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+150).
+        self.assertLessEqual(len(self.text.split()), 1640)
 
 
 if __name__ == "__main__":
@@ -1379,10 +1379,20 @@ class OpenCodeSetupAsks(unittest.TestCase):
     def run_check(self, perms):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
+        p = mock.patch.dict(os.environ, {"HOME": str(tmp / "home")})
+        p.start(), self.addCleanup(p.stop)
         (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
         rep = setup.Report()
         setup.check_opencode_shell_bypass(tmp, rep, [])
         return rep.lines
+
+    CHECK = {"action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow"}
+
+    def deny_warning(self, perms):
+        """Rules plus a last `check` allow, so only the deny warning can fire."""
+        lines = self.run_check(perms + [self.CHECK])
+        self.assertEqual(lines[0][0], "WARN")
+        self.assertIn("deny setup's commands", lines[0][1])
 
     def test_effects(self):
         eff = setup.opencode_effect
@@ -1422,8 +1432,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
         self.assertEqual(eff("touch x"), "deny")
 
     def test_any_action_deny_counts_as_a_shell_deny(self):
-        lines = self.run_check([{"action": "*", "resource": "*", "effect": "deny"}])
-        self.assertEqual(lines[0][0], "WARN")
+        self.deny_warning([{"action": "*", "resource": "*", "effect": "deny"}])
 
     def test_quoted_and_trailing_arg_home_forms_match_the_ask(self):
         rules = [self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")]
@@ -1431,13 +1440,11 @@ class OpenCodeSetupAsks(unittest.TestCase):
             self.assertEqual(setup.opencode_effect(rules, c), "ask")
 
     def test_sync_denied_but_home_asks_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")])
-        self.assertEqual(lines[0][0], "WARN")
+        self.deny_warning([self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")])
 
     def test_only_the_quoted_home_form_denied_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
-                                self.rule("python3 /home/u/.agents/skills/bt-setup/home.py", "ask")])
-        self.assertEqual(lines[0][0], "WARN")
+        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
+                           self.rule("python3 /home/u/.agents/skills/bt-setup/home.py", "ask")])
 
     def test_check_listed_before_the_ask_rule_warns(self):
         lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py check *", "allow"),
@@ -1457,6 +1464,13 @@ class OpenCodeSetupAsks(unittest.TestCase):
         rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
         self.assertEqual(setup.opencode_effect(rules, setup.CHECK_SAMPLE), "allow")
 
+    def test_skill_update_path_names_the_two_ask_rules(self):
+        text = " ".join(SKILL.read_text().split())
+        for want in ("set up before 7.2 refuses", "to run themselves", "Carry on once they say it is done",
+                     '"resource": "python3 tools/agents/setup.py *", "effect": "ask"',
+                     '"resource": "python3 *bt-setup/home.py*", "effect": "ask"'):
+            self.assertIn(want, text)
+
     def test_skill_refusal_rule_allows_proposing_rules_in_a_setup_pr(self):
         text = " ".join(SKILL.read_text().split())
         self.assertIn("propose the rules it names in the setup PR", text)
@@ -1466,8 +1480,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
         self.assertIn("setup PR", lines[0][1])
 
     def test_one_command_denied_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask")])
-        self.assertEqual(lines[0][0], "WARN")
+        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask")])
 
     def test_ask_rules_are_quiet(self):
         perms = [self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),

@@ -490,6 +490,8 @@ MUTATIONS += [
     ("OpenCode profile drops the setup ask rule", HO, '    { "action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask" },\n', ''),
     ("check allow rule no longer verified", S, 'elif opencode_effect(rules, CHECK_SAMPLE) != "allow":', 'elif False:'),
     ("check sample never matches the allow", S, 'CHECK_SAMPLE = "python3 tools/agents/setup.py check --quick"', 'CHECK_SAMPLE = "python3 tools/agents/setup.py"'),
+    ("skill update path stops naming the home.py ask rule", "skills/bt-setup/SKILL.md", '`{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.', ""),
+    ("skill update path stops saying to carry on", "skills/bt-setup/SKILL.md", "Carry on once\nthey say it is done. ", ""),
     ("skill stops sending rule changes through the setup PR", "skills/bt-setup/SKILL.md", "propose the rules it names in the setup PR for the owner to review; ", ""),
     ("home.py ask rule loses its trailing star", HO, '"python3 *bt-setup/home.py*"', '"python3 *bt-setup/home.py"'),
     ("setup deny skips the quoted home sample", S, 'for c in SETUP_SAMPLES):', 'for c in SETUP_SAMPLES[:2]):'),
