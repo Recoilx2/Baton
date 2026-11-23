@@ -15,8 +15,9 @@ per harness; `setup.py smoke` proves it.
   verdicts on open specs since the orchestrator's last `Report` note, `next`
   says "Checkpoint due": post a Report and keep working.
 - `test_paths` (optional): globs for the test files `ticket.py revert-check`
-  keeps as on the PR head. Unset: `tests/**`, `test/**`, `spec/**`,
-  `__tests__/**`, `**/test_*.*`, `**/*_test.*`, `**/*.test.*`, `**/*.spec.*`.
+  keeps as on the PR head. Unset: a path with a `test`, `tests`, `spec` or
+  `__tests__` folder at any depth, or a file named `test_*`, `*_test.*`,
+  `*.test.*` or `*.spec.*`.
 - `keep_session_logs` (default 20): `ticket.py tidy` keeps this many newest
   relay sessions per identity.
 - `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`

@@ -66,7 +66,10 @@ class RealRepo(unittest.TestCase):
     def ctx(self, project=None):
         ctx = ticket.Ctx.__new__(ticket.Ctx)
         ctx.root, ctx.r, ctx.sig = self.clone, ticket.Runner(self.clone), SIG_CC
-        ctx.project = dict({"main_branch": "main"}, **(project or {}))
+        ctx.project = dict({"main_branch": "main", "verify_command": "true"}, **(project or {}))
+        ctx.open_prs = []
+        ctx.mirror_or_gh = lambda getter, args: ctx.open_prs
+        ctx.comment = mock.Mock(return_value="")
         return ctx
 
     def pr(self, branch):
@@ -90,51 +93,79 @@ class RevertCheck(RealRepo):
 
     def test_verify_failing_with_the_change_reverted_is_the_proof(self):
         self.push_branch("ticket/1-x", self.FIX)
-        code, line = self.check()
+        code, line, tail = self.check()
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 1)"))
 
     def test_verify_passing_with_the_change_reverted_fails_the_check(self):
         self.push_branch("ticket/1-x", self.FIX)
-        code, line = self.check()                           # sanity: the source file is what fails verify
-        self.assertEqual(code, 0)
-        code, line = ticket.revert_check(self.ctx({"verify_command": "true"}), self.pr("ticket/1-x"))
+        code, line, _ = ticket.revert_check(self.ctx({"verify_command": "true"}), self.pr("ticket/1-x"))
         self.assertEqual((code, line), (1, "Revert check: FAILED: verify passes with the change reverted"))
 
     def test_no_test_files_changed_is_n_a(self):
         self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})
-        self.assertEqual(self.check(), (0, "Revert check: n/a (no test files changed)"))
+        self.assertEqual(self.check(), (0, "Revert check: n/a (no test files changed)", []))
 
     def test_no_non_test_files_changed_is_n_a(self):
         self.push_branch("ticket/1-x", {"tests/test_app.py": "more\n"})
-        self.assertEqual(self.check(), (0, "Revert check: n/a (no non-test files changed)"))
+        self.assertEqual(self.check(), (0, "Revert check: n/a (no non-test files changed)", []))
 
     def test_added_files_are_removed_and_deleted_ones_restored_while_tests_stay_as_on_the_head(self):
         self.push_branch("ticket/1-x", {"src/new.py": "NEW = 1\n", "tests/test_new.py": "t\n"}, deletes=["src/old.py"])
         tree = "test ! -e src/new.py && test -e src/old.py && grep -q t tests/test_new.py && grep -q 'VALUE = 1' src/app.py"
-        code, line = ticket.revert_check(self.ctx({"verify_command": f"{tree} && exit 3"}), self.pr("ticket/1-x"))
+        code, line, _ = ticket.revert_check(self.ctx({"verify_command": f"{tree} && exit 3; exit 0"}), self.pr("ticket/1-x"))
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 3)"),
                          "exit 3 only when the tree is exactly: new file gone, old file back, new test kept, source as on the base")
 
     def test_the_command_runs_in_the_reverted_tree_and_its_exit_code_is_reported(self):
         self.push_branch("ticket/1-x", self.FIX)
-        code, line = ticket.revert_check(self.ctx({"verify_command": "exit 7"}), self.pr("ticket/1-x"))
+        verify = "grep -q 'VALUE = 2' src/app.py || { echo 'FAIL: assertion x'; exit 7; }"
+        code, line, tail = ticket.revert_check(self.ctx({"verify_command": verify}), self.pr("ticket/1-x"))
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 7)"))
+        self.assertEqual(tail, ["FAIL: assertion x"], "the output's last lines go with the line")
+
+    def test_verify_failing_on_the_head_is_n_a_and_non_zero(self):
+        self.push_branch("ticket/1-x", self.FIX)
+        code, line, tail = ticket.revert_check(self.ctx({"verify_command": "exit 4"}), self.pr("ticket/1-x"))
+        self.assertEqual((code, line, tail), (1, "Revert check: n/a (verify fails on the head: exit 4)", []))
+
+    def test_a_command_that_cannot_run_proves_nothing(self):
+        self.push_branch("ticket/1-x", self.FIX)
+        verify = "grep -q 'VALUE = 2' src/app.py && exit 0; exit 127"
+        code, line, _ = ticket.revert_check(self.ctx({"verify_command": verify}), self.pr("ticket/1-x"))
+        self.assertEqual((code, line), (1, "Revert check: n/a (verify can't run with the change reverted: exit 127)"))
+
+    def test_a_path_with_pathspec_characters_is_restored_literally(self):
+        self.write("app/[id].tsx", "A\n")
+        self.write("app/i.tsx", "B\n")
+        self.commit("routes")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+        self.push_branch("ticket/1-x", {"app/[id].tsx": "A2\n", "app/i.tsx": "B2\n"})
+        verify = "grep -q A2 'app/[id].tsx' && exit 0; grep -q B2 app/i.tsx && grep -qx A 'app/[id].tsx' && exit 5; exit 6"
+        code, line, _ = ticket.revert_check(self.ctx({"verify_command": verify, "test_paths": ["app/i.tsx"]}), self.pr("ticket/1-x"))
+        self.assertEqual(line, "Revert check: verify fails with the change reverted (exit 5)")
 
     def test_custom_test_paths_decide_what_is_a_test(self):
         self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n", "checks/one.sh": "x\n"})
-        self.assertEqual(self.check(), (0, "Revert check: n/a (no test files changed)"))
-        code, line = self.check(test_paths=["checks/**"])
+        self.assertEqual(self.check(), (0, "Revert check: n/a (no test files changed)", []))
+        code, line, _ = self.check(test_paths=["checks/**"], verify_command="grep -q 'VALUE = 2' src/app.py || exit 1")
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 1)"))
 
-    def test_default_globs_cover_the_usual_test_layouts(self):
-        globs = ticket.globs_for_tests({})
+    def test_default_test_paths_know_nested_test_folders(self):
         for p in ("tests/a.py", "test/a.py", "spec/a.rb", "__tests__/a.js", "pkg/test_a.py", "test_a.py",
-                  "pkg/a_test.go", "src/a.test.ts", "src/a.spec.ts"):
+                  "pkg/a_test.go", "src/a.test.ts", "src/a.spec.ts", "src/test/java/x/FooTest.java",
+                  "pkg/tests/conftest.py", "src/__tests__/setup.js"):
             with self.subTest(path=p):
-                self.assertTrue(ticket.is_test_file(p, globs))
+                self.assertTrue(ticket.is_test_file(p, {}))
         for p in ("src/app.py", "latest.md", "src/testing.py"):
             with self.subTest(path=p):
-                self.assertFalse(ticket.is_test_file(p, globs))
+                self.assertFalse(ticket.is_test_file(p, {}))
+        self.assertTrue(ticket.is_test_file("checks/one.sh", {"test_paths": ["checks/**"]}))
+        self.assertFalse(ticket.is_test_file("tests/a.py", {"test_paths": ["checks/**"]}), "test_paths replaces the defaults")
+
+    def test_a_nested_test_helper_is_kept_not_deleted(self):
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n", "pkg/tests/conftest.py": "helper\n"})
+        verify = "grep -q 'VALUE = 2' src/app.py && exit 0; test -e pkg/tests/conftest.py && exit 8; exit 9"
+        self.assertEqual(self.check(verify_command=verify)[1], "Revert check: verify fails with the change reverted (exit 8)")
 
     def test_the_scratch_worktree_is_removed_after_a_run_and_after_an_error(self):
         self.push_branch("ticket/1-x", self.FIX)
@@ -149,7 +180,7 @@ class RevertCheck(RealRepo):
 
     def test_the_command_prints_the_line_and_exits_with_its_code(self):
         self.push_branch("ticket/1-x", self.FIX)
-        for verify, want in (("grep -q 'VALUE = 2' src/app.py", 0), ("true", 1)):
+        for verify, want in (("grep -q 'VALUE = 2' src/app.py || { echo 'AssertionError: VALUE'; exit 1; }", 0), ("true", 1)):
             ctx = self.ctx({"verify_command": verify})
             ctx.pr = lambda n: self.pr("ticket/1-x")
             a = ticket.build_parser().parse_args(["revert-check", "5"])
@@ -158,7 +189,10 @@ class RevertCheck(RealRepo):
                 rc = a.fn(ctx, a)
             self.assertEqual(rc, want)
             self.assertTrue(out.getvalue().startswith("Revert check: "))
-            self.assertEqual(len(out.getvalue().splitlines()), 1)
+            if want:
+                self.assertEqual(len(out.getvalue().splitlines()), 1, "FAILED is one line")
+            else:
+                self.assertIn("Last lines of verify's output", out.getvalue())
 
     def test_it_needs_a_verify_command(self):
         self.push_branch("ticket/1-x", self.FIX)
@@ -170,7 +204,7 @@ class RevertCheck(RealRepo):
         self.write("src/app.py", "VALUE = 9\n")
         self.commit("base moves")
         git("push", "-q", "origin", "main", cwd=self.clone)
-        code, _ = ticket.revert_check(self.ctx({"verify_command": "grep -q 'VALUE = 1' src/app.py"}), self.pr("ticket/1-x"))
+        code, _, _ = ticket.revert_check(self.ctx({"verify_command": "grep -q 'VALUE = 2' src/app.py && exit 0; grep -q 'VALUE = 1' src/app.py && exit 0; exit 3"}), self.pr("ticket/1-x"))
         self.assertEqual(code, 1, "the file goes back to where the PR branched (VALUE = 1), not to the base's newer VALUE = 9")
 
 
@@ -180,10 +214,10 @@ class MainIntoOpenBranches(RealRepo):
         self.commit("setup lands")
         git("push", "-q", "origin", "main", cwd=self.clone)
 
-    def run_it(self):
+    def run_it(self, ctx=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            ticket.main_into_open_branches(self.ctx())
+            ticket.main_into_open_branches(ctx or self.ctx())
         return out.getvalue().splitlines()
 
     def remote_has_main(self, branch):
@@ -217,6 +251,65 @@ class MainIntoOpenBranches(RealRepo):
         self.assertTrue(self.remote_has_main("spec/2-b"))
         self.assertEqual(self.scratch_dirs(), [])
         self.assertEqual(len(self.worktrees()), 1)
+
+    def test_a_branch_that_heads_an_open_pr_keeps_its_approval_through_a_base_merged_note(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.advance_main()
+        git("fetch", "-q", "origin", cwd=self.clone)
+        old = git("rev-parse", "origin/spec/1-a", cwd=self.clone)
+        ctx = self.ctx()
+        ctx.open_prs = [{"number": 5, "headRefName": "spec/1-a", "baseRefName": "main", "headRefOid": old}]
+        self.assertEqual(self.run_it(ctx), ["spec/1-a: merged main and pushed; PR #5's approval still holds (Base merged noted)"])
+        ctx.comment.assert_called_once()
+        kind, n, keyword, body = ctx.comment.call_args.args
+        self.assertEqual((kind, n, keyword), ("pr", 5, ticket.KW_BASE_MERGED))
+        new = git("rev-parse", "origin/spec/1-a", cwd=self.clone) if git("fetch", "-q", "origin", cwd=self.clone) is not None else ""
+        self.assertIn(f"From: {old}\nHead: {new}\nBase: main\nPatch-id: ", body)
+        self.assertNotEqual(new, old)
+
+    def test_an_open_pr_branch_whose_verify_fails_is_not_pushed(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.advance_main()
+        git("fetch", "-q", "origin", cwd=self.clone)
+        old = git("rev-parse", "origin/spec/1-a", cwd=self.clone)
+        ctx = self.ctx({"verify_command": "false"})
+        ctx.open_prs = [{"number": 5, "headRefName": "spec/1-a", "baseRefName": "main", "headRefOid": old}]
+        lines = self.run_it(ctx)
+        self.assertRegex(lines[0], r"(?s)^spec/1-a: FAILED \(.*\); nothing pushed")
+        self.assertEqual(git("rev-parse", "origin/spec/1-a", cwd=self.clone), old)
+        ctx.comment.assert_not_called()
+
+    def test_a_failure_that_is_not_a_conflict_is_not_called_one(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.advance_main()
+        hook = self.clone / ".git/hooks/pre-merge-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        lines = self.run_it()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^spec/1-a: FAILED merging main \(.*\); nothing pushed\. Merge origin/main into it by hand")
+        self.assertNotIn("CONFLICT", lines[0])
+
+    def test_a_listing_or_fetch_failure_is_a_clear_line_not_a_traceback(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.advance_main()
+        git("remote", "set-url", "origin", str(self.tmp / "gone.git"), cwd=self.clone)
+        lines = self.run_it()
+        self.assertRegex(lines[0], r"^main into open branches: FAILED, couldn't list the branches")
+        with mock.patch("ticketlib.merge.open_integration_branches", return_value=["spec/1-a"]):
+            lines = self.run_it()
+        self.assertRegex(lines[0], r"^main into open branches: FAILED, fetching from origin failed")
+
+    def test_a_push_failure_is_reported_and_the_others_carry_on(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.push_branch("spec/2-b", {"src/b.py": "B\n"})
+        self.advance_main()
+        hook = self.origin / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nwhile read old new ref; do case $ref in *spec/1-a) exit 1;; esac; done\n")
+        hook.chmod(0o755)
+        lines = self.run_it()
+        self.assertRegex(lines[0], r"(?s)^spec/1-a: FAILED \(.*\); nothing pushed")
+        self.assertEqual(lines[1], "spec/2-b: merged main and pushed")
 
     def test_a_branch_that_already_has_main_is_left_alone(self):
         self.push_branch("spec/1-a", {"src/a.py": "A\n"})
@@ -309,6 +402,8 @@ class SettingsAndSetup(unittest.TestCase):
                      "carry on unless something the project needs is missing", "MISSING and WARN items",
                      "report's **Machine** line"):
             self.assertIn(want, update)
+        fallback = flat.split("set up before 7.2", 1)[1].split("Put these two rules", 1)[0]
+        self.assertIn("`python3 tools/agents/setup.py survey` (update path), `python3 <the folder", fallback)
         self.assertLess(update.index("survey"), update.index("`python3 tools/agents/setup.py sync"))
 
 
@@ -326,6 +421,10 @@ class Habits(unittest.TestCase):
         for want in ("the project's own linters, type checker, test runner and debugger", "the extras set up for your role",
                      "Before changing a function, find its other callers."):
             self.assertIn(want, impl)
+        self.assertIn("Run typechecking and single test files regularly, using the project's own", impl)
+        self.assertEqual(impl.count("single test files"), 1)
+        self.assertIn("check message wording only where the wording is the behaviour", tdd)
+        self.assertNotIn("check the exact message", tdd)
         self.assertIn("Undo the fix once and watch the loop go red again, then restore it.",
                       self.read("skills/bt-diagnosing-bugs/SKILL.md"))
         self.assertIn("Check a sub-agent's claims (counts, exit codes, \"all pass\") against the tool output it quotes, not its summary.",

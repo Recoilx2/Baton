@@ -2,22 +2,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .model import ContractError, path_matches
+from .model import ContractError, is_test_path, path_matches
 from .verify import run_verify_in, scratch_worktree
 
-DEFAULT_TEST_PATHS = ("tests/**", "test/**", "spec/**", "__tests__/**", "**/test_*.*", "**/*_test.*",
-                      "**/*.test.*", "**/*.spec.*")
+CANT_RUN = (126, 127)       # the shell couldn't run the command: no evidence either way
+TAIL_LINES = 5
 
 
-def globs_for_tests(project: dict) -> list[str]:
-    """`test_paths` from project.json when it lists any globs, else the defaults."""
+def is_test_file(path: str, project: dict) -> bool:
+    """`test_paths` globs from project.json when it lists any (a leading `**/` also matches the repo root),
+    else the contract's own test-path rule, which knows nested test folders."""
     own = [p for p in (project.get("test_paths") or []) if isinstance(p, str)]
-    return own or list(DEFAULT_TEST_PATHS)
-
-
-def is_test_file(path: str, globs: list[str]) -> bool:
-    """Does the path match a test glob? A leading `**/` also matches the repo root, as in most glob dialects."""
-    return any(path_matches(path, g) or (g.startswith("**/") and path_matches(path, g[3:])) for g in globs)
+    if not own:
+        return is_test_path(path)
+    return any(path_matches(path, g) or (g.startswith("**/") and path_matches(path, g[3:])) for g in own)
 
 
 def restore_base_files(r, wt: Path, base: str, changes: list[tuple[str, str]]):
@@ -26,12 +24,13 @@ def restore_base_files(r, wt: Path, base: str, changes: list[tuple[str, str]]):
         if status == "A":
             (wt / path).unlink(missing_ok=True)
         else:
-            r.run(["git", "-C", str(wt), "checkout", base, "--", path])
+            r.run(["git", "-C", str(wt), "checkout", base, "--", f":(literal){path}"])
 
 
-def revert_check(ctx, pr: dict) -> tuple[int, str]:
-    """(exit code, the `Revert check:` line): does the project's verify fail on the PR's head with every
-    changed non-test file put back as it is where the PR branched from its base?"""
+def revert_check(ctx, pr: dict) -> tuple[int, str, list[str]]:
+    """(exit code, the `Revert check:` line, the last lines of verify's output after the revert): does the
+    project's verify fail on the PR's head with every changed non-test file put back as it is where the PR
+    branched from its base? Verify must pass on the head first, and a command that can't run proves nothing."""
     verify = (ctx.project.get("verify_command") or "").strip()
     if not verify:
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
@@ -42,21 +41,30 @@ def revert_check(ctx, pr: dict) -> tuple[int, str]:
     fork = r.run(["git", "merge-base", f"origin/{base}", oid]).strip()
     raw = r.run(["git", "diff", "--name-status", "--no-renames", "-z", fork, oid]).split("\0")
     changed = [(raw[i][:1], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
-    globs = globs_for_tests(ctx.project)
-    source = [(s, p) for s, p in changed if not is_test_file(p, globs)]
+    source = [(s, p) for s, p in changed if not is_test_file(p, ctx.project)]
     if len(source) == len(changed):
-        return 0, "Revert check: n/a (no test files changed)"
+        return 0, "Revert check: n/a (no test files changed)", []
     if not source:
-        return 0, "Revert check: n/a (no non-test files changed)"
+        return 0, "Revert check: n/a (no non-test files changed)", []
     with scratch_worktree(ctx, f"revert-check-pr{pr['number']}", oid) as wt:
+        on_head, _ = run_verify_in(r, wt, verify)
+        if on_head:
+            return 1, f"Revert check: n/a (verify fails on the head: exit {on_head})", []
         restore_base_files(r, wt, fork, source)
-        code, _ = run_verify_in(r, wt, verify)
+        code, out = run_verify_in(r, wt, verify)
+    tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
+    if code in CANT_RUN:
+        return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code})", tail
     if code == 0:
-        return 1, "Revert check: FAILED: verify passes with the change reverted"
-    return 0, f"Revert check: verify fails with the change reverted (exit {code})"
+        return 1, "Revert check: FAILED: verify passes with the change reverted", []
+    return 0, f"Revert check: verify fails with the change reverted (exit {code})", tail
 
 
 def cmd_revert_check(ctx, a):
-    code, line = revert_check(ctx, ctx.pr(a.number))
+    code, line, tail = revert_check(ctx, ctx.pr(a.number))
     print(line)
+    if tail:
+        print("Last lines of verify's output (an assertion failure shows the tests check the change; a crash doesn't):")
+        for l in tail:
+            print(f"  {l}")
     return code

@@ -41,7 +41,7 @@ When the shape of that interface is itself in question (how deep the module is, 
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
 - **Watch it fail for the right reason.** Run it and read the output. It must fail (not error), and because the behaviour is missing (not a typo or bad setup). An error: fix it and re-run until it fails properly. If it passes straight away, it tests something that already works: fix the test, not the code. Put the red run in the PR's Evidence.
-- **Assert the exact result.** Check the value, message or state the behaviour produces, not only that something happened (no error, a non-empty result, any warning).
+- **Assert the exact result.** Check the value or state the behaviour produces, not only that something happened (no error, a non-empty result, any warning); check message wording only where the wording is the behaviour.
 - **Break it once.** After the test passes, break the line it covers, confirm the test fails, then restore the line.
 - **Try the awkward inputs.** Empty, missing, malformed and boundary values, and names or paths with spaces, each get a test or a probe.
 - **Green means the whole suite.** Run the project's verify command, not just the new test. Other tests must still pass and the output must be clean: new warnings count as failures.
