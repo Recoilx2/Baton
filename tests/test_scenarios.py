@@ -773,6 +773,13 @@ class SetupPRs(Sim):
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assertIn("MINOR contract sync 9.8 → 9.9", self.last_output)
 
+    def test_merging_a_setup_pr_merges_main_into_the_open_branches(self):
+        pr = self.open_setup()
+        self.approve(pr, sig=SIG_OC)
+        with mock.patch("ticketlib.merge.main_into_open_branches") as called:
+            self.cc("merge", str(pr), "--owner-go-ahead", "land it")
+        called.assert_called_once()
+
     def test_only_sync_branches_skip_the_go_ahead(self):
         self.g.commit("setup/profile")
         pr = self.g.open_pr("Profile fix", "Fix.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/profile", "main")
@@ -1916,33 +1923,49 @@ class Duties(Sim):
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: no candidates"))
         self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
 
-    def test_restart_due_counts_merges_and_verdicts_since_the_report(self):
-        project = dict(PROJECT, restart_after_jobs=3)
+    def test_checkpoint_due_counts_merges_and_verdicts_since_the_report(self):
+        project = dict(PROJECT, checkpoint_after_jobs=3)
         self.plan()
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.cc("merge", str(pr))
-        self.assertNotIn("Restart due", self.next_with(project))    # one merge and one verdict
+        self.assertNotIn("Checkpoint due", self.next_with(project))    # one merge and one verdict
         pr2 = self.claim_and_pr(3)
         self.approve(pr2)
         self.cc("merge", str(pr2))
-        self.assertIn("Restart due: post your Report (docs/agents/templates/report.md), "
-                      "tell the owner, and continue in a fresh session", self.next_with(project))
+        self.assertIn("Checkpoint due: post your Report (docs/agents/templates/report.md) "
+                      "and keep working", self.next_with(project))
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
-        self.assertNotIn("Restart due", self.next_with(project))
+        self.assertNotIn("Checkpoint due", self.next_with(project))
 
-    def test_restart_counts_only_orchestrator_verdicts_and_zero_turns_it_off(self):
+    def test_a_ticket_pr_merge_does_not_merge_main_into_the_open_branches(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        with mock.patch("ticketlib.merge.main_into_open_branches") as called:
+            self.cc("merge", str(pr))
+        called.assert_not_called()
+
+    def test_the_old_restart_setting_is_still_read_and_the_new_one_wins(self):
         self.plan()
         pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
-        self.assertIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=1)))
+        self.assertIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1)))
+        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=2)))
+        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=0)))
+
+    def test_checkpoint_counts_only_orchestrator_verdicts_and_zero_turns_it_off(self):
+        self.plan()
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
+        self.assertIn("Checkpoint due", self.next_with(dict(PROJECT, checkpoint_after_jobs=1)))
         other = self.g.open_pr("another", pr_body(None, 1, SIG_OC), "ticket/x", "main")
         self.g.raw_comment(other, ticket.format_comment(ticket.KW_APPROVED, "Head: bbbbbbb", SIG_OC))
-        self.assertNotIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=2)))
-        self.assertNotIn("Restart due", self.next_with(dict(PROJECT, restart_after_jobs=0)))
+        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, checkpoint_after_jobs=2)))
+        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, checkpoint_after_jobs=0)))
 
-    def test_duties_are_ordered_housekeeping_then_retro_then_restart(self):
-        project = dict(PROJECT, restart_after_jobs=1)
+    def test_duties_are_ordered_housekeeping_then_retro_then_checkpoint(self):
+        project = dict(PROJECT, checkpoint_after_jobs=1)
         self.plan()
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("shipped"))
         pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
@@ -1951,7 +1974,7 @@ class Duties(Sim):
         self.housekeep()
         self.assertTrue(self.next_with(project).startswith("Retro due"))
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("done"))
-        self.assertTrue(self.next_with(project).startswith("Restart due"))
+        self.assertTrue(self.next_with(project).startswith("Checkpoint due"))
 
 
 class SpecCloses(Sim):
@@ -2042,8 +2065,8 @@ class SpecCloses(Sim):
             with self.assertRaisesRegex(ticket.ContractError, "make them agree"):
                 self.cc("new", "--title", "Loose", "--file", self.file(body), "--parent", "1")
 
-    def test_restart_counts_a_report_on_a_spec_closed_since(self):
-        project = dict(PROJECT, restart_after_jobs=2)
+    def test_checkpoint_counts_a_report_on_a_spec_closed_since(self):
+        project = dict(PROJECT, checkpoint_after_jobs=2)
         self.ship()
         self.cc("new", "--title", "Next spec", "--file", self.file(SPEC))
         n = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
@@ -2053,10 +2076,10 @@ class SpecCloses(Sim):
         for h in ("aaaaaaa", "bbbbbbb"):
             self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, f"Head: {h}", SIG_CC))
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
-        self.assertIn("Restart due", self.last_output)
+        self.assertIn("Checkpoint due", self.last_output)
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("report on the closed spec"))
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
-        self.assertNotIn("Restart due", self.last_output)
+        self.assertNotIn("Checkpoint due", self.last_output)
 
     def test_next_still_names_housekeeping_then_retro_after_the_spec_closed(self):
         self.ship()
@@ -3382,6 +3405,33 @@ class DecisionDoorsAndReports(Sim):
         self.cc("review", str(pr), "approved", "--head", self.head_of(pr),
                 "--file", self.file("- Revert check: `git checkout origin/spec/1 -- src/` then tests → 2 failed (red)."))
         self.assertTrue(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
+
+    def test_an_approval_refuses_a_revert_check_that_proved_nothing(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.cc("review", str(pr), "start")
+        for line in ("Revert check: FAILED: verify passes with the change reverted",
+                     "Revert check: n/a (verify fails on the head: exit 2)",
+                     "Revert check: n/a (verify can't run with the change reverted: exit 127)"):
+            with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
+                self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+        for line in ("- **Revert check:** FAILED: verify passes with the change reverted",
+                     "Revert check: `FAILED: verify passes with the change reverted`",
+                     "1. _Revert check:_ n/a (verify can’t run with the change reverted: exit 127)",
+                     "* Revert check: `n/a (verify fails on the head: exit 2)`",
+                     "Revert check: git checkout origin/spec/1 -- src/; python3 -m unittest → still green",
+                     "> **Revert check:** `python3 -m unittest` → Still Green",
+                     "Revert check: verify passes with the change reverted",
+                     "Revert check: python3 -m unittest → passes",
+                     "Revert check: FAILED (verify exited 0)"):
+            with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
+                self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+        self.assertFalse(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
+        for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
+                     "- **Revert check:** `ticket.py revert-check 12` → 3 failed; the untouched tests still green",
+                     "Revert check: n/a (docs only; the other suites are still green)",
+                     "Revert check: verify fails with the change reverted (exit 1)"):
+            self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
 
     def test_only_the_orchestrator_may_record_the_owners_words(self):
         self.plan()

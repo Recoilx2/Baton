@@ -52,4 +52,4 @@ The caller files it: `docs/agents/steps/review.md` for a PR, `docs/agents/steps/
 - Every standard followed but the wrong thing built → **Standards pass, Spec fail.**
 - What the issue asked, but the project's conventions broken → **Spec pass, Standards fail.**
 - What was asked, in the right style, but re-implementing what exists or leaving dead code → **Standards and Spec pass, Fit fail.**
-- All three pass, but the tests still pass with the change reverted, or mock the very fault being fixed → **Proof fail.** `review approved` needs its `Revert check:` line.
+- All three pass, but the tests still pass with the change reverted, or mock the very fault being fixed → **Proof fail.** `review approved` needs its `Revert check:` line: `ticket.py revert-check <pr>` (or `--base <ref> --head <ref>`, git only) prints it.

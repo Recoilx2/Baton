@@ -30,6 +30,27 @@ def reviewer_allowed(ctx, pr: dict) -> bool:
     return author != me or (is_aggregate(pr["headRefName"]) and ctx.role() == "orchestrator")
 
 
+def plain_line(line: str) -> str:
+    """The line without a markdown list marker, emphasis or backticks."""
+    return re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s+", "", line))
+
+
+def revert_check_proved_nothing(line: str) -> bool:
+    """Does a `Revert check:` line say the check proved nothing? Judged on the result, not the whole line, after
+    markdown markers are stripped and either apostrophe is accepted: it starts FAILED, says verify failed on the
+    head or can't run, or says it passes with the change reverted; else the text after its last arrow must not
+    start with "still green" or "pass"."""
+    text = plain_line(line).replace("’", "'").strip().lower()
+    if not re.match(r"\W*revert check:", text):
+        return False
+    if re.match(r"\W*revert check:\s*failed", text) or any(
+            say in text for say in ("verify fails on the head", "verify can't run", "passes with the change reverted")):
+        return True
+    if "→" in text or "->" in text:
+        return bool(re.match(r"(still green|pass)", re.split(r"→|->", text)[-1].strip()))
+    return False
+
+
 def cmd_review(ctx, a):
     pr = ctx.pr(a.number)
     if pr["state"] != "OPEN":
@@ -57,10 +78,14 @@ def cmd_review(ctx, a):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
         body = read_file(a.file)
-        if not re.search(r"^\W*Revert check:\s*\S", body, re.M | re.I):
+        if not any(re.match(r"\W*Revert check:\s*\S", plain_line(l), re.I) for l in body.splitlines()):
             raise ContractError("The approval evidence needs a `Revert check:` line (bt-code-review, Proof): the "
                                 "new or changed tests run against the base's source files and fail, with the command "
                                 "and result; or `Revert check: n/a (<why: no tests, docs only>)`")
+        if any(revert_check_proved_nothing(line) for line in body.splitlines()):
+            raise ContractError("The `Revert check:` line says the check didn't prove the tests: FAILED, still green, or "
+                                "verify failing on the head or unable to run. Fix that (the tests must fail with the change reverted) "
+                                "and run `ticket.py revert-check` again before approving")
         if a.owner:
             ctx.need_role("orchestrator", "record the owner's words on a review")
             body = f"{body}\n\nOwner: \"{a.owner}\""

@@ -12,7 +12,7 @@ from .model import (
 )
 from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval
 from .github import report
-from .verify import passing_receipt, verify_for_merge, verify_hint, write_receipt
+from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .decisions import (
     close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under, unblock_dependants,
@@ -79,8 +79,10 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
     try:
         if not r.ok(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{base}"]):
             r.run(["git", "-C", str(wt), "merge", "--abort"], check=False)
-            raise ContractError(f"Merging '{base}' into '{head}' conflicts; send the ticket back so its "
-                                f"implementer merges it in: `ticket.py set <n> ready-for-agent --note ...`")
+            how = (f"merge origin/{base} into {head} in its worktree, fix the conflicts, verify, push, then get a fresh review"
+                   if is_aggregate(head) else
+                   "send the ticket back so its implementer merges it in: `ticket.py set <n> ready-for-agent --note ...`")
+            raise ContractError(f"Merging '{base}' into '{head}' conflicts; {how}")
         new = r.run(["git", "-C", str(wt), "rev-parse", "HEAD"]).strip()
         before, after = own_change_ids(r, wt, old, new, f"origin/{base}")
         if before != after:
@@ -118,6 +120,99 @@ def minor_sync(ctx, pr: dict) -> str:
         vers.append((int(m.group(1)), int(m.group(2))))
     (bM, bm), (hM, hm) = vers
     return f"{bM}.{bm} → {hM}.{hm}" if hM == bM and hm > bm else ""
+
+
+def open_integration_branches(ctx) -> list[str]:
+    """Every spec/* and batch/* branch that exists on origin."""
+    out = ctx.r.run(["git", "ls-remote", "--heads", "origin", "spec/*", "batch/*"])
+    names = [line.split("\trefs/heads/", 1)[1] for line in out.splitlines() if "\trefs/heads/" in line]
+    return sorted(n for n in names if n.startswith(("spec/", "batch/")))
+
+
+def merge_base_into_branch(ctx, b: str, base: str, pr: dict | None):
+    """Bring `base` into the remote branch `b`, one result line. A branch that heads an open PR goes through
+    `merge_base_in` and gets its `Base merged` note, so the PR's approval still covers the new head."""
+    r = ctx.r
+    code, _, err = r.run_result(["git", "fetch", "--quiet", "origin", base, b])
+    if code:
+        print(f"{b}: FAILED fetching ({err.strip()[-200:] or f'git exited {code}'}); nothing pushed. Merge {base} into it by hand")
+        return
+    if r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{b}"]):
+        print(f"{b}: already has {base}")
+        return
+    try:
+        if pr:
+            pr = dict(pr, headRefOid=r.run(["git", "rev-parse", f"origin/{b}"]).strip())
+            new, pid = merge_base_in(ctx, pr)
+            try:
+                ctx.comment("pr", pr["number"], KW_BASE_MERGED,
+                            f"From: {pr['headRefOid']}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
+            except (ContractError, OSError) as e:
+                print(f"{b}: merged {base} and PUSHED {new[:7]}, but the Base merged note wasn't posted "
+                      f"({' '.join(str(e).split())[-200:]}). PR #{pr['number']}'s approval needs that note and no "
+                      f"ticket.py command posts it: ask for a fresh review of the new head")
+                return
+            print(f"{b}: merged {base} and pushed; PR #{pr['number']}'s approval still holds (Base merged noted)")
+            return
+        with scratch_worktree(ctx, "main-into-" + b.replace("/", "-"), f"origin/{b}") as wt:
+            code, _, err = r.run_result(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{base}"])
+            if code:
+                conflicted = r.run(["git", "-C", str(wt), "diff", "--name-only", "--diff-filter=U"], check=False).strip()
+                r.run(["git", "-C", str(wt), "merge", "--abort"], check=False)
+                if not conflicted:
+                    print(f"{b}: FAILED merging {base} ({err.strip()[-300:] or f'git exited {code}'}); nothing pushed. "
+                          f"Merge origin/{base} into it by hand")
+                    return
+                print(f"{b}: CONFLICT merging {base}; nothing pushed. Resolve it: merge origin/{base} "
+                      f"into {b} in its worktree, fix the conflicts, verify, push")
+                return
+            r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)
+        print(f"{b}: merged {base} and pushed")
+    except ContractError as e:
+        word = "CONFLICT" if "conflicts" in str(e) else "FAILED"
+        print(f"{b}: {word} ({' '.join(str(e).split())[-300:]}); nothing pushed. Merge {base} into it by hand")
+
+
+def main_into_open_branches(ctx):
+    """After a setup PR lands: bring main into every open spec/* branch, then each batch/* branch gets its own
+    base (its PR's base, else its spec branch, which now has main), so no batch ends up with two merge-bases.
+    A branch that heads an open PR keeps its approval (see `merge_base_into_branch`). A conflict aborts that
+    branch (it is named for a human or agent to resolve) and the others carry on. One line per branch."""
+    r, main = ctx.r, ctx.main
+    if r.dry_run:
+        print(f"DRY-RUN: would merge origin/{main} into every open spec/* branch, then each batch/* branch's base, and push each")
+        return
+    try:
+        branches = open_integration_branches(ctx)
+    except ContractError as e:
+        print(f"{main} into open branches: FAILED, couldn't list the branches ({' '.join(str(e).split())[-300:]}); "
+              f"merge {main} into each spec/* and batch/* branch by hand")
+        return
+    if not branches:
+        print(f"{main} into open branches: no open spec/* or batch/* branches")
+        return
+    code, _, err = r.run_result(["git", "fetch", "--quiet", "origin", main, *branches])
+    if code:
+        print(f"{main} into open branches: FAILED, fetching from origin failed ({err.strip() or f'git exited {code}'}); "
+              f"merge {main} into each spec/* and batch/* branch by hand")
+        return
+    try:
+        prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                               ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                                "number,headRefName,headRefOid,baseRefName"])
+    except (ContractError, OSError, ValueError) as e:
+        print(f"{main} into open branches: FAILED, couldn't list the open PRs ({' '.join(str(e).split())[-300:]}); "
+              f"merge {main} into each spec/* and batch/* branch by hand")
+        return
+    by_head = {p["headRefName"]: p for p in prs}
+    specs = [b for b in branches if b.startswith("spec/")]
+    for b in specs + [b for b in branches if b.startswith("batch/")]:
+        pr = by_head.get(b)
+        base = pr["baseRefName"] if pr else main
+        if not pr and b.startswith("batch/"):
+            mine = [s for s in specs if s.startswith(f"spec/{b.split('/', 1)[1].split('-', 1)[0]}-")]
+            base = mine[0] if len(mine) == 1 else main
+        merge_base_into_branch(ctx, b, base, pr)
 
 
 def cmd_merge(ctx, a):
@@ -278,6 +373,8 @@ def cmd_merge(ctx, a):
         if spec and head.startswith("spec/"):
             close_spec_if_done(ctx, int(spec.group(1)), pr)
     print(note)
+    if head.startswith(SETUP_PREFIX):
+        main_into_open_branches(ctx)
     return 0
 
 
