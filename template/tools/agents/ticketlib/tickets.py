@@ -44,9 +44,12 @@ def cmd_new(ctx, a):
     parent = a.parent if a.parent is not None else parent_of(body)
     if parent is not None and not a.label and (ctx.issue(parent).get("state") or "").upper() == "CLOSED":
         small = ctx.project.get("small_fixes_spec")
+        has_small = isinstance(small, int) and not isinstance(small, bool)
         raise ContractError(f"#{parent} is closed; a new ticket can't be Part of it. " + (
-            f"File it under the Small fixes spec: --parent {small} and `Part of: #{small}`." if isinstance(small, int)
-            and not isinstance(small, bool) else "Reopen #%d or pick an open parent." % parent))
+            f"#{parent} is the Small fixes spec, which should never be closed: reopen it or ask the owner."
+            if has_small and small == parent else
+            f"File it under the Small fixes spec: --parent {small} and `Part of: #{small}`." if has_small
+            else "Reopen #%d or pick an open parent." % parent))
     url = file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
     if url and not a.label and ticket_type(body) != "spec":
         print(f"Next: `ticket.py check {url.rstrip('/').split('/')[-1]} --promote` to make it ready")

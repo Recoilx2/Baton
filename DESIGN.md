@@ -126,11 +126,15 @@ Decisions made while building (2026-11-13):
     the audit flagged `spec-closed-with-open-tickets`. `steps/ship.md` now files
     them `Part of` the Small fixes spec (or the shipped spec when there is
     none), and `ticket.py new` refuses a `--parent` or body `Part of` that is
-    closed, naming the Small fixes spec when project.json has one.
+    closed, naming the Small fixes spec when project.json has one (and saying to
+    reopen it when the closed parent is the Small fixes spec itself).
   - *Tidy removes detached worktrees.* Reviewers' scratch checkouts of a PR
     head are detached and piled up, because tidy skipped every one. It now
-    removes one whose HEAD commit is on an `origin/*` ref, with the same
-    leftovers rules as a branch worktree (a file it can't recreate keeps it).
+    removes one only when every commit in its HEAD reflog is on an `origin/*` ref
+    (tidy fetches with `--prune` first, so a deleted remote branch doesn't
+    count) and no rebase, merge, bisect, cherry-pick or revert is in progress,
+    with the same leftovers rules as a branch worktree (a file it can't
+    recreate keeps it).
   - *Fixes.* `setup.py survey` took the oldest bundled Claude Code binary; it
     uses `newest_match()` like `check` (#46). The gh shape probe's sandbox
     comment is signed and deleted after recording, so `next` no longer hands it

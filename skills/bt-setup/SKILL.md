@@ -30,7 +30,7 @@ models or roles, carry on with steps 2 and 4 to 6; otherwise stop here.
 If the harness refuses `survey`, `home.py` or `sync` in an OpenCode project set up before
 7.2, it lacks the ask rules. Give the owner these to run themselves, with the path
 filled in: `python3 tools/agents/setup.py survey` (update path), `python3 <the folder this SKILL.md is in>/home.py`, then
-`python3 tools/agents/setup.py sync --master <the path it prints>`. Ask the owner
+`python3 tools/agents/setup.py sync --master <the last line it prints>`. Ask the owner
 for the output (any line before the printed path, any MAJOR prompt),
 and carry on once they say it is done.
 Put these two rules in the `setup/sync-<version>` PR, after the broad shell
@@ -149,7 +149,7 @@ reset it names before the next call.
 
 - Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
   each headless role; it must pass. It checks the guard, signature, allowlist,
-  gh reads and guarded writes, logs and enabled extras. A FAILED line is no proof.
+  gh reads and guarded writes, logs and enabled extras. A FAILED line proves nothing.
 - Apply the labels with `python3 tools/agents/setup.py check --fix`. In a new
   repo, commit and push the first commit on `main` before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).

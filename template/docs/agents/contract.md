@@ -120,7 +120,7 @@ Allowed moves (anything else is refused):
 | Wait for verify | `job.py wait verify --max 9m` (repeat while it says "running") |
 | Relay (two-harness mode) | `relay.py start --as implementer#<n> [--detach] [--once] [--max-jobs N]`, `stop`, `status`, `log --tail N` (orchestrator only) |
 | Worktree | `ticket.py worktree <branch> [--create --base <branch>]` |
-| Tidy | `ticket.py tidy [--dry-run]` (removes worktrees of merged branches, never forced and never the current one, and only when nothing in them is lost: untracked and ignored files other than closed tickets' `.work/tickets/<n>/`, `.work/jobs/` and bytecode keep the worktree, and paid-run logs move to the main worktree first; `.work/tickets/<n>/` of closed tickets; receipts of commits no ref or worktree HEAD reaches; relay logs beyond the newest `keep_session_logs`; paid-run logs stay) |
+| Tidy | `ticket.py tidy [--dry-run]` (removes worktrees of merged branches, and detached ones whose every commit is on an `origin/*` ref, never forced and never the current one, and only when nothing in them is lost: untracked and ignored files other than closed tickets' `.work/tickets/<n>/`, `.work/jobs/` and bytecode keep the worktree, and paid-run logs move to the main worktree first; `.work/tickets/<n>/` of closed tickets; receipts of commits no ref or worktree HEAD reaches; relay logs beyond the newest `keep_session_logs`; paid-run logs stay) |
 
 Put `--dry-run` before the subcommand to print the `gh` calls instead of making
 them: `ticket.py --dry-run merge <pr>`.

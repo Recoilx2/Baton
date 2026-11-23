@@ -484,6 +484,42 @@ class Tidy(Sim):
         self.assertIn("worktrees: removed 1, skipped 0", self.tidy())
         self.assertFalse(path.exists())
 
+    def test_a_commit_made_in_a_detached_worktree_and_left_behind_keeps_it(self):
+        wt = self.detached("review-6", "main")
+        (wt / "fix.txt").write_text("only here\n")
+        run_git("add", "-A", cwd=wt)
+        run_git("commit", "-q", "-m", "work done in review", cwd=wt)
+        run_git("checkout", "-q", "--detach", "origin/main", cwd=wt)         # HEAD is pushed; the commit is in the reflog only
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+        self.assertIn("on no origin/* branch", out)
+
+    def test_a_detached_worktree_whose_remote_branch_was_deleted_stays(self):
+        run_git("checkout", "-q", "-b", "feat/gone", cwd=self.root)
+        (self.root / "g.txt").write_text("g\n")
+        run_git("add", "-A", cwd=self.root)
+        run_git("commit", "-q", "-m", "gone", cwd=self.root)
+        run_git("push", "-q", "-u", "origin", "feat/gone", cwd=self.root)
+        run_git("checkout", "-q", "main", cwd=self.root)
+        wt = self.detached("review-7", "feat/gone")
+        self.assertIn("would remove 1", self.tidy("--dry-run"), "while origin has the branch it is safe")
+        run_git("push", "-q", "origin", "--delete", "feat/gone", cwd=self.root)       # origin/feat/gone is stale until a pruning fetch
+        out = self.tidy()
+        self.assertTrue(wt.exists())
+        self.assertIn("worktrees: removed 0, skipped 1", out)
+
+    def test_a_detached_worktree_in_the_middle_of_something_stays(self):
+        for state in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+            with self.subTest(state):
+                wt = self.detached(f"busy-{state.lower()}", "main")
+                gitdir = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
+                (gitdir / state).mkdir() if state.startswith("rebase") else (gitdir / state).write_text("x\n")
+                out = self.tidy()
+                self.assertTrue(wt.exists())
+                self.assertIn(f"in the middle of {state}", out)
+                run_git("worktree", "remove", "--force", str(wt), cwd=self.root)
+
     def test_the_current_detached_worktree_is_never_removed(self):
         wt = self.detached("review-5", "main")
         out = self.tidy(root=wt)
@@ -2122,6 +2158,10 @@ class SpecCloses(Sim):
         project = dict(self.project, small_fixes_spec=7)
         with self.assertRaisesRegex(ticket.ContractError, r"#1 is closed.*--parent 7"):
             self.run_as(SIG_CC, "new", "--title", "Late", "--file", self.file(body), "--parent", "1", project=project)
+        project = dict(self.project, small_fixes_spec=1)
+        with self.assertRaisesRegex(ticket.ContractError, r"Small fixes spec, which should never be closed: reopen it") as e:
+            self.run_as(SIG_CC, "new", "--title", "Late", "--file", self.file(body), "--parent", "1", project=project)
+        self.assertNotIn("--parent 1", str(e.exception))
         self.assertEqual(len(self.g.items), before, "nothing was filed")
 
     def test_checkpoint_counts_a_report_on_a_spec_closed_since(self):
