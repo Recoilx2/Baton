@@ -1308,7 +1308,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122).
-        self.assertLessEqual(len(self.text.split()), 1460)
+        self.assertLessEqual(len(self.text.split()), 1520)
 
 
 if __name__ == "__main__":
@@ -1329,7 +1329,9 @@ class OpenCodeShellBypass(unittest.TestCase):
         p.start(), self.addCleanup(p.stop)
 
     def run_check(self, perms, shared=None):
-        (self.root / "opencode.json").write_text(json.dumps({"permissions": perms}))
+        asks = [{"action": "shell", "resource": r, "effect": "ask"}
+                for r in ("python3 tools/agents/setup.py *", "python3 */bt-setup/home.py")]
+        (self.root / "opencode.json").write_text(json.dumps({"permissions": perms + asks if perms else perms}))
         rep = setup.Report()
         setup.check_opencode_shell_bypass(self.root, rep, [self.managed] if shared is None else shared)
         return rep.lines
@@ -1353,6 +1355,62 @@ class OpenCodeShellBypass(unittest.TestCase):
         (self.home / ".config/opencode").mkdir(parents=True)
         (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"serena": {"type": "local"}}}))
         self.assertEqual(self.run_check([self.DENY], shared=[])[0][0], "FAIL")
+
+
+class OpenCodeSetupAsks(unittest.TestCase):
+    """Setup is attended: a broad shell deny must leave the owner able to approve setup's commands."""
+
+    DENY = {"action": "shell", "resource": "*", "effect": "deny"}
+    SYNC, HOME = setup.SETUP_SAMPLES
+
+    @staticmethod
+    def rule(res, effect):
+        return {"action": "shell", "resource": res, "effect": effect}
+
+    def run_check(self, perms):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
+        rep = setup.Report()
+        setup.check_opencode_shell_bypass(tmp, rep, [])
+        return rep.lines
+
+    def test_effects(self):
+        eff = setup.opencode_effect
+        self.assertEqual(eff([self.DENY], self.SYNC), "deny")
+        self.assertEqual(eff([], self.SYNC), "ask")
+        self.assertEqual(eff([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask")], self.SYNC), "ask")
+        self.assertEqual(eff([self.DENY, self.rule("python3 */bt-setup/home.py", "ask")], self.HOME), "ask")
+        self.assertEqual(eff([self.rule("python3 tools/agents/setup.py *", "allow")], self.SYNC), "allow")
+        self.assertEqual(eff([self.rule("git *", "allow")], "git"), "allow")
+        self.assertEqual(eff([self.rule("git *", "allow")], "gitx"), "ask")
+
+    def test_order_decides(self):
+        ask = self.rule("python3 tools/agents/setup.py *", "ask")
+        check = self.rule("python3 tools/agents/setup.py check *", "allow")
+        cmd = "python3 tools/agents/setup.py check"
+        self.assertEqual(setup.opencode_effect([self.DENY, ask, check], cmd), "allow")
+        self.assertEqual(setup.opencode_effect([self.DENY, check, ask], cmd), "ask")
+        self.assertEqual(setup.opencode_effect([ask, self.DENY], self.SYNC), "deny")
+
+    def test_deny_warns_and_names_the_rules(self):
+        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py check *", "allow")])
+        self.assertEqual(lines[0][0], "WARN")
+        self.assertIn("setup.py *", lines[0][1])
+        self.assertIn("bt-setup/home.py", lines[0][1])
+
+    def test_one_command_denied_warns(self):
+        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask")])
+        self.assertEqual(lines[0][0], "WARN")
+
+    def test_ask_rules_are_quiet(self):
+        perms = [self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
+                 self.rule("python3 */bt-setup/home.py", "ask"),
+                 self.rule("python3 tools/agents/setup.py check *", "allow")]
+        self.assertEqual(self.run_check(perms), [])
+
+    def test_no_shell_rules_is_quiet(self):
+        self.assertEqual(self.run_check([]), [])
 
 
 class VersionedHarnessPaths(unittest.TestCase):

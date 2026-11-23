@@ -285,6 +285,25 @@ def opencode_recorded(root: Path) -> bool:
     return bool(m and re.search(r"^\s*(?:[-*]\s*)?OpenCode\s*:\s*\S", m.group(1), re.M | re.I))
 
 
+def opencode_effect(rules: list[dict], command: str) -> str:
+    """OpenCode's effect for a shell command: `*` matches anything (`/` too), a pattern ending in ` *` also
+    matches the bare command, the last matching rule wins, and no match asks."""
+    effect = "ask"
+    for p in rules:
+        pat = str(p.get("resource", ""))
+        if p.get("action") != "shell":
+            continue
+        rx = "".join(".*" if c == "*" else re.escape(c) for c in pat)
+        if pat.endswith(" *"):
+            rx = "".join(".*" if c == "*" else re.escape(c) for c in pat[:-2]) + "(?: .*)?"
+        if re.fullmatch(rx, command, re.S):
+            effect = str(p.get("effect", "ask"))
+    return effect
+
+
+SETUP_SAMPLES = ["python3 tools/agents/setup.py sync --master /x", "python3 /home/u/.agents/skills/bt-setup/home.py"]
+
+
 OPENCODE_SHARED = [Path("/etc/opencode/opencode.json"), Path("/etc/opencode/opencode.jsonc")]
 
 
@@ -301,6 +320,11 @@ def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | No
     rules = [p for p in perms if isinstance(p, dict)]
     if not any(p.get("action") == "shell" and p.get("effect") == "deny" for p in rules):
         return
+    if any(opencode_effect(rules, c) == "deny" for c in SETUP_SAMPLES):
+        rep.warn('opencode.json "permissions" deny setup\'s commands, so the owner can\'t approve an update: add '
+                 '{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"} and '
+                 '{"action": "shell", "resource": "python3 */bt-setup/home.py", "effect": "ask"} after the broad deny, '
+                 "before the setup.py check allow (harnesses/opencode.md, Permission allowlist)")
     files = [proj] + (OPENCODE_SHARED if shared is None else shared) + [
         Path.home() / ".config/opencode/opencode.json", Path.home() / ".config/opencode/opencode.jsonc"]
     serena = False
