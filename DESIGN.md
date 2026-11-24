@@ -104,6 +104,12 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup PR leaves closed specs alone (2026-11-24, contract 7.5).** MINOR.
+  After a setup PR, main goes into a `spec/<n>-*` branch only while spec #n is
+  open, and into a `batch/*` branch only while its spec (its PR's `Part of`,
+  else the number in its name) is open. A skipped branch gets one line saying
+  its spec is closed. State is read with `ctx.issue`; an unreadable state counts
+  as open. Branch deletion is not part of this. Closes #49.
 - **Installed setup skill, signed setup PRs (2026-11-23, contract 7.4).** MINOR.
   - *A stale installed skill says so.* `npx skills add` copies `SKILL.md` and
     `home.py` once, so a release that changes `skills/bt-setup/` left the

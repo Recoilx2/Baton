@@ -173,8 +173,28 @@ def merge_base_into_branch(ctx, b: str, base: str, pr: dict | None):
         print(f"{b}: {word} ({' '.join(str(e).split())[-300:]}); nothing pushed. Merge {base} into it by hand")
 
 
+def closed_spec_of(ctx, b: str, pr: dict | None, seen: dict) -> int | None:
+    """The number of the closed spec a spec/* or batch/* branch belongs to, else None. A batch's spec is its
+    PR's `Part of`, else the number in its name. A spec whose state can't be read counts as open."""
+    n = None
+    if b.startswith("batch/") and pr:
+        m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr.get("body") or ""), re.M | re.I)
+        n = int(m.group(1)) if m else None
+    if n is None:
+        m = re.match(r"^(?:spec|batch)/(\d+)-", b)
+        n = int(m.group(1)) if m else None
+    if n is None:
+        return None
+    if n not in seen:
+        try:
+            seen[n] = str(ctx.issue(n).get("state", "")).upper() == "CLOSED"
+        except (ContractError, OSError, ValueError):
+            seen[n] = False
+    return n if seen[n] else None
+
+
 def main_into_open_branches(ctx):
-    """After a setup PR lands: bring main into every open spec/* branch, then each batch/* branch gets its own
+    """After a setup PR lands: bring main into every spec/* branch whose spec is open, then each batch/* branch gets its own
     base (its PR's base, else its spec branch, which now has main), so no batch ends up with two merge-bases.
     A branch that heads an open PR keeps its approval (see `merge_base_into_branch`). A conflict aborts that
     branch (it is named for a human or agent to resolve) and the others carry on. One line per branch."""
@@ -199,15 +219,20 @@ def main_into_open_branches(ctx):
     try:
         prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
                                ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
-                                "number,headRefName,headRefOid,baseRefName"])
+                                "number,headRefName,headRefOid,baseRefName,body"])
     except (ContractError, OSError, ValueError) as e:
         print(f"{main} into open branches: FAILED, couldn't list the open PRs ({' '.join(str(e).split())[-300:]}); "
               f"merge {main} into each spec/* and batch/* branch by hand")
         return
     by_head = {p["headRefName"]: p for p in prs}
     specs = [b for b in branches if b.startswith("spec/")]
+    closed: dict = {}
     for b in specs + [b for b in branches if b.startswith("batch/")]:
         pr = by_head.get(b)
+        n = closed_spec_of(ctx, b, pr, closed)
+        if n is not None:
+            print(f"{b}: skipped, spec #{n} is closed")
+            continue
         base = pr["baseRefName"] if pr else main
         if not pr and b.startswith("batch/"):
             mine = [s for s in specs if s.startswith(f"spec/{b.split('/', 1)[1].split('-', 1)[0]}-")]

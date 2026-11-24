@@ -327,7 +327,7 @@ MUTATIONS = [
     ("children_of counts numbers inside a title", TL + "model.py", r're.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)', r're.findall(r"#(\d+)", section)'),
     ("new accepts a parent its body doesn't name", TL + "tickets.py", "    if a.parent is not None and not a.label and parent_of(body) != a.parent:", "    if False:"),
     ("restart forgets Reports on closed specs", TL + "nextjob.py", "    reports += [c[\"createdAt\"] for i in closed_specs", "    reports += [c[\"createdAt\"] for i in []"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.4", "Contract-Version: 7.3"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.5", "Contract-Version: 7.4"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -714,6 +714,9 @@ MUTATIONS += [
     ("7.3 revert-check needs a PR", RVP, "    elif a.base and a.head:", "    elif False:"),
     ("7.3 revert-check local mode asks GitHub", RVP, "    if a.number is not None:", "    if True:"),
     ("7.3 branch merge pushes nothing", TL + "merge.py", 'r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{b}"], write=True)', "pass"),
+    ("7.5 a closed spec's branch is merged into anyway", TL + "merge.py", "    return n if seen[n] else None", "    return None"),
+    ("7.5 a batch's spec comes from its name only", TL + "merge.py", '    if b.startswith("batch/") and pr:', "    if False:"),
+    ("7.5 the skip line is not printed", TL + "merge.py", '            print(f"{b}: skipped, spec #{n} is closed")\n            continue', "            pass"),
     ("7.3 branch merge says nothing without branches", TL + "merge.py", '        print(f"{main} into open branches: no open spec/* or batch/* branches")', "        pass"),
     ("7.3 branch merge redoes a branch that has main", TL + "merge.py", 'if r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{b}"]):', "if False:"),
     ("7.3 checkpoint ignores the old setting name", TL + "nextjob.py", 'ctx.project.get("checkpoint_after_jobs", ctx.project.get("restart_after_jobs", 8))', 'ctx.project.get("checkpoint_after_jobs", 8)'),
