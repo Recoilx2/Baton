@@ -289,7 +289,7 @@ def cmd_lint_event(ctx, a):
     elif name == "pull_request":
         p = event["pull_request"]
         kind, num = "pr", p["number"]
-        problems += lint_pr(p.get("body") or "", (p.get("head") or {}).get("ref"))
+        problems += lint_pr(p.get("body") or "", (p.get("head") or {}).get("ref"), base=(p.get("base") or {}).get("ref"))
     report(problems, f"{kind} #{num}")
     if problems and a.act and num:
         text = format_comment("Contract check failed", "\n".join(f"- {p}" for p in problems), sig)

@@ -1095,7 +1095,7 @@ class AuditFindingsFixed(Sim):
         self.g.merge_in(SPEC_BRANCH, "main")
         ship = self.g.open_pr("x", pr_body(1, 1, SIG_CC), SPEC_BRANCH, "main")
         self.approve(ship)
-        with self.assertRaisesRegex(ticket.ContractError, "would close spec"):
+        with self.assertRaisesRegex(ticket.ContractError, "doesn.t match the contract"):
             self.cc("merge", str(ship), "--owner-go-ahead", "ok")
 
     def test_orchestrator_cannot_review_its_own_ticket_pr(self):
