@@ -104,6 +104,11 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
+  `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`
+  PR is judged on `Part of` and never asked for `Closes`. An explicit `--head`
+  wins; a detached HEAD or a git failure keeps the ticket-PR check. ship.md
+  step 4 names the lint command. Closes #27.
 - **Setup PR leaves closed specs alone (2026-11-24, contract 7.5).** MINOR.
   After a setup PR, main goes into a `spec/<n>-*` branch only while spec #n is
   open, and into a `batch/*` branch only while its spec (its PR's `Part of`,
