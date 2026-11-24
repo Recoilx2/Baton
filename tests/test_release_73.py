@@ -70,6 +70,8 @@ class RealRepo(unittest.TestCase):
         ctx.open_prs = []
         ctx.mirror_or_gh = lambda getter, args: ctx.open_prs
         ctx.comment = mock.Mock(return_value="")
+        ctx.closed_specs = set()
+        ctx.issue = lambda n: {"number": n, "state": "CLOSED" if n in ctx.closed_specs else "OPEN"}
         return ctx
 
     def pr(self, branch):
@@ -401,6 +403,56 @@ class MainIntoOpenBranches(RealRepo):
         lines = self.run_it()
         self.assertRegex(lines[0], r"(?s)^spec/1-a: FAILED \(.*\); nothing pushed")
         self.assertEqual(lines[1], "spec/2-b: merged main and pushed")
+
+    def test_a_closed_specs_branch_is_skipped_and_not_pushed_an_open_ones_is_merged(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.push_branch("spec/2-b", {"src/b.py": "B\n"})
+        self.advance_main()
+        before = git("rev-parse", "origin/spec/1-a", cwd=self.clone)
+        ctx = self.ctx()
+        ctx.closed_specs = {1}
+        lines = self.run_it(ctx)
+        self.assertEqual(lines, ["spec/1-a: skipped, spec #1 is closed", "spec/2-b: merged main and pushed"])
+        self.assertEqual(git("rev-parse", "origin/spec/1-a", cwd=self.clone), before)
+        self.assertFalse(self.remote_has_main("spec/1-a"))
+        self.assertTrue(self.remote_has_main("spec/2-b"))
+
+    def test_a_batch_under_a_closed_spec_is_skipped_by_name_or_by_its_prs_part_of(self):
+        self.push_branch("batch/1-a", {"src/a.py": "A\n"})
+        self.push_branch("batch/x", {"src/b.py": "B\n"})
+        self.push_branch("batch/2-c", {"src/c.py": "C\n"})
+        self.advance_main()
+        ctx = self.ctx()
+        ctx.closed_specs = {1, 7}
+        ctx.open_prs = [dict(self.pr("batch/x"), body="Part of #7\n")]
+        lines = self.run_it(ctx)
+        self.assertIn("batch/1-a: skipped, spec #1 is closed", lines)
+        self.assertIn("batch/x: skipped, spec #7 is closed", lines)
+        self.assertEqual(len(lines), 3)
+        self.assertFalse(self.remote_has_main("batch/1-a") or self.remote_has_main("batch/x"))
+        self.assertTrue(self.remote_has_main("batch/2-c"))
+
+    def test_a_spec_whose_state_cannot_be_read_counts_as_open(self):
+        self.push_branch("spec/1-a", {"src/a.py": "A\n"})
+        self.advance_main()
+        ctx = self.ctx()
+        ctx.issue = mock.Mock(side_effect=ticket.ContractError("gh failed"))
+        self.assertEqual(self.run_it(ctx), ["spec/1-a: merged main and pushed"])
+        self.assertTrue(self.remote_has_main("spec/1-a"))
+
+    def test_a_prs_part_of_beats_the_batch_name_both_ways(self):
+        self.push_branch("batch/1-a", {"src/a.py": "A\n"})
+        self.push_branch("batch/2-b", {"src/b.py": "B\n"})
+        self.advance_main()
+        ctx = self.ctx()
+        ctx.closed_specs = {2}
+        ctx.open_prs = [dict(self.pr("batch/1-a"), number=5, body="Part of #2\n"),
+                        dict(self.pr("batch/2-b"), number=6, body="Part of #1\n")]
+        lines = self.run_it(ctx)
+        self.assertEqual(lines[0], "batch/1-a: skipped, spec #2 is closed")
+        self.assertRegex(lines[1], r"^batch/2-b: merged main and pushed")
+        self.assertFalse(self.remote_has_main("batch/1-a"))
+        self.assertTrue(self.remote_has_main("batch/2-b"))
 
     def test_a_branch_that_already_has_main_is_left_alone(self):
         self.push_branch("spec/1-a", {"src/a.py": "A\n"})
