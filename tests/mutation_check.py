@@ -717,6 +717,8 @@ MUTATIONS += [
     ("7.5 a closed spec's branch is merged into anyway", TL + "merge.py", "    return n if seen[n] else None", "    return None"),
     ("7.5 a batch's spec comes from its name only", TL + "merge.py", '    if b.startswith("batch/") and pr:', "    if False:"),
     ("7.5 the skip line is not printed", TL + "merge.py", '            print(f"{b}: skipped, spec #{n} is closed")\n            continue', "            pass"),
+    ("7.5 an unreadable spec state counts as closed", TL + "merge.py", "            seen[n] = False", "            seen[n] = True"),
+    ("7.5 a PR's Part of is ignored for a batch", TL + "merge.py", "        n = int(m.group(1)) if m else None\n    if n is None:\n        m = re.match", "        n = None\n    if n is None:\n        m = re.match"),
     ("7.3 branch merge says nothing without branches", TL + "merge.py", '        print(f"{main} into open branches: no open spec/* or batch/* branches")', "        pass"),
     ("7.3 branch merge redoes a branch that has main", TL + "merge.py", 'if r.ok(["git", "merge-base", "--is-ancestor", f"origin/{base}", f"origin/{b}"]):', "if False:"),
     ("7.3 checkpoint ignores the old setting name", TL + "nextjob.py", 'ctx.project.get("checkpoint_after_jobs", ctx.project.get("restart_after_jobs", 8))', 'ctx.project.get("checkpoint_after_jobs", 8)'),
