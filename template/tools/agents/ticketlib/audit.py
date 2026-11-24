@@ -124,7 +124,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     if (head or "").startswith(SETUP_PREFIX):       # no ticket; merge gates checked by `merge` itself
         return out
     if pr.get("state", "").upper() == "OPEN" or merged:
-        problems = lint_pr(pr.get("body", ""), head)
+        problems = lint_pr(pr.get("body", ""), head, base=pr.get("baseRefName"))
         if problems:
             out.append(("pr-body", f"PR #{n}: " + "; ".join(problems[:2])))
     for r in closing_refs(pr.get("body", "")):

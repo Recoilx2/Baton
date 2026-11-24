@@ -3132,3 +3132,15 @@ class LintPrHead76(unittest.TestCase):
         git("checkout", "-q", "--detach", cwd=self.repo)
         self.assertEqual(self.lint("agg"), 1)
         self.assertEqual(self.lint("ticket"), 0)
+
+    def test_an_aggregate_body_with_a_closing_line_fails(self):
+        for head in ("spec/69-x", "batch/3-x"):
+            for kw in ("Closes", "fixes", "Resolves"):
+                with self.subTest(head=head, kw=kw):
+                    body = self.AGG.replace("Part of #10", f"Part of #10\n{kw} #12")
+                    self.assertTrue(any("only" in x for x in ticket.lint_pr(body, head)))
+        self.assertEqual(ticket.lint_pr(self.AGG, "spec/69-x"), [])
+        self.assertEqual(ticket.lint_pr(PR, "ticket/12-x"), [])
+
+    def test_a_spec_head_into_an_integration_branch_may_close_tickets(self):
+        self.assertEqual(ticket.lint_pr(PR, "spec/69-x", base="batch/3-x"), [])
