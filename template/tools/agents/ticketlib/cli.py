@@ -51,7 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("lint", help="check a draft body file offline")
     s.add_argument("kind", choices=["ticket", "pr", "handoff"]); s.add_argument("file")
-    s.add_argument("--head", help="for a PR: its head branch (spec/* and batch/* use 'Part of')")
+    s.add_argument("--head", help="for a PR: its head branch (spec/* and batch/* use 'Part of'); default: the current branch")
+    s.add_argument("--base", help="for a PR: its base branch (default: the project's main branch); "
+                   "a spec/* PR into a batch base may close its tickets")
     s.set_defaults(fn=cmd_lint)
 
     s = sub.add_parser("new", help="file a ticket from a body file (linted first)")

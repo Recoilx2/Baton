@@ -252,7 +252,7 @@ def cmd_merge(ctx, a):
     base, head = pr["baseRefName"], pr["headRefName"]
     files = pr_files(ctx, pr)
     if not done:
-        problems = lint_pr(pr["body"], head, files)
+        problems = lint_pr(pr["body"], head, files, base, ctx.main)
         if problems:
             report(problems, f"PR #{a.number}")
             raise ContractError("PR body doesn't match the contract")
