@@ -1098,6 +1098,19 @@ class AuditFindingsFixed(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "doesn.t match the contract"):
             self.cc("merge", str(ship), "--owner-go-ahead", "ok")
 
+    def test_merge_refuses_to_close_a_spec(self):
+        self.plan()
+        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        base = self.last_output.strip()
+        self.claim_and_pr(2)
+        self.g.commit(SPEC_BRANCH)
+        for head, into in ((self.branch_of(2), "main"), (SPEC_BRANCH, base)):
+            with self.subTest(head=head):
+                pr = self.g.open_pr("x", pr_body(1, 1), head, into)
+                self.approve(pr)
+                with self.assertRaisesRegex(ticket.ContractError, "would close spec"):
+                    self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+
     def test_orchestrator_cannot_review_its_own_ticket_pr(self):
         self.plan()
         self.cc("claim", "2")

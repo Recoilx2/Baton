@@ -404,11 +404,11 @@ def review_file_groups(ctx, files: list[str]) -> tuple[list[str], list[str]]:
 
 
 def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
-            base: str | None = "main") -> list[str]:
+            base: str | None = None, main: str = "main") -> list[str]:
     """PR body problems. A PR of one ticket must close it; an aggregate
     (spec/* or batch/* head) names its spec with 'Part of'. A manifest change
     lists its new dependencies, with registry URLs, under '## Dependencies'.
-    A spec or batch PR into main also carries no closing keyword: its tickets
+    A spec or batch PR into main (`base`, default `main`) also carries no closing keyword: its tickets
     already landed. Into an integration branch it may close them."""
     text = strip_comments(text or "")
     if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket, but still need a role signature last
@@ -420,7 +420,7 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
     if is_aggregate(head):
         if not re.search(r"^\s*Part of\s+#\d+", text, re.M | re.I):
             problems.append("An integration or batch PR needs 'Part of #<spec>'")
-        if base == "main" and re.search(r"^\s*(Closes|Fixes|Resolves)\s+#\d+", text, re.M | re.I):
+        if (base or main) == main and re.search(r"^\s*(Closes|Fixes|Resolves)\s+#\d+", text, re.M | re.I):
             problems.append("A spec or batch PR carries `Part of #<spec>` only; its tickets are already "
                             "landed, so `Closes` makes merge refuse")
     elif not re.search(r"^\s*Closes\s+#\d+", text, re.M | re.I):

@@ -3144,3 +3144,14 @@ class LintPrHead76(unittest.TestCase):
 
     def test_a_spec_head_into_an_integration_branch_may_close_tickets(self):
         self.assertEqual(ticket.lint_pr(PR, "spec/69-x", base="batch/3-x"), [])
+
+    def test_the_main_branch_may_have_another_name(self):
+        body = self.AGG.replace("Part of #10", "Part of #10\nCloses #12")
+        self.assertTrue(ticket.lint_pr(body, "spec/69-x", base="trunk", main="trunk"))
+        self.assertEqual(ticket.lint_pr(body, "spec/69-x", base="main", main="trunk"), [])
+
+    def test_the_cli_takes_a_base(self):
+        git("checkout", "-q", "-b", "spec/69-x", cwd=self.repo)
+        (self.repo / "closing.md").write_text(self.AGG.replace("Part of #10", "Part of #10\nCloses #12"))
+        self.assertEqual(self.lint("closing"), 1)
+        self.assertEqual(self.lint("closing", "--base", "batch/3-x"), 0)
