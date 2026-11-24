@@ -14,14 +14,24 @@ from .model import (
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
     label_problems, lint_handoff, lint_pr, lint_ticket, status_of, ticket_type, worktree_path,
 )
-from .github import file_ticket, read_file, report
+from .github import Runner, file_ticket, read_file, report
 from .claims import cmd_claim
+
+
+def current_branch() -> str | None:
+    """The cwd's branch, or None on a detached HEAD or when git can't say."""
+    try:
+        code, out, _ = Runner(Path.cwd()).run_result(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+    except OSError:
+        return None
+    branch = out.strip()
+    return branch if code == 0 and branch and branch != "HEAD" else None
 
 
 def cmd_lint(ctx, a):
     text = read_file(a.file)
     if a.kind == "pr":
-        problems = lint_pr(text, a.head)
+        problems = lint_pr(text, a.head if a.head is not None else current_branch())
     elif a.kind == "ticket":
         problems = lint_ticket(text, ctx.project.get("ticket_limits") if ctx else None)
     else:

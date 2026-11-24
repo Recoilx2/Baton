@@ -28,7 +28,9 @@
    (`docs/agents/domain.md` says where; `GLOSSARY.md` if it exists), in a few lines.
    It ends: "Want me to walk you through the code?"
 4. Open the PR to `main` with `Part of #<spec>` (never `Closes` a spec) and
-   Merge Danger filled in: can it be undone, and how far does it reach.
+   Merge Danger filled in: can it be undone, and how far does it reach. Lint the
+   body with `ticket.py lint pr <file> --head <spec branch>`; it carries
+   `Part of #<spec>` only.
 5. Post the final review on the PR: `ticket.py review <pr> start`, then
    `approved --head <sha> --file <review>` (the commit you read).
 6. Owner says go → `ticket.py merge <pr> --owner-go-ahead "<their words>"`.

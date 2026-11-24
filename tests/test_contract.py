@@ -3088,3 +3088,47 @@ class PaidRunApprovalWording(unittest.TestCase):
         for text in ("Not approved", "Approvedly yes", "No, I have not approved it"):
             with self.subTest(text=text):
                 self.assertIsNone(self.approved(text))
+
+
+class LintPrHead76(unittest.TestCase):
+    """7.6: `lint pr` without --head judges the PR by the current branch."""
+    AGG = PR.replace("Closes #12\n", "")
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo)
+        git("init", "-q", "-b", "main", cwd=self.repo)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x", cwd=self.repo)
+        self.files = {}
+        for name, text in (("agg", self.AGG), ("ticket", PR)):
+            (self.repo / f"{name}.md").write_text(text)
+
+    def lint(self, name, *extra):
+        err, cwd = io.StringIO(), os.getcwd()
+        os.chdir(self.repo)
+        try:
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                rc = ticket.main(["lint", "pr", str(self.repo / f"{name}.md"), *extra])
+        finally:
+            os.chdir(cwd)
+        return rc
+
+    def test_a_spec_branch_accepts_part_of_only(self):
+        git("checkout", "-q", "-b", "spec/69-x", cwd=self.repo)
+        self.assertEqual(self.lint("agg"), 0)
+
+    def test_a_ticket_branch_still_needs_closes(self):
+        git("checkout", "-q", "-b", "ticket/12-x", cwd=self.repo)
+        self.assertEqual(self.lint("agg"), 1)
+        self.assertEqual(self.lint("ticket"), 0)
+
+    def test_an_explicit_head_overrides_the_branch(self):
+        git("checkout", "-q", "-b", "spec/69-x", cwd=self.repo)
+        self.assertEqual(self.lint("agg", "--head", "ticket/12-x"), 1)
+        git("checkout", "-q", "-b", "ticket/12-x", cwd=self.repo)
+        self.assertEqual(self.lint("agg", "--head", "spec/69-x"), 0)
+
+    def test_a_detached_head_falls_back_to_a_ticket_pr(self):
+        git("checkout", "-q", "--detach", cwd=self.repo)
+        self.assertEqual(self.lint("agg"), 1)
+        self.assertEqual(self.lint("ticket"), 0)
