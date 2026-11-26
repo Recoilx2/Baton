@@ -1509,16 +1509,21 @@ def beyond_symlink(root: Path, rel: str) -> bool:
     return symlink_above(root, rel) is not None
 
 
-def escaping_link(root: Path, rel: str) -> Path | None:
-    """The symlinked folder above rel whose target is outside the repo, else None."""
-    link = symlink_above(root, rel)
-    if link is None:
-        return None
+def points_outside(root: Path, p: Path) -> bool:
     try:
-        link.resolve().relative_to(root.resolve())
-        return None
+        p.resolve().relative_to(root.resolve())
+        return False
     except ValueError:
+        return True
+
+
+def escaping_link(root: Path, rel: str) -> Path | None:
+    """A symlink on the way to rel (or rel itself) whose target is outside the repo, else None."""
+    link = symlink_above(root, rel)
+    if link is not None and points_outside(root, link):
         return link
+    f = root / rel
+    return f if f.is_symlink() and points_outside(root, f) else None
 
 
 KEEP_MARKER = "# Baton's files stay tracked; personal ones stay ignored (baton)"
@@ -1529,7 +1534,7 @@ def keep_tracked_block(dirs: list[str], nl: str = "\n") -> str:
     out = [KEEP_MARKER]
     for d in dirs:
         extra = f"!{d}/settings.json\n" if d == ".claude" else ""
-        out.append(f"{d}/*\n{extra}!{d}/skills/\n{d}/skills/*\n!{d}/skills/bt-*/\n!{d}/skills/LICENSE-mattpocock-skills")
+        out.append(f"{d}/*\n{extra}!{d}/skills\n{d}/skills/*\n!{d}/skills/bt-*/\n!{d}/skills/LICENSE-mattpocock-skills")
     return "\n".join(out).replace("\n", nl) + nl
 
 
@@ -1593,13 +1598,15 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
         if link is not None:
             escaped.setdefault(link, []).append(r)
     for link, files in escaped.items():
-        rep.fail(f"{len(files)} Baton files are behind the symlink {link.relative_to(root)}, which points to "
+        rep.fail(f"{len(files)} Baton files are reached through the symlink {link.relative_to(root)}, which points to "
                  f"{link.resolve()}, outside the repo, so git won't commit them; make it a real folder")
-    rels = [r for r in rels if not beyond_symlink(root, r)]
+    links = sorted({symlink_above(root, r).relative_to(root).as_posix() for r in rels
+                    if symlink_above(root, r) is not None and not escaping_link(root, r)})
+    rels = [r for r in rels if not beyond_symlink(root, r)] + links   # an in-repo link is itself a path git commits
     try:
         hits = ignored_files(root, rels)
         gi = root / ".gitignore"
-        earlier = hits and fix and KEEP_MARKER in (gi.read_text(errors="replace") if gi.exists() else "")
+        earlier = hits and KEEP_MARKER in (gi.read_text(errors="replace") if gi.exists() else "")
         dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)]
 
         def blocks(src, files):   # a rule --fix can't touch
@@ -1614,17 +1621,17 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
         return
     for (src, line, pat), files in hits.items():
         shown = ", ".join(files[:2]) + (f" and {len(files) - 2} more" if len(files) > 2 else "")
-        if not fix:
-            why = "run setup.py check --fix to add narrow exceptions"
-        elif Path(src).is_absolute() or Path(src).name != ".gitignore":
+        if Path(src).is_absolute() or Path(src).name != ".gitignore":
             why = (f"--fix only edits the project's .gitignore; the rule is in {rule_home(src, root)}: change it there, "
                    "or add Baton's exceptions to .gitignore by hand")
         elif not all(f.startswith((".claude/", ".agents/")) for f in files):
             why = f"--fix only handles .claude/ and .agents/; change that rule by hand in {rule_home(src, root)}"
-        elif blocked:
-            why = "--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with"
         elif earlier:
             why = f"the exceptions Baton added earlier don't un-ignore them; a rule that wins over them is in {rule_home(src, root)}"
+        elif blocked:
+            why = "--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with"
+        elif not fix:
+            why = "run setup.py check --fix to add narrow exceptions"
         else:
             why = (f"--fix would also change which other files under .claude/ or .agents/ are ignored, or can't "
                    f"un-ignore these; change that rule by hand in {rule_home(src, root)}")

@@ -52,7 +52,7 @@ the narrative below; keep its numbers and links.
 **Notifications:** <how the owner is notified, or "none">
 **Harnesses:** <each harness, its headless command, and its smoke-test result as recorded in project.md; what failed and what you did>
 **Extras:** <each extra enabled, for which roles, and its smoke-test result; "none" if none. Say if anything was installed globally (only with the owner's OK) or the Context7 key is unset>
-**Needs you:** <the owner merges the setup PR on GitHub; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
+**Needs you:** <the owner merges the setup PR on GitHub; with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
 **Next:** open a fresh interactive session as orchestrator: `AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>` (proved in step 4). This setup session ends here; don't continue as orchestrator in it.
 
 ## Filled example

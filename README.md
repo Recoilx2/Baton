@@ -14,19 +14,21 @@ questions that are yours.
   `origin` pointing at it.
 - `gh` installed and logged in (`gh auth status`) as an account with write
   access to that repo. Its token must read and write issues, pull requests and
-  contents. For CI it must also be able to push workflow files. A default
-  `gh auth login` token has the scopes `gist`, `read:org` and `repo`, so if you
-  want CI, add the `workflow` scope: `gh auth refresh -s workflow`
-  (`gh auth status` lists the scopes).
+  contents, and for pushes over HTTPS it needs the `workflow` scope, because
+  install ships a workflow file. A default `gh auth login` token has the scopes
+  `gist`, `read:org` and `repo`, so add it: `gh auth refresh -s workflow`
+  (`gh auth status` lists the scopes). Pushes over SSH don't need it.
 - `git push` to `origin` works from this machine.
 - Python 3 (standard library only). Setup installs it if it's missing, after
   asking.
 - If your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) can read it.
 
 Creating the repo, signing in and choosing GitHub settings are your job;
-`setup.py check` reports anything missing.
+`setup.py check` verifies the `gh` login, the `origin` remote, write permission,
+Issues, label creation and `git push --dry-run`; it doesn't check `user.name`,
+`user.email` or the `workflow` scope.
 
-**Route A: as a skill.** Get the skill once, then run it in each project.
+**Route A: as a skill** (needs Node, for `npx`). Get the skill once, then run it in each project.
 
 ```
 npx skills add Recoilx2/baton --skill bt-setup -g
