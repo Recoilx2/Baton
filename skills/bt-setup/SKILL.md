@@ -14,8 +14,7 @@ If the harness refuses a command, never change its permission rules or settings 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
-command. If it says this skill differs from Baton's, read and follow the SKILL.md it names instead. If `home.py` itself fails (local changes, wrong branch, no network),
-report that and stop.
+command. If it says this skill differs from Baton's, read and follow the SKILL.md it names instead. If `home.py` fails, report that and stop.
 
 If `docs/agents/.contract-manifest.json` already exists, this is an update:
 first run the project's own `python3 tools/agents/setup.py survey` (read-only; OpenCode's
@@ -24,15 +23,14 @@ the project needs is missing; keep its MISSING and WARN items for the report's *
 line. Then run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
 project and follow its output (a MAJOR update waits for the owner's answer;
 re-run with `--accept-major`). Put the result in a `setup/sync-<version>` PR,
-then do step 7's last two bullets. Then, if the owner asked to change tools,
-models or roles, carry on with steps 2 and 4 to 6; otherwise stop here.
+then do step 7's last two bullets. If the owner asked to change tools,
+models or roles, carry on with steps 2 and 4 to 6; otherwise stop.
 
 If the harness refuses `survey`, `home.py` or `sync` in an OpenCode project set up before
 7.2, it lacks the ask rules. Give the owner these to run themselves, with the path
 filled in: `python3 tools/agents/setup.py survey` (update path), `python3 <the folder this SKILL.md is in>/home.py`, then
 `python3 tools/agents/setup.py sync --master <the last line it prints>`. Ask the owner
-for the output (any line before the printed path, any MAJOR prompt),
-and carry on once they say it is done.
+for the output (any line before the printed path, any MAJOR prompt) and carry on once they say it is done.
 Put these two rules in the `setup/sync-<version>` PR, after the broad shell
 deny and before the `setup.py check *` allow:
 `{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"}` and
@@ -40,9 +38,7 @@ deny and before the `setup.py check *` allow:
 
 ## 1. Survey the machine
 
-Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` first. It is
-read-only: one `OK`, `MISSING` or `WARN` line per item, with the platform package
-manager's install hint. Ask before any machine-wide install. Keep the findings for the report's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
+Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` (read-only): one `OK`, `MISSING` or `WARN` line per item, with an install hint. Ask before any machine-wide install; keep the findings for the report's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
 remote exists; if not, stop and ask the owner.
 
 ## 2. Ask the owner one round of questions
@@ -60,7 +56,7 @@ Ask everything at once, each question with a recommended answer:
    It may be the same CLI as the orchestrator. Recommend one session unless
    they want parallel roles.
 4. **Roles:** for orchestrator, implementer and reviewer, which harness, model
-   and effort? Choose from the harnesses the owner already uses. Recommend a
+   and effort? Recommend a
    strong model for orchestrator and reviewer, and a capable coding model at
    high effort for the implementer. Put the reviewer on a different model from the
    implementer, a different family where available. `default` is fine where
@@ -84,7 +80,9 @@ the worktree folder, and runs the full check.
 
 If an existing repo lists MIGRATION files, don't overwrite them. Read
 `.work/migration.md`, map each file onto the contract, show the owner what would
-change, and file the move as a cleanup ticket breakdown.
+change, and file the move as a cleanup ticket breakdown; promote none until the setup PR merges.
+
+If the owner's main checkout is busy, set up in a worktree on `setup/baton` and add `--project <dir>` to each `setup.py` command.
 
 ## 4. Prove every harness in use
 
@@ -113,7 +111,7 @@ reset it names before the next call.
    never blanket auto-approve. For OpenCode, include the `ask` rules for setup's own commands
    (`harnesses/opencode.md`, Permission allowlist). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
-   tools/agents/setup.py check`, `git`, the verify command, `gh` (the guard decides which writes pass);
+   tools/agents/setup.py check`, `git`, the verify command, `gh`;
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
    project's language tooling and run command. An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that

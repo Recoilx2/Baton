@@ -165,6 +165,9 @@ def cmd_check(ctx, a):
 def cmd_block(ctx, a):
     """Add a native blocking edge after both issues exist: <n> is blocked by --by."""
     ctx.need_sig()
+    if ctx.r.run_result(["gh", "pr", "view", str(a.by), "--json", "number"])[0] == 0:
+        raise ContractError(f"#{a.by} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
+                            f"the ticket with `ticket.py set {a.number} needs-triage --note <why>`")
     ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
     # The Blocked by line is what the Touches clash check reads, so keep it in step.
     body = ctx.issue(a.number)["body"]

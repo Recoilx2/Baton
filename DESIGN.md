@@ -104,6 +104,21 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **First real-repo setup fixes (2026-11-25, contract 7.7).** MINOR.
+  `setup.py check` runs `git check-ignore` on every file Baton installs and
+  FAILs, grouped by the `.gitignore` line, for any that would not be committed
+  (a `.claude/*` rule dropped every skill and hook); `--fix` appends narrow
+  exceptions for `.claude/` and `.agents/` that keep personal skills ignored,
+  and `__pycache__/` joins the lines Baton writes. `check`, `smoke` and `ci`
+  take `--project`, and a worktree holding a contract manifest is used instead
+  of the main checkout, so setup can run on `setup/baton` while the owner's
+  checkout is busy; install makes the worktree folder from the main repo.
+  `ci --write` indents the verify command inside `run: |` and dedents
+  `--setup-step`. Every role reads `## Project-specific rules` at session
+  start. The orchestrator may move `ready-for-agent` to `needs-triage` with a
+  reason (the hold); `block --by <PR>` says a PR cannot block an issue and
+  names that route; migration cleanup tickets are not promoted before the
+  setup PR merges. Closes #52, #53, #54, #55, #56.
 - **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
   `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`
   PR is judged on `Part of` and never asked for `Closes`. An explicit `--head`
