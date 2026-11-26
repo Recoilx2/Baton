@@ -7,10 +7,24 @@ questions that are yours.
 
 ## Install
 
-You need `git`, Python 3 (standard library only), `gh` logged in
-(`gh auth status`), and a GitHub remote named `origin` on your project. If
-your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) must be able to
-read it.
+**Before you start (yours to set up).** Baton needs:
+
+- `git` installed, with `user.name` and `user.email` set.
+- A GitHub repo for the project with Issues turned on, cloned locally, with
+  `origin` pointing at it.
+- `gh` installed and logged in (`gh auth status`) as an account with write
+  access to that repo. Its token must read and write issues, pull requests and
+  contents. For CI it must also be able to push workflow files. A default
+  `gh auth login` token has the scopes `gist`, `read:org` and `repo`, so if you
+  want CI, add the `workflow` scope: `gh auth refresh -s workflow`
+  (`gh auth status` lists the scopes).
+- `git push` to `origin` works from this machine.
+- Python 3 (standard library only). Setup installs it if it's missing, after
+  asking.
+- If your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) can read it.
+
+Creating the repo, signing in and choosing GitHub settings are your job;
+`setup.py check` reports anything missing.
 
 **Route A: as a skill.** Get the skill once, then run it in each project.
 

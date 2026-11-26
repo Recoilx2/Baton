@@ -5,13 +5,15 @@ description: Set Baton up in a project, update it, or re-run setup when the harn
 
 # Baton setup
 
-Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
+Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. Report with `docs/agents/templates/report.md` after install.
 
-Setup runs as the orchestrator role. Set `AGENT_SIGNATURE=orchestrator`, or pass `--as orchestrator` to `ticket.py`.
+Setup runs as the orchestrator role. Sign as orchestrator, but don't act as one: set `AGENT_SIGNATURE=orchestrator`, or run `ticket.py --as orchestrator <command>`.
 
 If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. When `setup.py check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them, then runs or approves the refused command.
 
 ## Baton home
+
+If `python3 --version` fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3`, `dnf install python3`, or `winget install Python.Python.3` on Windows) and carry on.
 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
@@ -43,7 +45,7 @@ No manifest means a first setup: start at step 1.
 ## 1. Survey the machine
 
 Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` (read-only): one `OK`, `MISSING` or `WARN` line per item, with an install hint. Ask before any machine-wide install; keep the findings for the report's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
-remote exists; if not, stop and ask the owner.
+remote exists. If either fails, or a GitHub item in install's check does (write permission, issues enabled, push), stop and tell the owner exactly which is missing, pointing to the README's "Before you start" list; don't create repos, log in or change GitHub or git settings for them.
 
 ## 2. Ask the owner one round of questions
 
@@ -80,7 +82,7 @@ python3 <path-to-baton>/template/tools/agents/setup.py install \
 
 It copies the template, records the contract version and master commit in
 `docs/agents/.contract-manifest.json`, creates and gitignores `.work/`, creates
-the worktree folder, and runs the full check. Its FAILs and WARNs that later steps clear: labels and `small_fixes_spec` (step 6), the harness hook and guard unverified (steps 4 and 5), and "guard not active in this session", expected here (step 6's smoke test proves the guard; don't restart). Fix anything else first.
+the worktree folder, and runs the full check. Its FAILs and WARNs that later steps clear: labels and `small_fixes_spec` (step 6), the harness hook and guard unverified (steps 4 and 5), and "guard not active in this session", expected here (step 6's smoke test proves the guard; with no headless role, the report asks the owner to confirm the first orchestrator session's `check --quick` shows it OK; don't restart). Fix anything else first.
 
 If an existing repo lists MIGRATION files, don't overwrite them. Read
 `.work/migration.md`, map each file onto the contract, show the owner what would
@@ -120,7 +122,7 @@ reset it names before the next call.
    project's language tooling and run command. An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that
    list: deny that tool for every role, or leave the extra off, and prove the
-   denial in the smoke test.
+   denial by hand with a real run; quote it.
 8. **Signature:** how `AGENT_SIGNATURE` reaches the harness's shell, per session
    and per sub-agent. It is role-only: `AGENT_SIGNATURE=orchestrator`.
 9. **Logs:** where a headless run's output and session transcript go.
@@ -128,7 +130,7 @@ reset it names before the next call.
     the guard first on PATH and `AGENT_SIGNATURE=orchestrator`. This is the line
     the report ends with.
 
-For a headless role step 6 smoke-tests, still find how facts 6 to 9 are done, but prove them by its smoke PASS lines (`guard on path`, `git guard on path`, `guarded write refused`, `git write refused`, `allowlist allows ticket.py`, `allowlist refuses outside commands`, `signature set`, `log location`): mark them `[verified: smoke]` and quote those lines in its Model proof. Prove by hand what smoke doesn't run: the rest of the allowlist, the session transcript location, a sub-agent's signature, and fact 10.
+For a headless role step 6 smoke-tests, still find how facts 6 to 8 are done, but mark them `[pending smoke]`: step 6 proves them by that role's smoke OK lines (`guard on path`, `git guard on path`, `guarded write refused`, `git write refused`, `allowlist allows ticket.py`, `allowlist refuses outside commands`, `signature set`). Prove by hand what smoke doesn't run: the rest of the allowlist, logs (fact 9), a sub-agent's signature, and fact 10.
 
 ## 5. Record the results
 
@@ -152,8 +154,7 @@ For a headless role step 6 smoke-tests, still find how facts 6 to 9 are done, bu
 ## 6. Smoke-test, then finish the install
 
 - Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
-  each headless role; it must pass. It checks the guard, signature, allowlist,
-  gh reads and guarded writes, logs and enabled extras. A FAILED line proves nothing.
+  each headless role; it must pass. A FAILED line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke fails they stay `[unverified]`.
 - Apply the labels with `python3 tools/agents/setup.py check --fix`. In a new
   repo, commit and push the first commit on `main` before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).
@@ -165,9 +166,9 @@ For a headless role step 6 smoke-tests, still find how facts 6 to 9 are done, bu
 - If the project has no CI, offer CI to the owner (recommended): a minimal
   `pull_request` workflow runs verify on every PR, an independent proof. If they accept, run
   `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
-  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below).
-- Commit: in a brand-new repo, after the first push to `main`, everything else (`project.json` with `small_fixes_spec`, extras config, the CI workflow) goes in one `setup/small-fixes` PR in
-  this same session, before the report. An existing repo gets a `setup/baton`
+  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below). If pushing it is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` and stop for this step; don't run it yourself.
+- Commit: a repo with no `main` on origin yet is brand new (the pre-push hook allows creating `main` only then); in one, after the first push to `main`, everything else (`project.json` with `small_fixes_spec`, extras config, the CI workflow) goes in one `setup/small-fixes` PR in
+  this same session, before the report. Any other repo, even one with just a README, gets a `setup/baton`
   branch and a PR from `docs/agents/templates/setup-pr.md`. The owner merges
   it; the contract applies once merged.
 - Check each setup PR body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, and end it with `— orchestrator` as the last line,

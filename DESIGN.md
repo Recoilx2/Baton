@@ -138,7 +138,7 @@ Decisions made while building (2026-11-13):
   findings later steps clear, that a new repo's follow-ups go in one
   `setup/small-fixes` PR, that the busy-checkout worktree starts from origin's
   default branch, and that a headless role's guard, allowlist, signature and
-  log facts are proved by its smoke PASS lines (cap 1890 words). Closes #52, #53, #54, #55, #56.
+  facts (not logs) are marked pending smoke and proved by its smoke OK lines, written into the Model proof after the run; a symlink out of the repo FAILs the ignore check, and `--fix` names each rule's own cause (cap 2060 words). GitHub and git are the owner's prerequisites (README "Before you start"; step 1 stops and names what is missing, and never signs in or creates a repo); setup installs a missing Python after asking, and gives the owner the `workflow` scope command if a workflow push is refused. Closes #52, #53, #54, #55, #56.
 - **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
   `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`
   PR is judged on `Part of` and never asked for `Closes`. An explicit `--head`

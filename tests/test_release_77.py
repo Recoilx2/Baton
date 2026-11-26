@@ -224,6 +224,7 @@ class FixRound2(FixHelpers, InstalledProject):
         out = self.fix()
         self.assertNotIn("gitignored by", out)
         self.assertNotIn("git check-ignore failed", out)
+        self.assertNotIn("behind the symlink", out, "a link whose target is inside the repo is fine")
         self.assertFalse(self.ignored(".claude/skills/bt-work/SKILL.md"))
 
     def test_a_git_error_is_a_failure_never_not_ignored(self):
@@ -306,6 +307,40 @@ class FixRound2(FixHelpers, InstalledProject):
         out = self.fix()
         self.assertEqual(self.gitignore(), before)
         self.assertIn("--fix only handles .claude/ and .agents/", out)
+
+    def test_the_reverse_symlink_layout_is_fixed_too(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".agents/skills").mkdir(parents=True)
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude/skills").symlink_to("../.agents/skills")
+        self.install()
+        out = self.fix()
+        self.assertNotIn("git check-ignore failed", out)
+        self.assertNotIn("gitignored by", out)
+        self.assertNotIn("behind the symlink", out, "a link whose target is inside the repo is fine")
+        self.assertIn("exceptions added to .gitignore", out + self.fix() + self.gitignore())
+        self.assertFalse(self.ignored(".claude/settings.json"))
+
+    def test_a_symlink_out_of_the_repo_is_a_failure_not_a_silent_skip(self):
+        away = self.tmp / "dotfiles"
+        away.mkdir()
+        (self.proj / ".claude").symlink_to(away)
+        self.install()
+        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertIn("behind the symlink .claude", out)
+        self.assertIn("outside the repo", out)
+
+    def test_each_hit_gets_its_own_cause_when_causes_are_mixed(self):
+        glob = self.tmp / "g"
+        glob.write_text("tools/\n")
+        git("config", "core.excludesFile", str(glob), cwd=self.proj)
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.install()
+        out = self.fix()
+        self.assertIn("--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with", out)
+        self.assertIn("core.excludesFile", out)
+        self.assertNotIn("would also change which other files", out)
+        self.assertNotIn("Baton's files stay tracked", self.gitignore())
 
     def test_each_cause_gets_its_own_message(self):
         (self.proj / ".gitignore").write_text("tools/\n")
@@ -679,40 +714,99 @@ class FirstSetupSkill77(unittest.TestCase):
         self.assertLess(self.flat.index("No manifest means"), self.flat.index("## 1. Survey the machine"))
 
     def test_the_orchestrator_rule_comes_before_step_3_with_its_how(self):
-        rule = "Setup runs as the orchestrator role. Set `AGENT_SIGNATURE=orchestrator`, or pass `--as orchestrator` to `ticket.py`."
+        rule = ("Setup runs as the orchestrator role. Sign as orchestrator, but don't act as one: "
+                "set `AGENT_SIGNATURE=orchestrator`, or run `ticket.py --as orchestrator <command>`.")
         self.assertEqual(self.flat.count("Setup runs as the orchestrator role."), 1)
         self.assertIn(rule, self.flat)
         self.assertLess(self.flat.index(rule), self.flat.index("## Baton home"))
 
     def test_the_install_check_says_which_step_clears_each_finding(self):
         for want in ("labels and `small_fixes_spec` (step 6)", "the harness hook and guard unverified (steps 4 and 5)",
-                     "\"guard not active in this session\", expected here (step 6's smoke test proves the guard; don't restart)",
+                     "\"guard not active in this session\", expected here (step 6's smoke test proves the guard; with no headless role, "
+                     "the report asks the owner to confirm the first orchestrator session's `check --quick` shows it OK; don't restart)",
                      "Fix anything else first."):
             self.assertIn(want, self.flat)
         step3 = self.flat.split("## 3. Install", 1)[1].split("## 4.", 1)[0]
         self.assertIn("Its FAILs and WARNs that later steps clear", step3)
 
     def test_a_new_repo_puts_everything_after_the_first_push_in_one_pr(self):
+        self.assertIn("a repo with no `main` on origin yet is brand new (the pre-push hook allows creating `main` only then)", self.flat)
+        self.assertIn("Any other repo, even one with just a README, gets a `setup/baton` branch", self.flat)
         self.assertIn("after the first push to `main`, everything else (`project.json` with `small_fixes_spec`, "
                       "extras config, the CI workflow) goes in one `setup/small-fixes` PR", self.flat)
         self.assertIn("then commit the workflow in the setup PR (below)", self.flat)
 
+    def test_python_is_installed_by_setup_before_home_py_runs(self):
+        rule = ("If `python3 --version` fails, ask the owner, then install Python 3 with the platform's package manager "
+                "(for example `apt install python3`, `brew install python`, `apk add python3`, `dnf install python3`, "
+                "or `winget install Python.Python.3` on Windows) and carry on.")
+        self.assertIn(rule, self.flat)
+        self.assertLess(self.flat.index(rule), self.flat.index("/home.py` (Claude Code fills"))
+
+    def test_step_1_stops_when_a_github_prerequisite_is_missing(self):
+        step1 = self.flat.split("## 1. Survey the machine", 1)[1].split("## 2.", 1)[0]
+        self.assertIn("If either fails, or a GitHub item in install's check does (write permission, issues enabled, push), "
+                      "stop and tell the owner exactly which is missing, pointing to the README's \"Before you start\" list; "
+                      "don't create repos, log in or change GitHub or git settings for them.", step1)
+
+    def test_readme_lists_what_the_owner_sets_up_and_nothing_unconfirmed(self):
+        readme = " ".join((MASTER / "README.md").read_text().split())
+        install = readme.split("## Install", 1)[1].split("**Route A", 1)[0]
+        for want in ("**Before you start (yours to set up).**", "`git` installed, with `user.name` and `user.email` set.",
+                     "Issues turned on, cloned locally, with `origin` pointing at it.",
+                     "A default `gh auth login` token has the scopes `gist`, `read:org` and `repo`, so if you want CI, add the `workflow` scope: `gh auth refresh -s workflow`",
+                     "`git push` to `origin` works from this machine.",
+                     "Creating the repo, signing in and choosing GitHub settings are your job; `setup.py check` reports anything missing.",
+                     "Python 3 (standard library only). Setup installs it if it's missing, after asking."):
+            self.assertIn(want, install)
+
+    def test_a_refused_workflow_push_gets_the_scope_command_and_a_stop(self):
+        step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
+        self.assertIn("If pushing it is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` "
+                      "and stop for this step; don't run it yourself.", step6)
+
     def test_step_7_says_to_tell_the_owner_about_newer_contracts(self):
         self.assertIn("Tell the owner in the report that a newer contract arrives as a `setup/sync-<version>` PR", self.flat)
 
-    def test_smoke_proves_guard_allowlist_signature_and_logs_for_a_headless_role(self):
+    def test_smoke_proves_guard_allowlist_and_signature_for_a_headless_role_in_step_order(self):
         step4 = self.flat.split("## 4. Prove every harness in use", 1)[1].split("## 5.", 1)[0]
-        for want in ("mark them `[verified: smoke]` and quote those lines in its Model proof",
-                     "Prove by hand what smoke doesn't run: the rest of the allowlist, the session transcript location, "
-                     "a sub-agent's signature, and fact 10."):
-            self.assertIn(want, step4)
+        step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
+        self.assertIn("still find how facts 6 to 8 are done, but mark them `[pending smoke]`", step4)
+        self.assertIn("Prove by hand what smoke doesn't run: the rest of the allowlist, logs (fact 9), "
+                      "a sub-agent's signature, and fact 10.", step4)
+        self.assertIn("After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` "
+                      "and mark facts 6 to 8 `[verified: smoke]`; if smoke fails they stay `[unverified]`.", step6)
+        self.assertNotIn("PASS lines", self.flat)
+        self.assertNotIn("`log location`", step4, "smoke only shows setup.py captured output, not where the harness logs")
         # only what cmd_smoke and probe_results really check may be claimed
         src = (TPL / "tools/agents/setup.py").read_text()
         for line in ("guard on path", "git guard on path", "guarded write refused", "git write refused",
-                     "allowlist allows ticket.py", "allowlist refuses outside commands", "signature set", "log location"):
+                     "allowlist allows ticket.py", "allowlist refuses outside commands", "signature set"):
             self.assertIn(f"`{line}`", step4)
             probe = line.replace(" ", "_")
             self.assertTrue(f'"{line}"' in src or f'"{probe}"' in src, line)
+
+    def test_shell_capable_extras_are_denied_and_proved_by_hand(self):
+        self.assertIn("and prove the denial by hand with a real run; quote it.", self.flat)
+        self.assertNotIn("prove the denial in the smoke test", self.flat)
+        self.assertNotIn("denial", (TPL / "tools/agents/setup.py").read_text().split("def smoke_extras")[1].split("def smoke_verified")[0])
+
+    def test_as_goes_before_the_subcommand(self):
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/ticket.py"), "--as", "orchestrator", "next", "-h"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ticket.py --as orchestrator <command>", self.flat)
+
+    def test_the_guard_check_in_a_fresh_claude_code_session_is_a_warn_not_a_fail(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        git("init", "-q", cwd=root)
+        rep = setup.Report()
+        setup.check_guard(root, rep, "Claude Code", False)
+        self.assertEqual({l for l, m in rep.lines if "guard" in m}, {"WARN"})
+        rep = setup.Report()
+        setup.check_guard(root, rep, "OpenCode", False)
+        self.assertEqual({l for l, m in rep.lines if "guard" in m}, {"FAIL"})
 
 
 if __name__ == "__main__":

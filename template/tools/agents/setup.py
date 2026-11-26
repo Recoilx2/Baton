@@ -1494,14 +1494,31 @@ def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[t
     return out
 
 
-def beyond_symlink(root: Path, rel: str) -> bool:
-    """Is rel reached through a symlinked folder? git never tracks such paths; their target is checked."""
+def symlink_above(root: Path, rel: str) -> Path | None:
+    """The first symlinked folder rel is reached through, or None. git never tracks paths behind one."""
     p = root
     for part in Path(rel).parts[:-1]:
         p = p / part
         if p.is_symlink():
-            return True
-    return False
+            return p
+    return None
+
+
+def beyond_symlink(root: Path, rel: str) -> bool:
+    """Is rel reached through a symlink? (Its target is checked on its own, if the target is in the repo.)"""
+    return symlink_above(root, rel) is not None
+
+
+def escaping_link(root: Path, rel: str) -> Path | None:
+    """The symlinked folder above rel whose target is outside the repo, else None."""
+    link = symlink_above(root, rel)
+    if link is None:
+        return None
+    try:
+        link.resolve().relative_to(root.resolve())
+        return None
+    except ValueError:
+        return link
 
 
 KEEP_MARKER = "# Baton's files stay tracked; personal ones stay ignored (baton)"
@@ -1533,7 +1550,7 @@ def personal_probes(root: Path, dirs: list[str], baton: set[str]) -> list[str]:
     out = []
     for d in dirs:
         out += [f"{d}/{x}" for x in ("commands/x.md", "rules/x.md", "agents/x.md", "settings.local.json",
-                                     "worktrees/x/x", "skills/personal/SKILL.md")]
+                                     "worktrees/x/x", "skills/personal/SKILL.md") if not beyond_symlink(root, f"{d}/{x}")]
         for f in sorted((root / d).rglob("*"))[:2000]:
             rel = f.relative_to(root).as_posix()
             if f.is_file() and rel not in baton and not beyond_symlink(root, rel):
@@ -1569,14 +1586,27 @@ def try_keep_tracked(root: Path, rels: list[str], dirs: list[str]) -> bool:
 def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them."""
     rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json"})
-    rels = [r for r in rels if (root / r).is_file() and not beyond_symlink(root, r)]
+    rels = [r for r in rels if (root / r).is_file()]
+    escaped = {}
+    for r in rels:
+        link = escaping_link(root, r)
+        if link is not None:
+            escaped.setdefault(link, []).append(r)
+    for link, files in escaped.items():
+        rep.fail(f"{len(files)} Baton files are behind the symlink {link.relative_to(root)}, which points to "
+                 f"{link.resolve()}, outside the repo, so git won't commit them; make it a real folder")
+    rels = [r for r in rels if not beyond_symlink(root, r)]
     try:
         hits = ignored_files(root, rels)
         gi = root / ".gitignore"
         earlier = hits and fix and KEEP_MARKER in (gi.read_text(errors="replace") if gi.exists() else "")
         dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)]
-        committed = all(not Path(src).is_absolute() and Path(src).name == ".gitignore" for src, _, _ in hits)
-        if hits and fix and not earlier and dirs and committed and try_keep_tracked(root, rels, dirs):
+
+        def blocks(src, files):   # a rule --fix can't touch
+            return Path(src).is_absolute() or Path(src).name != ".gitignore" or \
+                not all(f.startswith((".claude/", ".agents/")) for f in files)
+        blocked = any(blocks(src, files) for (src, _, _), files in hits.items())
+        if hits and fix and not earlier and dirs and not blocked and try_keep_tracked(root, rels, dirs):
             rep.fixed(f"{', '.join(d + '/' for d in dirs)} exceptions added to .gitignore so Baton's files are tracked")
             hits = ignored_files(root, rels)
     except GitError as e:
@@ -1591,13 +1621,15 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
                    "or add Baton's exceptions to .gitignore by hand")
         elif not all(f.startswith((".claude/", ".agents/")) for f in files):
             why = f"--fix only handles .claude/ and .agents/; change that rule by hand in {rule_home(src, root)}"
+        elif blocked:
+            why = "--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with"
         elif earlier:
             why = f"the exceptions Baton added earlier don't un-ignore them; a rule that wins over them is in {rule_home(src, root)}"
         else:
             why = (f"--fix would also change which other files under .claude/ or .agents/ are ignored, or can't "
                    f"un-ignore these; change that rule by hand in {rule_home(src, root)}")
         rep.fail(f"{len(files)} Baton files are gitignored by {src}:{line} `{pat}` ({shown}), so they won't be committed; {why}")
-    if not hits:
+    if not hits and not escaped:
         rep.ok(f"{len(rels)} Baton files aren't gitignored")
 
 
