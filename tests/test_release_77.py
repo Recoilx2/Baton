@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, MASTER, SIG_CC, SIG_OC, SLICE, TPL, setup, ticket  # noqa: E402
@@ -114,8 +115,7 @@ class GitignoredFiles52(InstalledProject):
         self.assertIn("__pycache__/", (self.proj / ".gitignore").read_text().splitlines())
 
 
-class FixSafety52(InstalledProject):
-    """--fix only ever makes Baton's files tracked; it never hides another path, and never repeats itself."""
+class FixHelpers:
 
     def fix(self):
         return self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
@@ -133,6 +133,9 @@ class FixSafety52(InstalledProject):
         self.assertIn("gitignored by", out)
         self.assertIn(where, out)
         self.assertNotIn("Baton's files stay tracked", self.gitignore(), "nothing is written when it can't work")
+
+class FixSafety52(FixHelpers, InstalledProject):
+    """--fix only ever makes Baton's files tracked; it never hides another path, and never repeats itself."""
 
     def test_a_fixable_rule_gets_one_block_however_often_fix_runs(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
@@ -204,8 +207,122 @@ class FixSafety52(InstalledProject):
         self.install()
         before = self.gitignore()
         out = self.fix()
-        self.assertIn("exceptions Baton added to .gitignore earlier don't un-ignore", out)
+        self.assertIn("the exceptions Baton added earlier don't un-ignore them", out)
         self.assertEqual(self.gitignore(), before)
+
+
+class FixRound2(FixHelpers, InstalledProject):
+    def test_a_symlinked_skills_folder_is_checked_through_its_target(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".claude/skills").mkdir(parents=True)
+        (self.proj / ".agents").mkdir()
+        (self.proj / ".agents/skills").symlink_to("../.claude/skills")
+        self.install()
+        check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertIn("gitignored by .gitignore:1 `.claude/*`", check)
+        self.assertNotIn("git check-ignore failed", check)
+        out = self.fix()
+        self.assertNotIn("gitignored by", out)
+        self.assertNotIn("git check-ignore failed", out)
+        self.assertFalse(self.ignored(".claude/skills/bt-work/SKILL.md"))
+
+    def test_a_git_error_is_a_failure_never_not_ignored(self):
+        root = self.tmp / "r"
+        (root / "docs/agents").mkdir(parents=True)
+        (root / "docs/agents/project.json").write_text("{}")
+        bad = subprocess.CompletedProcess([], 128, "", "fatal: pathspec is beyond a symbolic link")
+        with mock.patch.object(setup.subprocess, "run", return_value=bad):
+            with self.assertRaises(setup.GitError):
+                setup.ignored_files(root, ["docs/agents/project.json"])
+            rep = setup.Report()
+            setup.check_tracked(root, rep, {"files": {}}, fix=True)
+        self.assertEqual([l for l, _ in rep.lines], ["FAIL"])
+        self.assertIn("beyond a symbolic link", rep.lines[0][1])
+
+    def test_the_block_unignores_only_what_baton_installs(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".claude/agents").mkdir(parents=True)
+        (self.proj / ".claude/agents/personal.md").write_text("mine\n")
+        self.install()
+        self.fix()
+        self.assertNotIn("!.claude/agents/", self.gitignore())
+        for rel in (".claude/agents/personal.md", ".claude/agents/other.md", ".claude/skills/mine/SKILL.md"):
+            self.assertTrue(self.ignored(rel), rel)
+        self.assertFalse(self.ignored(".claude/skills/bt-work/SKILL.md"))
+
+    def test_a_block_that_would_free_a_personal_file_is_refused(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".claude/skills/bt-mine").mkdir(parents=True)
+        (self.proj / ".claude/skills/bt-mine/SKILL.md").write_text("mine\n")
+        self.install()
+        before = self.gitignore()
+        out = self.fix()
+        self.assertEqual(self.gitignore(), before)
+        self.assertIn("would also change which other files", out)
+        self.assertTrue(self.ignored(".claude/skills/bt-mine/SKILL.md"))
+
+    def test_crlf_gitignore_keeps_its_line_endings_on_success_and_refusal(self):
+        raw = b"node_modules/\r\n.claude/*\r\n"
+        (self.proj / ".gitignore").write_bytes(raw)
+        self.install()
+        mid = (self.proj / ".gitignore").read_bytes()
+        self.fix()
+        text = (self.proj / ".gitignore").read_bytes()
+        self.assertTrue(text.startswith(mid))
+        self.assertGreater(text.count(b"\r\n"), mid.count(b"\r\n"))
+        added = text[len(mid):]
+        self.assertEqual(added.count(b"\n"), added.count(b"\r\n"), "no bare LF was written")
+        shutil.rmtree(self.proj)
+        self.proj.mkdir()
+        git("init", "-q", "-b", "main", cwd=self.proj)
+        git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
+        (self.proj / ".gitignore").write_bytes(b"node_modules/\r\n.claude/\r\n")
+        self.install()
+        mid = (self.proj / ".gitignore").read_bytes()
+        self.fix()
+        self.assertEqual((self.proj / ".gitignore").read_bytes(), mid)
+
+    def test_an_error_during_the_trial_leaves_gitignore_as_it_was(self):
+        (self.proj / ".gitignore").write_bytes(b".claude/*\r\n")
+        self.install()
+        before = (self.proj / ".gitignore").read_bytes()
+        real, calls = setup.ignored_files, []
+
+        def flaky(root, rels, by_rules=False):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(root, rels, by_rules)
+        with mock.patch.object(setup, "ignored_files", flaky):
+            with self.assertRaises(KeyboardInterrupt):
+                setup.try_keep_tracked(self.proj, [".claude/settings.json"], [".claude"])
+        self.assertEqual((self.proj / ".gitignore").read_bytes(), before)
+        self.assertNotIn(setup.KEEP_MARKER, (self.proj / ".gitignore").read_text())
+
+    def test_a_wider_rule_is_left_alone_not_half_fixed(self):
+        (self.proj / ".gitignore").write_text(".claude/*\ntools/\n")
+        self.install()
+        before = self.gitignore()
+        out = self.fix()
+        self.assertEqual(self.gitignore(), before)
+        self.assertIn("--fix only handles .claude/ and .agents/", out)
+
+    def test_each_cause_gets_its_own_message(self):
+        (self.proj / ".gitignore").write_text("tools/\n")
+        self.install()
+        out = self.fix()
+        self.assertIn("--fix only handles .claude/ and .agents/", out)
+        self.assertNotIn("without ignoring other files", out)
+        glob = self.tmp / "g"
+        glob.write_text(".claude/\n")
+        shutil.rmtree(self.proj)
+        self.proj.mkdir()
+        git("init", "-q", "-b", "main", cwd=self.proj)
+        git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
+        git("config", "core.excludesFile", str(glob), cwd=self.proj)
+        self.install()
+        out = self.fix()
+        self.assertIn("--fix only edits the project's .gitignore; the rule is in core.excludesFile", out)
 
 
 class Worktree53(InstalledProject):
@@ -269,10 +386,16 @@ class Worktree53(InstalledProject):
         self.assertIn("[agents] Contract", out)
         self.assertNotIn("no contract manifest", out)
 
+    def test_the_skill_names_exactly_the_commands_that_take_project(self):
+        for cmd in ("install", "check", "smoke", "ci"):
+            self.assertIn("--project", self.py(TPL / "tools/agents/setup.py", cmd, "--help", cwd=self.tmp).stdout, cmd)
+        for cmd in ("extras", "survey", "sync"):
+            self.assertNotIn("--project", self.py(TPL / "tools/agents/setup.py", cmd, "--help", cwd=self.tmp).stdout, cmd)
+
     def test_skill_says_where_to_run_setup_when_the_main_checkout_is_busy(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        self.assertIn("If the owner's main checkout is busy, set up in a worktree on `setup/baton` and add "
-                      "`--project <dir>` to each `setup.py` command.", flat)
+        self.assertIn("If the owner's main checkout is busy, set up in a worktree on `setup/baton`, made from "
+                      "origin's default branch, and add `--project <dir>` to `install`, `check`, `smoke` and `ci`.", flat)
 
 
 def structure(text):
@@ -342,6 +465,21 @@ class VerifyWorkflow54(InstalledProject):
         self.assertEqual(steps[1], {"uses": "actions/setup-node@abc", "with": {"node-version": 20}})
         self.assertEqual(steps[-1]["run"].split(), ["npm", "run", "lint", "&&", "npm", "test"])
 
+    def test_chomped_and_indented_block_steps_keep_their_shape(self):
+        for first in ("- run: |-", "- run: |+", "- run: >-", "- run: >+", "- run: |2"):
+            with self.subTest(first=first):
+                self.assertEqual(setup.normalise_step(first + "\n    echo hi"), first + "\n    echo hi")
+                self.assertEqual(setup.normalise_step("      " + first + "\n          echo hi"), first + "\n    echo hi")
+
+    def test_two_steps_in_one_option_are_refused(self):
+        for text in ("- uses: a/b@c\n- uses: d/e@f", "      - uses: a/b@c\n      - run: x", "- name: a\n  run: x\n- name: b\n  run: y"):
+            with self.subTest(text=text):
+                with self.assertRaises(SystemExit) as e:
+                    setup.normalise_step(text)
+                self.assertIn("one step", str(e.exception))
+        self.assertEqual(setup.normalise_step("- uses: a\n  with:\n    paths:\n      - x\n      - y"),
+                         "- uses: a\n  with:\n    paths:\n      - x\n      - y")
+
     def test_help_says_which_step_text_it_takes(self):
         r = self.py(TPL / "tools/agents/setup.py", "ci", "--help", cwd=self.tmp)
         flat = " ".join(r.stdout.split())
@@ -396,6 +534,26 @@ class HoldReadyTicket56(unittest.TestCase):
             self.set(SIG_CC, note="")
         self.assertIn("--note is required", str(e.exception))
 
+    def test_only_the_orchestrator_may_hold(self):
+        with self.assertRaises(ticket.ContractError) as e:
+            self.set(SIG_OC)
+        self.assertEqual(str(e.exception), "Only the orchestrator may hold a ticket (`set <n> needs-triage --note <why>`)")
+
+    def test_set_cannot_release_a_held_ticket_around_the_promote_checks(self):
+        item = self.held()
+        with self.assertRaises(ticket.ContractError) as e:
+            self.set(SIG_CC, status="ready-for-agent", note="back")
+        self.assertIn("check %d --promote" % self.issue, str(e.exception))
+        self.assertEqual(sorted(item["labels"]), ["needs-triage"])
+
+    def test_same_second_notes_are_read_in_the_api_order(self):
+        def note(kw):
+            return {"body": f"{kw}\n\n— orchestrator", "createdAt": "2026-11-25T10:00:00Z"}
+        self.assertTrue(ticket.is_held(["needs-triage"], [note("Ready"), note("Held")]))
+        self.assertTrue(ticket.is_held(["needs-triage"], [note("Status"), note("Held")]))
+        self.assertFalse(ticket.is_held(["needs-triage"], [note("Held"), note("Ready")]))
+        self.assertFalse(ticket.is_held(["needs-triage"], [note("Held"), note("Status")]))
+
     def test_a_held_ticket_can_be_promoted_again(self):
         self.set(SIG_CC)
         ticket.cmd_check(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, promote=True))
@@ -404,7 +562,7 @@ class HoldReadyTicket56(unittest.TestCase):
     def test_an_implementer_cannot_hold_it(self):
         with self.assertRaises(ticket.ContractError) as e:
             self.set(SIG_OC)
-        self.assertIn("only move its own in-progress ticket", str(e.exception))
+        self.assertIn("Only the orchestrator may hold a ticket", str(e.exception))
         self.assertEqual(self.labels(), ["ready-for-agent"])
 
     def held(self):
@@ -508,6 +666,53 @@ class HoldReadyTicket56(unittest.TestCase):
                       "(orchestrator `set`, to hold it; the note gives the reason) |", contract)
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
         self.assertIn("promote none until the setup PR merges", flat)
+
+
+class FirstSetupSkill77(unittest.TestCase):
+    """A less capable model has to be told where to start, who it is, what the first check may say, and what smoke proves."""
+
+    def setUp(self):
+        self.flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
+
+    def test_a_missing_manifest_means_start_at_step_1(self):
+        self.assertIn("No manifest means a first setup: start at step 1.", self.flat)
+        self.assertLess(self.flat.index("No manifest means"), self.flat.index("## 1. Survey the machine"))
+
+    def test_the_orchestrator_rule_comes_before_step_3_with_its_how(self):
+        rule = "Setup runs as the orchestrator role. Set `AGENT_SIGNATURE=orchestrator`, or pass `--as orchestrator` to `ticket.py`."
+        self.assertEqual(self.flat.count("Setup runs as the orchestrator role."), 1)
+        self.assertIn(rule, self.flat)
+        self.assertLess(self.flat.index(rule), self.flat.index("## Baton home"))
+
+    def test_the_install_check_says_which_step_clears_each_finding(self):
+        for want in ("labels and `small_fixes_spec` (step 6)", "the harness hook and guard unverified (steps 4 and 5)",
+                     "\"guard not active in this session\", expected here (step 6's smoke test proves the guard; don't restart)",
+                     "Fix anything else first."):
+            self.assertIn(want, self.flat)
+        step3 = self.flat.split("## 3. Install", 1)[1].split("## 4.", 1)[0]
+        self.assertIn("Its FAILs and WARNs that later steps clear", step3)
+
+    def test_a_new_repo_puts_everything_after_the_first_push_in_one_pr(self):
+        self.assertIn("after the first push to `main`, everything else (`project.json` with `small_fixes_spec`, "
+                      "extras config, the CI workflow) goes in one `setup/small-fixes` PR", self.flat)
+        self.assertIn("then commit the workflow in the setup PR (below)", self.flat)
+
+    def test_step_7_says_to_tell_the_owner_about_newer_contracts(self):
+        self.assertIn("Tell the owner in the report that a newer contract arrives as a `setup/sync-<version>` PR", self.flat)
+
+    def test_smoke_proves_guard_allowlist_signature_and_logs_for_a_headless_role(self):
+        step4 = self.flat.split("## 4. Prove every harness in use", 1)[1].split("## 5.", 1)[0]
+        for want in ("mark them `[verified: smoke]` and quote those lines in its Model proof",
+                     "Prove by hand what smoke doesn't run: the rest of the allowlist, the session transcript location, "
+                     "a sub-agent's signature, and fact 10."):
+            self.assertIn(want, step4)
+        # only what cmd_smoke and probe_results really check may be claimed
+        src = (TPL / "tools/agents/setup.py").read_text()
+        for line in ("guard on path", "git guard on path", "guarded write refused", "git write refused",
+                     "allowlist allows ticket.py", "allowlist refuses outside commands", "signature set", "log location"):
+            self.assertIn(f"`{line}`", step4)
+            probe = line.replace(" ", "_")
+            self.assertTrue(f'"{line}"' in src or f'"{probe}"' in src, line)
 
 
 if __name__ == "__main__":

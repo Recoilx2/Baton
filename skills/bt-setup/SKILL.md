@@ -7,6 +7,8 @@ description: Set Baton up in a project, update it, or re-run setup when the harn
 
 Read by the **setup session**: a throwaway conversation in any coding CLI. Any agent can read a file. You are not the orchestrator yet. Report with `docs/agents/templates/report.md` after install.
 
+Setup runs as the orchestrator role. Set `AGENT_SIGNATURE=orchestrator`, or pass `--as orchestrator` to `ticket.py`.
+
 If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. When `setup.py check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them, then runs or approves the refused command.
 
 ## Baton home
@@ -35,6 +37,8 @@ Put these two rules in the `setup/sync-<version>` PR, after the broad shell
 deny and before the `setup.py check *` allow:
 `{"action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask"}` and
 `{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"}`.
+
+No manifest means a first setup: start at step 1.
 
 ## 1. Survey the machine
 
@@ -76,13 +80,13 @@ python3 <path-to-baton>/template/tools/agents/setup.py install \
 
 It copies the template, records the contract version and master commit in
 `docs/agents/.contract-manifest.json`, creates and gitignores `.work/`, creates
-the worktree folder, and runs the full check.
+the worktree folder, and runs the full check. Its FAILs and WARNs that later steps clear: labels and `small_fixes_spec` (step 6), the harness hook and guard unverified (steps 4 and 5), and "guard not active in this session", expected here (step 6's smoke test proves the guard; don't restart). Fix anything else first.
 
 If an existing repo lists MIGRATION files, don't overwrite them. Read
 `.work/migration.md`, map each file onto the contract, show the owner what would
 change, and file the move as a cleanup ticket breakdown; promote none until the setup PR merges.
 
-If the owner's main checkout is busy, set up in a worktree on `setup/baton` and add `--project <dir>` to each `setup.py` command.
+If the owner's main checkout is busy, set up in a worktree on `setup/baton`, made from origin's default branch, and add `--project <dir>` to `install`, `check`, `smoke` and `ci`.
 
 ## 4. Prove every harness in use
 
@@ -124,6 +128,8 @@ reset it names before the next call.
     the guard first on PATH and `AGENT_SIGNATURE=orchestrator`. This is the line
     the report ends with.
 
+For a headless role step 6 smoke-tests, still find how facts 6 to 9 are done, but prove them by its smoke PASS lines (`guard on path`, `git guard on path`, `guarded write refused`, `git write refused`, `allowlist allows ticket.py`, `allowlist refuses outside commands`, `signature set`, `log location`): mark them `[verified: smoke]` and quote those lines in its Model proof. Prove by hand what smoke doesn't run: the rest of the allowlist, the session transcript location, a sub-agent's signature, and fact 10.
+
 ## 5. Record the results
 
 - `docs/agents/project.json` `roles`: `harness`, `model` and `effort` for each
@@ -159,13 +165,12 @@ reset it names before the next call.
 - If the project has no CI, offer CI to the owner (recommended): a minimal
   `pull_request` workflow runs verify on every PR, an independent proof. If they accept, run
   `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
-  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow.
-- Commit: in a brand-new repo the first commit is already pushed on `main`;
-  commit `project.json` (with `small_fixes_spec`) in a `setup/small-fixes` PR in
+  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below).
+- Commit: in a brand-new repo, after the first push to `main`, everything else (`project.json` with `small_fixes_spec`, extras config, the CI workflow) goes in one `setup/small-fixes` PR in
   this same session, before the report. An existing repo gets a `setup/baton`
   branch and a PR from `docs/agents/templates/setup-pr.md`. The owner merges
   it; the contract applies once merged.
-- Setup runs as the orchestrator role. Check each setup PR body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, and end it with `— orchestrator` as the last line,
+- Check each setup PR body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, and end it with `— orchestrator` as the last line,
   after any other footer, so a different role reviews it.
 
 ## 7. Report, then stop
@@ -173,7 +178,7 @@ reset it names before the next call.
 - Write the setup report in the `docs/agents/templates/report.md` format. For
   each role, state its harness, model and effort, and what step 4 proved or
   could not prove.
-- A newer contract arrives as a `setup/sync-<version>` PR (`main` is merged into open `spec/*` and `batch/*` branches).
+- Tell the owner in the report that a newer contract arrives as a `setup/sync-<version>` PR (`main` is merged into open `spec/*` and `batch/*` branches).
 - End the report with this last line, using the launch line proved in step 4,
   then end this session: don't carry on as orchestrator in it.
 
