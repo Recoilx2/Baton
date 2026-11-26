@@ -62,7 +62,8 @@ def refusal(local: str, remote_ref: str, remote: str, main: str, remote_name: st
 
 def main() -> int:
     main_ref = main_branch()
-    remote_name = sys.argv[1] if len(sys.argv) > 1 else None
+    # git passes <remote name> <push URL>: ask the URL actually being pushed to (the name is its fetch URL)
+    remote_name = sys.argv[2] if len(sys.argv) > 2 else (sys.argv[1] if len(sys.argv) > 1 else None)
     for line in sys.stdin:
         parts = line.split()
         if len(parts) != 4:

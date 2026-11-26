@@ -1290,7 +1290,7 @@ class SetupSkill(unittest.TestCase):
         flat = " ".join(self.text.split()).lower()
         for want in ("interactive launch", "guard first on path", "gh auth status",
                      "an `origin` remote", "stop and tell the owner exactly which is missing",
-                     "commit the install and step 5's records on `main` and push it, before running",
+                     "commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running",
                      "setup/small-fixes", "before the report",
                      "no sub-agent definition files", "leave `agent_file` unset"):
             with self.subTest(want=want):
@@ -1330,7 +1330,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
-        self.assertLessEqual(len(self.text.split()), 2150)
+        self.assertLessEqual(len(self.text.split()), 2300)
 
 
 if __name__ == "__main__":

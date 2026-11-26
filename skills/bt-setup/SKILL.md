@@ -9,18 +9,18 @@ Read by the **setup session**: a throwaway conversation in any coding CLI. Any a
 
 Setup runs as the orchestrator role. Sign as orchestrator, but don't act as one: set `AGENT_SIGNATURE=orchestrator`, or run `ticket.py --as orchestrator <command>`.
 
-If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. When `setup.py check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them, then runs or approves the refused command.
+If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise list it in the report and carry on. Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done. When `setup.py check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them, then runs or approves the refused command.
 
 ## Baton home
 
-If `python3 --version` fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3`, `dnf install python3`, or `winget install Python.Python.3` on Windows) and carry on. If only `python` or `py -3` runs Python 3 (usual after `winget install`), use that in place of `python3` in every later command.
+Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows). If it fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then install the newest Python 3. If `python3` still doesn't run, stop and tell the owner.
 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
 command. If it says this skill differs from Baton's, read and follow the SKILL.md it names instead. If `home.py` fails, report that and stop.
 
-If `docs/agents/.contract-manifest.json` already exists, this is an update:
+If `docs/agents/.contract-manifest.json` already exists, first check that the install reached origin: run `git fetch origin` and `git remote set-head origin -a`, then `git cat-file -e origin/HEAD:docs/agents/.contract-manifest.json`. If any of the three fails (origin has no branches, or its default branch lacks the manifest), setup is unfinished: resume at the first step whose result is missing; don't sync. Otherwise this is an update:
 first run the project's own `python3 tools/agents/setup.py survey` (read-only; OpenCode's
 ask rule covers the project's copy). Ask before any install; carry on unless something
 the project needs is missing; keep its MISSING and WARN items for the report's **Machine**
@@ -153,12 +153,12 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
 
 ## 6. Smoke-test, then finish the install
 
-Brand new means `git ls-remote --heads origin` prints nothing; any other repo, even one with just a README or a `master`, isn't.
+Brand new means `git ls-remote --heads origin` prints nothing; any other repo, even one with just a README or a `master`, isn't. Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` (with another credential helper, the same permission on its token) and stop; don't run it yourself.
 
 - Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
   each headless role; it must pass. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
 - Apply the labels with `python3 tools/agents/setup.py check --fix`. In a brand-new
-  repo, first commit the install and step 5's records on `main` and push it, before running
+  repo, first commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).
   `small-fixes` files the standing Small fixes spec and records its number as
   `small_fixes_spec` in `project.json`.
@@ -169,9 +169,9 @@ Brand new means `git ls-remote --heads origin` prints nothing; any other repo, e
   `pull_request` workflow runs verify on every PR, an independent proof. If they accept, run
   `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
   step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below).
-- Commit: in a brand-new repo the first commit on `main` holds the install and step 5's records; the `setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow, in this same session, before the report. Any other repo gets a `setup/baton`
+- Commit: in a brand-new repo the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the `setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow, in this same session, before the report. Any other repo gets a `setup/baton`
   branch and a PR from `docs/agents/templates/setup-pr.md`. The owner merges
-  it; the contract applies once merged. If any push is refused for a missing `workflow` scope (install ships a workflow file), give the owner `gh auth refresh -s workflow` and stop; don't run it yourself.
+  it; the contract applies once merged.
 - Check each setup PR body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, and end it with `— orchestrator` as the last line,
   after any other footer, so a different role reviews it.
 

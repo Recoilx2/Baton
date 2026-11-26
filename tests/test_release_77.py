@@ -326,6 +326,49 @@ class FixRound2(FixHelpers, InstalledProject):
         self.assertIn("120000", staged)
         self.assertIn(".claude/settings.json", staged)
 
+    OLD_BLOCK = (setup.KEEP_MARKER + "\n.claude/*\n!.claude/settings.json\n{agents}!.claude/skills/\n.claude/skills/*\n"
+                 "!.claude/skills/bt-*/\n!.claude/skills/LICENSE-mattpocock-skills\n")
+
+    def test_an_older_baton_block_is_updated_in_place_so_the_link_is_tracked(self):
+        for agents in ("", "!.claude/agents/\n"):
+            with self.subTest(agents=bool(agents)):
+                shutil.rmtree(self.proj)
+                self.proj.mkdir()
+                git("init", "-q", "-b", "main", cwd=self.proj)
+                git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
+                (self.proj / ".claude/agents").mkdir(parents=True)
+                (self.proj / ".claude/agents/personal.md").write_text("mine\n")
+                (self.proj / ".agents/skills").mkdir(parents=True)
+                (self.proj / ".claude/skills").symlink_to("../.agents/skills")
+                mine = "node_modules/\n.claude/*\n\n"
+                tail = "\n.env.local\n"
+                (self.proj / ".gitignore").write_text(mine + self.OLD_BLOCK.format(agents=agents) + tail)
+                self.install()
+                check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+                self.assertIn("Baton's own exceptions in .gitignore are out of date; run setup.py check --fix", check)
+                self.assertNotIn("a rule that wins over them is in the project's .gitignore", check)
+                out = self.fix()
+                self.assertIn("exceptions updated in .gitignore", out)
+                text = self.gitignore()
+                self.assertEqual(text.count(setup.KEEP_MARKER), 1)
+                self.assertTrue(text.startswith(mine + setup.keep_tracked_block([".claude"])), text)
+                self.assertIn(tail, text)
+                self.assertNotIn("!.claude/skills/\n", text)
+                self.assertFalse(self.ignored(".claude/skills"))
+                self.assertTrue(self.ignored(".claude/agents/personal.md"), "personal files are ignored again")
+                git("add", "-A", cwd=self.proj)
+                self.assertIn("120000", git("ls-files", "-s", ".claude/skills", cwd=self.proj).stdout)
+                again = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+                self.assertNotIn("gitignored by", again)
+                self.assertEqual(self.gitignore(), text, "a second --fix is a no-op")
+
+    def test_a_broken_file_symlink_out_of_the_repo_is_a_failure_too(self):
+        self.install()
+        (self.proj / ".claude/settings.json").unlink()
+        (self.proj / ".claude/settings.json").symlink_to("/nonexistent/baton-x")
+        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertIn("through the symlink .claude/settings.json", out)
+
     def test_an_in_repo_link_is_checked_as_a_path_of_its_own(self):
         (self.proj / ".gitignore").write_text(".claude/skills\n")
         (self.proj / ".agents/skills").mkdir(parents=True)
@@ -419,8 +462,8 @@ class FirstPushToMain(unittest.TestCase):
             "-m", "x", cwd=self.repo)
         self.sha = git("rev-parse", "HEAD", cwd=self.repo).stdout.strip()
 
-    def push(self, remote="origin"):
-        return subprocess.run([sys.executable, str(self.HOOK), remote, str(self.origin)], cwd=self.repo, capture_output=True,
+    def push(self, remote="origin", url=None):
+        return subprocess.run([sys.executable, str(self.HOOK), remote, url or str(self.origin)], cwd=self.repo, capture_output=True,
                               text=True, input=f"refs/heads/main {self.sha} refs/heads/main {self.ZERO}\n")
 
     def test_an_empty_origin_allows_creating_main(self):
@@ -432,9 +475,17 @@ class FirstPushToMain(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("already has branches, so this isn't a brand-new repo", r.stderr)
 
+    def test_the_push_url_is_asked_not_the_fetch_url(self):
+        other = self.tmp / "other.git"
+        git("init", "-q", "--bare", str(other), cwd=self.tmp)
+        git("push", "-q", str(other), f"{self.sha}:refs/heads/master", cwd=self.repo)
+        r = subprocess.run([sys.executable, str(self.HOOK), "origin", str(other)], cwd=self.repo, capture_output=True,
+                           text=True, input=f"refs/heads/main {self.sha} refs/heads/main {self.ZERO}\n")
+        self.assertEqual(r.returncode, 1, "origin's fetch URL is empty, but the push URL has a branch")
+        self.assertIn("already has branches", r.stderr)
+
     def test_an_unreachable_origin_refuses_rather_than_guessing(self):
-        git("remote", "set-url", "origin", str(self.tmp / "nowhere.git"), cwd=self.repo)
-        r = self.push()
+        r = self.push(url=str(self.tmp / "nowhere.git"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("can't tell whether this is a brand-new repo", r.stderr)
 
@@ -817,19 +868,23 @@ class FirstSetupSkill77(unittest.TestCase):
         self.assertEqual(self.flat.count("Brand new means"), 1)
         self.assertIn(defn, step6)
         self.assertLess(step6.index(defn), step6.index("In a brand-new repo, first commit"))
-        self.assertIn("in a brand-new repo the first commit on `main` holds the install and step 5's records; the "
+        self.assertLess(step6.index("if any push is refused for a missing `workflow` scope"), step6.index("In a brand-new repo, first commit"),
+                        "the first push carries the workflow file, so the scope instruction comes before it")
+        self.assertIn("in a brand-new repo the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the "
                       "`setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow", step6)
         self.assertIn("Any other repo gets a `setup/baton` branch", step6)
         self.assertIn("then commit the workflow in the setup PR (below)", step6)
 
-    def test_python_is_installed_by_setup_before_home_py_runs(self):
-        rule = ("If `python3 --version` fails, ask the owner, then install Python 3 with the platform's package manager "
-                "(for example `apt install python3`, `brew install python`, `apk add python3`, `dnf install python3`, "
-                "or `winget install Python.Python.3` on Windows) and carry on.")
+    def test_python3_must_run_in_gits_shell_and_is_installed_before_home_py_runs(self):
+        rule = ("Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses "
+                "(Git Bash on Windows). If it fails, ask the owner, then install Python 3 with the platform's package manager "
+                "(for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). "
+                "On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then install "
+                "the newest Python 3. If `python3` still doesn't run, stop and tell the owner.")
         self.assertIn(rule, self.flat)
         self.assertLess(self.flat.index(rule), self.flat.index("/home.py` (Claude Code fills"))
-        self.assertIn("If only `python` or `py -3` runs Python 3 (usual after `winget install`), use that in place of "
-                      "`python3` in every later command.", self.flat)
+        self.assertNotIn("py -3", self.flat)
+        self.assertNotIn("in place of `python3`", self.flat)
 
     def test_step_1_stops_when_a_github_prerequisite_is_missing(self):
         step1 = self.flat.split("## 1. Survey the machine", 1)[1].split("## 2.", 1)[0]
@@ -842,21 +897,58 @@ class FirstSetupSkill77(unittest.TestCase):
         install = readme.split("## Install", 1)[1].split("**Route A", 1)[0]
         for want in ("**Before you start (yours to set up).**", "`git` installed, with `user.name` and `user.email` set.",
                      "Issues turned on, cloned locally, with `origin` pointing at it.",
-                     "for pushes over HTTPS it needs the `workflow` scope, because install ships a workflow file. A default `gh auth login` token has the scopes `gist`, `read:org` and `repo`, so add it: `gh auth refresh -s workflow`",
-                     "Pushes over SSH don't need it.",
+                     "when git pushes over HTTPS with gh's token (`gh auth setup-git`) it needs the `workflow` scope, because install ships a workflow file. A default `gh auth login` token has the scopes `gist`, `read:org` and `repo`, so add it: `gh auth refresh -s workflow`",
+                     "Pushes over SSH don't need it; with another credential helper, that token needs the same workflow permission.",
                      "`setup.py check` verifies the `gh` login, the `origin` remote, write permission, Issues, label creation and `git push --dry-run`; it doesn't check `user.name`, `user.email` or the `workflow` scope.",
                      "`git push` to `origin` works from this machine.",
                      "Creating the repo, signing in and choosing GitHub settings are your job;",
-                     "Python 3 (standard library only). Setup installs it if it's missing, after asking."):
+                     "Python 3 (standard library only), runnable as `python3`. Setup installs it if it's missing, after asking."):
             self.assertIn(want, install)
         self.assertNotIn("For CI it must also", install)
         self.assertIn("**Route A: as a skill** (needs Node, for `npx`).", readme)
 
     def test_any_refused_push_for_the_workflow_scope_gets_the_command_and_a_stop(self):
         step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
-        self.assertIn("If any push is refused for a missing `workflow` scope (install ships a workflow file), give the owner "
-                      "`gh auth refresh -s workflow` and stop; don't run it yourself.", step6)
-        self.assertNotIn("for this step", step6)
+        self.assertIn("Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner "
+                      "`gh auth refresh -s workflow` (with another credential helper, the same permission on its token) "
+                      "and stop; don't run it yourself.", step6)
+        commit = step6.split("- Commit:", 1)[1]
+        self.assertNotIn("workflow` scope", commit)
+
+    def test_a_stop_is_a_wait_in_the_same_session(self):
+        self.assertIn("Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done.", self.flat)
+
+    def test_an_unfinished_setup_resumes_instead_of_syncing(self):
+        rule = ("If `docs/agents/.contract-manifest.json` already exists, first check that the install reached origin: run "
+                "`git fetch origin` and `git remote set-head origin -a`, then `git cat-file -e "
+                "origin/HEAD:docs/agents/.contract-manifest.json`. If any of the three fails (origin has no branches, or its "
+                "default branch lacks the manifest), setup is unfinished: resume at the first step whose result is missing; "
+                "don't sync. Otherwise this is an update:")
+        self.assertIn(rule, self.flat)
+        self.assertLess(self.flat.index(rule), self.flat.index("setup.py sync --master <path-to-baton>"))
+
+    def test_the_resume_test_tells_the_three_situations_apart(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        origin, work = tmp / "o.git", tmp / "w"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp)
+        git("clone", "-q", str(origin), str(work), cwd=tmp)
+
+        def finished():
+            steps = (["git", "fetch", "origin"], ["git", "remote", "set-head", "origin", "-a"],
+                     ["git", "cat-file", "-e", "origin/HEAD:docs/agents/.contract-manifest.json"])
+            return all(subprocess.run(c, cwd=work, capture_output=True).returncode == 0 for c in steps)
+        self.assertFalse(finished(), "origin has no branches")
+        quiet = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null")
+        git(*quiet, "commit", "-q", "--allow-empty", "-m", "a", cwd=work)
+        git("push", "-q", "origin", "HEAD:main", cwd=work)
+        self.assertFalse(finished(), "main exists but has no manifest")
+        (work / "docs/agents").mkdir(parents=True)
+        (work / "docs/agents/.contract-manifest.json").write_text("{}\n")
+        git("add", "-A", cwd=work)
+        git(*quiet, "commit", "-q", "-m", "b", cwd=work)
+        git("push", "-q", "origin", "HEAD:main", cwd=work)
+        self.assertTrue(finished(), "main has the manifest: an update")
 
     def test_the_report_asks_for_the_guard_confirmation_when_smoke_cant(self):
         step7 = self.flat.split("## 7. Report, then stop", 1)[1]
