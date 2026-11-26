@@ -14,8 +14,8 @@ the suite when it goes stale:
 | One step file | At that step | 201–839 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
 | `orchestrator.md` | Orchestrator only | 963 |
-| `contract.md` | Looking up a GitHub rule | 2,942 |
-| `DESIGN.md` | Never | 18,159 |
+| `contract.md` | Looking up a GitHub rule | 2,965 |
+| `DESIGN.md` | Never | 18,289 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -56,7 +56,7 @@ Five layers, each catching what the one before can't.
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 65 entries and changed 2 (contract version, the revert-check presence check); all 67 were run with `--only` on the release head, each caught. 7.4 added 25 entries and changed 2 (contract version, a skill refusal-rule line); all 27 were run with `--only` on the release head, each caught. 7.5 added 5 entries and changed 1 (contract version); all 6 were run with `--only` on the release head, each caught. 7.6 added 7 entries and changed 1 (contract version); all 8 were run with `--only` on the release head, each caught. 7.7 added 19 entries and changed 2 (contract version, the bt-work Extras-line target); all 21 were run with `--only` on the release head, each caught. |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 65 entries and changed 2 (contract version, the revert-check presence check); all 67 were run with `--only` on the release head, each caught. 7.4 added 25 entries and changed 2 (contract version, a skill refusal-rule line); all 27 were run with `--only` on the release head, each caught. 7.5 added 5 entries and changed 1 (contract version); all 6 were run with `--only` on the release head, each caught. 7.6 added 7 entries and changed 1 (contract version); all 8 were run with `--only` on the release head, each caught. 7.7 added 34 entries and changed 2 (contract version, the bt-work Extras-line target); the 34 were run with `--only` on the release head, each caught (entries whose first run timed out were re-run alone), and the 2 changed ones on an earlier 7.7 commit. |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
