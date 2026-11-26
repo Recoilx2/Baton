@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import textwrap
 import hashlib
 import json
 import glob
@@ -43,6 +44,7 @@ RETIRED_KEYS = {"stale_claim_hours": "5.0"}
 RENAMED_KEYS = {"restart_after_jobs": ("checkpoint_after_jobs", "7.3")}
 ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
 IGNORED_DIRS = {".work": "Agent scratch (baton)", ".serena": "Serena cache (baton)",
+                "__pycache__": "Python bytecode (baton)",
                 ".playwright-mcp": "Playwright MCP snapshots (baton)"}
 ENV_OK = {".env.example", ".env.sample", ".env.template"}
 
@@ -92,6 +94,22 @@ def destinations(rel: str) -> list[str]:
     return [d + rel for d in SKILL_DESTS] if rel.startswith("skills/") else [rel]
 
 
+def main_checkout(root: Path) -> Path:
+    """The main checkout of root's repo: root itself, or for a linked worktree the folder holding the main .git."""
+    code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root)
+    common = Path(common).resolve() if code == 0 else None
+    return common.parent if common and common.name == ".git" else root
+
+
+def project_top(proj: Path) -> Path:
+    """proj, which must be the top level of a git repo (the main checkout or a linked worktree)."""
+    proj = Path(proj).resolve()
+    code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=proj)
+    if code != 0 or Path(top).resolve() != proj:
+        sys.exit(f"{proj} isn't the top level of a git repo")
+    return proj
+
+
 def master_repo(master: Path) -> str | None:
     """The master copy's GitHub repo (`owner/name`) from its origin remote, or None if unreadable."""
     code, url = run(["git", "remote", "get-url", "origin"], cwd=master)
@@ -139,10 +157,7 @@ def cmd_install(a) -> int:
     master = Path(__file__).resolve().parents[3]
     if not (master / "template" / CONTRACT).exists():
         sys.exit("install runs from the master copy (baton/template/tools/agents/setup.py)")
-    proj = Path(a.project).resolve()
-    code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=proj)
-    if code != 0 or Path(top).resolve() != proj:
-        sys.exit(f"{proj} isn't the top level of a git repo")
+    proj = project_top(Path(a.project))
     manifest_path = proj / MANIFEST
     if manifest_path.exists():
         sys.exit("Already installed. Use `python3 tools/agents/setup.py sync` in the project.")
@@ -249,7 +264,8 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
             rep.fail("env files (.env) not in .gitignore")
     else:
         rep.ok("env files are gitignored")
-    wt = root.parent / ".worktrees" / root.name
+    main = main_checkout(root)
+    wt = main.parent / ".worktrees" / main.name
     if not wt.exists():
         if fix:
             wt.mkdir(parents=True, exist_ok=True)
@@ -811,7 +827,7 @@ def cmd_ci(a, root: Path | None = None) -> int:
     """Write the verify workflow from the template, recording the setup steps in project.json."""
     if not a.write:
         sys.exit("use `python3 tools/agents/setup.py ci --write` to write the verify workflow")
-    root = root or find_project_root()
+    root = root or find_project_root(getattr(a, "project", None))
     src = root / VERIFY_EXAMPLE
     if not src.exists():
         sys.exit(f"{VERIFY_EXAMPLE} missing; run `python3 tools/agents/setup.py sync`")
@@ -820,10 +836,10 @@ def cmd_ci(a, root: Path | None = None) -> int:
     verify = (a.verify or cfg.get("verify_command") or "").strip()
     if not verify:
         sys.exit("set verify_command in docs/agents/project.json; `ci --write` needs it (or pass --verify)")
-    steps = list(a.setup_step or [])
+    steps = [textwrap.dedent(st).strip("\n") for st in (a.setup_step or [])]
     text = src.read_text()
     setup_yaml = ci_indent("\n".join(steps), 6) if steps else "      # No language setup steps; add them with --setup-step and re-run."
-    text = text.replace("{{SETUP_STEPS}}", setup_yaml).replace("{{VERIFY}}", ci_indent(verify, 8))
+    text = text.replace("{{SETUP_STEPS}}", setup_yaml).replace("{{VERIFY}}", ci_indent(verify, 10))
     dst = root / VERIFY_WORKFLOW
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(text)
@@ -1028,7 +1044,7 @@ def record_smoke(root: Path, harness: str, results: dict[str, tuple[str, str]], 
 
 
 def cmd_smoke(a) -> int:
-    root = find_project_root()
+    root = find_project_root(getattr(a, "project", None))
     harness = a.harness
     template = json.loads(a.command) if a.command and a.command.lstrip().startswith("[") else (a.command or harness_commands(root).get(harness))
     if not template:
@@ -1230,8 +1246,15 @@ def cmd_survey(a) -> int:
     return 0
 
 
-def find_project_root() -> Path:
+def find_project_root(project: str | None = None) -> Path:
+    """--project's folder; else the cwd's top level when it holds a contract manifest (a linked
+    worktree set up on its own); else the main checkout."""
+    if project:
+        return project_top(Path(project))
     here = Path.cwd().resolve()
+    code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=here)
+    if code == 0 and (Path(top) / MANIFEST).exists():
+        return Path(top).resolve()
     code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here)
     if code != 0:
         sys.exit("Not inside a git repo")
@@ -1240,7 +1263,7 @@ def find_project_root() -> Path:
 
 
 def cmd_check(a, root: Path | None = None) -> int:
-    root = root or find_project_root()
+    root = root or find_project_root(getattr(a, "project", None))
     if getattr(a, "probe", False):
         return cmd_probe(a, root)
     rep = Report()
@@ -1250,7 +1273,7 @@ def cmd_check(a, root: Path | None = None) -> int:
     code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=here)
     if code == 0 and Path(top).resolve() == root:
         rep.ok("running at the repo's top level")
-    elif code == 0 and Path(top).resolve().parent.parent == root.parent / ".worktrees":
+    elif code == 0 and Path(top).resolve().parent.parent == main_checkout(root).parent / ".worktrees":
         rep.ok(f"running in a worktree of {root.name}")
     elif code == 0:
         rep.warn(f"running in {top}, not at {root} or its worktree folder")
@@ -1311,6 +1334,7 @@ def cmd_check(a, root: Path | None = None) -> int:
 
     # 5. skills, resolved by path
     check_skills(root, rep)
+    check_tracked(root, rep, man, a.fix)
 
     # 6. other harness
     oc = [p for p in (root / "opencode.json", root / ".opencode", Path.home() / ".config/opencode",
@@ -1395,6 +1419,53 @@ def global_rule_conflicts(root: Path) -> list[str]:
         if hits:
             out.append(f"{f} {'; '.join(hits)}. Fix (owner approves): add at the top: \"{GOVERNS_LINE}\"")
     return out
+
+
+def ignored_files(root: Path, rels: list[str]) -> dict[tuple[str, str, str], list[str]]:
+    """Untracked files git would ignore, by the .gitignore line that does it (source, line, pattern)."""
+    if not rels:
+        return {}
+    r = subprocess.run(["git", "check-ignore", "-v", "-z", "--stdin"], cwd=root, capture_output=True,
+                       text=True, input="\0".join(rels) + "\0")
+    if r.returncode not in (0, 1):
+        return {}
+    f = r.stdout.split("\0")
+    out: dict[tuple[str, str, str], list[str]] = {}
+    for src, line, pat, rel in zip(f[0::4], f[1::4], f[2::4], f[3::4]):
+        if not pat.startswith("!"):                  # a "!" match re-includes the file
+            out.setdefault((src, line, pat), []).append(rel)
+    return out
+
+
+def keep_tracked_block(d: str) -> str:
+    """Narrow exceptions: Baton's files in d are tracked, anything personal there stays ignored."""
+    extra = f"!{d}/settings.json\n!{d}/agents/\n" if d == ".claude" else ""
+    return (f"# Baton's files stay tracked; personal ones stay ignored (baton)\n{d}/*\n{extra}"
+            f"!{d}/skills/\n{d}/skills/*\n!{d}/skills/bt-*/\n!{d}/skills/LICENSE-mattpocock-skills\n")
+
+
+def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
+    """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them."""
+    rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json"})
+    rels = [r for r in rels if (root / r).is_file()]
+    hits = ignored_files(root, rels)
+    if hits and fix:
+        dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)]
+        gi = root / ".gitignore"
+        text = gi.read_text() if gi.exists() else ""
+        if dirs:
+            with gi.open("a") as f:
+                f.write(("\n" if text.strip() else "") + "\n".join(keep_tracked_block(d) for d in dirs)
+                        if text.endswith("\n") or not text.strip() else
+                        "\n\n" + "\n".join(keep_tracked_block(d) for d in dirs))
+            rep.fixed(f"{', '.join(d + '/' for d in dirs)} exceptions added to .gitignore so Baton's files are tracked")
+            hits = ignored_files(root, rels)
+    for (src, line, pat), files in hits.items():
+        shown = ", ".join(files[:2]) + (f" and {len(files) - 2} more" if len(files) > 2 else "")
+        rep.fail(f"{len(files)} Baton files are gitignored by {src}:{line} `{pat}` ({shown}), so they won't be committed; "
+                 + ("edit that line" if fix else "run setup.py check --fix to add narrow exceptions"))
+    if not hits:
+        rep.ok(f"{len(rels)} Baton files aren't gitignored")
 
 
 def check_skills(root: Path, rep: Report):
@@ -1589,12 +1660,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("install"); s.add_argument("--project", required=True)
     s.add_argument("--verify")
     s.add_argument("--fix", action="store_true", help="also apply labels to GitHub")
-    s = sub.add_parser("check"); s.add_argument("--quick", action="store_true")
+    PROJ = "the project's top-level folder (default: the current worktree if installed, else the main checkout)"
+    s = sub.add_parser("check"); s.add_argument("--quick", action="store_true"); s.add_argument("--project", help=PROJ)
     s.add_argument("--fix", action="store_true"); s.add_argument("--harness")
     s.add_argument("--probe", action="store_true", help="run inside a harness: the smoke test's probe only")
     s.add_argument("--expect-signature"); s.add_argument("--out")
     s = sub.add_parser("smoke", help="launch a harness headless with a trivial job and check what it can do")
-    s.add_argument("--harness", required=True)
+    s.add_argument("--harness", required=True); s.add_argument("--project", help=PROJ)
     s.add_argument("--role", help="role in project.json roles: use its model_args and record its model and effort")
     s.add_argument("--command", help="headless command (JSON list or string, with {prompt}); default harness_commands")
     s.add_argument("--timeout", type=int, default=900)
@@ -1606,9 +1678,11 @@ def main(argv=None) -> int:
     s.add_argument("--roles", help="comma-separated; default: the extra's usual roles")
     s = sub.add_parser("ci", help="write the pull_request verify workflow from its example")
     s.add_argument("--write", action="store_true", help="write .github/workflows/verify.yml")
+    s.add_argument("--project", help=PROJ)
     s.add_argument("--verify", help="verify command (default: project.json verify_command)")
     s.add_argument("--setup-step", action="append", default=[], dest="setup_step",
-                   help="a YAML step block for language setup; repeat for more steps")
+                   help="a YAML step block for language setup, starting with `- uses:` or `- name:` "
+                        "(any common indentation is removed); repeat for more steps")
     s = sub.add_parser("survey", help="read-only: what this machine has for Baton and its extras")
     s.add_argument("--os-release", default="/etc/os-release", help=argparse.SUPPRESS)
     s = sub.add_parser("sync"); s.add_argument("--master"); s.add_argument("--accept-major", action="store_true")

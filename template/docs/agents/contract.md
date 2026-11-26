@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 7.6
+Contract-Version: 7.7
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -81,7 +81,7 @@ Allowed moves (anything else is refused):
 | From | To |
 |---|---|
 | no status | `ready-for-agent` (`check --promote`; a decision goes to `needs-info`), `needs-info`, `ready-for-human` |
-| `ready-for-agent` | `in-progress` (`claim`), `needs-info`, `ready-for-human` |
+| `ready-for-agent` | `in-progress` (`claim`), `needs-info`, `ready-for-human`, `needs-triage` (orchestrator `set`, to hold it; the note gives the reason) |
 | `in-progress` | `needs-review` / `ready-for-agent` / `needs-info` (`handoff` done / partial / stuck) |
 | `needs-review` | `ready-for-agent` (changes), `landed-on-integration` (`merge`), `needs-info` (review limit) |
 | `needs-info` | `ready-for-agent`, `ready-for-human`, `needs-review` (owner accepts as is) (`set`, with the owner's answer) |
