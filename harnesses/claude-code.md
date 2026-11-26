@@ -69,7 +69,7 @@ it as the role's Model proof line in `project.md`.
 ## Sub-agent definitions
 
 Agent definition files for sub-agents live in `.claude/agents/<name>.md` (project) or
-`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332: a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores `.claude/*`, add exceptions for `settings.json`, `agents/` and `skills/bt-*/`, or none of these files is committed (Recoilx2/baton#52). Write the
+`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332: a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores Baton's `.claude/` files, `setup.py check` fails naming the rule and `check --fix` adds narrow exceptions (from contract 7.7; Recoilx2/baton#52). Write the
 implementer's and reviewer's files in project scope, each with a one-line purpose pointing at
 `bt-work`; their `model_args` in `project.json` come from the headless flags above once a trial run
 proves them.

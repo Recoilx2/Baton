@@ -40,7 +40,7 @@ Sandbox machine note [re-checked 2026-11-21]: on this machine `/usr/local/bin/op
 
 `--model provider/model#variant`, short `-m`, chooses the model [verified: hy4-flash-free trial, 2026-11-21].
 There is no separate effort flag: the variant carries it. Valid variants are per model; read them with
-`opencode api model.list` [verified: hy4-flash-free trial, 2026-11-21]. hy4-flash-free has only `none`
+`opencode api model.list` [verified: hy4-flash-free trial, 2026-11-21], which is empty on v2.4.1 (below). hy4-flash-free has only `none`
 and `high`; an invalid one fails with "Variant unavailable for <model>: <v>" [verified: hy4-flash-free
 trial, 2026-11-21]. Where a model has no variant to set, record effort as `default` in `project.json`.
 
@@ -56,7 +56,7 @@ the same triple under `opencode debug agents` [verified: 2026-11-21].
 
 On v2.4.1 `opencode api model.list` no longer lists models: it returns `{"location":{"directory":"/root"},"data":[]}` (the background service's directory), `opencode api --standalone model.list` and `provider.list` return `"data":[]` too, and `config.providers` is "Operation not found" [verified: 2026-11-25]. `opencode models` still lists `provider/model` names but not variants. So prove a variant by a real run: an invalid one fails with "Variant unavailable", and a valid one shows in the session export below.
 
-Interactive and headless OpenCode can be different installs: on this machine the owner's OpenCode service ran as user `syscode` (`opencode-bin serve --port 4096`) with its own data (`/config/.local/share/opencode`) and its own providers (a `mistral` provider), none of which a headless run launched as root can see; `opencode auth list` as root showed only OpenCode Go [verified: `ps`, `opencode auth list`, 2026-11-25]. Offer the owner models from the launching user's `opencode models`.
+Interactive and headless OpenCode can be different installs: the owner's OpenCode service may run as another user, with its own data directory and providers, none of which a headless run launched as a different user can see [verified: `ps`, `opencode auth list`, 2026-11-25]. Offer the owner models from the launching user's `opencode models`.
 
 To confirm which model actually ran: run with `--format json`, take the session ID, then
 `opencode session export <sessionID>` and read `.info.model` → `{"id":…,"providerID":…,"variant":…}` [verified: hy4-flash-free
