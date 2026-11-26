@@ -114,7 +114,10 @@ Decisions made while building (2026-11-13):
   trackable and no other path under those folders may become newly ignored,
   else nothing is written and the FAIL names the rule and where it lives
   (`.gitignore`, a nested one, `core.excludesFile`, `info/exclude`). The block
-  carries a marker and is never written twice. `check`, `smoke` and `ci`
+  carries a marker and is never written twice; it un-ignores only what Baton
+  installs, is written in the file's own bytes and line ending, and is undone
+  in a `finally`; paths beyond a symlink are left out and any other git error
+  FAILs rather than counting as "not ignored". `check`, `smoke` and `ci`
   take `--project`, and a worktree holding a contract manifest is used instead
   of the main checkout, so setup can run on `setup/baton` while the owner's
   checkout is busy; install makes the worktree folder from the main repo.
@@ -123,12 +126,19 @@ Decisions made while building (2026-11-13):
   start. The orchestrator may move `ready-for-agent` to `needs-triage` with a
   reason (the hold): `set` posts a signed `Held` note, `next` neither triages
   nor promotes a ticket whose latest status note is `Held`, `status` lists it
-  as held, and `check --promote` lints it fully and clears the hold. `block --by <PR>`
+  as held, and `check --promote` lints it fully and clears the hold. Only the
+  orchestrator holds, `set ... ready-for-agent` can't release a held ticket,
+  and same-second notes are read in the API's order. `block --by <PR>`
   (told apart only after GitHub refuses, so no extra call) says a PR cannot
   block an issue and names that route; a ticket worktree of an installed
   project is still checked as the main checkout; `ci --write` normalises a
   `--setup-step`, refuses tabs and checks its own output before writing; migration cleanup tickets are not promoted before the
-  setup PR merges. Closes #52, #53, #54, #55, #56.
+  setup PR merges. The setup skill also says where a first setup starts, that
+  setup runs as the orchestrator (before it files tickets), which install-check
+  findings later steps clear, that a new repo's follow-ups go in one
+  `setup/small-fixes` PR, that the busy-checkout worktree starts from origin's
+  default branch, and that a headless role's guard, allowlist, signature and
+  log facts are proved by its smoke PASS lines (cap 1890 words). Closes #52, #53, #54, #55, #56.
 - **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
   `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`
   PR is judged on `Part of` and never asked for `Closes`. An explicit `--head`

@@ -834,9 +834,12 @@ def normalise_step(step: str) -> str:
     body = [l for l in rest if l.strip()]
     indents = [len(l) - len(l.lstrip()) for l in body]
     lead = len(lines[0]) - len(lines[0].lstrip())
+    keys = [i for l, i in zip(body, indents) if not l.strip().startswith("- ")]
+    if any(l.strip().startswith("- ") and (i <= lead or (keys and i < min(keys))) for l, i in zip(body, indents)):
+        sys.exit("--setup-step must be one step starting with `- uses:` or `- name:`; pass each step in its own --setup-step")
     if indents and lead:
         shift = lead                                  # the whole step was indented: remove that
-    elif indents and 2 not in indents and not first.endswith(("|", ">")):
+    elif indents and 2 not in indents and not re.search(r"[|>][-+0-9]*$", first):
         shift = min(indents) - 2                      # a bare first line over lines indented as in the workflow
     else:
         shift = 0
@@ -1470,15 +1473,19 @@ def global_rule_conflicts(root: Path) -> list[str]:
     return out
 
 
+class GitError(Exception):
+    """git failed in a way that says nothing about whether a file is ignored."""
+
+
 def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[tuple[str, str, str], list[str]]:
     """Files git would ignore, by the rule that does it (source, line, pattern). Tracked files count
-    only with by_rules, which judges the rules alone."""
+    only with by_rules, which judges the rules alone. A git error raises GitError, never "not ignored"."""
     if not rels:
         return {}
     r = subprocess.run(["git", "check-ignore", "-v", "-z", "--stdin"] + (["--no-index"] if by_rules else []),
                        cwd=root, capture_output=True, text=True, input="\0".join(rels) + "\0")
     if r.returncode not in (0, 1):
-        return {}
+        raise GitError((r.stderr or r.stdout).strip() or f"git check-ignore exited {r.returncode}")
     f = r.stdout.split("\0")
     out: dict[tuple[str, str, str], list[str]] = {}
     for src, line, pat, rel in zip(f[0::4], f[1::4], f[2::4], f[3::4]):
@@ -1487,16 +1494,26 @@ def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[t
     return out
 
 
+def beyond_symlink(root: Path, rel: str) -> bool:
+    """Is rel reached through a symlinked folder? git never tracks such paths; their target is checked."""
+    p = root
+    for part in Path(rel).parts[:-1]:
+        p = p / part
+        if p.is_symlink():
+            return True
+    return False
+
+
 KEEP_MARKER = "# Baton's files stay tracked; personal ones stay ignored (baton)"
 
 
-def keep_tracked_block(dirs: list[str]) -> str:
-    """Narrow exceptions: Baton's files in each dir are tracked, anything personal there stays ignored."""
+def keep_tracked_block(dirs: list[str], nl: str = "\n") -> str:
+    """Narrow exceptions: only what Baton installs in each dir is tracked, anything personal there stays ignored."""
     out = [KEEP_MARKER]
     for d in dirs:
-        extra = f"!{d}/settings.json\n!{d}/agents/\n" if d == ".claude" else ""
+        extra = f"!{d}/settings.json\n" if d == ".claude" else ""
         out.append(f"{d}/*\n{extra}!{d}/skills/\n{d}/skills/*\n!{d}/skills/bt-*/\n!{d}/skills/LICENSE-mattpocock-skills")
-    return "\n".join(out) + "\n"
+    return "\n".join(out).replace("\n", nl) + nl
 
 
 def rule_home(src: str, root: Path) -> str:
@@ -1515,54 +1532,71 @@ def personal_probes(root: Path, dirs: list[str], baton: set[str]) -> list[str]:
     """Paths under each dir that aren't Baton's: files already there (tracked or not) and typical new ones."""
     out = []
     for d in dirs:
-        out += [f"{d}/commands/x.md", f"{d}/rules/x.md", f"{d}/settings.local.json", f"{d}/worktrees/x/x"]
+        out += [f"{d}/{x}" for x in ("commands/x.md", "rules/x.md", "agents/x.md", "settings.local.json",
+                                     "worktrees/x/x", "skills/personal/SKILL.md")]
         for f in sorted((root / d).rglob("*"))[:2000]:
             rel = f.relative_to(root).as_posix()
-            if f.is_file() and rel not in baton:
+            if f.is_file() and rel not in baton and not beyond_symlink(root, rel):
                 out.append(rel)
     return sorted(set(out) - baton)
 
 
 def try_keep_tracked(root: Path, rels: list[str], dirs: list[str]) -> bool:
-    """Append the exceptions to .gitignore only if that un-ignores every Baton file and newly ignores
-    nothing else under those dirs; otherwise leave .gitignore exactly as it was."""
+    """Append the exceptions to .gitignore (in its own bytes and line ending) and keep them only if that
+    un-ignores every Baton file and changes nothing for any other path under those dirs. Whatever happens
+    otherwise, .gitignore ends up exactly as it was."""
     gi = root / ".gitignore"
-    old = gi.read_text() if gi.exists() else None
+    old = gi.read_bytes() if gi.exists() else None
+    nl = "\r\n" if old and b"\r\n" in old else "\n"
     probes = personal_probes(root, dirs, set(rels))
     before = {f for fs in ignored_files(root, probes, True).values() for f in fs}
-    text = old or ""
-    gi.write_text(text + ("\n" if text.strip() and not text.endswith("\n") else "") + ("\n" if text.strip() else "")
-                  + keep_tracked_block(dirs))
-    after = {f for fs in ignored_files(root, probes, True).values() for f in fs}
-    if not ignored_files(root, rels, True) and after <= before:
-        return True
-    if old is None:
-        gi.unlink()
-    else:
-        gi.write_text(old)
-    return False
+    text = (old or b"").decode("utf-8", "surrogateescape")
+    sep = (nl if text and not text.endswith("\n") else "") + (nl if text.strip() else "")
+    kept = False
+    try:
+        gi.write_bytes((text + sep + keep_tracked_block(dirs, nl)).encode("utf-8", "surrogateescape"))
+        after = {f for fs in ignored_files(root, probes, True).values() for f in fs}
+        kept = not ignored_files(root, rels, True) and after == before
+        return kept
+    finally:
+        if not kept:
+            if old is None:
+                gi.unlink(missing_ok=True)
+            else:
+                gi.write_bytes(old)
 
 
 def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them."""
     rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json"})
-    rels = [r for r in rels if (root / r).is_file()]
-    hits = ignored_files(root, rels)
-    gi = root / ".gitignore"
-    if hits and fix and KEEP_MARKER in (gi.read_text() if gi.exists() else ""):
-        rep.warn("the exceptions Baton added to .gitignore earlier don't un-ignore these files; "
-                 "a rule that wins over them is named below")
-    elif hits and fix:
+    rels = [r for r in rels if (root / r).is_file() and not beyond_symlink(root, r)]
+    try:
+        hits = ignored_files(root, rels)
+        gi = root / ".gitignore"
+        earlier = hits and fix and KEEP_MARKER in (gi.read_text(errors="replace") if gi.exists() else "")
         dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)]
         committed = all(not Path(src).is_absolute() and Path(src).name == ".gitignore" for src, _, _ in hits)
-        if dirs and committed and try_keep_tracked(root, rels, dirs):
+        if hits and fix and not earlier and dirs and committed and try_keep_tracked(root, rels, dirs):
             rep.fixed(f"{', '.join(d + '/' for d in dirs)} exceptions added to .gitignore so Baton's files are tracked")
             hits = ignored_files(root, rels)
+    except GitError as e:
+        rep.fail(f"git check-ignore failed, so it isn't known whether Baton's files are ignored: {e}")
+        return
     for (src, line, pat), files in hits.items():
         shown = ", ".join(files[:2]) + (f" and {len(files) - 2} more" if len(files) > 2 else "")
-        rep.fail(f"{len(files)} Baton files are gitignored by {src}:{line} `{pat}` ({shown}), so they won't be committed; "
-                 + (f"--fix can't fix it without ignoring other files; change that rule by hand, in {rule_home(src, root)}"
-                    if fix else "run setup.py check --fix to add narrow exceptions"))
+        if not fix:
+            why = "run setup.py check --fix to add narrow exceptions"
+        elif Path(src).is_absolute() or Path(src).name != ".gitignore":
+            why = (f"--fix only edits the project's .gitignore; the rule is in {rule_home(src, root)}: change it there, "
+                   "or add Baton's exceptions to .gitignore by hand")
+        elif not all(f.startswith((".claude/", ".agents/")) for f in files):
+            why = f"--fix only handles .claude/ and .agents/; change that rule by hand in {rule_home(src, root)}"
+        elif earlier:
+            why = f"the exceptions Baton added earlier don't un-ignore them; a rule that wins over them is in {rule_home(src, root)}"
+        else:
+            why = (f"--fix would also change which other files under .claude/ or .agents/ are ignored, or can't "
+                   f"un-ignore these; change that rule by hand in {rule_home(src, root)}")
+        rep.fail(f"{len(files)} Baton files are gitignored by {src}:{line} `{pat}` ({shown}), so they won't be committed; {why}")
     if not hits:
         rep.ok(f"{len(rels)} Baton files aren't gitignored")
 

@@ -665,9 +665,11 @@ def is_held(names, comments) -> bool:
     """A needs-triage ticket whose latest Held, Ready or Status note is a Held: held on purpose, not waiting for triage."""
     if "needs-triage" not in names:
         return False
-    notes = sorted((c for kw in (KW_HELD, "Ready", "Status") for c in keyword_comments(comments, kw)),
-                   key=lambda c: c.get("createdAt", ""))
-    return bool(notes) and first_line(notes[-1]["body"]) == KW_HELD
+    last = None
+    for _, c in sorted(enumerate(comments or []), key=lambda p: (p[1].get("createdAt", ""), p[0])):   # ties keep the API's order
+        if first_line(c.get("body", "")) in (KW_HELD, "Ready", "Status") and parse_signature(c.get("body")):
+            last = c
+    return last is not None and first_line(last["body"]) == KW_HELD
 
 
 def allowed(src: str, dst: str, cfg: dict) -> bool:
