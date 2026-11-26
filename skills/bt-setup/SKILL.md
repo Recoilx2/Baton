@@ -56,7 +56,7 @@ Ask everything at once, each question with a recommended answer:
    It may be the same CLI as the orchestrator. Recommend one session unless
    they want parallel roles.
 4. **Roles:** for orchestrator, implementer and reviewer, which harness, model
-   and effort? Recommend a
+   and effort? Choose from the harnesses the owner already uses. Recommend a
    strong model for orchestrator and reviewer, and a capable coding model at
    high effort for the implementer. Put the reviewer on a different model from the
    implementer, a different family where available. `default` is fine where
@@ -111,7 +111,7 @@ reset it names before the next call.
    never blanket auto-approve. For OpenCode, include the `ask` rules for setup's own commands
    (`harnesses/opencode.md`, Permission allowlist). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
-   tools/agents/setup.py check`, `git`, the verify command, `gh`;
+   tools/agents/setup.py check`, `git`, the verify command, `gh` (the guard decides which writes pass);
    the orchestrator also needs `python3 tools/agents/relay.py`; add the
    project's language tooling and run command. An extra or MCP server that can run shell
    commands or arbitrary code (Serena's shell tool, for example) bypasses that

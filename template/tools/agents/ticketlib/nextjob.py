@@ -7,7 +7,7 @@ import sys
 import mirror
 
 from .model import (
-    COMMENT_URL, ContractError, IDENTITY, KW_APPROVED, KW_BATCH, KW_BATCH_END, KW_CHANGES,
+    COMMENT_URL, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
     KW_HANDOFF, KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES,
     UNCLAIMABLE, active_batch, active_claim, closing_refs, door_field, field, first_line,
     handoff_fields, identity_of, is_aggregate, is_wayfinder, keyword_comments, label_names,
@@ -178,6 +178,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             return f"#{i['number']} has an unsigned reply, likely the owner's: steps/decisions.md."
     for i in issues:
         names = label_names(i["labels"])
+        if is_held(names, i["comments"]):
+            continue                                 # held on purpose: neither triaged nor promoted
         if "needs-triage" in names:
             return f"Triage #{i['number']} ({i['title']}): steps/bugs.md."
         if not st(i) and "spec" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \

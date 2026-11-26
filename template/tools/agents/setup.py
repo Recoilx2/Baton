@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import textwrap
 import hashlib
 import json
 import glob
@@ -223,7 +222,7 @@ def cmd_install(a) -> int:
         print("  NOTE: CODING_STANDARDS.md has no rules yet, so the Standards review gives only advisory smells. "
               "Ask the owner to add rules or accept the smell baseline.")
     print()
-    return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None), root=proj)
+    return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None, project=str(proj)), root=proj)
 
 
 # --------------------------------------------------------------------------
@@ -823,6 +822,53 @@ def ci_indent(text: str, spaces: int) -> str:
     return "\n".join(pad + line if line.strip() else line for line in text.splitlines())
 
 
+def normalise_step(step: str) -> str:
+    """A --setup-step as a list item at column 0, its other lines kept relative to it: the first line
+    may be bare or indented, the rest indented as in the workflow or relative to `- `."""
+    if "\t" in step:
+        sys.exit("--setup-step can't contain tabs; indent with spaces")
+    lines = step.strip("\n").splitlines()
+    if not lines or not lines[0].strip().startswith("- "):
+        sys.exit("--setup-step must be one step starting with `- uses:` or `- name:`")
+    first, rest = lines[0].strip(), [l.rstrip() for l in lines[1:]]
+    body = [l for l in rest if l.strip()]
+    indents = [len(l) - len(l.lstrip()) for l in body]
+    lead = len(lines[0]) - len(lines[0].lstrip())
+    if indents and lead:
+        shift = lead                                  # the whole step was indented: remove that
+    elif indents and 2 not in indents and not first.endswith(("|", ">")):
+        shift = min(indents) - 2                      # a bare first line over lines indented as in the workflow
+    else:
+        shift = 0
+    if indents and min(indents) < shift + 2:
+        sys.exit("--setup-step lines after the first must be indented under it (by at least 2 spaces)")
+    rest = [l[shift:] for l in rest]
+    return "\n".join([first] + rest)
+
+
+def workflow_problems(text: str) -> list[str]:
+    """Structural checks on the written workflow (no YAML parser here): steps sit at one depth under
+    `steps:`, their lines are deeper, and a `run: |` body is more indented than `run:`."""
+    rows = [(i, len(l) - len(l.lstrip()), l.strip()) for i, l in enumerate(text.splitlines(), 1)
+            if l.strip() and not l.strip().startswith("#")]
+    at = next((k for k, (_, _, t) in enumerate(rows) if t == "steps:"), None)
+    if at is None:
+        return ["no `steps:` in the workflow"]
+    out, depth, steps = [], rows[at][1] + 2, rows[at + 1:]
+    for k, (n, ind, t) in enumerate(steps):
+        if ind == depth and not t.startswith("- "):
+            out.append(f"line {n}: a step line at depth {depth} must start with `- `")
+        elif depth < ind < depth + 2:
+            out.append(f"line {n}: indented {ind}, between the step marker and its keys")
+        elif ind < depth:
+            out.append(f"line {n}: leaves the steps list")
+        if re.match(r"(- )?run:\s*[|>][-+]?$", t):
+            key = ind + (2 if t.startswith("- ") else 0)
+            if k + 1 >= len(steps) or steps[k + 1][1] <= key:
+                out.append(f"line {n}: the `run:` block's body must be indented more than `run:`")
+    return out
+
+
 def cmd_ci(a, root: Path | None = None) -> int:
     """Write the verify workflow from the template, recording the setup steps in project.json."""
     if not a.write:
@@ -836,10 +882,13 @@ def cmd_ci(a, root: Path | None = None) -> int:
     verify = (a.verify or cfg.get("verify_command") or "").strip()
     if not verify:
         sys.exit("set verify_command in docs/agents/project.json; `ci --write` needs it (or pass --verify)")
-    steps = [textwrap.dedent(st).strip("\n") for st in (a.setup_step or [])]
+    steps = [normalise_step(st) for st in (a.setup_step or [])]
     text = src.read_text()
     setup_yaml = ci_indent("\n".join(steps), 6) if steps else "      # No language setup steps; add them with --setup-step and re-run."
     text = text.replace("{{SETUP_STEPS}}", setup_yaml).replace("{{VERIFY}}", ci_indent(verify, 10))
+    problems = workflow_problems(text)
+    if problems:
+        sys.exit("not writing the workflow, it wouldn't be valid YAML: " + "; ".join(problems[:3]))
     dst = root / VERIFY_WORKFLOW
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(text)
@@ -1247,18 +1296,18 @@ def cmd_survey(a) -> int:
 
 
 def find_project_root(project: str | None = None) -> Path:
-    """--project's folder; else the cwd's top level when it holds a contract manifest (a linked
-    worktree set up on its own); else the main checkout."""
+    """--project's folder; else the main checkout, unless that isn't installed and the cwd's top level is
+    (a worktree set up on its own, before its PR merged)."""
     if project:
         return project_top(Path(project))
     here = Path.cwd().resolve()
-    code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=here)
-    if code == 0 and (Path(top) / MANIFEST).exists():
-        return Path(top).resolve()
     code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here)
     if code != 0:
         sys.exit("Not inside a git repo")
     main_top = Path(common).resolve().parent
+    code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=here)
+    if code == 0 and not (main_top / MANIFEST).exists() and (Path(top) / MANIFEST).exists():
+        return Path(top).resolve()
     return main_top
 
 
@@ -1275,7 +1324,7 @@ def cmd_check(a, root: Path | None = None) -> int:
         rep.ok("running at the repo's top level")
     elif code == 0 and Path(top).resolve().parent.parent == main_checkout(root).parent / ".worktrees":
         rep.ok(f"running in a worktree of {root.name}")
-    elif code == 0:
+    elif code == 0 and not getattr(a, "project", None):
         rep.warn(f"running in {top}, not at {root} or its worktree folder")
     code, url = run(["git", "remote", "get-url", "origin"], cwd=root)
     if code == 0 and "github.com" in url:
@@ -1421,12 +1470,13 @@ def global_rule_conflicts(root: Path) -> list[str]:
     return out
 
 
-def ignored_files(root: Path, rels: list[str]) -> dict[tuple[str, str, str], list[str]]:
-    """Untracked files git would ignore, by the .gitignore line that does it (source, line, pattern)."""
+def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[tuple[str, str, str], list[str]]:
+    """Files git would ignore, by the rule that does it (source, line, pattern). Tracked files count
+    only with by_rules, which judges the rules alone."""
     if not rels:
         return {}
-    r = subprocess.run(["git", "check-ignore", "-v", "-z", "--stdin"], cwd=root, capture_output=True,
-                       text=True, input="\0".join(rels) + "\0")
+    r = subprocess.run(["git", "check-ignore", "-v", "-z", "--stdin"] + (["--no-index"] if by_rules else []),
+                       cwd=root, capture_output=True, text=True, input="\0".join(rels) + "\0")
     if r.returncode not in (0, 1):
         return {}
     f = r.stdout.split("\0")
@@ -1437,11 +1487,60 @@ def ignored_files(root: Path, rels: list[str]) -> dict[tuple[str, str, str], lis
     return out
 
 
-def keep_tracked_block(d: str) -> str:
-    """Narrow exceptions: Baton's files in d are tracked, anything personal there stays ignored."""
-    extra = f"!{d}/settings.json\n!{d}/agents/\n" if d == ".claude" else ""
-    return (f"# Baton's files stay tracked; personal ones stay ignored (baton)\n{d}/*\n{extra}"
-            f"!{d}/skills/\n{d}/skills/*\n!{d}/skills/bt-*/\n!{d}/skills/LICENSE-mattpocock-skills\n")
+KEEP_MARKER = "# Baton's files stay tracked; personal ones stay ignored (baton)"
+
+
+def keep_tracked_block(dirs: list[str]) -> str:
+    """Narrow exceptions: Baton's files in each dir are tracked, anything personal there stays ignored."""
+    out = [KEEP_MARKER]
+    for d in dirs:
+        extra = f"!{d}/settings.json\n!{d}/agents/\n" if d == ".claude" else ""
+        out.append(f"{d}/*\n{extra}!{d}/skills/\n{d}/skills/*\n!{d}/skills/bt-*/\n!{d}/skills/LICENSE-mattpocock-skills")
+    return "\n".join(out) + "\n"
+
+
+def rule_home(src: str, root: Path) -> str:
+    """Where an ignore rule lives, in words the owner can act on."""
+    p = Path(src)
+    if not p.is_absolute() and p.as_posix() == ".gitignore":
+        return "the project's .gitignore"
+    if not p.is_absolute() and p.name == ".gitignore":
+        return f"the nested {src}"
+    if p.as_posix().endswith("info/exclude"):
+        return f"{src} (local to this clone)"
+    return f"core.excludesFile ({src}, outside the repo)"
+
+
+def personal_probes(root: Path, dirs: list[str], baton: set[str]) -> list[str]:
+    """Paths under each dir that aren't Baton's: files already there (tracked or not) and typical new ones."""
+    out = []
+    for d in dirs:
+        out += [f"{d}/commands/x.md", f"{d}/rules/x.md", f"{d}/settings.local.json", f"{d}/worktrees/x/x"]
+        for f in sorted((root / d).rglob("*"))[:2000]:
+            rel = f.relative_to(root).as_posix()
+            if f.is_file() and rel not in baton:
+                out.append(rel)
+    return sorted(set(out) - baton)
+
+
+def try_keep_tracked(root: Path, rels: list[str], dirs: list[str]) -> bool:
+    """Append the exceptions to .gitignore only if that un-ignores every Baton file and newly ignores
+    nothing else under those dirs; otherwise leave .gitignore exactly as it was."""
+    gi = root / ".gitignore"
+    old = gi.read_text() if gi.exists() else None
+    probes = personal_probes(root, dirs, set(rels))
+    before = {f for fs in ignored_files(root, probes, True).values() for f in fs}
+    text = old or ""
+    gi.write_text(text + ("\n" if text.strip() and not text.endswith("\n") else "") + ("\n" if text.strip() else "")
+                  + keep_tracked_block(dirs))
+    after = {f for fs in ignored_files(root, probes, True).values() for f in fs}
+    if not ignored_files(root, rels, True) and after <= before:
+        return True
+    if old is None:
+        gi.unlink()
+    else:
+        gi.write_text(old)
+    return False
 
 
 def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
@@ -1449,21 +1548,21 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json"})
     rels = [r for r in rels if (root / r).is_file()]
     hits = ignored_files(root, rels)
-    if hits and fix:
+    gi = root / ".gitignore"
+    if hits and fix and KEEP_MARKER in (gi.read_text() if gi.exists() else ""):
+        rep.warn("the exceptions Baton added to .gitignore earlier don't un-ignore these files; "
+                 "a rule that wins over them is named below")
+    elif hits and fix:
         dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)]
-        gi = root / ".gitignore"
-        text = gi.read_text() if gi.exists() else ""
-        if dirs:
-            with gi.open("a") as f:
-                f.write(("\n" if text.strip() else "") + "\n".join(keep_tracked_block(d) for d in dirs)
-                        if text.endswith("\n") or not text.strip() else
-                        "\n\n" + "\n".join(keep_tracked_block(d) for d in dirs))
+        committed = all(not Path(src).is_absolute() and Path(src).name == ".gitignore" for src, _, _ in hits)
+        if dirs and committed and try_keep_tracked(root, rels, dirs):
             rep.fixed(f"{', '.join(d + '/' for d in dirs)} exceptions added to .gitignore so Baton's files are tracked")
             hits = ignored_files(root, rels)
     for (src, line, pat), files in hits.items():
         shown = ", ".join(files[:2]) + (f" and {len(files) - 2} more" if len(files) > 2 else "")
         rep.fail(f"{len(files)} Baton files are gitignored by {src}:{line} `{pat}` ({shown}), so they won't be committed; "
-                 + ("edit that line" if fix else "run setup.py check --fix to add narrow exceptions"))
+                 + (f"--fix can't fix it without ignoring other files; change that rule by hand, in {rule_home(src, root)}"
+                    if fix else "run setup.py check --fix to add narrow exceptions"))
     if not hits:
         rep.ok(f"{len(rels)} Baton files aren't gitignored")
 

@@ -109,15 +109,25 @@ Decisions made while building (2026-11-13):
   FAILs, grouped by the `.gitignore` line, for any that would not be committed
   (a `.claude/*` rule dropped every skill and hook); `--fix` appends narrow
   exceptions for `.claude/` and `.agents/` that keep personal skills ignored,
-  and `__pycache__/` joins the lines Baton writes. `check`, `smoke` and `ci`
+  and `__pycache__/` joins the lines Baton writes. The fix is simulated first
+  (written, tested, undone if it fails): every Baton file must become
+  trackable and no other path under those folders may become newly ignored,
+  else nothing is written and the FAIL names the rule and where it lives
+  (`.gitignore`, a nested one, `core.excludesFile`, `info/exclude`). The block
+  carries a marker and is never written twice. `check`, `smoke` and `ci`
   take `--project`, and a worktree holding a contract manifest is used instead
   of the main checkout, so setup can run on `setup/baton` while the owner's
   checkout is busy; install makes the worktree folder from the main repo.
   `ci --write` indents the verify command inside `run: |` and dedents
   `--setup-step`. Every role reads `## Project-specific rules` at session
   start. The orchestrator may move `ready-for-agent` to `needs-triage` with a
-  reason (the hold); `block --by <PR>` says a PR cannot block an issue and
-  names that route; migration cleanup tickets are not promoted before the
+  reason (the hold): `set` posts a signed `Held` note, `next` neither triages
+  nor promotes a ticket whose latest status note is `Held`, `status` lists it
+  as held, and `check --promote` lints it fully and clears the hold. `block --by <PR>`
+  (told apart only after GitHub refuses, so no extra call) says a PR cannot
+  block an issue and names that route; a ticket worktree of an installed
+  project is still checked as the main checkout; `ci --write` normalises a
+  `--setup-step`, refuses tabs and checks its own output before writing; migration cleanup tickets are not promoted before the
   setup PR merges. Closes #52, #53, #54, #55, #56.
 - **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
   `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`
