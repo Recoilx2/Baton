@@ -2,7 +2,7 @@
 
 Knowledge, not config: it enables nothing. Last researched 2026-11-21 against the installed
 `opencode v2.3.2` (`opencode --help`, `opencode run --help`, `opencode api model.list`) and opencode.ai/docs. Facts are
-marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with DeepWiki, Context7, RTK and Playwright enabled); items below say what it proved. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
+marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with DeepWiki, Context7, RTK and Playwright enabled); items below say what it proved. Re-checked 2026-11-25 against `opencode v2.4.1` in a live project (Iron Fellowship PbP): `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/hy4-flash-free#high`; the changes found are marked 2026-11-25 below. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
 
 ## Launch (interactive)
 
@@ -53,6 +53,10 @@ opencode-go/hy4-flash-free#high`: a headless run with that argv and `--format js
 `opencode session export <sessionID>` reported `{"id":"hy4-flash-free","providerID":"opencode-go","variant":"high"}`
 [verified: 2026-11-21]. Project sub-agent files with `model: opencode-go/hy4-flash-free#high` resolve to
 the same triple under `opencode debug agents` [verified: 2026-11-21].
+
+On v2.4.1 `opencode api model.list` no longer lists models: it returns `{"location":{"directory":"/root"},"data":[]}` (the background service's directory), `opencode api --standalone model.list` and `provider.list` return `"data":[]` too, and `config.providers` is "Operation not found" [verified: 2026-11-25]. `opencode models` still lists `provider/model` names but not variants. So prove a variant by a real run: an invalid one fails with "Variant unavailable", and a valid one shows in the session export below.
+
+Interactive and headless OpenCode can be different installs: on this machine the owner's OpenCode service ran as user `syscode` (`opencode-bin serve --port 4096`) with its own data (`/config/.local/share/opencode`) and its own providers (a `mistral` provider), none of which a headless run launched as root can see; `opencode auth list` as root showed only OpenCode Go [verified: `ps`, `opencode auth list`, 2026-11-25]. Offer the owner models from the launching user's `opencode models`.
 
 To confirm which model actually ran: run with `--format json`, take the session ID, then
 `opencode session export <sessionID>` and read `.info.model` → `{"id":…,"providerID":…,"variant":…}` [verified: hy4-flash-free
@@ -113,6 +117,10 @@ directory: launched with `cwd=/repo` but `PWD=/elsewhere`, its `pwd` printed `/e
 `PWD=/repo` it printed `/repo` [verified: two `opencode-bin run --standalone` runs, 2026-11-21].
 Config discovery follows the real working directory (`opencode debug config`). So every launcher
 sets `PWD` to the directory it runs the session in: `relay.py` and `setup.py smoke` do.
+
+## Worktrees
+
+A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is OpenCode's project directory when launched there: with the project's `opencode.json` denying `external_directory` `*` (and its `/tmp` allow removed), a `run --standalone` in the worktree read a file, wrote `.work/probe.txt` and ran `ticket.py --help` with no refusal [verified: 2026-11-25]. A project that denies external directories needs no extra rule for Baton worktrees.
 
 ## Guard on PATH
 
