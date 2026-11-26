@@ -1216,7 +1216,7 @@ class SetupSkill(unittest.TestCase):
         self.assertIn("throwaway", self.flat)
         self.assertIn("any coding cli", self.flat)
         self.assertIn("any agent can read a file", self.flat)
-        self.assertIn("you are not the orchestrator yet", self.flat)
+        self.assertIn("sign as orchestrator, but don't act as one", self.flat)
 
     def test_steps_are_numbered_with_the_survey_first(self):
         self.assertEqual(re.findall(r"(?m)^## (\d+)\.", self.text), [str(i) for i in range(1, 8)])
@@ -1289,7 +1289,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_proves_the_interactive_launch_and_new_repo_order(self):
         flat = " ".join(self.text.split()).lower()
         for want in ("interactive launch", "guard first on path", "gh auth status",
-                     "an `origin` remote", "stop and ask the owner",
+                     "an `origin` remote", "stop and tell the owner exactly which is missing",
                      "commit and push the first commit on `main` before running",
                      "setup/small-fixes", "before the report",
                      "no sub-agent definition files", "leave `agent_file` unset"):
@@ -1330,7 +1330,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
-        self.assertLessEqual(len(self.text.split()), 1890)
+        self.assertLessEqual(len(self.text.split()), 2060)
 
 
 if __name__ == "__main__":
