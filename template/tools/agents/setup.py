@@ -1538,6 +1538,20 @@ def keep_tracked_block(dirs: list[str], nl: str = "\n") -> str:
     return "\n".join(out).replace("\n", nl) + nl
 
 
+BLOCK_LINE = r"!?\.(?:claude|agents)/(?:\*|settings\.json|agents/?|skills/?|skills/\*|skills/bt-\*/|skills/LICENSE-mattpocock-skills)[ \t]*"
+
+
+def keep_block_span(text: str) -> tuple[int, int] | None:
+    """(start, end) of Baton's marker block: the marker line and the lines after it that are Baton's own exceptions
+    (this version's or an older one's), so the project's rules next to it are never part of it."""
+    m = re.search(r"^" + re.escape(KEEP_MARKER) + rf"[ \t]*(?:\r?\n|$)(?:{BLOCK_LINE}(?:\r?\n|$))*", text, re.M)
+    return (m.start(), m.end()) if m else None
+
+
+def block_dirs(block: str) -> list[str]:
+    return [d for d in (".claude", ".agents") if re.search(rf"^{re.escape(d)}/\*[ \t]*$", block, re.M)]
+
+
 def rule_home(src: str, root: Path) -> str:
     """Where an ignore rule lives, in words the owner can act on."""
     p = Path(src)
@@ -1564,19 +1578,30 @@ def personal_probes(root: Path, dirs: list[str], baton: set[str]) -> list[str]:
 
 
 def try_keep_tracked(root: Path, rels: list[str], dirs: list[str]) -> bool:
-    """Append the exceptions to .gitignore (in its own bytes and line ending) and keep them only if that
-    un-ignores every Baton file and changes nothing for any other path under those dirs. Whatever happens
-    otherwise, .gitignore ends up exactly as it was."""
+    """Add Baton's exceptions to .gitignore (in its own bytes and line ending), or bring an existing Baton block
+    up to date in place, and keep the result only if it un-ignores every Baton file and leaves every other path
+    under those dirs as the project's own rules alone make it. Whatever happens otherwise, .gitignore ends up
+    exactly as it was."""
     gi = root / ".gitignore"
     old = gi.read_bytes() if gi.exists() else None
     nl = "\r\n" if old and b"\r\n" in old else "\n"
-    probes = personal_probes(root, dirs, set(rels))
-    before = {f for fs in ignored_files(root, probes, True).values() for f in fs}
     text = (old or b"").decode("utf-8", "surrogateescape")
-    sep = (nl if text and not text.endswith("\n") else "") + (nl if text.strip() else "")
+    span = keep_block_span(text)
+    if span:
+        dirs = [d for d in (".claude", ".agents") if d in dirs or d in block_dirs(text[span[0]:span[1]])]
+        base = text[:span[0]] + text[span[1]:]
+        cand = text[:span[0]] + keep_tracked_block(dirs, nl) + text[span[1]:]
+    else:
+        base = text
+        cand = text + (nl if text and not text.endswith("\n") else "") + (nl if text.strip() else "") + keep_tracked_block(dirs, nl)
+    enc = lambda t: t.encode("utf-8", "surrogateescape")
+    probes = personal_probes(root, dirs, set(rels))
     kept = False
     try:
-        gi.write_bytes((text + sep + keep_tracked_block(dirs, nl)).encode("utf-8", "surrogateescape"))
+        if span:
+            gi.write_bytes(enc(base))                 # the project's own rules alone are the baseline
+        before = {f for fs in ignored_files(root, probes, True).values() for f in fs}
+        gi.write_bytes(enc(cand))
         after = {f for fs in ignored_files(root, probes, True).values() for f in fs}
         kept = not ignored_files(root, rels, True) and after == before
         return kept
@@ -1591,7 +1616,7 @@ def try_keep_tracked(root: Path, rels: list[str], dirs: list[str]) -> bool:
 def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them."""
     rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json"})
-    rels = [r for r in rels if (root / r).is_file()]
+    rels = [r for r in rels if (root / r).is_file() or (root / r).is_symlink()]   # a broken link still counts
     escaped = {}
     for r in rels:
         link = escaping_link(root, r)
@@ -1600,21 +1625,31 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     for link, files in escaped.items():
         rep.fail(f"{len(files)} Baton files are reached through the symlink {link.relative_to(root)}, which points to "
                  f"{link.resolve()}, outside the repo, so git won't commit them; make it a real folder")
+    rels = [r for r in rels if (root / r).is_file()]
     links = sorted({symlink_above(root, r).relative_to(root).as_posix() for r in rels
                     if symlink_above(root, r) is not None and not escaping_link(root, r)})
     rels = [r for r in rels if not beyond_symlink(root, r)] + links   # an in-repo link is itself a path git commits
     try:
         hits = ignored_files(root, rels)
         gi = root / ".gitignore"
-        earlier = hits and KEEP_MARKER in (gi.read_text(errors="replace") if gi.exists() else "")
-        dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)]
+        text = gi.read_text(errors="replace") if gi.exists() else ""
+        span = keep_block_span(text)
+        block = text[span[0]:span[1]] if span else ""
+        current = span is not None and block.replace("\r\n", "\n") == keep_tracked_block(block_dirs(block))
+        earlier = bool(hits) and current                  # Baton's up-to-date exceptions already fail
+        outdated = bool(hits) and span is not None and not current
+        first = text.count("\n", 0, span[0]) + 1 if span else 0
+        own = (first, first + len(block.splitlines()) - 1)  # the line numbers of Baton's own block
+        dirs = [d for d in (".claude", ".agents") if any(f.startswith(d + "/") for fs in hits.values() for f in fs)
+                or (outdated and d in block_dirs(block))]
 
         def blocks(src, files):   # a rule --fix can't touch
             return Path(src).is_absolute() or Path(src).name != ".gitignore" or \
                 not all(f.startswith((".claude/", ".agents/")) for f in files)
         blocked = any(blocks(src, files) for (src, _, _), files in hits.items())
         if hits and fix and not earlier and dirs and not blocked and try_keep_tracked(root, rels, dirs):
-            rep.fixed(f"{', '.join(d + '/' for d in dirs)} exceptions added to .gitignore so Baton's files are tracked")
+            rep.fixed(f"{', '.join(d + '/' for d in dirs)} exceptions {'updated in' if span else 'added to'} .gitignore "
+                      "so Baton's files are tracked")
             hits = ignored_files(root, rels)
     except GitError as e:
         rep.fail(f"git check-ignore failed, so it isn't known whether Baton's files are ignored: {e}")
@@ -1626,6 +1661,10 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
                    "or add Baton's exceptions to .gitignore by hand")
         elif not all(f.startswith((".claude/", ".agents/")) for f in files):
             why = f"--fix only handles .claude/ and .agents/; change that rule by hand in {rule_home(src, root)}"
+        elif outdated and src == ".gitignore" and own[0] <= int(line) <= own[1]:
+            why = ("Baton's own exceptions in .gitignore are out of date; run setup.py check --fix to update them" if not fix else
+                   "updating Baton's own exceptions in .gitignore would also change which other files under .claude/ "
+                   "or .agents/ are ignored; change .gitignore by hand")
         elif earlier:
             why = f"the exceptions Baton added earlier don't un-ignore them; a rule that wins over them is in {rule_home(src, root)}"
         elif blocked:
