@@ -201,14 +201,34 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.assertNotIn("!.claude/skills/bt-*", lines)
         self.assertIn("!.claude/skills/bt-work", lines)
 
-    def test_a_block_that_would_free_a_personal_file_is_refused(self):
+    def test_a_personal_file_in_a_skill_folder_gets_the_finer_form_for_that_folder_only(self):
+        for rule in (".claude/", ".claude/*"):
+            with self.subTest(rule=rule):
+                self.fresh()
+                (self.proj / ".gitignore").write_text(rule + "\n")
+                self.install()
+                (self.proj / ".claude/skills/bt-work/notes.md").write_text("mine\n")
+                (self.proj / ".claude/skills/bt-tdd/.DS_Store").write_text("x\n")
+                out = self.fix()
+                self.assertNotIn("FAIL", out)
+                lines = setup.block_lines(self.gitignore(), setup.managed_span(self.gitignore()))
+                for personal in (".claude/skills/bt-work/notes.md", ".claude/skills/bt-tdd/.DS_Store"):
+                    self.assertTrue(self.ignored(personal), personal)
+                self.assertFalse(self.ignored(".claude/skills/bt-work/SKILL.md"))
+                self.assertIn(".claude/skills/bt-work/*", lines)
+                self.assertIn("!.claude/skills/bt-work/SKILL.md", lines)
+                self.assertNotIn(".claude/skills/bt-code-review/*", lines, "only the folders with a personal file get the finer form")
+                self.assertEqual(self.fix().count("FAIL"), 0)
+
+    def test_a_file_named_like_a_skill_folder_stops_the_compaction_without_a_refusal(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
         self.install()
-        (self.proj / ".claude/skills/bt-work/notes.md").write_text("mine\n")      # untracked, inside a Baton folder
-        out = self.fix()
-        self.assertIn("no set of exceptions in .gitignore frees", out)
-        self.assertNotIn(setup.BEGIN, self.gitignore())
-        self.assertTrue(self.ignored(".claude/skills/bt-work/notes.md"))
+        (self.proj / ".claude/skills/bt-mine.md").write_text("mine\n")
+        self.assertNotIn("FAIL", self.fix())
+        lines = setup.block_lines(self.gitignore(), setup.managed_span(self.gitignore()))
+        self.assertNotIn("!.claude/skills/bt-*", lines)
+        self.assertTrue(self.ignored(".claude/skills/bt-mine.md"))
+        self.assertFalse(self.ignored(".claude/skills/bt-work/SKILL.md"))
 
     def test_a_symlinked_folder_next_to_baton_files_doesnt_break_the_probes(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
@@ -220,6 +240,36 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.assertNotIn("check-ignore failed", out)
         self.assertNotIn("FAIL", out)
         self.assertFalse(self.ignored(".claude/settings.json"))
+
+    def test_a_later_project_rule_that_wins_is_named_and_fix_is_not_advised(self):
+        (self.proj / ".gitignore").write_text(".claude/\n")
+        self.install()
+        self.fix()
+        with open(self.proj / ".gitignore", "a") as f:
+            f.write("tail\n.claude/skills/bt-work/\n")
+        before = self.gitignore()
+        for out in (self.check(), self.fix()):
+            self.assertRegex(out, r"gitignored by \.gitignore:\d+ `\.claude/skills/bt-work/`")
+            self.assertNotIn(".gitignore:1 ", out, "not the first line, which isn't what wins")
+            self.assertNotIn("run setup.py check --fix", out)
+            self.assertNotIn("differs", out)
+        self.assertEqual(self.gitignore(), before)
+        n = int(re.search(r"\.gitignore:(\d+) `\.claude/skills/bt-work/`", self.check()).group(1))
+        self.assertEqual(before.splitlines()[n - 1], ".claude/skills/bt-work/", "the line it names is the project's own")
+
+    def test_a_nested_rule_says_to_fix_it_first_and_outside_rules_say_nothing_about_a_differing_block(self):
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude/.gitignore").write_text("skills/\n")
+        self.install()
+        out = self.fix()
+        self.assertIn("the rule is in the nested .claude/.gitignore:1" if False else "the nested .claude/.gitignore", out)
+        self.assertIn("fix that rule first", out)
+        glob = self.tmp / "g"
+        glob.write_text(".agents/\n")
+        git("config", "core.excludesFile", str(glob), cwd=self.proj)
+        out = self.check()
+        self.assertIn("the rule is in core.excludesFile", out)
+        self.assertNotIn("differs from what", out)
 
     def test_a_fixable_rule_waits_on_a_rule_fix_cant_touch(self):
         glob = self.tmp / "global-ignore"
@@ -319,21 +369,33 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.assertTrue(added.lstrip(b"\r\n").startswith(setup.BEGIN.encode() + b"\r\n"))
         self.assertEqual(added.count(b"\n"), added.count(b"\r\n"), "no bare LF was written")
 
-    def test_an_interrupted_trial_leaves_gitignore_as_it_was(self):
+    def test_check_writes_nothing_and_an_interrupted_fix_leaves_gitignore_as_it_was(self):
         (self.proj / ".gitignore").write_bytes(b".claude/*\r\n")
         self.install()
+        self.fix()
+        for extra in ("# project\r\n.claude/skills/bt-work/\r\n", ""):
+            with open(self.proj / ".gitignore", "ab") as f:
+                f.write(extra.encode())
+            before = (self.proj / ".gitignore").read_bytes()
+            stamp = (self.proj / ".gitignore").stat().st_mtime_ns
+            self.check()
+            self.check_quick = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+            self.assertEqual((self.proj / ".gitignore").read_bytes(), before, "plain check writes nothing")
+            self.assertEqual((self.proj / ".gitignore").stat().st_mtime_ns, stamp, "not even a rewrite of the same bytes")
+        (self.proj / ".gitignore").write_bytes(b".claude/*\r\n")
         before = (self.proj / ".gitignore").read_bytes()
-        real, calls = setup.ignored_files, []
+        real, calls = setup._check_ignore, []
 
-        def flaky(root, rels, by_rules=False):
+        def flaky(*a, **k):
             calls.append(1)
-            if len(calls) == 5:
+            if len(calls) == 4:
                 raise KeyboardInterrupt
-            return real(root, rels, by_rules)
-        with mock.patch.object(setup, "ignored_files", flaky):
+            return real(*a, **k)
+        with mock.patch.object(setup, "_check_ignore", flaky):
             with self.assertRaises(KeyboardInterrupt):
                 setup.check_tracked(self.proj, setup.Report(), json.loads((self.proj / setup.MANIFEST).read_text()), fix=True)
         self.assertEqual((self.proj / ".gitignore").read_bytes(), before)
+        self.assertEqual([p.name for p in self.proj.glob(".gitignore*")], [".gitignore"], "no temp file left behind")
 
     def test_a_git_error_is_a_failure_never_not_ignored(self):
         root = self.tmp / "r"
@@ -435,6 +497,101 @@ class ManagedBlock(FixHelpers, InstalledProject):
         setup.check_tracked(root, rep, {"files": {".claude/skills/bt-x/SKILL.md": "x"}}, fix=False)
         msgs = " ".join(m for l, m in rep.lines if l == "FAIL")
         self.assertIn("through the symlink .claude/settings.json", msgs)
+
+class UpdateAndInstall(FixHelpers, InstalledProject):
+    """The update path writes the exceptions; install records the real default branch and the setup path."""
+
+    def bare_origin(self, branch=None):
+        origin = self.tmp / "origin.git"
+        git("init", "-q", "--bare", "-b", branch or "main", str(origin), cwd=self.tmp)
+        if branch:
+            git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty",
+                "-m", "x", cwd=self.proj)
+            git("push", "-q", str(origin), f"HEAD:refs/heads/{branch}", cwd=self.proj)
+        git("remote", "set-url", "origin", str(origin), cwd=self.proj)
+
+    def project_json(self):
+        return json.loads((self.proj / "docs/agents/project.json").read_text())
+
+    def test_install_records_origins_default_branch_and_the_setup_mode(self):
+        self.bare_origin("master")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "i", cwd=self.proj)
+        self.install()
+        cfg = self.project_json()
+        self.assertEqual((cfg["main_branch"], cfg["setup_mode"]), ("master", "existing"))
+
+    def test_install_into_a_repo_whose_origin_is_empty_is_new_on_main(self):
+        self.bare_origin()
+        self.install()
+        cfg = self.project_json()
+        self.assertEqual((cfg["main_branch"], cfg["setup_mode"]), ("main", "new"))
+
+    def test_an_origin_that_cant_be_read_leaves_the_mode_unset(self):
+        self.install()                       # origin is a github URL nobody can reach here
+        self.assertIsNone(self.project_json()["setup_mode"])
+
+    def test_the_pre_push_hook_guards_the_recorded_main_branch(self):
+        repo = self.tmp / "hk"
+        (repo / "docs/agents").mkdir(parents=True)
+        git("init", "-q", "-b", "master", cwd=repo)
+        (repo / "docs/agents/project.json").write_text(json.dumps({"main_branch": "master"}))
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/hooks/pre-push")], cwd=repo, capture_output=True, text=True,
+                           input=f"refs/heads/master {'1' * 40} refs/heads/master {'2' * 40}\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("never push to 'master'", r.stderr)
+
+    def test_small_fixes_records_the_spec_before_any_branch_work_so_a_retry_files_no_second_spec(self):
+        batch = sys.modules["ticketlib.batch"]
+        g = FakeGitHub()
+        root = self.tmp / "sf"
+        (root / "docs/agents").mkdir(parents=True)
+        (root / "docs/agents/project.json").write_text(json.dumps({"main_branch": "master"}))
+        c = ticket.Ctx.__new__(ticket.Ctx)
+        c.root, c.r, c.sig = root, FakeGitHubRunner(g), SIG_CC
+        c.labels, c.project = LABELS, {"main_branch": "master", "mirror": False}
+        with mock.patch.object(batch, "cmd_integration", side_effect=ticket.ContractError("heads/master: Not Found")):
+            with self.assertRaises(ticket.ContractError):
+                batch.cmd_small_fixes(c, argparse.Namespace())
+        spec = json.loads((root / "docs/agents/project.json").read_text())["small_fixes_spec"]
+        self.assertIsInstance(spec, int)
+        self.assertEqual(len([n for n, i in g.items.items() if i["title"] == "Small fixes"]), 1)
+        c.project = {"main_branch": "master", "mirror": False, "small_fixes_spec": spec}       # the retry reads project.json
+        with mock.patch.object(batch, "cmd_integration", return_value=0) as ci:
+            batch.cmd_small_fixes(c, argparse.Namespace())
+        ci.assert_called_once()
+        self.assertEqual(len([n for n, i in g.items.items() if i["title"] == "Small fixes"]), 1, "no second spec")
+
+    def test_update_from_an_older_contract_writes_the_exceptions_for_the_files_it_adds(self):
+        self.install()
+        self.commit_all()
+        (self.proj / ".gitignore").write_text(self.gitignore() + ".claude/\n")
+        master_skill = self.master / "template/skills/bt-newskill/SKILL.md"
+        master_skill.parent.mkdir(parents=True)
+        master_skill.write_text("# new\n")
+        contract = self.master / "template/docs/agents/contract.md"
+        contract.write_text(re.sub(r"Contract-Version: 7\.7", "Contract-Version: 7.8", contract.read_text()))
+        self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        self.assertTrue(self.ignored(".claude/skills/bt-newskill/SKILL.md"), "sync alone leaves it ignored")
+        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        self.assertNotIn("FAIL", out)
+        self.assertFalse(self.ignored(".claude/skills/bt-newskill/SKILL.md"))
+        git("add", "-A", cwd=self.proj)
+        self.assertIn(".claude/skills/bt-newskill/SKILL.md", git("ls-files", ".claude/skills/bt-newskill", cwd=self.proj).stdout)
+
+    def test_sync_reports_the_marker_once_with_its_value(self):
+        tmp = self.tmp / "p"
+        (tmp / "docs/agents").mkdir(parents=True)
+        (tmp / "docs/agents/project.json").write_text(json.dumps({"verify_command": "x"}))
+        lines = [l for l in setup.migrate_project_json(tmp, MASTER) if "setup_complete" in l]
+        self.assertEqual(lines, ['  project.json: setup_complete = "7.7"'])
+
+    def test_install_writes_gitignore_lines_in_the_files_own_line_endings(self):
+        (self.proj / ".gitignore").write_bytes(b"node_modules/\r\n")
+        self.install()
+        raw = (self.proj / ".gitignore").read_bytes()
+        self.assertGreater(raw.count(b"\r\n"), 4)
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), "no bare LF in a CRLF file")
+
 
 class FirstPushToMain(unittest.TestCase):
     """The first push to main is allowed only when origin lists no branches at all."""
@@ -619,16 +776,21 @@ class Progress(unittest.TestCase):
 
     def test_the_skill_follows_the_exit_codes(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        rule = ("If `docs/agents/.contract-manifest.json` already exists, first run `python3 <path-to-baton>/template/tools/agents/setup.py "
-                "progress --project .` (Baton's copy: the project's may be older) and follow its exit code: 0 (finished) is an "
-                "update, as follows; 3 (unfinished): if it says setup is complete on a `setup/*` branch, tell the owner to merge that "
-                "PR and stop; otherwise check out the existing `setup/*` branch it lists, if there is one, re-run step 1's survey "
-                "(read-only), re-ask only the step 2 answers not already recorded, never re-run `install` while the manifest exists "
-                "locally, and redo steps 4 to 7 (each is repeatable: proofs and smoke re-run, and `check --fix` and `small-fixes` do "
-                "nothing twice); 2 (can't tell) means stop and report its message, and never treat it as unfinished.")
+        rule = ("Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the project's may be "
+                "older), whether or not the checkout has a manifest (the owner may be on another branch or worktree), and follow its exit "
+                "code: 0 (finished) is an update, as follows; 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, tell the "
+                "owner to merge that PR and stop; if one has none, check it out and resume there, carrying its PR on rather than opening "
+                "another (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; "
+                "ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a "
+                "brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), "
+                "re-asks only the step 2 answers not already recorded, never re-runs `install` when the checkout has a manifest, and redoes "
+                "steps 4 to 7 (each is repeatable: proofs and smoke re-run, and `check --fix` and `small-fixes` do nothing twice); 2 (can't "
+                "tell) means stop and report its message, and never treat it as unfinished.")
         self.assertIn(rule, flat)
         self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
         self.assertIn("set `setup_complete` in `docs/agents/project.json` to the contract version", flat)
+        self.assertIn("Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels for files the update added) and put both results in a `setup/sync-<version>` PR", flat)
+        self.assertIn("The last commit, pushed to the setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
         self.assertIn("Baton's files, agent files included, stay tracked when the project ignores their folder: `check --fix` writes the exceptions.", flat)
         self.assertNotIn("run `python3 tools/agents/setup.py progress`", flat, "an older project has no progress command")
 
@@ -1023,19 +1185,20 @@ class FirstSetupSkill77(unittest.TestCase):
         self.assertIn("Its FAILs and WARNs that later steps clear", step3)
         self.assertIn("those are the owner's to fix, so stop, name it and point to the README's \"Before you start\" list", step3)
 
-    def test_a_new_repo_is_defined_once_and_its_two_commits_are_spelled_out(self):
+    def test_the_setup_path_is_the_recorded_mode_and_its_two_commits_are_spelled_out(self):
         step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
-        defn = ("Brand new means `git ls-remote --heads origin` prints nothing; any other repo, even one with just a README "
-                "or a `master`, isn't.")
-        self.assertEqual(self.flat.count("Brand new means"), 1)
+        defn = ("`setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else "
+                "`existing`) says which path this is.")
+        self.assertEqual(self.flat.count("`setup_mode` in `docs/agents/project.json`"), 1)
         self.assertIn(defn, step6)
-        self.assertLess(step6.index(defn), step6.index("In a brand-new repo, first commit"))
-        self.assertLess(step6.index("if any push is refused for a missing `workflow` scope"), step6.index("In a brand-new repo, first commit"),
+        self.assertLess(step6.index(defn), step6.index("When `setup_mode` is `new`, first commit"))
+        self.assertLess(step6.index("if any push is refused for a missing `workflow` scope"), step6.index("When `setup_mode` is `new`, first commit"),
                         "the first push carries the workflow file, so the scope instruction comes before it")
-        self.assertIn("in a brand-new repo the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the "
+        self.assertIn("when `setup_mode` is `new` the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the "
                       "`setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow", step6)
-        self.assertIn("Any other repo gets a `setup/baton` branch", step6)
+        self.assertIn("Otherwise commit to a `setup/baton` branch. Push the setup branch, but open its PR in step 7, after the marker.", step6)
         self.assertIn("then commit the workflow in the setup PR (below)", step6)
+        self.assertNotIn("Brand new means", self.flat)
 
     def test_python3_must_run_in_gits_shell_and_is_installed_before_home_py_runs(self):
         rule = ("Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses "

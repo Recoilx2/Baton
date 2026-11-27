@@ -116,9 +116,14 @@ Decisions made while building (2026-11-13):
   every Baton path and changes nothing else, a plain `!path` first, and the
   `!folder` + `folder/*` re-include form only under an ignored folder, with
   sibling skill folders compacted into one pattern when no other folder shares
-  the prefix. Writing it is a simulation (written, tested, undone unless every
-  Baton path is free and every other path is as it was), in the file's own bytes
-  and line ending. A rule that `--fix` can't change (`core.excludesFile`,
+  the prefix. A skill folder is freed whole, but where that would expose a
+  personal file in it, only the Baton files in it are freed. Every decision is
+  made in a temporary repo (the project's other ignore files and layout copied),
+  so `check` writes nothing; `--fix` writes the block once, atomically, in the
+  file's own bytes and line ending, and only when every Baton path is free and
+  every other path is as it was. Baton's own `(baton)` lines outside the block
+  (`.work/`, `.claude/` paths) are appended by `ensure_folders` in that line
+  ending too. A rule that `--fix` can't change (`core.excludesFile`,
   `info/exclude`) or that still wins (a nested `.gitignore`, a later project
   line) is named with where it lives and nothing is written. Plain `check` also
   FAILs when the block differs from what `--fix` would write. 7.6 never wrote a
@@ -143,12 +148,19 @@ Decisions made while building (2026-11-13):
   promoted before the setup PR merges.
   *Resume.* project.json carries `setup_complete` (the contract version), set as
   the setup PR's last change; `sync` sets it on a project that predates it.
-  `setup.py progress` (Baton's own copy, `--project .`; git only, read-only)
+  `setup.py progress` (Baton's own copy, `--project .`; git only, it fetches and
+  sets origin's head but doesn't change the project's files)
   exits 0 when origin's default branch has a manifest older than 7.7 or the
   marker, 3 otherwise (listing origin's `setup/*` branches and which have the
   marker, so a complete branch just needs merging), 2 on any git failure, never
-  read as unfinished. The skill redoes steps 4 to 7 on an existing setup branch
-  (smoke re-runs, `check --fix` and `small-fixes` do nothing twice).
+  read as unfinished. Install records origin's default branch as `main_branch`
+  and `new` or `existing` as `setup_mode` (new: origin had no branches), which
+  the skill reads for the commit layout. The skill runs `progress` first on every
+  resume and redoes steps 4 to 7 on an existing setup branch (smoke re-runs,
+  `check --fix` and `small-fixes` do nothing twice; `small-fixes` records its
+  spec before any branch work). The marker is the last commit, the setup PR is
+  opened only after it, and in a new repo that is the `setup/small-fixes` PR in
+  step 7. An update runs `check --fix` after sync.
   *Prerequisites and the skill.* GitHub and git are the owner's (README "Before
   you start"); step 1 stops and names what is missing and never signs in or
   creates a repo; Python 3 is installed by setup after asking, and `python3` must
@@ -160,7 +172,7 @@ Decisions made while building (2026-11-13):
   which install-check findings later steps clear, that a new repo's follow-ups
   go in one `setup/small-fixes` PR, that a busy-checkout worktree starts from
   origin's default branch, and that guard, allowlist and signature facts are
-  marked pending smoke and proved by its OK lines (cap 2520 words). Closes #52,
+  marked pending smoke and proved by its OK lines (cap 2600 words). Closes #52,
   #53, #54, #55, #56.
 - **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
   `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`

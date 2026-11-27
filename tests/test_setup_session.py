@@ -1270,10 +1270,15 @@ class SetupSkill(unittest.TestCase):
         flat = " ".join(sec.split()).lower()
         for want in ("setup.py smoke --harness <h> --role <role>", "check --fix", "small fixes",
                      "small_fixes_spec", "extras enable", "project-scope config only",
-                     "nothing goes global without the owner's ok", "setup/baton", "setup-pr.md",
+                     "nothing goes global without the owner's ok", "setup/baton",
                      "first commit on `main`"):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
+
+    def test_the_setup_pr_is_opened_from_its_template_in_step_7_after_the_marker(self):
+        step7 = " ".join(self.text[self.text.index("## 7."):].split())
+        self.assertIn("setup-pr.md", step7)
+        self.assertLess(step7.index("set `setup_complete`"), step7.index("Only then open the setup PR"))
 
     def test_report_states_each_role_and_ends_with_the_launch_line(self):
         sec = self.text[self.text.index("## 7."):]
@@ -1330,7 +1335,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
-        self.assertLessEqual(len(self.text.split()), 2520)
+        self.assertLessEqual(len(self.text.split()), 2600)
 
 
 if __name__ == "__main__":

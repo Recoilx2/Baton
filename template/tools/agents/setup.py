@@ -30,6 +30,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MANIFEST = "docs/agents/.contract-manifest.json"
@@ -153,6 +154,22 @@ class Report:
 # install
 # --------------------------------------------------------------------------
 
+def origin_state(root: Path) -> tuple[str, str | None]:
+    """(origin's default branch, "new" | "existing" | None): "new" when origin has no branches yet (the branch is then
+    main), None when origin can't be read (the branch stays main)."""
+    code, heads = run(["git", "ls-remote", "--heads", "origin"], cwd=root)
+    if code != 0:
+        return "main", None
+    if not heads.strip():
+        return "main", "new"
+    names = [l.split("\t")[-1].removeprefix("refs/heads/") for l in heads.splitlines() if "\t" in l]
+    code, sym = run(["git", "ls-remote", "--symref", "origin", "HEAD"], cwd=root)
+    m = re.match(r"ref: refs/heads/(\S+)\s+HEAD", sym) if code == 0 else None
+    if m and m.group(1) in names:
+        return m.group(1), "existing"
+    return next((n for n in ("main", "master") if n in names), names[0] if names else "main"), "existing"
+
+
 def cmd_install(a) -> int:
     master = Path(__file__).resolve().parents[3]
     if not (master / "template" / CONTRACT).exists():
@@ -189,6 +206,9 @@ def cmd_install(a) -> int:
         cfg = json.loads(pj.read_text())
         if a.verify:
             cfg["verify_command"] = a.verify
+        cfg["main_branch"], mode = origin_state(proj)   # origin's own default branch, not a guessed main
+        if mode:
+            cfg["setup_mode"] = mode
         pj.write_text(json.dumps(cfg, indent=2) + "\n")
 
     ensure_folders(proj, Report())
@@ -230,6 +250,13 @@ def cmd_install(a) -> int:
 # check
 # --------------------------------------------------------------------------
 
+def append_gitignore(gi: Path, text: str):
+    """Append lines to .gitignore in the file's own line ending (never LF into a CRLF file)."""
+    nl = "\r\n" if gi.exists() and b"\r\n" in gi.read_bytes() else "\n"
+    with gi.open("a", newline="") as f:
+        f.write(text.replace("\n", nl))
+
+
 def ensure_folders(root: Path, rep: Report, fix: bool = True):
     work = root / ".work"
     if not work.exists():
@@ -247,18 +274,16 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
         if any(l.strip() in (d, d + "/", "/" + d, "/" + d + "/") for l in lines):
             rep.ok(f"{d}/ is gitignored")
         elif fix:
-            with gi.open("a") as f:
-                f.write(("\n" if lines and lines[-1].strip() else "") + f"# {why}\n{d}/\n")
+            append_gitignore(gi, ("\n" if lines and lines[-1].strip() else "") + f"# {why}\n{d}/\n")
             rep.fixed(f"{d}/ added to .gitignore")
         else:
             rep.fail(f"{d}/ not in .gitignore")
     lines = gi.read_text().splitlines() if gi.exists() else []
     if not any(l.strip() in (".env", "/.env", ".env*") for l in lines):
         if fix:
-            with gi.open("a") as f:
-                f.write(("\n" if gi.read_text().strip() else "")
-                        + "# Env files hold secrets (baton)\n.env\n.env.*\n"
-                        + "".join(f"!{n}\n" for n in sorted(ENV_OK)))
+            append_gitignore(gi, ("\n" if gi.read_text().strip() else "")
+                             + "# Env files hold secrets (baton)\n.env\n.env.*\n"
+                             + "".join(f"!{n}\n" for n in sorted(ENV_OK)))
             rep.fixed("env files added to .gitignore")
         else:
             rep.fail("env files (.env) not in .gitignore")
@@ -463,8 +488,7 @@ def ensure_claude_path(root: Path, rep: Report, fix: bool):
         gi = root / ".gitignore"
         lines = gi.read_text().splitlines() if gi.exists() else []
         if LOCAL_SETTINGS not in lines:
-            with gi.open("a") as g:
-                g.write(("\n" if lines and lines[-1].strip() else "") + f"# Machine-local Claude Code settings (baton)\n{LOCAL_SETTINGS}\n")
+            append_gitignore(gi, ("\n" if lines and lines[-1].strip() else "") + f"# Machine-local Claude Code settings (baton)\n{LOCAL_SETTINGS}\n")
         rep.fixed(f"{LOCAL_SETTINGS}: env.PATH starts with the gh/git guard (restart Claude Code to apply)")
 
 
@@ -1562,13 +1586,9 @@ class GitError(Exception):
     """git failed in a way that says nothing about whether a file is ignored."""
 
 
-def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[tuple[str, str, str], list[str]]:
-    """Files git would ignore, by the rule that does it (source, line, pattern). Tracked files count
-    only with by_rules, which judges the rules alone. A git error raises GitError, never "not ignored"."""
-    if not rels:
-        return {}
-    r = subprocess.run(["git", "check-ignore", "-v", "-z", "--stdin"] + (["--no-index"] if by_rules else []),
-                       cwd=root, capture_output=True, text=True, input="\0".join(rels) + "\0")
+def _check_ignore(cwd: Path, rels: list[str], by_rules: bool, extra: list[str] = ()) -> dict[tuple[str, str, str], list[str]]:
+    r = subprocess.run(["git", *extra, "check-ignore", "-v", "-z", "--stdin"] + (["--no-index"] if by_rules else []),
+                       cwd=cwd, capture_output=True, text=True, input="\0".join(rels) + "\0")
     if r.returncode not in (0, 1):
         raise GitError((r.stderr or r.stdout).strip() or f"git check-ignore exited {r.returncode}")
     f = r.stdout.split("\0")
@@ -1577,6 +1597,54 @@ def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[t
         if not pat.startswith("!"):                  # a "!" match re-includes the file
             out.setdefault((src, line, pat), []).append(rel)
     return out
+
+
+def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[tuple[str, str, str], list[str]]:
+    """Files git would ignore, by the rule that does it (source, line, pattern). Tracked files count
+    only with by_rules, which judges the rules alone. A git error raises GitError, never "not ignored"."""
+    return _check_ignore(root, rels, by_rules) if rels else {}
+
+
+WALK_SKIP = {".git", ".work", "node_modules", ".venv", "venv", "__pycache__", ".worktrees", ".serena", ".playwright-mcp"}
+
+
+def sandbox_ignored(root: Path, text: str, paths: list[str]) -> dict[str, tuple[str, str, str]]:
+    """Which of `paths` would the project ignore if its root .gitignore read `text`? Asked of a temporary repo with the
+    project's other ignore files (nested, info/exclude, core.excludesFile) and the same layout, so the project's own
+    files are never touched. Returns path -> (source, line, pattern) for the ignored ones, judged by rules alone."""
+    if not paths:
+        return {}
+    code, gx = run(["git", "config", "--get", "core.excludesFile"], cwd=root)
+    code2, info = run(["git", "rev-parse", "--git-path", "info/exclude"], cwd=root)
+    with tempfile.TemporaryDirectory(prefix="baton-ignore-") as d:
+        box = Path(d)
+        subprocess.run(["git", "init", "-q"], cwd=box, capture_output=True, check=True)
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [x for x in dirnames if x not in WALK_SKIP]
+            if ".gitignore" in filenames and Path(dirpath) != root:
+                dest = box / Path(dirpath).relative_to(root) / ".gitignore"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(Path(dirpath) / ".gitignore", dest)
+        (box / ".gitignore").write_bytes(text.encode("utf-8", "surrogateescape"))
+        src_info = (root / info) if code2 == 0 and not Path(info).is_absolute() else Path(info) if code2 == 0 else None
+        if src_info and src_info.is_file():
+            (box / ".git/info").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src_info, box / ".git/info/exclude")
+        for rel in paths:                                     # mirror the layout: folders, files, and links as links
+            real, dest = root / rel, box / rel
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if real.is_symlink():
+                    os.symlink(".", dest)
+                elif real.is_dir():
+                    dest.mkdir(exist_ok=True)
+                else:
+                    dest.touch()
+            except (FileExistsError, NotADirectoryError):
+                pass
+        extra = ["-c", f"core.excludesFile={os.path.expanduser(gx)}"] if code == 0 and gx.strip() else []
+        rules = _check_ignore(box, list(paths), True, extra)
+    return {f: rule for rule, fs in rules.items() for f in fs}
 
 
 def symlink_above(root: Path, rel: str) -> Path | None:
@@ -1677,41 +1745,18 @@ def personal_probes(root: Path, dirs: list[str], baton: set[str], containers: li
     return sorted(set(out) - baton)
 
 
-class Swap:
-    """Write trial versions of .gitignore; unless `keep` is set, the original bytes come back on exit, whatever happens."""
-
-    def __init__(self, root: Path):
-        self.gi = root / ".gitignore"
-        self.old = self.gi.read_bytes() if self.gi.exists() else None
-        self.nl = "\r\n" if self.old and b"\r\n" in self.old else "\n"
-        self.text = (self.old or b"").decode("utf-8", "surrogateescape")
-        self.keep = False
-
-    def write(self, text: str):
-        self.gi.write_bytes(text.encode("utf-8", "surrogateescape"))
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        if not self.keep:
-            if self.old is None:
-                self.gi.unlink(missing_ok=True)
-            else:
-                self.gi.write_bytes(self.old)
-
-
 def is_leaf_package(node: str) -> bool:
     """A folder directly under a skills folder: all of it is Baton's, so it needs no ignore of its own."""
     return Path(node).parent.name == "skills"
 
 
-def generate_lines(root: Path, targets: list[str]) -> tuple[list[str], list[str]]:
-    """The smallest exceptions, judged against the project's own rules: a plain `!path` for a path that is itself
-    ignored; for one under an ignored folder, `!folder` then `folder/*` (so what isn't Baton's stays ignored) down
-    to it. Returns (lines, the folders that got a `folder/*`)."""
+def generate_lines(root: Path, targets: list[str], baseline: str, fine: frozenset = frozenset()) -> tuple[list[str], list[str]]:
+    """The smallest exceptions, judged against the project's own rules (`baseline`): a plain `!path` for a path that is
+    itself ignored; for one under an ignored folder, `!folder` then `folder/*` (so what isn't Baton's stays ignored) down
+    to it. A skill folder is freed whole, unless it is in `fine`, where it gets the folder form like any other.
+    Returns (lines, the folders that got a `folder/*`)."""
     nodes_all = sorted({"/".join(p.split("/")[:i + 1]) for p in targets for i in range(len(p.split("/")))})
-    ignored = {f for fs in ignored_files(root, nodes_all, True).values() for f in fs}
+    ignored = set(sandbox_ignored(root, baseline, nodes_all))
     lines, seen, containers, leaves = [], set(), [], []
 
     def add(x: str):
@@ -1728,7 +1773,7 @@ def generate_lines(root: Path, targets: list[str]) -> tuple[list[str], list[str]
             add(f"!{nodes[i]}")
             if i == len(nodes) - 1:
                 break
-            if is_leaf_package(nodes[i]):
+            if is_leaf_package(nodes[i]) and nodes[i] not in fine:
                 leaves.append(nodes[i])
                 break
             add(f"{nodes[i]}/*")
@@ -1737,7 +1782,7 @@ def generate_lines(root: Path, targets: list[str]) -> tuple[list[str], list[str]
         names = sorted(Path(l).name for l in leaves if Path(l).parent.as_posix() == c)
         prefix = os.path.commonprefix(names)
         if len(names) >= 3 and len(prefix) >= 2:
-            existing = [d.name for d in (root / c).iterdir() if d.is_dir() and d.name.startswith(prefix)]
+            existing = [d.name for d in (root / c).iterdir() if d.name.startswith(prefix)]     # files count too
             if set(existing) <= set(names):
                 first = lines.index(f"!{c}/{names[0]}")
                 lines = [l for l in lines if l not in {f"!{c}/{n}" for n in names}]
@@ -1745,9 +1790,17 @@ def generate_lines(root: Path, targets: list[str]) -> tuple[list[str], list[str]
     return lines, sorted(set(containers))
 
 
+def write_gitignore(gi: Path, text: str):
+    """Replace .gitignore in one step, so a kill never leaves half a file."""
+    tmp = gi.with_name(gi.name + ".baton-tmp")
+    tmp.write_bytes(text.encode("utf-8", "surrogateescape"))
+    os.replace(tmp, gi)
+
+
 def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them. Baton keeps one
-    managed block in .gitignore; `--fix` rewrites it whole and nothing outside its markers is ever read or touched."""
+    managed block in .gitignore; `--fix` rewrites it whole and nothing outside its markers is ever read or touched.
+    Everything is decided in a temporary copy of the ignore setup: only `--fix` writes the real file, once."""
     agent_files = recorded_agent_files(root)
     rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json", *agent_files})
     rels = [r for r in rels if (root / r).is_file() or (root / r).is_symlink()]   # a broken link still counts
@@ -1763,74 +1816,86 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
     links = sorted({symlink_above(root, r).relative_to(root).as_posix() for r in rels
                     if symlink_above(root, r) is not None and not escaping_link(root, r)})
     rels = [r for r in rels if not beyond_symlink(root, r)] + links   # an in-repo link is itself a path git commits
-    why_not = ""
+    gi = root / ".gitignore"
+    why_not, kept = "", False
     try:
-        with Swap(root) as sw:
-            text, nl = sw.text, sw.nl
-            span = managed_span(text)
-            if span is None and re.search(r"^# >>> baton\b", text, re.M):
-                rep.fail("Baton's begin marker `# >>> baton` in .gitignore has no end marker `# <<< baton`; add it or remove the begin line")
-                return
-            baseline = text[:span[0]] + text[span[1]:] if span else text      # the project's own rules alone
-            if span:
-                sw.write(baseline)
-            rules = ignored_files(root, rels, True)
-            base = {f: rule for rule, fs in rules.items() for f in fs}       # path -> (source, line, pattern)
-            targets = sorted(base)
-            want, containers = generate_lines(root, targets) if targets else ([], [])
-            current = block_lines(text, span)
-            outside = [f for f, (src, _, _) in base.items() if Path(src).is_absolute() or Path(src).name != ".gitignore"]
-            differs = want != current
-            kept = False
-            if fix and differs and not outside:
+        raw = gi.read_bytes() if gi.exists() else b""
+        text, nl = raw.decode("utf-8", "surrogateescape"), "\r\n" if b"\r\n" in raw else "\n"
+        span = managed_span(text)
+        if span is None and re.search(r"^# >>> baton\b", text, re.M):
+            rep.fail("Baton's begin marker `# >>> baton` in .gitignore has no end marker `# <<< baton`; add it or remove the begin line")
+            return
+        baseline = text[:span[0]] + text[span[1]:] if span else text      # the project's own rules alone
+        base = sandbox_ignored(root, baseline, rels)                    # path -> (source, line, pattern)
+        targets = sorted(base)
+        want, containers = generate_lines(root, targets, baseline) if targets else ([], [])
+        current = block_lines(text, span)
+        outside = [f for f, (src, _, _) in base.items() if Path(src).is_absolute() or Path(src).name != ".gitignore"]
+        differs = want != current
+        if fix and differs and not outside:
+            fine: frozenset = frozenset()
+            for _ in range(2):
                 if len(want) > MAX_EXCEPTIONS:
                     why_not = f"it would take {len(want)} exception lines"
-                else:
-                    dirs = sorted({p.split("/")[0] for p in targets if "/" in p})
-                    probes = personal_probes(root, dirs, set(rels), containers)
-                    before = {f for fs in ignored_files(root, probes, True).values() for f in fs}
-                    cand = (text[:span[0]] if span else text + (nl if text and not text.endswith("\n") else "") + (nl if text.strip() else "")) \
-                        + (compose(want, nl) if want else "") + (text[span[1]:] if span else "")
-                    sw.write(cand)
-                    after = {f for fs in ignored_files(root, probes, True).values() for f in fs}
-                    left = [f for fs in ignored_files(root, targets, True).values() for f in fs]
-                    if not left and after == before:
-                        kept = sw.keep = True
-                        rep.fixed("managed block in .gitignore " + ("removed (nothing needs it)" if not want else
-                                  "updated" if span else "written") + (f": {len(want)} exception lines" if want else ""))
-                    else:
-                        why_not = "no set of exceptions in .gitignore frees " + (", ".join(left[:2]) if left else "them") + \
-                            (" without changing other paths" if not left else "")
-                        sw.write(text)
+                    break
+                dirs = sorted({p.split("/")[0] for p in targets if "/" in p})
+                probes = personal_probes(root, dirs, set(rels), containers)
+                block = compose(want, nl) if want else ""
+                cand = (text[:span[0]] + block + text[span[1]:]) if span else \
+                    text + (nl if text and not text.endswith("\n") else "") + (nl if text.strip() else "") + block
+                before, after = set(sandbox_ignored(root, baseline, probes)), set(sandbox_ignored(root, cand, probes))
+                left = sorted(sandbox_ignored(root, cand, targets))
+                freed = sorted(before - after)
+                if not left and not freed and after == before:
+                    write_gitignore(gi, cand)
+                    kept = True
+                    rep.fixed("managed block in .gitignore " + ("removed (nothing needs it)" if not want else
+                              "updated" if span else "written") + (f": {len(want)} exception lines" if want else ""))
+                    break
+                if freed and not left and not fine and not (after - before):
+                    # a skill folder holds a personal file the coarse form would expose: free only the Baton files in it
+                    fine = frozenset(a for f in freed for a in ("/".join(f.split("/")[:i]) for i in range(1, len(f.split("/"))))
+                                     if is_leaf_package(a))
+                    if fine:
+                        want, containers = generate_lines(root, targets, baseline, fine)
+                        continue
+                why_not = ("it would expose " + freed[0]) if freed else ("no set of exceptions in .gitignore frees " +
+                           (", ".join(left[:2]) if left else "them") + (" without changing other paths" if not left else ""))
+                break
         hits = ignored_files(root, rels)
     except GitError as e:
         rep.fail(f"git check-ignore failed, so it isn't known whether Baton's files are ignored: {e}")
         return
-    if differs and not kept:
+    if kept:
+        text = gi.read_text(errors="replace")
+        span = managed_span(text)
+        differs = False
+    if differs and not outside:
         rep.fail("the managed block in .gitignore differs from what `setup.py check --fix` would write" +
                  (f" ({why_not}: change the rule that ignores them, named below)" if why_not else "; run it"))
+    first = text.count("\n", 0, span[0]) + 1 if span else 0
+    last = first + text[span[0]:span[1]].count("\n") - 1 if span else -1
     for (src, line, pat), files in hits.items():
         shown = ", ".join(files[:2]) + (f" and {len(files) - 2} more" if len(files) > 2 else "")
-        rules_for = {base[f] for f in files if f in base}
-        if not rules_for:
-            rep.fail(f"{len(files)} Baton files are gitignored ({shown}) by the managed block in .gitignore, so they won't be "
-                     "committed; run setup.py check --fix to rewrite it")
+        home = rule_home(src, root)
+        if src == ".gitignore" and line.isdigit() and first <= int(line) <= last:
+            how = "the managed block ignores them; " + ("run setup.py check --fix to rewrite it" if differs else "it matches what --fix writes, so report this")
+            rep.fail(f"{len(files)} Baton files are gitignored ({shown}) by the managed block in .gitignore, so they won't be committed; {how}")
             continue
-        for bsrc, bline, bpat in sorted(rules_for):
-            mine = [f for f in files if base.get(f) == (bsrc, bline, bpat)]
-            if span and bsrc == ".gitignore" and bline.isdigit() and int(bline) > text.count("\n", 0, span[0]):
-                bline = str(int(bline) + text[span[0]:span[1]].count("\n"))      # the line numbers were read without the block
-            if Path(bsrc).is_absolute() or Path(bsrc).name != ".gitignore":
-                how = (f"--fix only edits the project's .gitignore; the rule is in {rule_home(bsrc, root)}: change it there")
-            elif outside:
-                how = "--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with"
-            elif fix and why_not:
-                how = f"--fix couldn't free them ({why_not}); change that rule by hand in {rule_home(bsrc, root)}"
-            else:
-                how = "run setup.py check --fix to add the exceptions"
-            rep.fail(f"{len(mine)} Baton files are gitignored by {bsrc}:{bline} `{bpat}` ({', '.join(mine[:2])}), so they "
-                     f"won't be committed; {how}")
-    if not hits and not escaped and not (differs and not kept):
+        if Path(src).is_absolute() or Path(src).name != ".gitignore":
+            how = f"--fix only edits the project's .gitignore; the rule is in {home}: change it there"
+        elif Path(src).as_posix() != ".gitignore":
+            how = f"the rule is in the nested {src}, which wins over the project's .gitignore: fix that rule first"
+        elif outside:
+            how = "--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with"
+        elif differs and not fix:
+            how = "run setup.py check --fix to add the exceptions"
+        elif fix and why_not:
+            how = f"--fix couldn't free them ({why_not}); change that rule by hand in {home}"
+        else:
+            how = f"a rule that wins over Baton's managed block; change it in {home}"
+        rep.fail(f"{len(files)} Baton files are gitignored by {src}:{line} `{pat}` ({shown}), so they won't be committed; {how}")
+    if not hits and not escaped and not differs:
         rep.ok(f"{len(rels)} Baton files aren't gitignored")
 
 
@@ -1926,7 +1991,8 @@ def migrate_project_json(root: Path, master: Path) -> list[str]:
     for k, v in tpl.items():
         if k not in cfg:
             cfg[k] = v
-            lines.append(f"  project.json: added {k} = {json.dumps(v)}")
+            if k != "setup_complete":                # reported once, below, with its value
+                lines.append(f"  project.json: added {k} = {json.dumps(v)}")
     if cfg.get("setup_complete") is None:    # a project being synced was set up before: it is complete
         cfg["setup_complete"] = vstr(contract_version(master / "template" / CONTRACT))
         lines.append(f"  project.json: setup_complete = {json.dumps(cfg['setup_complete'])}")

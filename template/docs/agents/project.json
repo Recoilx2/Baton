@@ -3,6 +3,7 @@
   "verify_command": "",
   "ci_setup_steps": [],
   "setup_complete": null,
+  "setup_mode": null,
   "evidence_dir": null,
   "paid_run_switch": "PAID_RUN",
   "job_limit": "2h",
