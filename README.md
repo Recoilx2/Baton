@@ -165,6 +165,15 @@ skill notes it if the clone is behind). It refreshes Baton's copy, then syncs
 your project; to change tools, models or roles, say so and it asks again. The update is a pull request the agents review and merge. A
 change to who decides what (a MAJOR contract update) asks you first.
 
+## Removing Baton
+
+Run `python3 tools/agents/setup.py uninstall` in the project. It removes what
+install recorded and keeps your files (`project.json`, `project.md`,
+`CODING_STANDARDS.md`, and any Baton file you changed); it prints what it
+removed, what it kept and why, and what's left on GitHub (labels, issues, the
+Small fixes spec), which it never touches. It commits nothing: commit the
+result on a branch and open a PR.
+
 ## Learn more
 
 - [DESIGN.md](DESIGN.md): every decision and its reasoning. For people;
