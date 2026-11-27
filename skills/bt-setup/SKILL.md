@@ -13,14 +13,15 @@ If the harness refuses a command, never change its permission rules or settings 
 
 ## Baton home
 
-Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows). If it fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then install the newest Python 3. If `python3` still doesn't run, stop and tell the owner.
+Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows; from PowerShell check with `bash -c 'python3 --version'`). If it fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install --id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements` for the newest Python 3. If `python3` still doesn't run, stop and tell the owner.
 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
 command. If it says this skill differs from Baton's, read and follow the SKILL.md it names instead. If `home.py` fails, report that and stop.
 
-If `docs/agents/.contract-manifest.json` already exists, first check that the install reached origin: run `git fetch origin` and `git remote set-head origin -a`, then `git cat-file -e origin/HEAD:docs/agents/.contract-manifest.json`. If any of the three fails (origin has no branches, or its default branch lacks the manifest), setup is unfinished: resume at the first step whose result is missing; don't sync. Otherwise this is an update:
+If `docs/agents/.contract-manifest.json` already exists, first run `python3 tools/agents/setup.py progress` and follow its exit code: 0 (finished) is an update, as follows; 3 (unfinished) names the first step whose result is missing, and any open `setup/*` PR to carry on rather than duplicate: re-run step 1's survey (read-only), re-ask only the step 2 answers not already recorded, never re-run `install` while the manifest exists locally, then continue from that step; 2 (can't tell) means stop and report its message, and never treat it as unfinished.
+On exit 0 this is an update:
 first run the project's own `python3 tools/agents/setup.py survey` (read-only; OpenCode's
 ask rule covers the project's copy). Ask before any install; carry on unless something
 the project needs is missing; keep its MISSING and WARN items for the report's **Machine**

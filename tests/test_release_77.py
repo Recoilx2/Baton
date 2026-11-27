@@ -490,6 +490,251 @@ class FirstPushToMain(unittest.TestCase):
         self.assertIn("can't tell whether this is a brand-new repo", r.stderr)
 
 
+class BlockAndLinkEdges(FixHelpers, InstalledProject):
+    """The project's own lines next to Baton's block are never Baton's; update in place; odd links."""
+    OLD = FixRound2.OLD_BLOCK
+
+    def test_the_projects_agents_line_after_an_old_block_is_kept(self):
+        (self.proj / ".claude/agents").mkdir(parents=True)
+        (self.proj / ".claude/agents/personal.md").write_text("mine\n")
+        (self.proj / ".agents/skills").mkdir(parents=True)
+        (self.proj / ".claude/skills").symlink_to("../.agents/skills")      # so the old block has something to fix
+        (self.proj / ".gitignore").write_text(".claude/*\n" + self.OLD.format(agents="") + "!.claude/agents/\n")
+        self.install()
+        self.assertFalse(self.ignored(".claude/agents/personal.md"))
+        out = self.fix()
+        text = self.gitignore()
+        self.assertIn("exceptions updated in .gitignore", out)
+        self.assertTrue(text.startswith(".claude/*\n" + setup.keep_tracked_block([".claude"]) + "!.claude/agents/\n"), text)
+        self.assertFalse(self.ignored(".claude/agents/personal.md"), "the project's own line still frees it")
+
+    def test_a_project_line_that_looks_like_batons_is_never_called_out_of_date_or_deleted(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n" + setup.keep_tracked_block([".claude"]) + ".claude/settings.json\n")
+        self.install()
+        before = self.gitignore()
+        check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertNotIn("out of date", check)
+        self.assertIn("the exceptions Baton added earlier don't un-ignore them", check)
+        self.fix()
+        self.assertEqual(self.gitignore(), before)
+
+    def test_only_the_exact_lines_of_a_block_baton_wrote_are_a_block(self):
+        cur = setup.keep_tracked_block([".claude", ".agents"])
+        spans = setup.keep_block_spans("a\n" + cur + "b\n")
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(("a\n" + cur + "b\n")[spans[0][0]:spans[0][1]], cur)
+        for extra in ("!.claude/agents/\n", ".claude/settings.json\n", ".claude/agents/\n", "!.agents/skills/mine/\n"):
+            (a, b), = setup.keep_block_spans(cur + extra)
+            self.assertEqual((cur + extra)[a:b], cur, extra)
+        for old in (self.OLD.format(agents=""), self.OLD.format(agents="!.claude/agents/\n")):
+            self.assertEqual(setup.keep_block_spans(old), [(0, len(old))])
+
+    def test_a_per_folder_marker_block_from_the_first_draft_is_one_block_each(self):
+        first = ("# Baton's files stay tracked; personal ones stay ignored (baton)\n.claude/*\n!.claude/settings.json\n"
+                 "!.claude/agents/\n!.claude/skills/\n.claude/skills/*\n!.claude/skills/bt-*/\n"
+                 "!.claude/skills/LICENSE-mattpocock-skills\n")
+        second = first.replace(".claude", ".agents").replace("!.agents/settings.json\n!.agents/agents/\n", "")
+        self.assertEqual(len(setup.keep_block_spans(first + second)), 2)
+
+    def test_two_first_draft_blocks_become_one_current_block(self):
+        first = ("# Baton's files stay tracked; personal ones stay ignored (baton)\n.claude/*\n!.claude/settings.json\n"
+                 "!.claude/agents/\n!.claude/skills/\n.claude/skills/*\n!.claude/skills/bt-*/\n"
+                 "!.claude/skills/LICENSE-mattpocock-skills\n")
+        second = first.replace(".claude", ".agents").replace("!.agents/settings.json\n!.agents/agents/\n", "")
+        self.install()
+        (self.proj / ".gitignore").write_text("mine\n" + first + second + "tail\n")
+        self.assertTrue(setup.try_keep_tracked(self.proj, [".claude/settings.json", ".agents/skills/bt-work/SKILL.md"], [".claude"]))
+        text = self.gitignore()
+        self.assertEqual(text.count(setup.KEEP_MARKER), 1)
+        self.assertEqual(text, "mine\n" + setup.keep_tracked_block([".claude", ".agents"]) + "tail\n")
+
+    def test_only_an_old_block_left_is_updated_in_place(self):
+        (self.proj / ".agents/skills").mkdir(parents=True)
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude/skills").symlink_to("../.agents/skills")
+        (self.proj / ".gitignore").write_text(self.OLD.format(agents=""))
+        self.install()
+        out = self.fix()
+        self.assertIn("exceptions updated in .gitignore", out)
+        self.assertNotIn("change .gitignore by hand", out)
+        self.assertFalse(self.ignored(".claude/skills"))
+        self.assertTrue(self.gitignore().startswith(setup.keep_tracked_block([".claude"])))
+
+    def test_credentials_in_a_push_url_are_not_printed(self):
+        hook = TPL / "tools/agents/hooks/pre-push"
+        repo = self.tmp / "r"
+        git("init", "-q", "-b", "main", str(repo), cwd=self.tmp)
+        r = subprocess.run([sys.executable, str(hook), "origin", "https://user:secret-token@127.0.0.1:9/x.git"], cwd=repo,
+                           capture_output=True, text=True, input=f"refs/heads/main {'1' * 40} refs/heads/main {'0' * 40}\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("secret-token", r.stderr + r.stdout)
+        self.assertNotIn("user:", r.stderr)
+        self.assertIn("https://127.0.0.1:9/x.git", r.stderr)
+
+    def test_a_link_that_cant_be_resolved_is_reported_as_a_broken_link(self):
+        root = self.tmp / "loop"
+        (root / ".claude").mkdir(parents=True)
+        git("init", "-q", cwd=root)
+        (root / ".claude/real.json").write_text("{}\n")
+        (root / ".claude/settings.json").symlink_to("real.json")
+        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
+            self.assertTrue(setup.points_outside(root, root / ".claude/settings.json"))
+            rep = setup.Report()
+            setup.check_tracked(root, rep, {"files": {}}, fix=False)
+        msgs = [m for l, m in rep.lines if l == "FAIL"]
+        self.assertEqual(len(msgs), 1, rep.lines)
+        self.assertIn("through the symlink .claude/settings.json", msgs[0])
+        self.assertIn("can't be resolved (a loop or a broken link)", msgs[0])
+
+
+class Progress(unittest.TestCase):
+    """`setup.py progress`: 0 finished, 3 unfinished (names the step), 2 can't tell."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.origin, self.work = self.tmp / "o.git", self.tmp / "w"
+        git("init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.tmp)
+        git("clone", "-q", str(self.origin), str(self.work), cwd=self.tmp)
+        self.labels, self.prs = ("ok", ""), []
+        self.cfg = {"roles": {n: {"harness": "H", "model": "m", "effort": "high"} for n in setup.ROLE_NAMES},
+                    "harness_commands": {"H": "x"}, "small_fixes_spec": 9, "ci_setup_steps": []}
+        self.md = ("# Project\n\n## Model proof\n\n- orchestrator: m [verified: smoke]\n\n"
+                   "## Smoke test results\n\n- H verified 2026-11-26: passed all\n")
+        self.version = "7.7"
+        self.files = {}
+
+    def push(self, with_manifest=True, md=True):
+        quiet = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null")
+        files = dict(self.files)
+        if with_manifest:
+            files["docs/agents/.contract-manifest.json"] = json.dumps({"contract_version": self.version})
+            files["docs/agents/project.json"] = json.dumps(self.cfg)
+            if md:
+                files["docs/agents/project.md"] = self.md
+        files.setdefault("README.md", "x\n")
+        for rel, text in files.items():
+            (self.work / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / rel).write_text(text)
+        git("add", "-A", cwd=self.work)
+        git(*quiet, "commit", "-q", "-m", "x", cwd=self.work)
+        git("push", "-q", "origin", "HEAD:main", cwd=self.work)
+
+    def run_progress(self):
+        out = io.StringIO()
+        with mock.patch.object(setup, "labels_state", lambda root: self.labels), \
+                mock.patch.object(setup, "open_setup_prs", lambda root: self.prs), \
+                contextlib.redirect_stdout(out):
+            rc = setup.cmd_progress(argparse.Namespace(project=str(self.work)))
+        return rc, out.getvalue()
+
+    def test_an_empty_origin_is_unfinished_at_the_install_and_first_push(self):
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("unfinished: resume at step 3", out)
+        self.assertIn("origin has no branches yet", out)
+
+    def test_main_without_the_manifest_is_unfinished_at_step_3(self):
+        self.push(with_manifest=False)
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("resume at step 3", out)
+        self.assertIn("no docs/agents/.contract-manifest.json", out)
+
+    def test_a_manifest_without_step_5_records_is_unfinished_at_step_5(self):
+        self.cfg["roles"] = {}
+        self.push()
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("resume at step 5", out)
+        self.cfg["roles"] = {n: {"harness": "H", "model": "m", "effort": "high"} for n in setup.ROLE_NAMES}
+        self.md = "# Project\n\n## Model proof\n\n## Smoke test results\n"
+        self.push()
+        rc, out = self.run_progress()
+        self.assertEqual((rc, "step 5" in out, "Model proof" in out), (3, True, True), out)
+
+    def test_a_brand_new_setup_stopped_after_its_first_push_resumes_at_small_fixes_and_names_the_open_pr(self):
+        self.cfg["small_fixes_spec"] = None
+        self.push()
+        self.prs = [(12, "setup/small-fixes")]
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("resume at step 6 (small-fixes)", out)
+        self.assertIn("open setup PR #12 (setup/small-fixes): carry it on, don't open another", out)
+
+    def test_missing_smoke_labels_and_ci_are_each_the_next_step(self):
+        self.md = "# Project\n\n## Model proof\n\n- orchestrator: m\n\n## Smoke test results\n"
+        self.push()
+        self.assertIn("step 6 (smoke test)", self.run_progress()[1])
+        self.md = "# Project\n\n## Model proof\n\n- o: m\n\n## Smoke test results\n\n- H verified 2026-11-26: passed all\n"
+        self.push()
+        self.labels = ("missing", "differs")
+        self.assertIn("step 6 (labels)", self.run_progress()[1])
+        self.labels = ("ok", "")
+        self.cfg["ci_setup_steps"] = ["- uses: x"]
+        self.push()
+        rc, out = self.run_progress()
+        self.assertEqual((rc, "step 6 (CI)" in out), (3, True), out)
+        self.files[".github/workflows/verify.yml"] = "name: verify\n"
+        self.push()
+        self.assertEqual(self.run_progress()[0], 0)
+
+    def test_a_finished_setup_exits_0(self):
+        self.push()
+        rc, out = self.run_progress()
+        self.assertEqual((rc, out.split(":")[0]), (0, "finished"))
+
+    def test_a_project_finished_under_7_6_comes_out_finished(self):
+        self.version = "7.6"
+        self.cfg = {"roles": {}, "small_fixes_spec": None}
+        self.push(md=False)
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("set up under contract 7.6", out)
+
+    def test_a_failing_fetch_or_unreadable_origin_is_cant_tell_never_unfinished(self):
+        self.push()
+        git("remote", "set-url", "origin", str(self.tmp / "nowhere.git"), cwd=self.work)
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 2)
+        self.assertTrue(out.startswith("can't tell:"), out)
+
+    def test_a_fetch_that_fails_after_a_good_listing_is_cant_tell(self):
+        self.push()
+        real = setup.run
+
+        def run(args, cwd=None):
+            return (1, "fatal: unable to access") if args[:3] == ["git", "fetch", "origin"] else real(args, cwd=cwd)
+        with mock.patch.object(setup, "run", run):
+            rc, out = self.run_progress()
+        self.assertEqual(rc, 2)
+        self.assertIn("git fetch origin failed", out)
+
+    def test_labels_that_cant_be_read_are_cant_tell(self):
+        self.push()
+        self.labels = ("unknown", "gh: not logged in")
+        rc, out = self.run_progress()
+        self.assertEqual((rc, out.startswith("can't tell: checking labels")), (2, True), out)
+
+    def test_a_url_with_credentials_is_scrubbed_from_the_message(self):
+        git("remote", "set-url", "origin", "https://user:secret-token@127.0.0.1:9/x.git", cwd=self.work)
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 2)
+        self.assertNotIn("secret-token", out)
+
+    def test_the_skill_follows_the_exit_codes(self):
+        flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
+        rule = ("If `docs/agents/.contract-manifest.json` already exists, first run `python3 tools/agents/setup.py progress` "
+                "and follow its exit code: 0 (finished) is an update, as follows; 3 (unfinished) names the first step whose "
+                "result is missing, and any open `setup/*` PR to carry on rather than duplicate: re-run step 1's survey "
+                "(read-only), re-ask only the step 2 answers not already recorded, never re-run `install` while the manifest "
+                "exists locally, then continue from that step; 2 (can't tell) means stop and report its message, and never "
+                "treat it as unfinished.")
+        self.assertIn(rule, flat)
+        self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
+        self.assertNotIn("set-head origin -a", flat)
+
+
 class Worktree53(InstalledProject):
     def setUp(self):
         super().setUp()
@@ -877,10 +1122,11 @@ class FirstSetupSkill77(unittest.TestCase):
 
     def test_python3_must_run_in_gits_shell_and_is_installed_before_home_py_runs(self):
         rule = ("Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses "
-                "(Git Bash on Windows). If it fails, ask the owner, then install Python 3 with the platform's package manager "
+                "(Git Bash on Windows; from PowerShell check with `bash -c 'python3 --version'`). If it fails, ask the owner, then install Python 3 with the platform's package manager "
                 "(for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). "
-                "On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then install "
-                "the newest Python 3. If `python3` still doesn't run, stop and tell the owner.")
+                "On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install "
+                "--id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements` for the "
+                "newest Python 3. If `python3` still doesn't run, stop and tell the owner.")
         self.assertIn(rule, self.flat)
         self.assertLess(self.flat.index(rule), self.flat.index("/home.py` (Claude Code fills"))
         self.assertNotIn("py -3", self.flat)
@@ -917,38 +1163,6 @@ class FirstSetupSkill77(unittest.TestCase):
 
     def test_a_stop_is_a_wait_in_the_same_session(self):
         self.assertIn("Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done.", self.flat)
-
-    def test_an_unfinished_setup_resumes_instead_of_syncing(self):
-        rule = ("If `docs/agents/.contract-manifest.json` already exists, first check that the install reached origin: run "
-                "`git fetch origin` and `git remote set-head origin -a`, then `git cat-file -e "
-                "origin/HEAD:docs/agents/.contract-manifest.json`. If any of the three fails (origin has no branches, or its "
-                "default branch lacks the manifest), setup is unfinished: resume at the first step whose result is missing; "
-                "don't sync. Otherwise this is an update:")
-        self.assertIn(rule, self.flat)
-        self.assertLess(self.flat.index(rule), self.flat.index("setup.py sync --master <path-to-baton>"))
-
-    def test_the_resume_test_tells_the_three_situations_apart(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        origin, work = tmp / "o.git", tmp / "w"
-        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp)
-        git("clone", "-q", str(origin), str(work), cwd=tmp)
-
-        def finished():
-            steps = (["git", "fetch", "origin"], ["git", "remote", "set-head", "origin", "-a"],
-                     ["git", "cat-file", "-e", "origin/HEAD:docs/agents/.contract-manifest.json"])
-            return all(subprocess.run(c, cwd=work, capture_output=True).returncode == 0 for c in steps)
-        self.assertFalse(finished(), "origin has no branches")
-        quiet = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null")
-        git(*quiet, "commit", "-q", "--allow-empty", "-m", "a", cwd=work)
-        git("push", "-q", "origin", "HEAD:main", cwd=work)
-        self.assertFalse(finished(), "main exists but has no manifest")
-        (work / "docs/agents").mkdir(parents=True)
-        (work / "docs/agents/.contract-manifest.json").write_text("{}\n")
-        git("add", "-A", cwd=work)
-        git(*quiet, "commit", "-q", "-m", "b", cwd=work)
-        git("push", "-q", "origin", "HEAD:main", cwd=work)
-        self.assertTrue(finished(), "main has the manifest: an update")
 
     def test_the_report_asks_for_the_guard_confirmation_when_smoke_cant(self):
         step7 = self.flat.split("## 7. Report, then stop", 1)[1]
