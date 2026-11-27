@@ -167,14 +167,19 @@ change to who decides what (a MAJOR contract update) asks you first.
 
 ## Removing Baton
 
-Run `python3 tools/agents/setup.py uninstall` in the project. It removes what
-install put there and keeps your files (`project.json`, `project.md`,
-`CODING_STANDARDS.md`, and any Baton file you changed). It prints what it
-removed, what it kept and why, and what's left on GitHub (labels, issues, the
-Small fixes spec), which it never touches. Read its **WARNING** first: files
-Baton's `.gitignore` lines had been hiding (a `.env`, say) become visible to
-git, and you must not commit secrets. It commits nothing: commit the result
-on a branch and open a PR.
+Run `python3 tools/agents/setup.py uninstall` in the project's main checkout
+(in a linked worktree it tells you to use the main checkout on a branch, because
+git config such as `core.hooksPath` is shared with it). It removes what install
+put there and keeps your files (`project.json`, `project.md`,
+`CODING_STANDARDS.md`, anything git tracks under `.work/`, a `.work/` you had
+before Baton, and any Baton file you changed); in
+`.claude/settings.local.json` it takes out only the PATH entry it added, leaving
+the rest as indented JSON. It prints what it removed, what it kept and why, and
+one fixed sentence about what's left on GitHub (issues, labels from
+`docs/agents/labels.json`, the Small fixes spec and its branch), which it never
+touches. Read its **WARNING** first: files Baton's `.gitignore` lines had been
+hiding (a `.env`, say) become visible to git, and you must not commit secrets.
+It commits nothing: commit the result on a branch and open a PR.
 
 ## Learn more
 
