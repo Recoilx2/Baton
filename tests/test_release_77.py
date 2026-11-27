@@ -257,6 +257,19 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.assertNotIn("FAIL", out)
         self.assertFalse(self.ignored(".claude/settings.json"))
 
+    def test_a_file_link_where_a_fixed_probe_folder_would_be_doesnt_break_the_probes(self):
+        # .claude/_probe is a link to a file: it is listed as a personal file, and the fixed probe .claude/_probe/x.md
+        # lies beyond it, which git check-ignore refuses to look at
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / "notes.md").write_text("mine\n")
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude/_probe").symlink_to("../notes.md")
+        self.install()
+        out = self.fix()
+        self.assertNotIn("check-ignore failed", out)
+        self.assertNotIn("FAIL", out)
+        self.assertFalse(self.ignored(".claude/settings.json"))
+
     def test_a_later_project_rule_that_wins_is_named_and_fix_is_not_advised(self):
         (self.proj / ".gitignore").write_text(".claude/\n")
         self.install()
