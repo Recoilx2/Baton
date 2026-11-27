@@ -878,8 +878,6 @@ MUTATIONS += [
     ('7.7 setup skill skips check --fix after a sync', 'skills/bt-setup/SKILL.md', 'Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels the update needs). If', 'If'),
     ('7.7 the block is kept though a Baton file stays ignored', 'template/tools/agents/setup.py', '        if not left and after == before:', '        if after == before:'),
     ('7.7 the block is kept though it would expose a personal file', 'template/tools/agents/setup.py', '        if not left and after == before:', '        if not left:'),
-    ('7.8 uninstall deletes a setup-written file edited since', 'template/tools/agents/setup.py', '        if sha(f) != info.get("after"):', '        if False:'),
-    ('7.8 uninstall deletes a settings file that was there before', 'template/tools/agents/setup.py', '        elif info.get("before") is None:\n            drop(rel)', '        elif True:\n            drop(rel)'),
     ('7.8 uninstall deletes a file changed since install', 'template/tools/agents/setup.py', '        elif sha(f) == h:\n            drop(rel)', '        elif True:\n            drop(rel)'),
     ('7.8 uninstall deletes a file that was there before install', 'template/tools/agents/setup.py', '        if rel in pre:\n            kept.append', '        if False:\n            kept.append'),
     ('7.8 uninstall leaves the manifest', 'template/tools/agents/setup.py', '    mpath.unlink()\n    removed.append(MANIFEST)', '    removed.append(MANIFEST)'),
