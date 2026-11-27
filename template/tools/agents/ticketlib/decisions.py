@@ -5,7 +5,7 @@ import datetime as dt
 import re
 
 from .model import (
-    CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_LANDED, KW_PAID_RUN, active_claim,
+    CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, active_claim, is_held,
     decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names,
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
@@ -25,6 +25,11 @@ def cmd_set(ctx, a):
     if dst in OWN_COMMAND:
         raise ContractError(f"'{dst}' is set by `ticket.py {OWN_COMMAND[dst]}`, never by `set`")
     role = ctx.role()
+    if dst == "needs-triage" and role != "orchestrator":
+        raise ContractError("Only the orchestrator may hold a ticket (`set <n> needs-triage --note <why>`)")
+    if dst == "ready-for-agent" and is_held(label_names(issue["labels"]), issue["comments"]):
+        raise ContractError(f"#{a.number} is held; `ticket.py check {a.number} --promote` checks it against its "
+                            "template and blockers, then clears the hold")
     if role == "implementer":
         claim = active_claim(issue["comments"])
         if not (src == "in-progress" and dst == "needs-info" and claim
@@ -37,7 +42,7 @@ def cmd_set(ctx, a):
         raise ContractError("needs-review comes from a done handoff; `set` reaches it only when the "
                             "owner accepts work as it is (from needs-info)")
     note = f"→ {dst}: {a.note}" + (f"\nOwner: \"{a.owner}\"" if a.owner else "")
-    ctx.transition(issue, dst, "Status", note)
+    ctx.transition(issue, dst, KW_HELD if dst == "needs-triage" else "Status", note)
     print(f"#{a.number} → {dst}")
     return 0
 
