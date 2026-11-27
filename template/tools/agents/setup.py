@@ -8,6 +8,7 @@
            (--quick for the session-start hook, --fix for mechanical fixes)
   smoke    run in a project: launch a harness headless with a trivial job
            and check the guard, signature, allowlist, logs and extras
+  progress read-only: is setup finished on origin's default branch (exit 0), or which step is next (3, 2 = can't tell)
   extras   list, enable or disable optional extras (project scope only)
   ci --write  write .github/workflows/verify.yml from the example, using the
            project's verify command and the --setup-step options given
@@ -1314,6 +1315,123 @@ def find_project_root(project: str | None = None) -> Path:
     return main_top
 
 
+PROGRESS_FROM = (7, 7)   # a project set up under an older contract counts as finished: its setup had no later steps to check
+
+
+def scrub(text: str) -> str:
+    """Text safe to print: `https://user:token@host/x` becomes `https://host/x`."""
+    return re.sub(r"(?<=://)[^/@\s]*@", "", text)
+
+
+def labels_state(root: Path) -> tuple[str, str]:
+    """("ok" | "missing" | "unknown", message): do GitHub's labels match labels.json?"""
+    code, out = run([sys.executable, str(root / "tools/agents/ticket.py"), "labels"], cwd=root)
+    return ("ok", "") if code == 0 else (("missing", out) if code == 1 else ("unknown", out))
+
+
+def open_setup_prs(root: Path) -> list[tuple[int, str]]:
+    """Open pull requests from setup/* branches; [] if gh can't say (this only adds a note)."""
+    code, out = run(["gh", "pr", "list", "--state", "open", "--json", "number,headRefName", "--limit", "100"], cwd=root)
+    try:
+        rows = json.loads(out) if code == 0 else []
+    except ValueError:
+        rows = []
+    return [(r["number"], r["headRefName"]) for r in rows if str(r.get("headRefName", "")).startswith("setup/")]
+
+
+def md_section_lines(text: str, heading: str) -> list[str]:
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    m = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return [l.strip() for l in (m.group(1).splitlines() if m else []) if l.strip().startswith("- ")]
+
+
+def cmd_progress(a) -> int:
+    """Read-only: is setup finished on origin's default branch? Exit 0 finished, 3 unfinished (it names the first step
+    whose result is missing), 2 can't tell (a fetch, auth or read failure: never to be treated as unfinished)."""
+    root = find_project_root(getattr(a, "project", None))
+
+    def cant(msg: str) -> int:
+        print(f"can't tell: {scrub(msg)[:300]}")
+        return 2
+
+    def unfinished(step: str, why: str) -> int:
+        print(f"unfinished: resume at {step}: {why}")
+        for n, branch in open_setup_prs(root):
+            print(f"open setup PR #{n} ({branch}): carry it on, don't open another")
+        return 3
+
+    code, out = run(["git", "ls-remote", "--heads", "origin"], cwd=root)
+    if code != 0:
+        return cant(f"git ls-remote origin failed: {out}")
+    if not out.strip():
+        return unfinished("step 3 (install, then step 6's first push)", "origin has no branches yet")
+    for cmd in (["git", "fetch", "origin"], ["git", "remote", "set-head", "origin", "-a"]):
+        code, out = run(cmd, cwd=root)
+        if code != 0:
+            return cant(f"{' '.join(cmd[:3])} failed: {out}")
+
+    def on_origin(path: str) -> tuple[str, str | None]:
+        """("ok", text) | ("missing", None) | ("error", message) for a file on origin's default branch."""
+        code, listed = run(["git", "ls-tree", "--name-only", "origin/HEAD", "--", path], cwd=root)
+        if code != 0:
+            return "error", listed
+        if not listed.strip():
+            return "missing", None
+        code, text = run(["git", "show", f"origin/HEAD:{path}"], cwd=root)
+        return ("ok", text) if code == 0 else ("error", text)
+
+    state, text = on_origin(MANIFEST)
+    if state == "error":
+        return cant(f"reading {MANIFEST} on origin: {text}")
+    if state == "missing":
+        return unfinished("step 3 (install, then step 6's first push)",
+                          f"origin's default branch has no {MANIFEST}: the install isn't there yet")
+    try:
+        ver = tuple(int(x) for x in str(json.loads(text)["contract_version"]).split("."))[:2]
+    except (ValueError, KeyError, TypeError):
+        return cant(f"the manifest on origin isn't readable")
+    if ver < PROGRESS_FROM:
+        print(f"finished: set up under contract {vstr(ver)}, before progress tracking")
+        return 0
+
+    state, text = on_origin("docs/agents/project.json")
+    if state == "error":
+        return cant(f"reading project.json on origin: {text}")
+    try:
+        cfg = json.loads(text) if state == "ok" else {}
+    except ValueError:
+        return cant("project.json on origin isn't JSON")
+    roles = cfg.get("roles") if isinstance(cfg.get("roles"), dict) else {}
+    lacking = [n for n in ROLE_NAMES if not (isinstance(roles.get(n), dict) and all(roles[n].get(f) for f in ("harness", "model", "effort")))]
+    state, md = on_origin("docs/agents/project.md")
+    if state == "error":
+        return cant(f"reading project.md on origin: {md}")
+    md = md or ""
+    if lacking:
+        return unfinished("step 5", "roles in project.json lack harness, model and effort for " + ", ".join(lacking))
+    if not md_section_lines(md, "Model proof"):
+        return unfinished("step 5", "project.md has no Model proof line")
+    smoke = md_section_lines(md, "Smoke test results")
+    for harness in sorted(cfg.get("harness_commands") or {}):
+        if not any(re.match(r"-\s+" + re.escape(harness) + r"\s+verified\b", l, re.I) for l in smoke):
+            return unfinished("step 6 (smoke test)", f"no passing smoke result recorded for {harness}")
+    label_state, msg = labels_state(root)
+    if label_state == "unknown":
+        return cant(f"checking labels: {msg}")
+    if label_state == "missing":
+        return unfinished("step 6 (labels)", "GitHub's labels differ from labels.json: run setup.py check --fix")
+    if not cfg.get("small_fixes_spec"):
+        return unfinished("step 6 (small-fixes)", "project.json has no small_fixes_spec on origin's default branch")
+    if cfg.get("ci_setup_steps"):
+        state, _ = on_origin(VERIFY_WORKFLOW)
+        if state == "error":
+            return cant("reading the CI workflow on origin")
+        if state == "missing":
+            return unfinished("step 6 (CI)", f"{VERIFY_WORKFLOW} isn't on origin's default branch")
+    print("finished: setup is complete on origin's default branch")
+    return 0
+
+
 def cmd_check(a, root: Path | None = None) -> int:
     root = root or find_project_root(getattr(a, "project", None))
     if getattr(a, "probe", False):
@@ -1510,11 +1628,19 @@ def beyond_symlink(root: Path, rel: str) -> bool:
 
 
 def points_outside(root: Path, p: Path) -> bool:
+    """Does the symlink p lead out of the repo? One that can't be resolved (a loop, a dangling or unreadable link) counts."""
     try:
         p.resolve().relative_to(root.resolve())
         return False
-    except ValueError:
+    except (ValueError, RuntimeError, OSError):
         return True
+
+
+def describe_link(link: Path) -> str:
+    try:
+        return f"points to {link.resolve()}, outside the repo"
+    except (RuntimeError, OSError):
+        return "can't be resolved (a loop or a broken link)"
 
 
 def escaping_link(root: Path, rel: str) -> Path | None:
@@ -1538,14 +1664,27 @@ def keep_tracked_block(dirs: list[str], nl: str = "\n") -> str:
     return "\n".join(out).replace("\n", nl) + nl
 
 
-BLOCK_LINE = r"!?\.(?:claude|agents)/(?:\*|settings\.json|agents/?|skills/?|skills/\*|skills/bt-\*/|skills/LICENSE-mattpocock-skills)[ \t]*"
+def _dir_block(d: str) -> str:
+    """The exact lines Baton has written for one folder, as a regex: every version's text, nothing looser.
+    7.7 development: `!skills/` (with a slash) became `!skills`; `!.claude/agents/` was dropped from .claude's lines."""
+    e = re.escape(d)
+    claude = rf"!{e}/settings\.json\r?\n(?:!{e}/agents/\r?\n)?" if d == ".claude" else ""
+    return (rf"{e}/\*\r?\n{claude}!{e}/skills/?\r?\n{e}/skills/\*\r?\n!{e}/skills/bt-\*/\r?\n"
+            rf"!{e}/skills/LICENSE-mattpocock-skills(?:\r?\n|$)")
+
+
+BLOCK_RE = re.compile(r"^" + re.escape(KEEP_MARKER) + r"(?:\r?\n|$)(?:" + "|".join(_dir_block(d) for d in (".claude", ".agents")) + ")+", re.M)
+
+
+def keep_block_spans(text: str) -> list[tuple[int, int]]:
+    """Where Baton's marker blocks are: the marker line plus exact lines of a block Baton wrote (this version's or an
+    older one's). A project's own lines next to a block, even ones that look like Baton's, are never part of it."""
+    return [(m.start(), m.end()) for m in BLOCK_RE.finditer(text)]
 
 
 def keep_block_span(text: str) -> tuple[int, int] | None:
-    """(start, end) of Baton's marker block: the marker line and the lines after it that are Baton's own exceptions
-    (this version's or an older one's), so the project's rules next to it are never part of it."""
-    m = re.search(r"^" + re.escape(KEEP_MARKER) + rf"[ \t]*(?:\r?\n|$)(?:{BLOCK_LINE}(?:\r?\n|$))*", text, re.M)
-    return (m.start(), m.end()) if m else None
+    spans = keep_block_spans(text)
+    return spans[0] if spans else None
 
 
 def block_dirs(block: str) -> list[str]:
@@ -1578,32 +1717,31 @@ def personal_probes(root: Path, dirs: list[str], baton: set[str]) -> list[str]:
 
 
 def try_keep_tracked(root: Path, rels: list[str], dirs: list[str]) -> bool:
-    """Add Baton's exceptions to .gitignore (in its own bytes and line ending), or bring an existing Baton block
-    up to date in place, and keep the result only if it un-ignores every Baton file and leaves every other path
-    under those dirs as the project's own rules alone make it. Whatever happens otherwise, .gitignore ends up
-    exactly as it was."""
+    """Add Baton's exceptions to .gitignore (in its own bytes and line ending), or bring Baton's existing block up
+    to date in place, and keep the result only if it un-ignores every Baton file and doesn't change what the project
+    sees otherwise: adding must change nothing for any other path under those dirs; updating may re-ignore what an
+    older block freed, but must free nothing more. Whatever happens otherwise, .gitignore ends up exactly as it was."""
     gi = root / ".gitignore"
     old = gi.read_bytes() if gi.exists() else None
     nl = "\r\n" if old and b"\r\n" in old else "\n"
     text = (old or b"").decode("utf-8", "surrogateescape")
-    span = keep_block_span(text)
-    if span:
-        dirs = [d for d in (".claude", ".agents") if d in dirs or d in block_dirs(text[span[0]:span[1]])]
-        base = text[:span[0]] + text[span[1]:]
-        cand = text[:span[0]] + keep_tracked_block(dirs, nl) + text[span[1]:]
+    spans = keep_block_spans(text)
+    if spans:
+        dirs = [d for d in (".claude", ".agents") if d in dirs or any(d in block_dirs(text[a:b]) for a, b in spans)]
+        cand = text
+        for k, (a, b) in reversed(list(enumerate(spans))):     # the first block is replaced, any others dropped
+            cand = cand[:a] + (keep_tracked_block(dirs, nl) if k == 0 else "") + cand[b:]
     else:
-        base = text
         cand = text + (nl if text and not text.endswith("\n") else "") + (nl if text.strip() else "") + keep_tracked_block(dirs, nl)
     enc = lambda t: t.encode("utf-8", "surrogateescape")
     probes = personal_probes(root, dirs, set(rels))
     kept = False
     try:
-        if span:
-            gi.write_bytes(enc(base))                 # the project's own rules alone are the baseline
         before = {f for fs in ignored_files(root, probes, True).values() for f in fs}
         gi.write_bytes(enc(cand))
         after = {f for fs in ignored_files(root, probes, True).values() for f in fs}
-        kept = not ignored_files(root, rels, True) and after == before
+        unchanged = not (before - after) if spans else after == before
+        kept = not ignored_files(root, rels, True) and unchanged
         return kept
     finally:
         if not kept:
@@ -1623,8 +1761,8 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
         if link is not None:
             escaped.setdefault(link, []).append(r)
     for link, files in escaped.items():
-        rep.fail(f"{len(files)} Baton files are reached through the symlink {link.relative_to(root)}, which points to "
-                 f"{link.resolve()}, outside the repo, so git won't commit them; make it a real folder")
+        rep.fail(f"{len(files)} Baton files are reached through the symlink {link.relative_to(root)}, which "
+                 f"{describe_link(link)}, so git won't commit them; make it a real folder")
     rels = [r for r in rels if (root / r).is_file()]
     links = sorted({symlink_above(root, r).relative_to(root).as_posix() for r in rels
                     if symlink_above(root, r) is not None and not escaping_link(root, r)})
@@ -1635,7 +1773,8 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
         text = gi.read_text(errors="replace") if gi.exists() else ""
         span = keep_block_span(text)
         block = text[span[0]:span[1]] if span else ""
-        current = span is not None and block.replace("\r\n", "\n") == keep_tracked_block(block_dirs(block))
+        multi = len(keep_block_spans(text)) > 1
+        current = span is not None and not multi and block.replace("\r\n", "\n") == keep_tracked_block(block_dirs(block))
         earlier = bool(hits) and current                  # Baton's up-to-date exceptions already fail
         outdated = bool(hits) and span is not None and not current
         first = text.count("\n", 0, span[0]) + 1 if span else 0
@@ -1894,6 +2033,8 @@ def main(argv=None) -> int:
     s.add_argument("--setup-step", action="append", default=[], dest="setup_step",
                    help="a YAML step block for language setup, starting with `- uses:` or `- name:` "
                         "(any common indentation is removed); repeat for more steps")
+    s = sub.add_parser("progress", help="read-only: is setup finished on origin? exit 0 yes, 3 no (names the step), 2 can't tell")
+    s.add_argument("--project", help=PROJ)
     s = sub.add_parser("survey", help="read-only: what this machine has for Baton and its extras")
     s.add_argument("--os-release", default="/etc/os-release", help=argparse.SUPPRESS)
     s = sub.add_parser("sync"); s.add_argument("--master"); s.add_argument("--accept-major", action="store_true")
@@ -1906,6 +2047,8 @@ def main(argv=None) -> int:
         return cmd_smoke(a)
     if a.cmd == "survey":
         return cmd_survey(a)
+    if a.cmd == "progress":
+        return cmd_progress(a)
     if a.cmd == "extras":
         return cmd_extras(a)
     if a.cmd == "ci":

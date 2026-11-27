@@ -8,6 +8,7 @@ remote (a force-push). Everything else passes, tags included.
 Git gives lines on stdin: <local ref> <local sha> <remote ref> <remote sha>.
 """
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -29,15 +30,20 @@ def zero(sha: str) -> bool:
     return set(sha) <= {"0"}
 
 
+def shown(remote: str) -> str:
+    """The remote as safe to print: `https://user:token@host/x` becomes `https://host/x`."""
+    return re.sub(r"(?<=://)[^/@\s]*@", "", remote)
+
+
 def new_repo_refusal(remote_name: str | None, main: str) -> str | None:
     """A first push to main is allowed only to a remote with no branches (`git ls-remote --heads` prints nothing)."""
     if not remote_name:
         return None                           # run by hand without git's arguments: nothing to ask
     r = git("ls-remote", "--heads", remote_name)
     if r.returncode != 0:
-        return f"can't list the branches on '{remote_name}', so can't tell whether this is a brand-new repo"
+        return f"can't list the branches on '{shown(remote_name)}', so can't tell whether this is a brand-new repo"
     if r.stdout.strip():
-        return (f"'{remote_name}' already has branches, so this isn't a brand-new repo: never push to '{main}'; "
+        return (f"'{shown(remote_name)}' already has branches, so this isn't a brand-new repo: never push to '{main}'; "
                 "set up on a setup/baton branch and a PR")
     return None
 
