@@ -26,6 +26,16 @@ def main_branch() -> str:
         return "main"
 
 
+def setup_branch() -> str:
+    """The branch a resumed setup works on: setup/small-fixes when the install found a brand-new repo, else setup/baton."""
+    top = git("rev-parse", "--show-toplevel").stdout.strip()
+    try:
+        new = json.loads((Path(top) / "docs/agents/project.json").read_text()).get("setup_mode") == "new"
+    except (OSError, ValueError):
+        new = False
+    return "setup/small-fixes" if new else "setup/baton"
+
+
 def zero(sha: str) -> bool:
     return set(sha) <= {"0"}
 
@@ -44,7 +54,7 @@ def new_repo_refusal(remote_name: str | None, main: str) -> str | None:
         return f"can't list the branches on '{shown(remote_name)}', so can't tell whether this is a brand-new repo"
     if r.stdout.strip():
         return (f"'{shown(remote_name)}' already has branches, so this isn't a brand-new repo: never push to '{main}'; "
-                "set up on a setup/baton branch and a PR")
+                f"set up on a {setup_branch()} branch and a PR")
     return None
 
 

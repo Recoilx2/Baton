@@ -72,3 +72,13 @@ def _cleanup():
 
 
 atexit.register(_cleanup)
+
+
+# The tests' stand-in GitHub remote answers `git ls-remote` as an empty repo (install reads origin and stops when it can't).
+_EMPTY = os.path.join(ROOT, "github.com", "o", "demo.git")       # its path still says github.com, as the check wants
+import subprocess
+os.makedirs(os.path.dirname(_EMPTY))
+subprocess.run(["git", "init", "-q", "--bare", _EMPTY], check=True, capture_output=True)
+os.environ["GIT_CONFIG_COUNT"] = "1"
+os.environ["GIT_CONFIG_KEY_0"] = f"url.{_EMPTY}.insteadOf"
+os.environ["GIT_CONFIG_VALUE_0"] = "https://github.com/o/demo.git"

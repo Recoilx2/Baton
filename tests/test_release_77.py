@@ -5,6 +5,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -220,6 +221,21 @@ class ManagedBlock(FixHelpers, InstalledProject):
                 self.assertNotIn(".claude/skills/bt-code-review/*", lines, "only the folders with a personal file get the finer form")
                 self.assertEqual(self.fix().count("FAIL"), 0)
 
+    def test_the_finer_form_settles_check_and_fix_agree_and_a_second_fix_changes_nothing(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.install()
+        (self.proj / ".claude/skills/bt-work/.DS_Store").write_text("x\n")
+        self.assertIn("differs", self.check())
+        first = self.fix()
+        self.assertIn("Fixed: managed block", first)
+        settled = self.gitignore()
+        plain = self.check()
+        self.assertNotIn("FAIL", plain)
+        second = self.fix()
+        self.assertNotIn("Fixed: managed block", second)
+        self.assertNotIn("FAIL", second)
+        self.assertEqual(self.gitignore(), settled)
+
     def test_a_file_named_like_a_skill_folder_stops_the_compaction_without_a_refusal(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
         self.install()
@@ -270,6 +286,27 @@ class ManagedBlock(FixHelpers, InstalledProject):
         out = self.check()
         self.assertIn("the rule is in core.excludesFile", out)
         self.assertNotIn("differs from what", out)
+
+    def test_write_gitignore_leaves_no_temp_file_and_refuses_a_file_that_changed_since_it_was_read(self):
+        folder = self.tmp / "gi"
+        folder.mkdir()
+        gi = folder / ".gitignore"
+        gi.write_bytes(b"a\n")
+        self.assertTrue(setup.write_gitignore(gi, "b\n", b"a\n"))
+        self.assertEqual(gi.read_bytes(), b"b\n")
+        self.assertFalse(setup.write_gitignore(gi, "c\n", b"a\n"), "someone changed it after it was read")
+        self.assertEqual(gi.read_bytes(), b"b\n")
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [".gitignore"], "no temporary file is left behind")
+
+    def test_the_sandbox_and_the_probes_never_crawl_the_tree(self):
+        self.install()
+        (self.proj / "node_modules/x").mkdir(parents=True)
+        (self.proj / "node_modules/x/.gitignore").write_text("*\n")
+        with mock.patch.object(os, "walk", side_effect=AssertionError("walked the tree")), \
+                mock.patch.object(Path, "rglob", side_effect=AssertionError("crawled a folder")):
+            got = setup.sandbox_ignored(self.proj, ".claude/*\n", [".claude/settings.json"])
+            setup.personal_probes(self.proj, [".claude"], {".claude/settings.json"})
+        self.assertIn(".claude/settings.json", got)
 
     def test_a_nested_gitignore_that_wins_stops_fix_writing_anything_even_for_a_root_rule(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
@@ -549,9 +586,12 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         cfg = self.project_json()
         self.assertEqual((cfg["main_branch"], cfg["setup_mode"]), ("main", "new"))
 
-    def test_an_origin_that_cant_be_read_leaves_the_mode_unset(self):
-        self.install()                       # origin is a github URL nobody can reach here
-        self.assertIsNone(self.project_json()["setup_mode"])
+    def test_install_stops_with_gits_error_when_origin_cant_be_read_and_installs_nothing(self):
+        git("remote", "set-url", "origin", str(self.tmp / "nowhere.git"), cwd=self.proj)
+        r = self.install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Can't read origin", r.stderr)
+        self.assertFalse((self.proj / "docs/agents/.contract-manifest.json").exists())
 
     def test_the_pre_push_hook_guards_the_recorded_main_branch(self):
         repo = self.tmp / "hk"
@@ -601,12 +641,62 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         git("add", "-A", cwd=self.proj)
         self.assertIn(".claude/skills/bt-newskill/SKILL.md", git("ls-files", ".claude/skills/bt-newskill", cwd=self.proj).stdout)
 
-    def test_sync_reports_the_marker_once_with_its_value(self):
-        tmp = self.tmp / "p"
-        (tmp / "docs/agents").mkdir(parents=True)
-        (tmp / "docs/agents/project.json").write_text(json.dumps({"verify_command": "x"}))
-        lines = [l for l in setup.migrate_project_json(tmp, MASTER) if "setup_complete" in l]
-        self.assertEqual(lines, ['  project.json: setup_complete = "7.7"'])
+    def downgrade_to_76(self):
+        """Make the installed project look like a finished 7.6 one."""
+        c = self.proj / "docs/agents/contract.md"
+        c.write_text(c.read_text().replace("Contract-Version: 7.7", "Contract-Version: 7.6"))
+        mp = self.proj / "docs/agents/.contract-manifest.json"
+        man = json.loads(mp.read_text())
+        man["contract_version"] = "7.6"
+        man["files"]["docs/agents/contract.md"] = setup.sha(c)
+        mp.write_text(json.dumps(man))
+        cfg = self.project_json()
+        cfg.pop("setup_complete", None)
+        cfg.pop("setup_mode", None)
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+
+    def sync(self):
+        return self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+
+    def test_sync_marks_a_finished_older_install_complete_and_says_so(self):
+        self.install()
+        self.downgrade_to_76()
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.project_json()["setup_complete"], "7.7")
+        self.assertEqual(r.stdout.count('project.json: setup_complete = "7.7"'), 1)
+
+    def test_the_marker_survives_sync_re_running_itself_with_its_new_copy(self):
+        self.install()
+        self.downgrade_to_76()
+        src = self.master / "template/tools/agents/setup.py"
+        src.write_text(src.read_text() + "\n# a newer setup.py\n")        # sync replaces its own code, then runs again
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("re-running sync with the new copy", r.stdout)
+        self.assertEqual(self.project_json()["setup_complete"], "7.7")
+
+    def test_sync_never_marks_an_install_still_being_set_up(self):
+        self.install()                                  # killed after install, before the setup PR: the marker is null
+        self.assertIsNone(self.project_json()["setup_complete"])
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.project_json()["setup_complete"])
+
+    def test_sync_corrects_a_main_branch_the_template_defaulted_and_says_so(self):
+        self.bare_origin("master")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "i", cwd=self.proj)
+        self.install()
+        cfg = self.project_json()
+        cfg["main_branch"] = "main"                     # a 7.6 project: the template's value on a master repo
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+        r = self.sync()
+        self.assertEqual(self.project_json()["main_branch"], "master")
+        self.assertIn('main_branch "main" corrected to origin\'s default branch "master"', r.stdout)
+        cfg["main_branch"] = "trunk"                    # a value the owner chose is never touched
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+        self.sync()
+        self.assertEqual(self.project_json()["main_branch"], "trunk")
 
     def test_install_writes_gitignore_lines_in_the_files_own_line_endings(self):
         (self.proj / ".gitignore").write_bytes(b"node_modules/\r\n")
@@ -644,6 +734,15 @@ class FirstPushToMain(unittest.TestCase):
         r = self.push()
         self.assertEqual(r.returncode, 1)
         self.assertIn("already has branches, so this isn't a brand-new repo", r.stderr)
+
+    def test_the_refusal_names_the_setup_branch_of_the_projects_setup_mode(self):
+        git("push", "-q", "origin", f"{self.sha}:refs/heads/master", cwd=self.repo)
+        self.assertIn("setup/baton", self.push().stderr)
+        (self.repo / "docs/agents").mkdir(parents=True)
+        (self.repo / "docs/agents/project.json").write_text(json.dumps({"main_branch": "main", "setup_mode": "new"}))
+        r = self.push()
+        self.assertIn("setup/small-fixes", r.stderr)
+        self.assertNotIn("setup/baton", r.stderr)
 
     def test_the_push_url_is_asked_not_the_fetch_url(self):
         other = self.tmp / "other.git"
@@ -726,7 +825,7 @@ class Progress(unittest.TestCase):
         rc, out = self.run_progress()
         self.assertEqual(rc, 3)
         self.assertIn("setup/baton: no setup_complete", out)
-        self.assertNotIn("get its PR merged", out)
+        self.assertNotIn("then get it merged", out)
 
     def test_a_setup_branch_with_the_marker_says_to_get_its_pr_merged(self):
         self.push()
@@ -734,7 +833,21 @@ class Progress(unittest.TestCase):
         rc, out = self.run_progress()
         self.assertEqual(rc, 3)
         self.assertIn("setup/small-fixes: setup_complete is set", out)
-        self.assertIn("setup is complete on setup/small-fixes; get its PR merged", out)
+        self.assertIn("setup is complete on setup/small-fixes; open its PR if it has none, then get it merged", out)
+
+    def test_a_setup_branch_committed_but_never_pushed_shows_only_once_it_is_pushed(self):
+        self.push()
+        quiet = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null")
+        git("switch", "-q", "-c", "setup/small-fixes", cwd=self.work)
+        (self.work / "docs/agents/project.json").write_text(json.dumps({"setup_complete": None, "small_fixes_spec": 4}))
+        git(*quiet, "commit", "-q", "-am", "small fixes", cwd=self.work)
+        local = git("branch", "--list", "setup/*", cwd=self.work).stdout
+        self.assertIn("setup/small-fixes", local, "the skill finds it with git branch --list")
+        self.assertNotIn("setup/small-fixes", self.run_progress()[1], "origin doesn't hold it yet")
+        git("push", "-q", "origin", "setup/small-fixes", cwd=self.work)
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("setup/small-fixes: no setup_complete", out)
 
     def test_main_with_the_marker_is_finished_whatever_branches_exist(self):
         self.push(complete="7.7")
@@ -799,21 +912,28 @@ class Progress(unittest.TestCase):
 
     def test_the_skill_follows_the_exit_codes(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        rule = ("Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the project's may be "
-                "older), whether or not the checkout has a manifest (the owner may be on another branch or worktree), and follow its exit "
-                "code: 0 (finished) is an update, as follows; 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, tell the "
+        rule = ("**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** "
+                "Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and "
+                "push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the "
+                "project's may be older), manifest or not, and follow its exit "
+                "code: 0 (finished) is an update, as follows; 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open "
+                "PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7); then tell the "
                 "owner to merge that PR and stop; if one has none, check it out and resume there, carrying its PR on rather than opening "
                 "another (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; "
                 "ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a "
                 "brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), "
-                "re-asks only the step 2 answers not already recorded, never re-runs `install` when the checkout has a manifest, and redoes "
+                "re-asks only the step 2 answers not already recorded, and redoes "
                 "steps 4 to 7 (each is repeatable: proofs and smoke re-run, and `check --fix` and `small-fixes` do nothing twice); 2 (can't "
                 "tell) means stop and report its message, and never treat it as unfinished.")
         self.assertIn(rule, flat)
         self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
         self.assertIn("set `setup_complete` in `docs/agents/project.json` to the contract version", flat)
-        self.assertIn("Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels for files the update added) and put both results in a `setup/sync-<version>` PR", flat)
-        self.assertIn("The last commit, pushed to the setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
+        self.assertLess(flat.index("`install` already ran here: never run it again"), flat.index("setup.py progress --project ."))
+        self.assertIn("All its changes go on `setup/sync-<version>`, made from origin's default branch", flat)
+        self.assertIn("`sync` sets `setup_complete` on a finished older install, so an update needs no marker commit.", flat)
+        self.assertIn("on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint", flat)
+        self.assertIn("Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
+        self.assertIn("Then the last commit, pushed to that branch (the PR picks it up): set `setup_complete`", flat)
         self.assertIn("Baton's files, agent files included, stay tracked when the project ignores their folder: `check --fix` writes the exceptions.", flat)
         self.assertNotIn("run `python3 tools/agents/setup.py progress`", flat, "an older project has no progress command")
 
@@ -825,15 +945,15 @@ class Progress(unittest.TestCase):
         self.assertIn("nothing to do.", batch)
         self.assertIsNone(json.loads((TPL / "docs/agents/project.json").read_text())["setup_complete"])
 
-    def test_sync_marks_a_synced_project_complete(self):
+    def test_mark_finished_sets_the_marker_once_and_keeps_an_existing_one(self):
         tmp = self.tmp / "p"
         (tmp / "docs/agents").mkdir(parents=True)
         (tmp / "docs/agents/project.json").write_text(json.dumps({"verify_command": "x"}))
-        lines = setup.migrate_project_json(tmp, MASTER)
+        lines = setup.mark_finished(tmp, MASTER)
         self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.7")
-        self.assertTrue(any("setup_complete" in l for l in lines))
+        self.assertEqual(lines, ['  project.json: setup_complete = "7.7"'])
         (tmp / "docs/agents/project.json").write_text(json.dumps({"setup_complete": "7.6"}))
-        setup.migrate_project_json(tmp, MASTER)
+        self.assertEqual(setup.mark_finished(tmp, MASTER), [])
         self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.6")
 
 
@@ -1219,7 +1339,7 @@ class FirstSetupSkill77(unittest.TestCase):
                         "the first push carries the workflow file, so the scope instruction comes before it")
         self.assertIn("when `setup_mode` is `new` the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the "
                       "`setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow", step6)
-        self.assertIn("Otherwise commit to a `setup/baton` branch. Push the setup branch, but open its PR in step 7, after the marker.", step6)
+        self.assertIn("Otherwise commit to a `setup/baton` branch. Push every setup commit as soon as it is made, so origin always holds the state; step 7 opens the PR.", step6)
         self.assertIn("then commit the workflow in the setup PR (below)", step6)
         self.assertNotIn("Brand new means", self.flat)
 
