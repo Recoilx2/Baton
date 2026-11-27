@@ -119,9 +119,14 @@ Decisions made while building (2026-11-13):
   the prefix. A skill folder is freed whole, but where that would expose a
   personal file in it, only the Baton files in it are freed. Every decision is
   made in a temporary repo (the project's other ignore files and layout copied),
-  so `check` writes nothing; `--fix` writes the block once, atomically, in the
-  file's own bytes and line ending, and only when every Baton path is free and
-  every other path is as it was. Baton's own `(baton)` lines outside the block
+  so `check` writes nothing. One function decides the block (the finer form
+  included) and both `check` and `--fix` call it, so they always agree and a
+  second `--fix` changes nothing; `--fix` reports a fix only when the bytes
+  change. It writes the block once, atomically (a unique temporary file, replaced
+  only if `.gitignore` is still what was read), in the file's own bytes and line
+  ending, and only when every Baton path is free and every other path is as it
+  was. The sandbox never crawls the tree: it copies only the ignore files above
+  Baton's paths, and lists the files under Baton's own folders with `git ls-files`. Baton's own `(baton)` lines outside the block
   (`.work/`, `.claude/` paths) are appended by `ensure_folders` in that line
   ending too. A rule that `--fix` can't change (`core.excludesFile`,
   `info/exclude`) or that still wins (a nested `.gitignore`, a later project
@@ -147,7 +152,8 @@ Decisions made while building (2026-11-13):
   issue and names that route (no extra call). Migration cleanup tickets aren't
   promoted before the setup PR merges.
   *Resume.* project.json carries `setup_complete` (the contract version), set as
-  the setup PR's last change; `sync` sets it on a project that predates it.
+  the last commit pushed to the setup PR's branch; `sync` sets it only on an
+  install older than 7.7 (a finished one), never on one still being set up.
   `setup.py progress` (Baton's own copy, `--project .`; git only, it fetches and
   sets origin's head but doesn't change the project's files)
   exits 0 when origin's default branch has a manifest older than 7.7 or the
@@ -158,9 +164,18 @@ Decisions made while building (2026-11-13):
   the skill reads for the commit layout. The skill runs `progress` first on every
   resume and redoes steps 4 to 7 on an existing setup branch (smoke re-runs,
   `check --fix` and `small-fixes` do nothing twice; `small-fixes` records its
-  spec before any branch work). The marker is the last commit, the setup PR is
-  opened only after it, and in a new repo that is the `setup/small-fixes` PR in
-  step 7. An update runs `check --fix` after sync.
+  spec before any branch work; re-run with the branch missing it recreates the
+  branch, never a second spec, and `check` FAILs when the recorded spec's branch
+  isn't on origin). The setup PR is opened first (a new repo's is the
+  `setup/small-fixes` PR, in step 7), then the marker is pushed to its branch as
+  the last commit, so a marker on origin always has a PR behind it; the skill
+  opens the PR itself (`gh pr list --head`) when a complete branch has none. Every
+  setup commit is pushed at once, and a resume first pushes any local `setup/*`
+  branch ahead of origin and never re-runs `install` when the manifest exists.
+  Install stops with git's error when origin can't be read instead of guessing,
+  and `sync` corrects the template's `main_branch: "main"` to origin's default
+  branch. An update goes on `setup/sync-<version>` from origin's default branch
+  (role changes included) and runs `check --fix` after sync.
   *Prerequisites and the skill.* GitHub and git are the owner's (README "Before
   you start"); step 1 stops and names what is missing and never signs in or
   creates a repo; Python 3 is installed by setup after asking, and `python3` must

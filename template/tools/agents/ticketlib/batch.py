@@ -66,8 +66,12 @@ def cmd_small_fixes(ctx, a):
     existing = ctx.project.get("small_fixes_spec")
     if isinstance(existing, int):
         branch = integration_branch(ctx.issue(existing)["comments"])
-        if branch:
+        if branch and ctx.branch_exists(branch):
             print(f"The Small fixes spec is #{existing} ({branch}); nothing to do.")
+            return 0
+        if branch:                                       # recorded, but the branch itself is gone: make it again
+            ctx.create_branch(branch, ctx.main)
+            print(f"Recreated {branch} for the Small fixes spec #{existing}.")
             return 0
         return cmd_integration(ctx, argparse.Namespace(spec=existing))
     url = file_ticket(ctx, "Small fixes", SMALL_FIXES_SPEC)

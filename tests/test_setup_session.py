@@ -1275,10 +1275,11 @@ class SetupSkill(unittest.TestCase):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
 
-    def test_the_setup_pr_is_opened_from_its_template_in_step_7_after_the_marker(self):
+    def test_the_setup_pr_is_opened_from_its_template_in_step_7_and_the_marker_is_pushed_after_it(self):
         step7 = " ".join(self.text[self.text.index("## 7."):].split())
         self.assertIn("setup-pr.md", step7)
-        self.assertLess(step7.index("set `setup_complete`"), step7.index("Only then open the setup PR"))
+        self.assertLess(step7.index("Open the setup PR"), step7.index("set `setup_complete`"))
+        self.assertIn("(the PR picks it up)", step7)
 
     def test_report_states_each_role_and_ends_with_the_launch_line(self):
         sec = self.text[self.text.index("## 7."):]

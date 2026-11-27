@@ -2433,8 +2433,22 @@ class Setup(unittest.TestCase):
         setup.check_small_fixes(self.proj, rep)
         self.assertEqual([l for l, _ in rep.lines], ["WARN"])
         self.assertIn("ticket.py small-fixes", rep.lines[0][1])
+
+    def test_check_fails_when_the_recorded_small_fixes_spec_has_no_branch_on_origin(self):
+        origin = self.tmp / "sf-origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(["git", "remote", "set-url", "origin", str(origin)], cwd=self.proj, check=True)
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         pj = self.proj / "docs/agents/project.json"
         pj.write_text(json.dumps(dict(json.loads(pj.read_text()), small_fixes_spec=4)))
+        rep = setup.Report()
+        setup.check_small_fixes(self.proj, rep)
+        self.assertEqual([l for l, _ in rep.lines], ["FAIL"])
+        self.assertIn("ticket.py small-fixes", rep.lines[0][1])
+        self.assertIn("no integration branch on origin", rep.lines[0][1])
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q",
+                        "--allow-empty", "-m", "x"], cwd=self.proj, check=True)
+        subprocess.run(["git", "push", "-q", "origin", "HEAD:refs/heads/spec/4-small-fixes"], cwd=self.proj, check=True)
         rep = setup.Report()
         setup.check_small_fixes(self.proj, rep)
         self.assertEqual([l for l, _ in rep.lines], ["OK"])
