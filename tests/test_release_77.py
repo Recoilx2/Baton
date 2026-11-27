@@ -944,6 +944,7 @@ class Progress(unittest.TestCase):
         self.assertLess(flat.index("`install` already ran here: never run it again"), flat.index("setup.py progress --project ."))
         self.assertIn("All its changes go on `setup/sync-<version>`, made from origin's default branch", flat)
         self.assertIn("`sync` sets `setup_complete` on a finished older install, so an update needs no marker commit.", flat)
+        self.assertIn("Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels the update needs).", flat)
         self.assertIn("on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint", flat)
         self.assertIn("Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
         self.assertIn("Then the last commit, pushed to that branch (the PR picks it up): set `setup_complete`", flat)
