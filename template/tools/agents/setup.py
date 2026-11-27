@@ -113,35 +113,23 @@ def project_top(proj: Path) -> Path:
 
 
 # The manifest is tracked and shared, so install records in its `created` only what is shared and tracked: files that
-# were already there, whether it created .gitignore or added its final newline, and the CI workflow `ci --write`
-# writes. Anything per-machine (git config, .work/, the worktree folder, settings.local.json) uninstall finds by a
-# fixed rule, never by a record.
-_REC: dict = {"preexisting": [], "files": {}, "gitignore_created": False, "gitignore_newline": False}
+# were already there, whether it created .gitignore or added a final newline (and the last line it left then),
+# whether it created .work/, and the CI workflow `ci --write` writes. Anything per-machine (git config, the worktree
+# folder, settings.local.json, what git tracks in .work/) uninstall finds by a fixed rule, never by a record.
 TAG = "(baton)"          # every .gitignore block Baton writes starts with a comment line ending in this tag
 
 
-def note_file(root: Path, f: Path, before: str | None):
-    """f was written by setup: remember what it held before (None: it didn't exist)."""
-    _REC["files"][os.path.relpath(f, root).replace(os.sep, "/")] = {"before": before}
-
-
-def flush_record(root: Path):
-    """Merge what was noted into the manifest's `created`, first record winning, then forget it."""
-    mp = root / MANIFEST
-    if not mp.exists() or not any(_REC.values()):
-        return
-    man = json.loads(mp.read_text())
-    c = man.setdefault("created", {})
-    c["preexisting"] = list(dict.fromkeys([*c.get("preexisting", []), *_REC["preexisting"]]))
-    for rel, info in _REC["files"].items():
-        have = c.setdefault("files", {}).setdefault(rel, {"before": info["before"]})
-        f = root / rel
-        have["after"] = sha(f) if f.exists() else None
-    for k in ("gitignore_created", "gitignore_newline"):
-        if _REC[k]:
-            c.setdefault(k, True)
-    mp.write_text(json.dumps(man, indent=2) + "\n")
-    _REC.update(preexisting=[], files={}, gitignore_created=False, gitignore_newline=False)
+def record_gitignore_line(created: dict, raw: bytes, text: str) -> bool:
+    """`check --fix` rewrote .gitignore: keep the line it left last if a final newline was added. True if the record
+    changed, so callers write the manifest only when there is something to write."""
+    before = dict(created)
+    if raw and not raw.endswith(b"\n") and text.endswith("\n"):
+        created["gitignore_newline"] = True
+    if created.get("gitignore_newline"):
+        lines = text.splitlines(keepends=True)
+        if lines:
+            created["gitignore_last_line"] = lines[-1]
+    return created != before
 
 
 def master_repo(master: Path) -> str | None:
@@ -220,6 +208,9 @@ def cmd_install(a) -> int:
     if manifest_path.exists():
         sys.exit("Already installed. Use `python3 tools/agents/setup.py sync` in the project.")
     origin_branch, origin_mode = origin_state(proj)       # before anything is copied
+    created = {"preexisting": [], "files": {},
+               "gitignore_created": not (proj / ".gitignore").exists(),
+               "work_created": not (proj / ".work").exists()}
 
     copied, owned, same, conflicts = [], [], [], []
     files = {}
@@ -230,7 +221,7 @@ def cmd_install(a) -> int:
             if dst.exists():
                 if sha(dst) == sha(src):
                     same.append(drel)
-                    _REC["preexisting"].append(drel)              # not ours to remove
+                    created["preexisting"].append(drel)           # not ours to remove
                     if rel not in PROJECT_OWNED:
                         files[drel] = sha(src)
                 else:
@@ -252,10 +243,10 @@ def cmd_install(a) -> int:
         cfg["main_branch"], cfg["setup_mode"] = origin_branch, origin_mode   # origin's own default branch, not a guessed main
         pj.write_text(json.dumps(cfg, indent=2) + "\n")
 
-    ensure_folders(proj, Report())
+    ensure_folders(proj, Report(), True, created)
     ensure_hooks(proj, Report(), True)
     rep = Report()
-    ensure_claude_path(proj, rep, True)
+    ensure_claude_path(proj, rep, True, created)
     manifest = {
         "contract_version": vstr(contract_version(master / "template" / CONTRACT)),
         "master": str(master),
@@ -263,10 +254,10 @@ def cmd_install(a) -> int:
         "master_repo": master_repo(master),
         "installed": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "files": files,
+        "created": created,
     }
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-    flush_record(proj)
 
     for _, msg in rep.lines:
         print(f"  {msg}")
@@ -292,21 +283,26 @@ def cmd_install(a) -> int:
 # check
 # --------------------------------------------------------------------------
 
-def append_gitignore(gi: Path, text: str):
-    """Append lines to .gitignore in the file's own line ending (never LF into a CRLF file)."""
+def append_gitignore(gi: Path, text: str, created: dict | None = None):
+    """Append lines to .gitignore in the file's own line ending (never LF into a CRLF file). When install passes
+    `created`, remember the last line it leaves and a final newline it had to add, so uninstall can undo just that."""
     nl = "\r\n" if gi.exists() and b"\r\n" in gi.read_bytes() else "\n"
     if not gi.exists():
-        _REC["gitignore_created"] = True
+        if created is not None:
+            created["gitignore_created"] = True
     elif gi.stat().st_size:
         if not gi.read_bytes().endswith(b"\n"):
             text = "\n" + text                              # end the file's last line first
-            _REC["gitignore_newline"] = True                # uninstall takes that newline off again
+            if created is not None:
+                created["gitignore_newline"] = True
         text = "\n" + text                                  # a blank line before every block, which uninstall takes off
+    if created is not None and created.get("gitignore_newline"):
+        created["gitignore_last_line"] = text.splitlines(keepends=True)[-1].replace("\n", nl)
     with gi.open("a", newline="") as f:
         f.write(text.replace("\n", nl))
 
 
-def ensure_folders(root: Path, rep: Report, fix: bool = True):
+def ensure_folders(root: Path, rep: Report, fix: bool = True, created: dict | None = None):
     work = root / ".work"
     if not work.exists():
         if fix:
@@ -323,14 +319,14 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True):
         if any(l.strip() in (d, d + "/", "/" + d, "/" + d + "/") for l in lines):
             rep.ok(f"{d}/ is gitignored")
         elif fix:
-            append_gitignore(gi, baton_block(f"# {why}"))
+            append_gitignore(gi, baton_block(f"# {why}"), created)
             rep.fixed(f"{d}/ added to .gitignore")
         else:
             rep.fail(f"{d}/ not in .gitignore")
     lines = gi.read_text().splitlines() if gi.exists() else []
     if not any(l.strip() in (".env", "/.env", ".env*") for l in lines):
         if fix:
-            append_gitignore(gi, baton_block(ENV_HEADER))
+            append_gitignore(gi, baton_block(ENV_HEADER), created)
             rep.fixed("env files added to .gitignore")
         else:
             rep.fail("env files (.env) not in .gitignore")
@@ -528,7 +524,7 @@ def local_path_set(root: Path) -> bool:
         return False
 
 
-def ensure_claude_path(root: Path, rep: Report, fix: bool):
+def ensure_claude_path(root: Path, rep: Report, fix: bool, created: dict | None = None):
     """Put tools/agents/guard first on PATH for Claude Code's Bash tool with no hooks: `env.PATH` in
     .claude/settings.local.json (read by the CLI and the VS Code extension alike, kept out of git).
     The value is literal, so re-run `check --fix` if PATH changes."""
@@ -548,11 +544,11 @@ def ensure_claude_path(root: Path, rep: Report, fix: bool):
         env["PATH"] = os.pathsep.join([guard_dir] + rest)
         f.parent.mkdir(parents=True, exist_ok=True)
         nl = "\r\n" if f.exists() and b"\r\n" in f.read_bytes() else "\n"          # keep the file's own line endings
-        f.write_bytes((json.dumps(cfg, indent=2) + "\n").replace("\n", nl).encode())
+        f.write_bytes((json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").replace("\n", nl).encode())
         gi = root / ".gitignore"
         lines = gi.read_text().splitlines() if gi.exists() else []
         if LOCAL_SETTINGS not in lines:
-            append_gitignore(gi, baton_block(LOCAL_HEADER))
+            append_gitignore(gi, baton_block(LOCAL_HEADER), created)
         rep.fixed(f"{LOCAL_SETTINGS}: env.PATH starts with the gh/git guard (restart Claude Code to apply)")
 
 
@@ -982,13 +978,18 @@ def cmd_ci(a, root: Path | None = None) -> int:
     if problems:
         sys.exit("not writing the workflow, it wouldn't be valid YAML: " + "; ".join(problems[:3]))
     dst = root / VERIFY_WORKFLOW
-    before = dst.read_text() if dst.exists() else None
+    before = dst.read_bytes() if dst.exists() else None       # bytes: a user's CRLF must survive the round trip
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(text)
-    note_file(root, dst, before)
+    mpath = root / MANIFEST
+    man = json.loads(mpath.read_text()) if mpath.exists() else {}
+    created = man.setdefault("created", {})
+    rel = os.path.relpath(dst, root).replace(os.sep, "/")
+    rec = created.setdefault("files", {}).setdefault(rel, {"before": before.decode("latin-1") if before is not None else None})
+    rec["after"] = sha(dst)
+    mpath.write_text(json.dumps(man, indent=2) + "\n")
     cfg["ci_setup_steps"] = steps
     pj.write_text(json.dumps(cfg, indent=2) + "\n")
-    flush_record(root)
     print(f"Wrote {VERIFY_WORKFLOW} with {len(steps)} setup step(s); commit it and push so PRs get a verify run.")
     return 0
 
@@ -1856,8 +1857,6 @@ def generate_lines(root: Path, targets: list[str], baseline: str, fine: frozense
 def write_gitignore(gi: Path, text: str, read: bytes) -> bool:
     """Replace .gitignore in one step, so a kill never leaves half a file, and only if it is still what was read
     (False when someone changed it meanwhile). The temporary file is unique and never left behind."""
-    if not gi.exists():
-        _REC["gitignore_created"] = True
     fd, name = tempfile.mkstemp(prefix=gi.name + ".", suffix=".baton-tmp", dir=gi.parent)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1947,6 +1946,9 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
             if not write_gitignore(gi, cand, raw):
                 rep.fail(".gitignore changed while setup.py was working on it; run it again")
                 return
+            created = man.setdefault("created", {})
+            if record_gitignore_line(created, raw, cand):
+                (root / MANIFEST).write_text(json.dumps(man, indent=2) + "\n")
             kept = True
             rep.fixed("managed block in .gitignore " + ("removed (nothing needs it)" if not want else
                       "updated" if span else "written") + (f": {len(want)} exception lines" if want else ""))
@@ -2034,10 +2036,12 @@ def check_skills(root: Path, rep: Report):
     rep.ok(f"{len(resolved)} skills resolved by path into .work/skills.json")
 
 
-def strip_gitignore(text: str, newline_added: bool = False) -> tuple[str, list[str]]:
+def strip_gitignore(text: str, last_line: str | None = None) -> tuple[str, list[str]]:
     """.gitignore without Baton's lines: the managed block by its markers, and each block by its (baton) header and
     exactly the lines BLOCKS says Baton wrote under it (the first other line ends it, so a user's line inside or right
-    after stays), with the blank line Baton put before it and, if install added one, the final newline."""
+    after stays), with the blank line Baton put before it and, if the file still ends with the line setup left last,
+    the final newline setup added."""
+    ends_with_ours = bool(last_line) and text.endswith(last_line)
     gone = []
     span = managed_span(text)
     if span:
@@ -2058,7 +2062,7 @@ def strip_gitignore(text: str, newline_added: bool = False) -> tuple[str, list[s
         out.append(lines[i])
         i += 1
     text = "".join(out)
-    if gone and newline_added:
+    if gone and ends_with_ours:
         text = re.sub(r"\r?\n\Z", "", text, count=1)
     return text, gone
 
@@ -2066,7 +2070,17 @@ def strip_gitignore(text: str, newline_added: bool = False) -> tuple[str, list[s
 def cmd_uninstall(a) -> int:
     """Undo install from the manifest and fixed rules, never from a list of its own. Deletes nothing that changed since
     install, keeps the project-owned files, and never touches GitHub or git history."""
-    root = find_project_root(getattr(a, "project", None))
+    if getattr(a, "project", None):
+        root = project_top(Path(a.project))
+    else:
+        code, top = run(["git", "rev-parse", "--show-toplevel"])
+        if code != 0:
+            sys.exit("Not inside a git repo")
+        root = Path(top).resolve()                 # the cwd's own top level, not the main checkout's
+    main = main_checkout(root)
+    if main != root:
+        sys.exit(f"{root} is a linked worktree: run uninstall from the main checkout {main} on a branch instead. "
+                 "Per-machine state such as core.hooksPath is shared with that checkout.")
     mpath = root / MANIFEST
     if not mpath.exists():
         sys.exit(f"No {MANIFEST} in {root}: Baton isn't installed here, so there is nothing to uninstall.")
@@ -2088,21 +2102,9 @@ def cmd_uninstall(a) -> int:
             except OSError:
                 pass
 
-    label_names = []
-    lf = root / "docs/agents/labels.json"
-    if lf.exists():
-        try:
-            label_names = [l["name"] for group in json.loads(lf.read_text()).values() if isinstance(group, list)
-                           for l in group if isinstance(l, dict) and "name" in l]
-        except (ValueError, AttributeError):
-            pass
-    spec = None
-    pj = root / "docs/agents/project.json"
-    if pj.exists():
-        try:
-            spec = json.loads(pj.read_text()).get("small_fixes_spec")
-        except ValueError:
-            pass
+    def tracked(path: str) -> bool:
+        code, out = run(["git", "ls-files", "-z", "--", path], cwd=root)
+        return code == 0 and bool(out.strip("\0"))
 
     pre = set(made.get("preexisting", []))
     owned = {d for r in PROJECT_OWNED for d in destinations(r)}
@@ -2111,7 +2113,7 @@ def cmd_uninstall(a) -> int:
         if not f.is_file():
             continue
         if rel in pre:
-            kept.append((rel, "was already there, identical, before install"))
+            kept.append((rel, "was there before Baton; kept"))
         elif sha(f) == h:
             drop(rel)
         else:
@@ -2128,7 +2130,7 @@ def cmd_uninstall(a) -> int:
         elif info.get("before") is None:
             drop(rel)
         else:
-            f.write_text(info["before"])
+            f.write_bytes(info["before"].encode("latin-1"))
             removed.append(f"{rel} (put back as it was before the CI step)")
     # per-machine state: found by rule, not by a record the shared manifest would have to carry
     sf = root / LOCAL_SETTINGS
@@ -2144,19 +2146,34 @@ def cmd_uninstall(a) -> int:
             del env["PATH"]
             if not env:
                 del cfg["env"]
+            nl = "\r\n" if b"\r\n" in raw else "\n"
+            sf.write_bytes((json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").replace("\n", nl).encode())
             if cfg:
-                nl = "\r\n" if b"\r\n" in raw else "\n"
-                sf.write_bytes((json.dumps(cfg, indent=2) + "\n").replace("\n", nl).encode())
                 removed.append(f"{LOCAL_SETTINGS}: env.PATH (the rest is yours and stays)")
+            elif tracked(LOCAL_SETTINGS):
+                kept.append((LOCAL_SETTINGS, "was there before Baton; kept"))
             else:
                 drop(LOCAL_SETTINGS)
-    if (root / ".work").is_dir():
-        shutil.rmtree(root / ".work")
-        removed.append(".work/ (agent scratch)")
-    code, now = run(["git", "config", "--get", "core.hooksPath"], cwd=root)
+    work = root / ".work"
+    if work.is_dir():
+        if tracked(".work"):
+            kept.append((".work/", "holds files git tracks"))
+        elif made.get("work_created", True):            # no record (pre-7.8): .work was always Baton's scratch
+            shutil.rmtree(work)
+            removed.append(".work/ (agent scratch)")
+        else:
+            kept.append((".work/", "was there before Baton; kept"))
+    code, now = run(["git", "config", "--local", "--get", "core.hooksPath"], cwd=root)
     if code == 0 and now == HOOKS:
-        run(["git", "config", "--unset", "core.hooksPath"], cwd=root)
-        removed.append("git config core.hooksPath")
+        code, _ = run(["git", "config", "--local", "--unset", "core.hooksPath"], cwd=root)
+        if code == 0:
+            removed.append("git config core.hooksPath")
+        else:
+            kept.append(("git config core.hooksPath", "couldn't unset the local value; check by hand"))
+    else:                                            # never unset another scope's value
+        code, effective = run(["git", "config", "--get", "core.hooksPath"], cwd=root)
+        if code == 0 and effective == HOOKS:
+            kept.append(("git config core.hooksPath", "set outside this repo (global or system); not touched"))
 
     def untracked() -> set[str]:
         code, out = run(["git", "ls-files", "-z", "--others", "--exclude-standard"], cwd=root)
@@ -2164,9 +2181,9 @@ def cmd_uninstall(a) -> int:
 
     gi, before, exposed = root / ".gitignore", untracked(), []
     if gi.exists():
-        text, gone = strip_gitignore(gi.read_bytes().decode("utf-8", "surrogateescape"), bool(made.get("gitignore_newline")))
+        text, gone = strip_gitignore(gi.read_bytes().decode("utf-8", "surrogateescape"), made.get("gitignore_last_line"))
         if gone:
-            if not text.strip() and made.get("gitignore_created"):
+            if not text.strip() and made.get("gitignore_created", True):   # no record: install made it (pre-7.8)
                 gi.unlink()
                 removed.append(".gitignore (install created it; nothing else was in it)")
             else:
@@ -2207,11 +2224,8 @@ def cmd_uninstall(a) -> int:
             print(f"  {x}")
         if len(exposed) > 20:
             print(f"  ... and {len(exposed) - 20} more")
-    print("\nLeft on GitHub (never touched here): "
-          f"the {len(label_names)} labels from docs/agents/labels.json" + (f" ({', '.join(label_names[:6])}, ...)" if label_names else "")
-          + ", the issues Baton filed"
-          + (f", the Small fixes spec #{spec} and its branch spec/{spec}-small-fixes" if isinstance(spec, int) else "")
-          + ". Delete them on GitHub if you want.")
+    print("\nLeft on GitHub (never touched here): the issues, the labels in docs/agents/labels.json, "
+          "the Small fixes spec and its branch. Delete them on GitHub if you want.")
     return 0
 
 
@@ -2323,6 +2337,9 @@ def cmd_sync(a) -> int:
     if not mpath.exists():
         sys.exit("Not installed here; run install from the master copy")
     man = json.loads(mpath.read_text())
+    created = man.setdefault("created", {})
+    pre = created.setdefault("preexisting", [])
+    old_files = dict(man.get("files", {}))
     master = Path(a.master or man["master"]).resolve()
     if not (master / "template" / CONTRACT).exists():
         sys.exit(f"Master copy not found at {master}")
@@ -2334,7 +2351,7 @@ def cmd_sync(a) -> int:
               f"who decides what changed). Ask the owner, then re-run with --accept-major.")
         return 1
     updated, added, conflicts, removed = [], [], [], []
-    files = dict(man.get("files", {}))
+    files = dict(old_files)
     wanted = {d for t in template_files(master) if t not in PROJECT_OWNED for d in destinations(t)}
     for rel in sorted(set(files) - wanted):           # retired from the master copy
         f = root / rel
@@ -2359,6 +2376,8 @@ def cmd_sync(a) -> int:
                 added.append(rel)
             elif sha(dst) == new:
                 files[rel] = new
+                if rel not in old_files and rel not in pre:      # already there: not ours to delete
+                    pre.append(rel)
             elif rel in files and sha(dst) == files[rel]:
                 shutil.copy2(src, dst)
                 files[rel] = new
