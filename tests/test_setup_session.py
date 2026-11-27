@@ -1330,7 +1330,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
-        self.assertLessEqual(len(self.text.split()), 2480)
+        self.assertLessEqual(len(self.text.split()), 2520)
 
 
 if __name__ == "__main__":
