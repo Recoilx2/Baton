@@ -1846,7 +1846,7 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
                 before, after = set(sandbox_ignored(root, baseline, probes)), set(sandbox_ignored(root, cand, probes))
                 left = sorted(sandbox_ignored(root, cand, targets))
                 freed = sorted(before - after)
-                if not left and not freed and after == before:
+                if not left and after == before:
                     write_gitignore(gi, cand)
                     kept = True
                     rep.fixed("managed block in .gitignore " + ("removed (nothing needs it)" if not want else
