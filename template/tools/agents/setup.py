@@ -2108,8 +2108,6 @@ def cmd_uninstall(a) -> int:
         f = root / rel
         if not f.is_file():
             continue
-        if rel in owned:
-            continue                                        # listed below
         if rel in pre:
             kept.append((rel, "was already there, identical, before install"))
         elif sha(f) == h:
