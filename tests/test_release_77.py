@@ -329,39 +329,6 @@ class FixRound2(FixHelpers, InstalledProject):
     OLD_BLOCK = (setup.KEEP_MARKER + "\n.claude/*\n!.claude/settings.json\n{agents}!.claude/skills/\n.claude/skills/*\n"
                  "!.claude/skills/bt-*/\n!.claude/skills/LICENSE-mattpocock-skills\n")
 
-    def test_an_older_baton_block_is_updated_in_place_so_the_link_is_tracked(self):
-        for agents in ("", "!.claude/agents/\n"):
-            with self.subTest(agents=bool(agents)):
-                shutil.rmtree(self.proj)
-                self.proj.mkdir()
-                git("init", "-q", "-b", "main", cwd=self.proj)
-                git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
-                (self.proj / ".claude/agents").mkdir(parents=True)
-                (self.proj / ".claude/agents/personal.md").write_text("mine\n")
-                (self.proj / ".agents/skills").mkdir(parents=True)
-                (self.proj / ".claude/skills").symlink_to("../.agents/skills")
-                mine = "node_modules/\n.claude/*\n\n"
-                tail = "\n.env.local\n"
-                (self.proj / ".gitignore").write_text(mine + self.OLD_BLOCK.format(agents=agents) + tail)
-                self.install()
-                check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
-                self.assertIn("Baton's own exceptions in .gitignore are out of date; run setup.py check --fix", check)
-                self.assertNotIn("a rule that wins over them is in the project's .gitignore", check)
-                out = self.fix()
-                self.assertIn("exceptions updated in .gitignore", out)
-                text = self.gitignore()
-                self.assertEqual(text.count(setup.KEEP_MARKER), 1)
-                self.assertTrue(text.startswith(mine + setup.keep_tracked_block([".claude"])), text)
-                self.assertIn(tail, text)
-                self.assertNotIn("!.claude/skills/\n", text)
-                self.assertFalse(self.ignored(".claude/skills"))
-                self.assertTrue(self.ignored(".claude/agents/personal.md"), "personal files are ignored again")
-                git("add", "-A", cwd=self.proj)
-                self.assertIn("120000", git("ls-files", "-s", ".claude/skills", cwd=self.proj).stdout)
-                again = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
-                self.assertNotIn("gitignored by", again)
-                self.assertEqual(self.gitignore(), text, "a second --fix is a no-op")
-
     def test_a_broken_file_symlink_out_of_the_repo_is_a_failure_too(self):
         self.install()
         (self.proj / ".claude/settings.json").unlink()
@@ -494,20 +461,6 @@ class BlockAndLinkEdges(FixHelpers, InstalledProject):
     """The project's own lines next to Baton's block are never Baton's; update in place; odd links."""
     OLD = FixRound2.OLD_BLOCK
 
-    def test_the_projects_agents_line_after_an_old_block_is_kept(self):
-        (self.proj / ".claude/agents").mkdir(parents=True)
-        (self.proj / ".claude/agents/personal.md").write_text("mine\n")
-        (self.proj / ".agents/skills").mkdir(parents=True)
-        (self.proj / ".claude/skills").symlink_to("../.agents/skills")      # so the old block has something to fix
-        (self.proj / ".gitignore").write_text(".claude/*\n" + self.OLD.format(agents="") + "!.claude/agents/\n")
-        self.install()
-        self.assertFalse(self.ignored(".claude/agents/personal.md"))
-        out = self.fix()
-        text = self.gitignore()
-        self.assertIn("exceptions updated in .gitignore", out)
-        self.assertTrue(text.startswith(".claude/*\n" + setup.keep_tracked_block([".claude"]) + "!.claude/agents/\n"), text)
-        self.assertFalse(self.ignored(".claude/agents/personal.md"), "the project's own line still frees it")
-
     def test_a_project_line_that_looks_like_batons_is_never_called_out_of_date_or_deleted(self):
         (self.proj / ".gitignore").write_text(".claude/*\n" + setup.keep_tracked_block([".claude"]) + ".claude/settings.json\n")
         self.install()
@@ -518,47 +471,107 @@ class BlockAndLinkEdges(FixHelpers, InstalledProject):
         self.fix()
         self.assertEqual(self.gitignore(), before)
 
-    def test_only_the_exact_lines_of_a_block_baton_wrote_are_a_block(self):
+    def test_a_project_line_after_the_block_is_kept_and_never_blamed(self):
+        (self.proj / ".claude/agents").mkdir(parents=True)
+        (self.proj / ".claude/agents/personal.md").write_text("mine\n")
+        (self.proj / ".gitignore").write_text(".claude/*\n" + setup.keep_tracked_block([".claude"]) + "!.claude/agents/\n")
+        self.install()
+        before = self.gitignore()
+        check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertNotIn("edited", check)
+        self.fix()
+        self.assertEqual(self.gitignore(), before, "the project's own line is never touched")
+        self.assertFalse(self.ignored(".claude/agents/personal.md"), "the project's own line still frees it")
+
+    def test_a_block_is_the_marker_plus_the_current_exact_lines_or_it_is_absent(self):
         cur = setup.keep_tracked_block([".claude", ".agents"])
-        spans = setup.keep_block_spans("a\n" + cur + "b\n")
-        self.assertEqual(len(spans), 1)
-        self.assertEqual(("a\n" + cur + "b\n")[spans[0][0]:spans[0][1]], cur)
+        self.assertEqual(setup.block_state("a\n" + cur + "b\n", setup.KEEP_MARKER, setup.BLOCK_RE)[0], "ok")
         for extra in ("!.claude/agents/\n", ".claude/settings.json\n", ".claude/agents/\n", "!.agents/skills/mine/\n"):
-            (a, b), = setup.keep_block_spans(cur + extra)
-            self.assertEqual((cur + extra)[a:b], cur, extra)
-        for old in (self.OLD.format(agents=""), self.OLD.format(agents="!.claude/agents/\n")):
-            self.assertEqual(setup.keep_block_spans(old), [(0, len(old))])
+            state, (a, b) = setup.block_state(cur + extra, setup.KEEP_MARKER, setup.BLOCK_RE)
+            self.assertEqual((state, (cur + extra)[a:b]), ("ok", cur), extra)
+        self.assertEqual(setup.block_state("a\n", setup.KEEP_MARKER, setup.BLOCK_RE)[0], "absent")
+        for edited in (self.OLD.format(agents=""), setup.KEEP_MARKER + "\n.claude/*\n",
+                       setup.keep_tracked_block([".claude"]).replace("bt-*/", "bt-x/")):
+            self.assertEqual(setup.block_state(edited, setup.KEEP_MARKER, setup.BLOCK_RE)[0], "edited", edited)
 
-    def test_a_per_folder_marker_block_from_the_first_draft_is_one_block_each(self):
-        first = ("# Baton's files stay tracked; personal ones stay ignored (baton)\n.claude/*\n!.claude/settings.json\n"
-                 "!.claude/agents/\n!.claude/skills/\n.claude/skills/*\n!.claude/skills/bt-*/\n"
-                 "!.claude/skills/LICENSE-mattpocock-skills\n")
-        second = first.replace(".claude", ".agents").replace("!.agents/settings.json\n!.agents/agents/\n", "")
-        self.assertEqual(len(setup.keep_block_spans(first + second)), 2)
-
-    def test_two_first_draft_blocks_become_one_current_block(self):
-        first = ("# Baton's files stay tracked; personal ones stay ignored (baton)\n.claude/*\n!.claude/settings.json\n"
-                 "!.claude/agents/\n!.claude/skills/\n.claude/skills/*\n!.claude/skills/bt-*/\n"
-                 "!.claude/skills/LICENSE-mattpocock-skills\n")
-        second = first.replace(".claude", ".agents").replace("!.agents/settings.json\n!.agents/agents/\n", "")
+    def test_an_edited_block_fails_and_fix_leaves_it_alone(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n" + self.OLD.format(agents=""))
         self.install()
-        (self.proj / ".gitignore").write_text("mine\n" + first + second + "tail\n")
-        self.assertTrue(setup.try_keep_tracked(self.proj, [".claude/settings.json", ".agents/skills/bt-work/SKILL.md"], [".claude"]))
+        before = self.gitignore()
+        check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertIn("Baton's block in .gitignore was edited; restore it or remove it", check)
+        self.fix()
+        self.assertEqual(self.gitignore(), before)
+
+    def test_real_loops_and_dangling_links_fail_on_every_python(self):
+        root = self.tmp / "loop"
+        (root / ".claude").mkdir(parents=True)
+        git("init", "-q", cwd=root)
+        (root / ".claude/settings.json").symlink_to("settings.json")      # a real loop
+        (root / ".claude/skills").symlink_to("gone")                     # a real dangling link
+        self.assertTrue(setup.points_outside(root, root / ".claude/settings.json"))
+        self.assertTrue(setup.points_outside(root, root / ".claude/skills"))
+        self.assertIn("can't be resolved", setup.describe_link(root / ".claude/settings.json"))
+        rep = setup.Report()
+        setup.check_tracked(root, rep, {"files": {".claude/skills/bt-x/SKILL.md": "x"}}, fix=False)
+        msgs = " ".join(m for l, m in rep.lines if l == "FAIL")
+        self.assertIn("through the symlink .claude/settings.json", msgs)
+
+    def recorded(self, *roles):
+        pj = self.proj / "docs/agents/project.json"
+        cfg = json.loads(pj.read_text())
+        cfg["roles"] = {}
+        for name in roles:
+            (self.proj / f".claude/agents/{name}.md").parent.mkdir(parents=True, exist_ok=True)
+            (self.proj / f".claude/agents/{name}.md").write_text(f"# {name}\n")
+            cfg["roles"][name] = {"harness": "Claude Code", "model": "m", "effort": "high", "agent_file": f".claude/agents/{name}.md"}
+        pj.write_text(json.dumps(cfg))
+
+    def test_recorded_agent_files_are_required_and_fix_frees_only_those(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.install()
+        self.recorded("implementer")
+        (self.proj / ".claude/agents/personal.md").write_text("mine\n")
+        check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        self.assertIn(".claude/agents/implementer.md", check)
+        out = self.fix()
+        self.assertIn("agent files .claude/agents/implementer.md now tracked", out)
+        self.assertFalse(self.ignored(".claude/agents/implementer.md"))
+        self.assertTrue(self.ignored(".claude/agents/personal.md"), "personal agents stay ignored")
         text = self.gitignore()
+        self.assertEqual(text.count(setup.AGENT_MARKER), 1)
         self.assertEqual(text.count(setup.KEEP_MARKER), 1)
-        self.assertEqual(text, "mine\n" + setup.keep_tracked_block([".claude", ".agents"]) + "tail\n")
+        git("add", "-A", cwd=self.proj)
+        staged = git("ls-files", ".claude/agents", cwd=self.proj).stdout.split()
+        self.assertEqual(staged, [".claude/agents/implementer.md"])
+        self.fix()
+        self.assertEqual(self.gitignore(), text, "a second --fix is a no-op")
 
-    def test_only_an_old_block_left_is_updated_in_place(self):
-        (self.proj / ".agents/skills").mkdir(parents=True)
-        (self.proj / ".claude").mkdir()
-        (self.proj / ".claude/skills").symlink_to("../.agents/skills")
-        (self.proj / ".gitignore").write_text(self.OLD.format(agents=""))
+    def test_the_agent_block_is_regenerated_when_project_json_records_another_file(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
         self.install()
+        self.recorded("implementer")
+        self.fix()
+        self.recorded("implementer", "reviewer")
         out = self.fix()
         self.assertIn("exceptions updated in .gitignore", out)
-        self.assertNotIn("change .gitignore by hand", out)
-        self.assertFalse(self.ignored(".claude/skills"))
-        self.assertTrue(self.gitignore().startswith(setup.keep_tracked_block([".claude"])))
+        text = self.gitignore()
+        self.assertEqual(text.count(setup.AGENT_MARKER), 1)
+        for role in ("implementer", "reviewer"):
+            self.assertFalse(self.ignored(f".claude/agents/{role}.md"))
+        self.assertIn("!.claude/agents/reviewer.md", text)
+
+    def test_an_edited_agent_block_fails_and_is_left_alone(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.install()
+        self.recorded("implementer")
+        self.fix()
+        edited = self.gitignore().replace(".claude/agents/*", ".claude/agents/x*")
+        (self.proj / ".gitignore").write_text(edited)
+        self.recorded("implementer", "reviewer")
+        check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        self.assertIn("Baton's agent block in .gitignore was edited", check)
+        self.assertEqual(self.gitignore(), edited)
 
     def test_credentials_in_a_push_url_are_not_printed(self):
         hook = TPL / "tools/agents/hooks/pre-push"
@@ -570,21 +583,6 @@ class BlockAndLinkEdges(FixHelpers, InstalledProject):
         self.assertNotIn("secret-token", r.stderr + r.stdout)
         self.assertNotIn("user:", r.stderr)
         self.assertIn("https://127.0.0.1:9/x.git", r.stderr)
-
-    def test_a_link_that_cant_be_resolved_is_reported_as_a_broken_link(self):
-        root = self.tmp / "loop"
-        (root / ".claude").mkdir(parents=True)
-        git("init", "-q", cwd=root)
-        (root / ".claude/real.json").write_text("{}\n")
-        (root / ".claude/settings.json").symlink_to("real.json")
-        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
-            self.assertTrue(setup.points_outside(root, root / ".claude/settings.json"))
-            rep = setup.Report()
-            setup.check_tracked(root, rep, {"files": {}}, fix=False)
-        msgs = [m for l, m in rep.lines if l == "FAIL"]
-        self.assertEqual(len(msgs), 1, rep.lines)
-        self.assertIn("through the symlink .claude/settings.json", msgs[0])
-        self.assertIn("can't be resolved (a loop or a broken link)", msgs[0])
 
 
 class Progress(unittest.TestCase):
@@ -604,7 +602,7 @@ class Progress(unittest.TestCase):
         self.version = "7.7"
         self.files = {}
 
-    def push(self, with_manifest=True, md=True):
+    def push(self, with_manifest=True, md=True, branch="main"):
         quiet = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null")
         files = dict(self.files)
         if with_manifest:
@@ -617,8 +615,8 @@ class Progress(unittest.TestCase):
             (self.work / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.work / rel).write_text(text)
         git("add", "-A", cwd=self.work)
-        git(*quiet, "commit", "-q", "-m", "x", cwd=self.work)
-        git("push", "-q", "origin", "HEAD:main", cwd=self.work)
+        git(*quiet, "commit", "-q", "--allow-empty", "-m", "x", cwd=self.work)
+        git("push", "-q", "-f", "origin", f"HEAD:refs/heads/{branch}", cwd=self.work)
 
     def run_progress(self):
         out = io.StringIO()
@@ -653,14 +651,40 @@ class Progress(unittest.TestCase):
         rc, out = self.run_progress()
         self.assertEqual((rc, "step 5" in out, "Model proof" in out), (3, True, True), out)
 
-    def test_a_brand_new_setup_stopped_after_its_first_push_resumes_at_small_fixes_and_names_the_open_pr(self):
+    def test_a_brand_new_setup_stopped_after_its_first_push_resumes_at_small_fixes(self):
         self.cfg["small_fixes_spec"] = None
         self.push()
-        self.prs = [(12, "setup/small-fixes")]
         rc, out = self.run_progress()
         self.assertEqual(rc, 3)
         self.assertIn("resume at step 6 (small-fixes)", out)
-        self.assertIn("open setup PR #12 (setup/small-fixes): carry it on, don't open another", out)
+        self.assertNotIn("open setup PR", out)
+
+    def test_an_open_setup_pr_is_judged_on_its_own_head(self):
+        self.cfg["small_fixes_spec"] = None
+        self.push()                                       # main: first push, no small-fixes yet
+        self.prs = [(12, "setup/small-fixes")]
+        self.cfg["small_fixes_spec"] = None
+        self.push(branch="setup/small-fixes")
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("resume at step 6 (small-fixes)", out)
+        self.assertIn("open setup PR #12 (setup/small-fixes): carry it on, work on branch setup/small-fixes, don't open another", out)
+        self.cfg["small_fixes_spec"] = 9
+        self.push(branch="setup/small-fixes")
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 3)
+        self.assertIn("setup PR #12 (setup/small-fixes) is open and holds everything: get it merged, then setup is finished", out)
+        self.assertNotIn("resume at", out)
+
+    def test_an_open_sync_pr_on_a_pre_7_7_project_does_not_make_it_unfinished(self):
+        self.version = "7.6"
+        self.cfg = {"roles": {}}
+        self.push(md=False)
+        self.prs = [(7, "setup/sync-7.7")]
+        self.version = "7.7"
+        self.push(md=False, branch="setup/sync-7.7")
+        rc, out = self.run_progress()
+        self.assertEqual(rc, 0, out)
 
     def test_missing_smoke_labels_and_ci_are_each_the_next_step(self):
         self.md = "# Project\n\n## Model proof\n\n- orchestrator: m\n\n## Smoke test results\n"
@@ -671,13 +695,42 @@ class Progress(unittest.TestCase):
         self.labels = ("missing", "differs")
         self.assertIn("step 6 (labels)", self.run_progress()[1])
         self.labels = ("ok", "")
-        self.cfg["ci_setup_steps"] = ["- uses: x"]
+        self.cfg["ci"] = True
         self.push()
         rc, out = self.run_progress()
         self.assertEqual((rc, "step 6 (CI)" in out), (3, True), out)
         self.files[".github/workflows/verify.yml"] = "name: verify\n"
         self.push()
         self.assertEqual(self.run_progress()[0], 0)
+        self.cfg["ci"], self.cfg["ci_setup_steps"] = None, ["- uses: x"]
+        del self.files[".github/workflows/verify.yml"]
+        (self.work / ".github/workflows/verify.yml").unlink()
+        self.push()
+        self.assertIn("step 6 (CI)", self.run_progress()[1], "a legacy ci_setup_steps still counts as chosen")
+        self.cfg["ci_setup_steps"], self.cfg["ci"] = [], False
+        self.push()
+        self.assertEqual(self.run_progress()[0], 0, "CI declined: nothing to check")
+
+    def test_an_enabled_extra_needs_its_roles_harness_smoke_verified(self):
+        self.cfg["harness_commands"] = {}
+        self.cfg["roles"]["implementer"]["harness"] = "Other"
+        self.cfg["extras"] = {"Serena": ["implementer"]}
+        self.push()
+        rc, out = self.run_progress()
+        self.assertEqual((rc, "no passing smoke result recorded for Other" in out), (3, True), out)
+        self.md += "- Other verified 2026-11-26: passed all\n"
+        self.push()
+        self.assertEqual(self.run_progress()[0], 0)
+
+    def test_a_7_6_shaped_project_through_the_real_cli_with_batons_own_copy_is_finished(self):
+        self.version = "7.6"
+        self.cfg = {"roles": {}}
+        self.push(md=False)
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "progress", "--project", "."],
+                           cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("finished:"), r.stdout)
+        self.assertFalse((self.work / "tools/agents/setup.py").exists(), "the project has no setup.py of its own")
 
     def test_a_finished_setup_exits_0(self):
         self.push()
@@ -737,15 +790,19 @@ class Progress(unittest.TestCase):
 
     def test_the_skill_follows_the_exit_codes(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        rule = ("If `docs/agents/.contract-manifest.json` already exists, first run `python3 tools/agents/setup.py progress` "
-                "and follow its exit code: 0 (finished) is an update, as follows; 3 (unfinished) names the first step whose "
-                "result is missing, and any open `setup/*` PR to carry on rather than duplicate: re-run step 1's survey "
-                "(read-only), re-ask only the step 2 answers not already recorded, never re-run `install` while the manifest "
-                "exists locally, then continue from that step; 2 (can't tell) means stop and report its message, and never "
-                "treat it as unfinished.")
+        rule = ("If `docs/agents/.contract-manifest.json` already exists, first run `python3 <path-to-baton>/template/tools/agents/setup.py "
+                "progress --project .` (Baton's copy: the project's may be older) and follow its exit code: 0 (finished) is an "
+                "update, as follows; 3 (unfinished) names the first step whose result is missing, judged on an open `setup/*` PR's "
+                "head if there is one (carry that PR on, on its branch, rather than opening another; if it says the PR only needs "
+                "merging, tell the owner and stop): re-run step 1's survey (read-only), re-ask only the step 2 answers not already "
+                "recorded, never re-run `install` while the manifest exists locally, then continue from that step; 2 (can't tell) "
+                "means stop and report its message, and never treat it as unfinished.")
         self.assertIn(rule, flat)
         self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
         self.assertNotIn("set-head origin -a", flat)
+        self.assertNotIn("run `python3 tools/agents/setup.py progress`", flat, "an older project has no progress command")
+        self.assertIn("`ci --write` records `ci` as true in project.json; if the owner declines, set it to false.", flat)
+        self.assertIn("Files under `.claude/agents/` stay tracked when the project ignores `.claude/`: `check --fix` adds their exceptions.", flat)
 
 
 class Worktree53(InstalledProject):
@@ -902,6 +959,11 @@ class VerifyWorkflow54(InstalledProject):
                 self.assertIn("one step", str(e.exception))
         self.assertEqual(setup.normalise_step("- uses: a\n  with:\n    paths:\n      - x\n      - y"),
                          "- uses: a\n  with:\n    paths:\n      - x\n      - y")
+
+    def test_ci_write_records_the_choice_and_the_template_leaves_it_unset(self):
+        self.write_ci()
+        self.assertIs(json.loads((self.proj / "docs/agents/project.json").read_text())["ci"], True)
+        self.assertIsNone(json.loads((TPL / "docs/agents/project.json").read_text())["ci"])
 
     def test_help_says_which_step_text_it_takes(self):
         r = self.py(TPL / "tools/agents/setup.py", "ci", "--help", cwd=self.tmp)
@@ -1135,7 +1197,7 @@ class FirstSetupSkill77(unittest.TestCase):
 
     def test_python3_must_run_in_gits_shell_and_is_installed_before_home_py_runs(self):
         rule = ("Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses "
-                "(Git Bash on Windows; from PowerShell check with `bash -c 'python3 --version'`). If it fails, ask the owner, then install Python 3 with the platform's package manager "
+                "(Git Bash on Windows; from PowerShell check with `& \"$env:ProgramFiles\\Git\\bin\\bash.exe\" -c 'python3 --version'`, since a bare `bash` may be WSL's). If it fails, ask the owner, then install Python 3 with the platform's package manager "
                 "(for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). "
                 "On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install "
                 "--id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements` for the "

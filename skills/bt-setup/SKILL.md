@@ -13,14 +13,14 @@ If the harness refuses a command, never change its permission rules or settings 
 
 ## Baton home
 
-Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows; from PowerShell check with `bash -c 'python3 --version'`). If it fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install --id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements` for the newest Python 3. If `python3` still doesn't run, stop and tell the owner.
+Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows; from PowerShell check with `& "$env:ProgramFiles\Git\bin\bash.exe" -c 'python3 --version'`, since a bare `bash` may be WSL's). If it fails, ask the owner, then install Python 3 with the platform's package manager (for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install --id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements` for the newest Python 3. If `python3` still doesn't run, stop and tell the owner.
 
 Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later
 command. If it says this skill differs from Baton's, read and follow the SKILL.md it names instead. If `home.py` fails, report that and stop.
 
-If `docs/agents/.contract-manifest.json` already exists, first run `python3 tools/agents/setup.py progress` and follow its exit code: 0 (finished) is an update, as follows; 3 (unfinished) names the first step whose result is missing, and any open `setup/*` PR to carry on rather than duplicate: re-run step 1's survey (read-only), re-ask only the step 2 answers not already recorded, never re-run `install` while the manifest exists locally, then continue from that step; 2 (can't tell) means stop and report its message, and never treat it as unfinished.
+If `docs/agents/.contract-manifest.json` already exists, first run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the project's may be older) and follow its exit code: 0 (finished) is an update, as follows; 3 (unfinished) names the first step whose result is missing, judged on an open `setup/*` PR's head if there is one (carry that PR on, on its branch, rather than opening another; if it says the PR only needs merging, tell the owner and stop): re-run step 1's survey (read-only), re-ask only the step 2 answers not already recorded, never re-run `install` while the manifest exists locally, then continue from that step; 2 (can't tell) means stop and report its message, and never treat it as unfinished.
 On exit 0 this is an update:
 first run the project's own `python3 tools/agents/setup.py survey` (read-only; OpenCode's
 ask rule covers the project's copy). Ask before any install; carry on unless something
@@ -144,7 +144,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
   harness's own format, with their model, effort and a one-line purpose that
   points at `bt-work`. If the harness has no sub-agent definition files, say so
   in `project.md`, give the model and effort in each sub-agent brief instead,
-  and leave `agent_file` unset.
+  and leave `agent_file` unset. Files under `.claude/agents/` stay tracked when the project ignores `.claude/`: `check --fix` adds their exceptions.
 - `harness_commands[<Harness>]`: the headless command from step 4, with
   `{prompt}` and `{model_args}` as separate words and a narrow allowlist.
 - `docs/agents/project.md`: one Harness locations line per harness (rules,
@@ -169,7 +169,7 @@ Brand new means `git ls-remote --heads origin` prints nothing; any other repo, e
 - If the project has no CI, offer CI to the owner (recommended): a minimal
   `pull_request` workflow runs verify on every PR, an independent proof. If they accept, run
   `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
-  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below).
+  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below). `ci --write` records `ci` as true in project.json; if the owner declines, set it to false.
 - Commit: in a brand-new repo the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the `setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow, in this same session, before the report. Any other repo gets a `setup/baton`
   branch and a PR from `docs/agents/templates/setup-pr.md`. The owner merges
   it; the contract applies once merged.
