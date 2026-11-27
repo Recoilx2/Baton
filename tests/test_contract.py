@@ -2301,6 +2301,7 @@ class Setup(unittest.TestCase):
     def test_sync_leaves_a_complete_project_json_byte_for_byte(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
+        cfg["setup_complete"] = "7.7"            # the marker a finished setup carries; sync marks a project that lacks it
         compact = json.dumps(cfg, separators=(",", ":"))
         self.project_json().write_text(compact)
         self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
