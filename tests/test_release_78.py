@@ -116,10 +116,11 @@ class Uninstall78(InstalledProject):
             f.write("dist/\n")
         self.uninstall()
         self.assertEqual((self.proj / ".gitignore").read_text(), "dist/\n")
-        self.install()
         (self.proj / ".gitignore").write_text("")
+        self.install()
+        self.assertIn("(baton)", (self.proj / ".gitignore").read_text())
         self.uninstall()
-        self.assertTrue((self.proj / ".gitignore").exists(), "nothing else was left, and the file is kept")
+        self.assertEqual((self.proj / ".gitignore").read_text(), "", "nothing else was left, and the file is kept")
 
     def test_a_settings_file_that_was_there_comes_back_as_it_was(self):
         (self.proj / ".claude").mkdir()
@@ -159,6 +160,8 @@ class Uninstall78(InstalledProject):
         new = self.master / "template/skills/bt-newskill/SKILL.md"
         new.parent.mkdir(parents=True)
         new.write_text("# new\n")
+        src = self.master / "template/tools/agents/setup.py"
+        src.write_text(src.read_text() + "\n# newer\n")        # sync then re-runs itself: what the first run added must already be recorded
         sync = self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
         self.assertEqual(sync.returncode, 0, sync.stderr)
         self.assertTrue((self.proj / ".claude/skills/bt-newskill/SKILL.md").exists())
@@ -240,3 +243,14 @@ class Uninstall78(InstalledProject):
         (self.proj / ".gitignore").write_bytes(b"node_modules/")
         self.install()
         self.assertTrue((self.proj / ".gitignore").read_text().startswith("node_modules/\n# "))
+
+    def test_a_hooks_path_that_check_fix_sets_later_is_recorded_too(self):
+        self.commit()
+        git("config", "core.hooksPath", "other/hooks", cwd=self.proj)
+        conf_before = self.config()
+        self.install()
+        git("config", "--unset", "core.hooksPath", cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        self.assertEqual(git("config", "core.hooksPath", cwd=self.proj).stdout.strip(), setup.HOOKS)
+        self.uninstall()
+        self.assertEqual(git("config", "--get", "core.hooksPath", cwd=self.proj, check=False).stdout.strip(), "")
