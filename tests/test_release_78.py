@@ -359,3 +359,22 @@ class Uninstall78(InstalledProject):
         self.assertEqual({k: v for k, v in before.items() if after.get(k, "gone") != v}, {})
         self.assertEqual(self.config(), conf, "hooksPath is gone")
         self.assertFalse((self.ws / ".worktrees").exists())
+
+    def test_a_ci_workflow_edited_since_it_was_written_is_kept(self):
+        self.install()
+        self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        wf = self.proj / ".github/workflows/verify.yml"
+        wf.write_text(wf.read_text() + "# mine\n")
+        u = self.uninstall()
+        self.assertTrue(wf.exists())
+        self.assertIn(".github/workflows/verify.yml: changed since setup wrote it", u.stdout)
+
+    def test_a_ci_workflow_that_replaced_the_users_own_comes_back(self):
+        self.install()
+        wf = self.proj / ".github/workflows/verify.yml"
+        wf.parent.mkdir(parents=True, exist_ok=True)
+        wf.write_text("name: mine\n")
+        self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        self.assertNotEqual(wf.read_text(), "name: mine\n")
+        self.uninstall()
+        self.assertEqual(wf.read_text(), "name: mine\n")
