@@ -105,31 +105,42 @@ Decisions made while building (2026-11-13):
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
 - **Uninstall (2026-11-26, contract 7.8).** MINOR. `setup.py uninstall
-  [--project <dir>]` has no file list of its own: it undoes what install
-  recorded in `docs/agents/.contract-manifest.json`. A listed file whose sha256
-  still matches is deleted; a changed one is kept and listed; project-owned files
-  are kept and listed; a file that was already there and identical at install is
-  never ours to delete. Everything else install (and later `sync`, `check --fix`,
-  `ci --write`) does is noted as it happens (`mkdirs`, `note_file`, `_REC`) and
-  merged into the manifest's `created` by `flush_record`: the folders it made
-  (including the worktree folder beside the repo, removed only if empty), `.work/`
-  as agent scratch (removed whole), `core.hooksPath` when install set it
-  (unset only while it still holds Baton's value), whether install created
-  `.gitignore`, and each file setup wrote outside the manifest with what it held
-  before (`.claude/settings.local.json`, the CI workflow): put back, or deleted,
-  unless edited since. In `.gitignore` the managed block goes by its markers and
-  each block Baton writes by its `# ... (baton)` tag: the lines up to the next
-  blank or comment and the one blank line that ends it, so a user's lines
-  directly after stay; the file's bytes and line endings otherwise stay, and an
-  `.gitignore` install created is deleted once nothing else is in it. Baton's
-  blocks now end with a blank line, and a file without a final newline gets its
-  first block on a line of its own. Bytecode caches of a removed `.py` go with it.
-  A manifest from before 7.8 has no record: it removes its files and the folders
-  they sat in. It refuses without a manifest, commits nothing and never calls
-  GitHub; it lists what is left there (labels, issues, the Small fixes spec). The
-  drift test installs into a repo with a `.gitignore`, none, and a CRLF one, then
-  uninstalls and requires the workspace and git config to be as before but for
-  the project-owned files, so an install that writes something unrecorded fails it.
+  [--project <dir>]` has no file list of its own. The manifest is tracked and
+  shared, so it records only shared, tracked things; anything per-machine is
+  handled by a fixed rule. From the manifest: a listed file whose sha256 still
+  matches is deleted, a changed one is kept and listed, project-owned files are
+  kept and listed, and a file that was already there and identical at install
+  (`created.preexisting`) is never deleted. Also recorded, because they are
+  tracked: whether install created `.gitignore` (it is then deleted once nothing
+  else is in it), whether it added a final newline (taken off again), and the CI
+  workflow `ci --write` wrote (deleted or put back unless edited). By rule, not
+  record: `core.hooksPath` is unset whenever it equals Baton's value; `.work/` is
+  removed (agent scratch, and it would be un-ignored); the worktree folder beside
+  the repo is removed if empty, else kept and listed; in
+  `.claude/settings.local.json` only `env.PATH` pointing at the guard is removed,
+  the rest stays in the file's own line endings, and the file goes only if
+  nothing else is in it; Python bytecode of a removed script goes with it; folders
+  that held removed files go if empty, else they are listed as kept. In
+  `.gitignore` the managed block goes by its markers, and each block Baton writes
+  by its `(baton)` header plus exactly the lines `BLOCKS` says Baton wrote under
+  it (the writer and uninstall share that one constant, which also covers the
+  blocks versions 2.1 to 7.7 wrote): a user's line inside or right after a block
+  stays, and so does every other byte and line ending. Baton puts one blank line
+  before each block it appends (and uninstall takes it off); a pre-7.8 install
+  added that blank only after a non-blank line, so a file that ended in a blank
+  line before such an install loses that one blank. Because removing the lines
+  un-ignores files, uninstall lists the untracked files that became visible (a
+  `.env`, say) under a WARNING, and the README tells the user to read it before
+  committing. A pre-7.8 install has no record of files that were already there
+  and identical, so those are deleted with the rest. It refuses without a
+  manifest, commits nothing and never calls GitHub, and lists what is left there
+  (labels, issues, the Small fixes spec). The drift test installs into a repo
+  with a `.gitignore`, none, a CRLF one, one with no final newline and one with
+  blank lines at its end, then uninstalls and requires the workspace, `.git`
+  config, `info/` and `hooks/`, and git config to be as before but for the
+  project-owned files; it also installs from the 7.7 release, syncs and
+  uninstalls, and checks that `check --fix` in a fresh clone leaves nothing to
+  commit.
 - **First real-repo setup fixes (2026-11-25, contract 7.7).** MINOR.
   *Ignored Baton files.* `setup.py check` runs `git check-ignore` on every file
   Baton installs (manifest files, project-owned files, settings, skills links,

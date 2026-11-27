@@ -13,11 +13,17 @@ from test_release_77 import InstalledProject, git  # noqa: E402
 from test_contract import MASTER, TPL, setup  # noqa: E402
 
 
+GIT_VOLATILE = {"objects", "refs", "logs", "index", "HEAD", "ORIG_HEAD", "FETCH_HEAD", "packed-refs", "worktrees"}
+
+
 def snapshot(ws: Path) -> dict:
-    """Every file (bytes) and folder under the workspace except the repo's .git, so a stray folder shows up too."""
+    """Every file (bytes) and folder under the workspace, including each repo's .git config, info/ and hooks/ (but not
+    its objects, refs, logs, index or HEAD), so a stray folder or a line in .git/info/exclude shows up too."""
     out = {}
     for dirpath, dirnames, filenames in os.walk(ws):
-        dirnames[:] = [d for d in dirnames if d != ".git"]
+        if Path(dirpath).name == ".git":
+            dirnames[:] = [d for d in dirnames if d not in GIT_VOLATILE]
+            filenames = [f for f in filenames if f not in GIT_VOLATILE]
         for d in dirnames:
             out[os.path.relpath(os.path.join(dirpath, d), ws) + "/"] = None
         for f in filenames:
@@ -122,39 +128,6 @@ class Uninstall78(InstalledProject):
         self.uninstall()
         self.assertEqual((self.proj / ".gitignore").read_text(), "", "nothing else was left, and the file is kept")
 
-    def test_a_settings_file_that_was_there_comes_back_as_it_was(self):
-        (self.proj / ".claude").mkdir()
-        original = '{"permissions": {"allow": ["Bash(ls)"]}}\n'
-        (self.proj / ".claude/settings.local.json").write_text(original)
-        self.install()
-        self.assertNotEqual((self.proj / ".claude/settings.local.json").read_text(), original)
-        u = self.uninstall()
-        self.assertEqual((self.proj / ".claude/settings.local.json").read_text(), original)
-        self.assertIn(".claude/settings.local.json (put back as it was before install)", u.stdout)
-
-    def test_a_settings_file_edited_after_install_is_kept(self):
-        self.install()
-        f = self.proj / ".claude/settings.local.json"
-        f.write_text(f.read_text() + "\n")
-        u = self.uninstall()
-        self.assertTrue(f.exists())
-        self.assertIn(".claude/settings.local.json: changed since setup wrote it", u.stdout)
-
-    def test_hooks_path_is_unset_only_when_install_set_it_and_it_is_still_batons(self):
-        self.commit()
-        self.install()
-        self.assertEqual(git("config", "core.hooksPath", cwd=self.proj).stdout.strip(), setup.HOOKS)
-        git("config", "core.hooksPath", "elsewhere/hooks", cwd=self.proj)
-        u = self.uninstall()
-        self.assertEqual(git("config", "core.hooksPath", cwd=self.proj).stdout.strip(), "elsewhere/hooks")
-        self.assertIn("git config core.hooksPath: no longer Baton's value", u.stdout)
-
-    def test_a_hooks_path_the_user_already_had_is_never_unset(self):
-        git("config", "core.hooksPath", setup.HOOKS, cwd=self.proj)
-        self.install()
-        self.uninstall()
-        self.assertEqual(git("config", "core.hooksPath", cwd=self.proj).stdout.strip(), setup.HOOKS)
-
     def test_files_sync_and_ci_add_later_are_recorded_and_removed_too(self):
         self.install()
         new = self.master / "template/skills/bt-newskill/SKILL.md"
@@ -195,17 +168,6 @@ class Uninstall78(InstalledProject):
         self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
         self.assertFalse((self.proj / "docs/agents/.contract-manifest.json").exists())
 
-    def test_a_manifest_without_a_record_still_removes_its_files_and_their_folders(self):
-        self.install()
-        mp = self.proj / "docs/agents/.contract-manifest.json"
-        man = json.loads(mp.read_text())
-        man.pop("created")                                  # installed before 7.8
-        mp.write_text(json.dumps(man))
-        self.uninstall()
-        self.assertEqual(sorted(p.name for p in (self.proj / ".claude").iterdir()), ["settings.local.json"], "no record of it")
-        self.assertFalse((self.proj / ".agents").exists())
-        self.assertFalse((self.proj / "tools").exists())
-
     def test_a_managed_block_written_by_check_fix_comes_out_with_the_rest(self):
         self.drift_with_fix(b".claude/*\n")
 
@@ -239,18 +201,161 @@ class Uninstall78(InstalledProject):
         left = [k for k in snapshot(self.ws) if k not in before and k not in owned and not k.startswith("demo/docs")]
         self.assertEqual(left, [])
 
-    def test_a_gitignore_without_a_final_newline_gets_its_own_line_for_batons_first_block(self):
-        (self.proj / ".gitignore").write_bytes(b"node_modules/")
-        self.install()
-        self.assertTrue((self.proj / ".gitignore").read_text().startswith("node_modules/\n# "))
+    def settings_original(self, nl="\n"):
+        text = json.dumps({"permissions": {"allow": ["Bash(ls)"]}}, indent=2) + "\n"
+        return text.replace("\n", nl).encode()
 
-    def test_a_hooks_path_that_check_fix_sets_later_is_recorded_too(self):
-        self.commit()
-        git("config", "core.hooksPath", "other/hooks", cwd=self.proj)
-        conf_before = self.config()
+    def test_a_settings_file_that_was_there_loses_only_the_key_baton_added(self):
+        (self.proj / ".claude").mkdir()
+        original = self.settings_original()
+        (self.proj / ".claude/settings.local.json").write_bytes(original)
         self.install()
-        git("config", "--unset", "core.hooksPath", cwd=self.proj)
-        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
-        self.assertEqual(git("config", "core.hooksPath", cwd=self.proj).stdout.strip(), setup.HOOKS)
+        installed = json.loads((self.proj / ".claude/settings.local.json").read_text())
+        self.assertIn("PATH", installed["env"])
+        u = self.uninstall()
+        self.assertEqual((self.proj / ".claude/settings.local.json").read_bytes(), original)
+        self.assertIn(".claude/settings.local.json: env.PATH (the rest is yours and stays)", u.stdout)
+
+    def test_a_crlf_settings_file_stays_crlf_through_install_and_uninstall(self):
+        (self.proj / ".claude").mkdir()
+        original = self.settings_original("\r\n")
+        (self.proj / ".claude/settings.local.json").write_bytes(original)
+        self.install()
+        installed = (self.proj / ".claude/settings.local.json").read_bytes()
+        self.assertEqual(installed.count(b"\n"), installed.count(b"\r\n"), "install wrote no bare LF")
+        self.uninstall()
+        self.assertEqual((self.proj / ".claude/settings.local.json").read_bytes(), original)
+
+    def test_a_key_the_user_added_to_the_settings_file_after_install_stays(self):
+        self.install()
+        f = self.proj / ".claude/settings.local.json"
+        cfg = json.loads(f.read_text())
+        cfg["model"] = "mine"
+        f.write_text(json.dumps(cfg, indent=2) + "\n")
+        self.uninstall()
+        self.assertEqual(json.loads(f.read_text()), {"model": "mine"})
+
+    def test_the_settings_file_goes_when_baton_was_all_it_held(self):
+        self.install()
+        self.uninstall()
+        self.assertFalse((self.proj / ".claude").exists())
+
+    def test_hooks_path_is_unset_whenever_it_is_batons_value_and_left_when_it_is_not(self):
+        self.commit()
+        git("config", "core.hooksPath", setup.HOOKS, cwd=self.proj)          # even one that was there before
+        self.install()
         self.uninstall()
         self.assertEqual(git("config", "--get", "core.hooksPath", cwd=self.proj, check=False).stdout.strip(), "")
+        git("config", "core.hooksPath", "elsewhere/hooks", cwd=self.proj)
+        self.install()
+        self.uninstall()
+        self.assertEqual(git("config", "core.hooksPath", cwd=self.proj).stdout.strip(), "elsewhere/hooks")
+
+    def test_work_and_the_worktree_folder_go_by_rule_and_a_busy_worktree_folder_is_listed(self):
+        self.commit()
+        self.install()
+        (self.proj / ".work/mine.txt").write_text("scratch\n")
+        wt = self.ws / ".worktrees/demo/feature"
+        wt.mkdir(parents=True)
+        (wt / "f").write_text("x")
+        u = self.uninstall()
+        self.assertFalse((self.proj / ".work").exists())
+        self.assertTrue(wt.exists())
+        self.assertIn("not empty (worktrees of this project)", u.stdout)
+        shutil.rmtree(self.ws / ".worktrees/demo/feature")
+        self.install()
+        self.uninstall()
+        self.assertFalse((self.ws / ".worktrees").exists())
+
+    def test_a_folder_kept_because_it_holds_the_users_files_is_listed(self):
+        self.install()
+        (self.proj / "tools/mine.sh").write_text("echo\n")
+        u = self.uninstall()
+        self.assertIn("tools/: not empty (it holds files that aren't Baton's)", u.stdout)
+
+    def test_files_that_become_visible_to_git_are_warned_about(self):
+        (self.proj / ".gitignore").write_text("node_modules/\n")
+        self.commit()
+        self.install()
+        (self.proj / ".env").write_text("API_KEY=x\n")
+        (self.proj / "notes.txt").write_text("fine\n")
+        u = self.uninstall()
+        self.assertIn("WARNING: now visible to git (1)", u.stdout)
+        self.assertIn("  .env", u.stdout)
+        self.assertNotIn("  notes.txt", u.stdout)
+        self.assertIn("don't commit secrets such as .env", u.stdout)
+
+    def gitignore_after_install(self, original):
+        (self.proj / ".gitignore").write_bytes(original)
+        self.commit()
+        self.install()
+        return (self.proj / ".gitignore").read_bytes()
+
+    def test_a_gitignore_without_a_final_newline_comes_back_without_one(self):
+        for original in (b"node_modules/", b"a\r\nnode_modules/"):
+            with self.subTest(original=original):
+                self.setUp()
+                installed = self.gitignore_after_install(original)
+                self.assertTrue(installed.startswith(original + (b"\r\n" if b"\r" in original else b"\n")))
+                self.uninstall()
+                self.assertEqual((self.proj / ".gitignore").read_bytes(), original)
+
+    def test_a_user_line_right_after_the_last_block_stays_even_with_the_trailing_blank_stripped(self):
+        installed = self.gitignore_after_install(b"node_modules/\n")
+        (self.proj / ".gitignore").write_bytes(installed.rstrip(b"\n") + b"\ndist/\n")
+        self.uninstall()
+        self.assertEqual((self.proj / ".gitignore").read_bytes(), b"node_modules/\ndist/\n")
+
+    def test_a_user_line_inside_a_block_stays(self):
+        installed = self.gitignore_after_install(b"node_modules/\n")
+        mine = installed.replace(b"!.env.template\n", b"!.env.template\nsecrets.json\n")
+        self.assertNotEqual(mine, installed)
+        (self.proj / ".gitignore").write_bytes(mine)
+        self.uninstall()
+        self.assertEqual((self.proj / ".gitignore").read_bytes(), b"node_modules/\nsecrets.json\n")
+
+    def test_a_user_blank_line_before_the_first_block_stays(self):
+        self.gitignore_after_install(b"a\n\n")
+        self.uninstall()
+        self.assertEqual((self.proj / ".gitignore").read_bytes(), b"a\n\n")
+
+    def test_a_clone_running_check_fix_has_nothing_to_commit(self):
+        self.commit()
+        origin = self.tmp / "shared.git"
+        git("init", "-q", "--bare", str(origin), cwd=self.tmp)
+        self.install()
+        self.commit()
+        git("-c", "core.hooksPath=/dev/null", "push", "-q", str(origin), "HEAD:refs/heads/main", cwd=self.proj)
+        other = self.tmp / "clone"
+        other.mkdir()
+        git("clone", "-q", "-b", "main", str(origin), "demo", cwd=other)
+        mine = other / "demo"
+        self.py(mine / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=mine)
+        self.assertEqual(git("diff", cwd=mine).stdout, "")
+        self.assertEqual(git("status", "--porcelain", cwd=mine).stdout, "")
+
+    def test_an_install_from_before_7_8_comes_clean_after_sync_and_uninstall(self):
+        old = self.tmp / "old-baton"
+        old.mkdir()
+        archive = subprocess.run(["git", "archive", "09dbe2e", "template", "skills", "harnesses", "loops.json"], cwd=MASTER,
+                                 capture_output=True)
+        if archive.returncode != 0:
+            self.skipTest("the 7.7 release commit isn't in this checkout")
+        subprocess.run(["tar", "-x", "-C", str(old)], input=archive.stdout, check=True)
+        (self.proj / ".gitignore").write_bytes(b"node_modules/\n")
+        self.commit()
+        before, conf = snapshot(self.ws), self.config()
+        r = self.py(old / "template/tools/agents/setup.py", "install", "--project", self.proj, "--verify", "true", cwd=self.proj)
+        self.assertTrue((self.proj / "docs/agents/.contract-manifest.json").exists(), r.stdout + r.stderr)
+        self.assertEqual(json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())["contract_version"], "7.7")
+        s = self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        u = self.uninstall()
+        self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
+        after = snapshot(self.ws)
+        owned = {f"demo/{d}" for rel in setup.PROJECT_OWNED for d in setup.destinations(rel)}
+        extra = [k for k in after if k not in before and k not in owned and not k.startswith("demo/docs")]
+        self.assertEqual(extra, [])
+        self.assertEqual({k: v for k, v in before.items() if after.get(k, "gone") != v}, {})
+        self.assertEqual(self.config(), conf, "hooksPath is gone")
+        self.assertFalse((self.ws / ".worktrees").exists())
