@@ -10,7 +10,7 @@ import mirror
 
 from .model import (
     parent_of,
-    CLOSE_ON_MAIN, ContractError, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line,
+    CLOSE_ON_MAIN, ContractError, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
     label_problems, lint_handoff, lint_pr, lint_ticket, status_of, ticket_type, worktree_path,
 )
@@ -143,7 +143,7 @@ def cmd_check(ctx, a):
     names = label_names(issue["labels"])
     # No status yet is normal for a new ticket: it waits for --promote.
     problems = label_problems(names, ctx.labels, issue["state"], require_status=False)
-    exempt = "needs-triage" in names or is_wayfinder(names)
+    exempt = ("needs-triage" in names and not is_held(names, issue["comments"])) or is_wayfinder(names)
     if not exempt:
         problems = lint_ticket(issue["body"], ctx.project.get("ticket_limits")) + blocked_mismatch(ctx, issue) + problems
     report(problems, f"#{a.number}")
@@ -165,7 +165,16 @@ def cmd_check(ctx, a):
 def cmd_block(ctx, a):
     """Add a native blocking edge after both issues exist: <n> is blocked by --by."""
     ctx.need_sig()
-    ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
+    try:
+        ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
+    except ContractError:
+        # GitHub's own error is bare; only now spend a call to see whether --by is a PR.
+        is_pr = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/issues/{a.by}", "--jq", ".pull_request != null"],
+                          check=False).strip()
+        if is_pr != "true":
+            raise
+        raise ContractError(f"#{a.by} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
+                            f"the ticket with `ticket.py set {a.number} needs-triage --note <why>`")
     # The Blocked by line is what the Touches clash check reads, so keep it in step.
     body = ctx.issue(a.number)["body"]
     new = add_blocker_line(body, a.by)

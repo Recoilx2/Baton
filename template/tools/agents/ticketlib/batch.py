@@ -66,19 +66,23 @@ def cmd_small_fixes(ctx, a):
     existing = ctx.project.get("small_fixes_spec")
     if isinstance(existing, int):
         branch = integration_branch(ctx.issue(existing)["comments"])
-        if branch:
+        if branch and ctx.branch_exists(branch):
             print(f"The Small fixes spec is #{existing} ({branch}); nothing to do.")
+            return 0
+        if branch:                                       # recorded, but the branch itself is gone: make it again
+            ctx.create_branch(branch, ctx.main)
+            print(f"Recreated {branch} for the Small fixes spec #{existing}.")
             return 0
         return cmd_integration(ctx, argparse.Namespace(spec=existing))
     url = file_ticket(ctx, "Small fixes", SMALL_FIXES_SPEC)
     if not url:
         return 0                                        # dry run
     n = int(url.rstrip("/").split("/")[-1])
-    cmd_integration(ctx, argparse.Namespace(spec=n))
     pj = ctx.root / "docs/agents/project.json"
     cfg = json.loads(pj.read_text()) if pj.exists() else {}
-    cfg["small_fixes_spec"] = n
+    cfg["small_fixes_spec"] = n               # recorded the moment the issue exists, so a failed branch step never files a second spec
     pj.write_text(json.dumps(cfg, indent=2) + "\n")
+    cmd_integration(ctx, argparse.Namespace(spec=n))
     print(f"Recorded small_fixes_spec = {n} in docs/agents/project.json; commit it with the setup files.")
     return 0
 

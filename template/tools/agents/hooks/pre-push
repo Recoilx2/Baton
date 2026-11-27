@@ -2,12 +2,13 @@
 """pre-push: the branch rules, enforced by git itself (any harness, any tool).
 
 Refuses: any push to main (it changes only through `ticket.py merge`) except
-creating it in a new repo;
+creating it in a brand-new repo (the remote lists no branches at all);
 deleting main, spec/* or batch/*; and a push that rewrites history on the
 remote (a force-push). Everything else passes, tags included.
 Git gives lines on stdin: <local ref> <local sha> <remote ref> <remote sha>.
 """
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -25,15 +26,43 @@ def main_branch() -> str:
         return "main"
 
 
+def setup_branch() -> str:
+    """The branch a resumed setup works on: setup/small-fixes when the install found a brand-new repo, else setup/baton."""
+    top = git("rev-parse", "--show-toplevel").stdout.strip()
+    try:
+        new = json.loads((Path(top) / "docs/agents/project.json").read_text()).get("setup_mode") == "new"
+    except (OSError, ValueError):
+        new = False
+    return "setup/small-fixes" if new else "setup/baton"
+
+
 def zero(sha: str) -> bool:
     return set(sha) <= {"0"}
 
 
-def refusal(local: str, remote_ref: str, remote: str, main: str) -> str | None:
+def shown(remote: str) -> str:
+    """The remote as safe to print: `https://user:token@host/x` becomes `https://host/x`."""
+    return re.sub(r"(?<=://)[^/@\s]*@", "", remote)
+
+
+def new_repo_refusal(remote_name: str | None, main: str) -> str | None:
+    """A first push to main is allowed only to a remote with no branches (`git ls-remote --heads` prints nothing)."""
+    if not remote_name:
+        return None                           # run by hand without git's arguments: nothing to ask
+    r = git("ls-remote", "--heads", remote_name)
+    if r.returncode != 0:
+        return f"can't list the branches on '{shown(remote_name)}', so can't tell whether this is a brand-new repo"
+    if r.stdout.strip():
+        return (f"'{shown(remote_name)}' already has branches, so this isn't a brand-new repo: never push to '{main}'; "
+                f"set up on a {setup_branch()} branch and a PR")
+    return None
+
+
+def refusal(local: str, remote_ref: str, remote: str, main: str, remote_name: str | None = None) -> str | None:
     shared = remote_ref.startswith(("refs/heads/spec/", "refs/heads/batch/"))
     if remote_ref == f"refs/heads/{main}":
         if zero(remote) and not zero(local):
-            return None                       # first push of a brand-new repo creates main
+            return new_repo_refusal(remote_name, main)   # first push of a brand-new repo creates main
         return f"never push to '{main}'; it changes only through `ticket.py merge` with the owner's go-ahead"
     if zero(local):
         if shared:
@@ -49,12 +78,14 @@ def refusal(local: str, remote_ref: str, remote: str, main: str) -> str | None:
 
 def main() -> int:
     main_ref = main_branch()
+    # git passes <remote name> <push URL>: ask the URL actually being pushed to (the name is its fetch URL)
+    remote_name = sys.argv[2] if len(sys.argv) > 2 else (sys.argv[1] if len(sys.argv) > 1 else None)
     for line in sys.stdin:
         parts = line.split()
         if len(parts) != 4:
             continue
         _, local, remote_ref, remote = parts
-        why = refusal(local, remote_ref, remote, main_ref)
+        why = refusal(local, remote_ref, remote, main_ref, remote_name)
         if why:
             print(f"pre-push: refused: {why}", file=sys.stderr)
             return 1

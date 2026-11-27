@@ -20,7 +20,7 @@
 3. Promote tickets that pass their template but have no status yet (filed by
    agents or retro): `ticket.py check <n> --promote`. The audit lists them as
    `unpromoted`.
-   Triage every issue still labelled `needs-triage` with `bt-triage`.
+   Triage every issue still labelled `needs-triage` with `bt-triage`, except held ones (`ticket.py status`).
 4. Find and fix:
    - blocker edges onto landed tickets;
    - leftover branches, after `ticket.py tidy` has cleared worktrees, ticket

@@ -338,6 +338,8 @@ class FakeGitHubRunner(ticket.Runner):
                     item["labels"].discard(rest[i + 1])
                     item["events"].append({"event": "unlabeled", "label": {"name": rest[i + 1]}, "created_at": g.iso()})
                 if a == "--add-blocked-by":
+                    if g.items[int(rest[i + 1])]["kind"] == "pr":    # GitHub's dependencies take issues only
+                        raise ticket.ContractError("gh issue edit failed: failed to update 1 issue")
                     item["blocked_by"].add(int(rest[i + 1]))
                 if a == "--body-file":
                     item["body"] = input
@@ -516,6 +518,8 @@ class FakeGitHubRunner(ticket.Runner):
             return json.dumps([{"number": i["number"]} for i in g.items.values()
                                if i["kind"] == "issue" and n in i["blocked_by"]])
         jq = _opt(rest, "--jq", "")
+        if jq == ".pull_request != null":
+            return "true" if g.items[n]["kind"] == "pr" else "false"
         if "issue_dependencies_summary" in jq:
             return str(g.open_blockers(n))
         if "{id: .id}" in jq:
