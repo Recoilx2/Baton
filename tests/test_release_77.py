@@ -566,7 +566,7 @@ class BlockAndLinkEdges(FixHelpers, InstalledProject):
         self.install()
         self.recorded("implementer")
         self.fix()
-        edited = self.gitignore().replace(".claude/agents/*", ".claude/agents/x*")
+        edited = self.gitignore().replace("!.claude/agents\n", "", 1)       # the files stay ignored, the block is edited
         (self.proj / ".gitignore").write_text(edited)
         self.recorded("implementer", "reviewer")
         check = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
