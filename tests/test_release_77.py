@@ -271,6 +271,29 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.assertIn("the rule is in core.excludesFile", out)
         self.assertNotIn("differs from what", out)
 
+    def test_a_nested_gitignore_that_wins_stops_fix_writing_anything_even_for_a_root_rule(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".claude").mkdir(exist_ok=True)
+        (self.proj / ".claude/.gitignore").write_text("skills/\n")
+        self.install()
+        self.fix()
+        self.assertEqual(self.gitignore().count(setup.BEGIN), 0)
+
+    def test_an_info_exclude_rule_stops_fix_writing_anything_even_for_a_root_rule(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".git/info/exclude").write_text("docs/agents/steps/\n")
+        self.install()
+        out = self.fix()
+        self.assertEqual(self.gitignore().count(setup.BEGIN), 0)
+        self.assertIn("--fix will handle this .gitignore rule once the other rule(s) listed here are dealt with", out)
+
+    def test_a_rule_inside_the_managed_block_is_named_as_the_blocks(self):
+        (self.proj / ".gitignore").write_text(f"{setup.BEGIN}\n.claude/*\n{setup.END}\n")
+        self.install()
+        out = self.check()
+        self.assertIn("by the managed block in .gitignore", out)
+        self.assertNotIn("gitignored by .gitignore:", out)
+
     def test_a_fixable_rule_waits_on_a_rule_fix_cant_touch(self):
         glob = self.tmp / "global-ignore"
         glob.write_text("docs/agents/steps/\n")
