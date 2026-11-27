@@ -716,6 +716,19 @@ class Progress(unittest.TestCase):
         rc, out = self.run_progress()
         self.assertEqual((rc, out.startswith("can't tell: checking labels")), (2, True), out)
 
+    def test_credentials_in_git_s_own_error_text_are_scrubbed(self):
+        real = setup.run
+
+        def run(args, cwd=None):
+            if args[:3] == ["git", "ls-remote", "--heads"]:
+                return 128, "fatal: unable to access 'https://user:secret-token@host.example/x.git/': refused"
+            return real(args, cwd=cwd)
+        with mock.patch.object(setup, "run", run):
+            rc, out = self.run_progress()
+        self.assertEqual(rc, 2)
+        self.assertNotIn("secret-token", out)
+        self.assertIn("https://host.example/x.git/", out)
+
     def test_a_url_with_credentials_is_scrubbed_from_the_message(self):
         git("remote", "set-url", "origin", "https://user:secret-token@127.0.0.1:9/x.git", cwd=self.work)
         rc, out = self.run_progress()
