@@ -201,6 +201,26 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.assertNotIn("!.claude/skills/bt-*", lines)
         self.assertIn("!.claude/skills/bt-work", lines)
 
+    def test_a_block_that_would_free_a_personal_file_is_refused(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.install()
+        (self.proj / ".claude/skills/bt-work/notes.md").write_text("mine\n")      # untracked, inside a Baton folder
+        out = self.fix()
+        self.assertIn("no set of exceptions in .gitignore frees", out)
+        self.assertNotIn(setup.BEGIN, self.gitignore())
+        self.assertTrue(self.ignored(".claude/skills/bt-work/notes.md"))
+
+    def test_a_symlinked_folder_next_to_baton_files_doesnt_break_the_probes(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        (self.proj / ".agents/cmds").mkdir(parents=True)
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude/commands").symlink_to("../.agents/cmds")
+        self.install()
+        out = self.fix()
+        self.assertNotIn("check-ignore failed", out)
+        self.assertNotIn("FAIL", out)
+        self.assertFalse(self.ignored(".claude/settings.json"))
+
     def test_a_fixable_rule_waits_on_a_rule_fix_cant_touch(self):
         glob = self.tmp / "global-ignore"
         glob.write_text("docs/agents/steps/\n")
@@ -609,6 +629,7 @@ class Progress(unittest.TestCase):
         self.assertIn(rule, flat)
         self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
         self.assertIn("set `setup_complete` in `docs/agents/project.json` to the contract version", flat)
+        self.assertIn("Baton's files, agent files included, stay tracked when the project ignores their folder: `check --fix` writes the exceptions.", flat)
         self.assertNotIn("run `python3 tools/agents/setup.py progress`", flat, "an older project has no progress command")
 
     def test_the_three_repeat_claims_hold_in_code(self):
