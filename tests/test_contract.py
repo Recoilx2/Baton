@@ -1155,7 +1155,8 @@ class LlmCentricDocs(unittest.TestCase):
                 "the lint limits apply to slice and bug tickets",
                 "For a new project (`setup_mode` new in `docs/agents/project.json`), once the stack is chosen, have "
                 "the owner name any tools, engines, testing setups or services agents will need, and record them in "
-                "the allowlist and verify command via setup.",
+                "the verify command (`verify_command` in `docs/agents/project.json`) and the allowlist in the harness "
+                "permission files.",
             ],
             "docs/agents/steps/housekeeping.md": [
                 'at session start, and again whenever `next` says "Housekeeping due"',

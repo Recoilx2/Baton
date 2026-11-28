@@ -174,7 +174,8 @@ put there and keeps your files (`project.json`, `project.md`,
 `CODING_STANDARDS.md`, anything git tracks under `.work/`, a `.work/` you had
 before Baton, and any Baton file you changed); in
 `.claude/settings.local.json` it takes out only the PATH entry it added, leaving
-the rest as indented JSON. It prints what it removed, what it kept and why, and
+the rest as indented JSON: a tracked file stays, and an untracked one goes only
+if nothing else is left in it. It prints what it removed, what it kept and why, and
 one fixed sentence about what's left on GitHub (issues, labels from
 `docs/agents/labels.json`, the Small fixes spec and its branch), which it never
 touches. Read its **WARNING** first: files Baton's `.gitignore` lines had been

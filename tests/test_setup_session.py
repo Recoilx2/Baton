@@ -1294,8 +1294,8 @@ class SetupSkill(unittest.TestCase):
                      "setup/sync-<version>", "spec/*", "batch/*", "don't carry on as orchestrator"):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
-        self.assertIn("merge the setup pr first, then in that fresh session type `/bt-think <your idea>` to start; "
-                      "the readme's flow covers the rest.", flat)
+        self.assertIn("merge the setup pr first, then in the fresh session opened by the line below, type "
+                      "`/bt-think <your idea>`; the readme's flow covers the rest.", flat)
         last = [l for l in self.text.splitlines() if l.strip()][-1]
         self.assertEqual(last, "open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator "
                                "PATH=\"<guard dir>:$PATH\" <interactive launch line>")
@@ -1340,6 +1340,36 @@ class SetupSkill(unittest.TestCase):
                        "python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes",
                        "end it with `— orchestrator` as the last line, after any other footer"):
             self.assertEqual(" ".join(self.text.split()).count(phrase), 1, phrase)
+
+    def test_baton_home_follows_the_skill_it_names(self):
+        self.assertIn("if it says this skill differs from baton's, read and follow the skill.md it names instead",
+                      self.flat)
+
+    def test_record_step_keeps_the_agent_file_format_and_empty_notify_command(self):
+        sec = " ".join(self.text[self.text.index("## 5."):self.text.index("## 6.")].split()).lower()
+        for want in ("agent definition files in the harness's own format", "`notify_command` (empty means none)"):
+            with self.subTest(want=want):
+                self.assertIn(want, sec)
+
+    def test_install_step_says_what_each_record_holds_and_what_is_gitignored(self):
+        sec = " ".join(self.text[self.text.index("## 3."):self.text.index("## 4.")].split()).lower()
+        for want in ("records the contract version and master commit in `docs/agents/.contract-manifest.json`",
+                     "`main_branch` (origin's default branch) and `setup_mode` in `project.json`",
+                     "creates and gitignores `.work/`", "creates the worktree folder (not gitignored)"):
+            with self.subTest(want=want):
+                self.assertIn(want, sec)
+
+    def test_allowlist_includes_the_tools_asked_about_in_step_2(self):
+        sec = " ".join(self.text[self.text.index("## 4."):self.text.index("## 5.")].split()).lower()
+        self.assertIn("add the project's language tooling and run command, and any tools named in step 2.", sec)
+
+    def test_report_and_skill_end_with_the_same_two_lines(self):
+        report = (TPL / "docs/agents/templates/report.md").read_text()
+        skill_last = [l for l in self.text.splitlines() if l.strip()][-2:]
+        section = report.split("## Setup report", 1)[1].split("## Filled example", 1)[0]
+        report_last = [l for l in section.splitlines() if l.strip()][-2:]
+        self.assertEqual(report_last[0], "**Next:** " + skill_last[0])
+        self.assertEqual(report_last[1], skill_last[1])
 
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
