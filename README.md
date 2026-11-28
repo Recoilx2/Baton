@@ -7,12 +7,30 @@ questions that are yours.
 
 ## Install
 
-You need `git`, Python 3 (standard library only), `gh` logged in
-(`gh auth status`), and a GitHub remote named `origin` on your project. If
-your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) must be able to
-read it.
+**Before you start (yours to set up).** Baton needs:
 
-**Route A: as a skill.** Get the skill once, then run it in each project.
+- `git` installed, with `user.name` and `user.email` set.
+- A GitHub repo for the project with Issues turned on, cloned locally, with
+  `origin` pointing at it.
+- `gh` installed and logged in (`gh auth status`) as an account with write
+  access to that repo. Its token must read and write issues, pull requests and
+  contents, and when git pushes over HTTPS with gh's token (`gh auth setup-git`)
+  it needs the `workflow` scope, because install ships a workflow file. A
+  default `gh auth login` token has the scopes `gist`, `read:org` and `repo`,
+  so add it: `gh auth refresh -s workflow` (`gh auth status` lists the scopes).
+  Pushes over SSH don't need it; with another credential helper, that token
+  needs the same workflow permission.
+- `git push` to `origin` works from this machine.
+- Python 3 (standard library only), runnable as `python3`. Setup installs it if
+  it's missing, after asking.
+- If your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) can read it.
+
+Creating the repo, signing in and choosing GitHub settings are your job;
+`setup.py check` verifies the `gh` login, the `origin` remote, write permission,
+Issues, label creation and `git push --dry-run`; it doesn't check `user.name`,
+`user.email` or the `workflow` scope.
+
+**Route A: as a skill** (needs Node, for `npx`). Get the skill once, then run it in each project.
 
 ```
 npx skills add Recoilx2/baton --skill bt-setup -g

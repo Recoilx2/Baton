@@ -97,7 +97,8 @@
     "ready-for-agent": [
       "in-progress",
       "needs-info",
-      "ready-for-human"
+      "ready-for-human",
+      "needs-triage"
     ],
     "in-progress": [
       "needs-review",

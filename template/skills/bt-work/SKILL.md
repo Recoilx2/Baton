@@ -15,7 +15,7 @@ the `bt-` skills it names. No outside skills: Baton owns all of them.
    not run it). Act on every WARN or FAIL; "gh guard not seen" says exactly how
    to put the guard on PATH. Its `[agents] Roles:` line names your model and
    effort: state your role, model and effort to the owner, and sign as the role
-   alone. Then follow the lines for your role under Extras in `docs/agents/project.md` (none listed means none apply).
+   alone. Then read `## Project-specific rules` and the lines for your role under Extras in `docs/agents/project.md`, and follow them (none listed means none apply).
 2. **Orchestrator:** follow "Every session" in `docs/agents/orchestrator.md`
    (the last `Report`, housekeeping, then the `next` loop and its wait rule).
 3. **Implementer:** run `ticket.py next --role implementer` and do what it

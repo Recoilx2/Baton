@@ -104,6 +104,91 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **First real-repo setup fixes (2026-11-25, contract 7.7).** MINOR.
+  *Ignored Baton files.* `setup.py check` runs `git check-ignore` on every file
+  Baton installs (manifest files, project-owned files, settings, skills links,
+  every recorded `agent_file`) and FAILs, grouped by the rule that does it, for
+  any that wouldn't be committed. Baton keeps ONE managed block in `.gitignore`
+  between `# >>> baton ...` and `# <<< baton`: everything between the markers is
+  Baton's and `--fix` rewrites it whole; lines outside are never read as Baton's,
+  touched or blamed. Its content is generated from the current state, judged
+  against the project's own rules alone: the smallest set of lines that frees
+  every Baton path and changes nothing else, a plain `!path` first, and the
+  `!folder` + `folder/*` re-include form only under an ignored folder, with
+  sibling skill folders compacted into one pattern when no other folder shares
+  the prefix. A skill folder is freed whole, but where that would expose a
+  personal file in it, only the Baton files in it are freed. Every decision is
+  made in a temporary repo (the project's other ignore files and layout copied),
+  so `check` writes nothing. One function decides the block (the finer form
+  included) and both `check` and `--fix` call it, so they always agree and a
+  second `--fix` changes nothing; `--fix` reports a fix only when the bytes
+  change. It writes the block once, atomically (a unique temporary file, replaced
+  only if `.gitignore` is still what was read), in the file's own bytes and line
+  ending, and only when every Baton path is free and every other path is as it
+  was. The sandbox never crawls the tree: it copies only the ignore files above
+  Baton's paths, and lists the files under Baton's own folders with `git ls-files`. Baton's own `(baton)` lines outside the block
+  (`.work/`, `.claude/` paths) are appended by `ensure_folders` in that line
+  ending too. A rule that `--fix` can't change (`core.excludesFile`,
+  `info/exclude`) or that still wins (a nested `.gitignore`, a later project
+  line) is named with where it lives and nothing is written. Plain `check` also
+  FAILs when the block differs from what `--fix` would write. 7.6 never wrote a
+  block, so there is no migration. Links: an in-repo symlink is a path of its own
+  (excepted without a trailing slash); a link that leaves the repo, loops or
+  dangles FAILs (resolved without strict mode, so it behaves the same on every
+  Python); any other git error FAILs rather than counting as "not ignored".
+  `__pycache__/` joins the lines Baton writes.
+  *Setup in a worktree.* `check`, `smoke` and `ci` take `--project`; a worktree
+  holding a manifest is used when the main checkout has none; install makes the
+  worktree folder from the main repo. A ticket worktree of an installed project
+  is still checked as the main checkout.
+  *`ci --write`* indents the verify command inside `run: |`, normalises a
+  `--setup-step`, refuses tabs and checks its own output before writing.
+  *Project rules.* Every role reads `## Project-specific rules` at session start.
+  *Holding a ready ticket.* The orchestrator may move `ready-for-agent` to
+  `needs-triage` with a reason: `set` posts a signed `Held` note, `next` neither
+  triages nor promotes it, `status` lists it as held, `check --promote` lints it
+  fully and clears the hold, only the orchestrator holds, and `set ...
+  ready-for-agent` can't release it. `block --by <PR>` says a PR can't block an
+  issue and names that route (no extra call). Migration cleanup tickets aren't
+  promoted before the setup PR merges.
+  *Resume.* project.json carries `setup_complete` (the contract version), set as
+  the last commit pushed to the setup PR's branch; `sync` sets it only on an
+  install older than 7.7 (a finished one), never on one still being set up.
+  `setup.py progress` (Baton's own copy, `--project .`; git only, it fetches and
+  sets origin's head but doesn't change the project's files)
+  exits 0 when origin's default branch has a manifest older than 7.7 or the
+  marker, 3 otherwise (listing origin's `setup/*` branches and which have the
+  marker, so a complete branch just needs merging), 2 on any git failure, never
+  read as unfinished. Install records origin's default branch as `main_branch`
+  and `new` or `existing` as `setup_mode` (new: origin had no branches), which
+  the skill reads for the commit layout. The skill runs `progress` first on every
+  resume and redoes steps 4 to 7 on an existing setup branch (smoke re-runs,
+  `check --fix` and `small-fixes` do nothing twice; `small-fixes` records its
+  spec before any branch work; re-run with the branch missing it recreates the
+  branch, never a second spec, and `check` FAILs when the recorded spec's branch
+  isn't on origin). The setup PR is opened first (a new repo's is the
+  `setup/small-fixes` PR, in step 7), then the marker is pushed to its branch as
+  the last commit, so a marker on origin always has a PR behind it; the skill
+  opens the PR itself (`gh pr list --head`) when a complete branch has none. Every
+  setup commit is pushed at once, and a resume first pushes any local `setup/*`
+  branch ahead of origin and never re-runs `install` when the manifest exists.
+  Install stops with git's error when origin can't be read instead of guessing,
+  and `sync` corrects the template's `main_branch: "main"` to origin's default
+  branch. An update goes on `setup/sync-<version>` from origin's default branch
+  (role changes included) and runs `check --fix` after sync.
+  *Prerequisites and the skill.* GitHub and git are the owner's (README "Before
+  you start"); step 1 stops and names what is missing and never signs in or
+  creates a repo; Python 3 is installed by setup after asking, and `python3` must
+  run in git's shell (Baton's hooks call it literally). The `workflow` scope is
+  needed for HTTPS pushes (install ships a workflow file). The first push to
+  `main` is allowed only when `git ls-remote --heads` of the push URL prints
+  nothing, and URLs are scrubbed of credentials in hook and progress output. The
+  skill also says where a first setup starts, that setup runs as the orchestrator,
+  which install-check findings later steps clear, that a new repo's follow-ups
+  go in one `setup/small-fixes` PR, that a busy-checkout worktree starts from
+  origin's default branch, and that guard, allowlist and signature facts are
+  marked pending smoke and proved by its OK lines (cap 2600 words). Closes #52,
+  #53, #54, #55, #56.
 - **`lint pr` knows its branch (2026-11-24, contract 7.6).** MINOR. Without
   `--head`, `lint pr` takes the current git branch, so a `spec/*` or `batch/*`
   PR is judged on `Part of` and never asked for `Closes`. An explicit `--head`
