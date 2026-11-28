@@ -150,7 +150,12 @@ Decisions made while building (2026-11-13):
   config, `info/` and `hooks/`, and git config to be as before but for the
   project-owned files; it also installs from the 7.7 release, syncs and
   uninstalls, checks tracked and user-owned `.work/`, a linked worktree, and that
-  `check --fix` in a fresh clone leaves nothing to commit.
+  `check --fix` in a fresh clone leaves nothing to commit. Later 7.8: plain
+  `check` is read-only (only `--fix`, install and sync write `.work/skills.json`),
+  a failed fix names the rule that still ignores Baton's files rather than a
+  personal file it would expose, setup/planning ask about other tools agents
+  must run, and the setup report says to merge the PR then start `/bt-think` in a
+  fresh session.
 - **First real-repo setup fixes (2026-11-25, contract 7.7).** MINOR.
   *Ignored Baton files.* `setup.py check` runs `git check-ignore` on every file
   Baton installs (manifest files, project-owned files, settings, skills links,

@@ -584,6 +584,32 @@ class Uninstall78(InstalledProject):
         self.assertIn("docs/agents/steps/new.md: was there before Baton; kept", u.stdout)
 
     # 9. no hand-kept state and one fixed GitHub sentence.
+    def test_fix_names_the_nested_rule_not_a_personal_file_it_would_expose(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.commit()
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude/.gitignore").write_text("settings.json\n")
+        skill = self.proj / ".claude/skills/bt-work"
+        skill.mkdir(parents=True)
+        (skill / ".DS_Store").write_text("x\n")
+        self.install()
+        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        self.assertIn("the nested .claude/.gitignore:1 `settings.json` still ignores .claude/settings.json", out)
+        self.assertNotIn("it would expose", out)
+
+    def test_plain_check_never_rewrites_the_skills_map(self):
+        self.install()
+        out = self.proj / ".work/skills.json"
+        self.assertTrue(out.exists(), "install writes it")
+        out.unlink()
+        plain = self.py(self.proj / "tools/agents/setup.py", "check", cwd=self.proj)
+        self.assertIn("skills resolved by path", plain.stdout)
+        self.assertFalse(out.exists(), "plain check is read-only")
+        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        self.assertFalse(out.exists())
+        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        self.assertTrue(out.exists())
+
     def test_setup_has_no_module_level_record_or_file_list(self):
         src = (TPL / "tools/agents/setup.py").read_text()
         for gone in ("_REC", "note_file", "flush_record", "label_names"):

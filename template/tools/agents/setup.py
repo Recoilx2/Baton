@@ -276,7 +276,7 @@ def cmd_install(a) -> int:
         print("  NOTE: CODING_STANDARDS.md has no rules yet, so the Standards review gives only advisory smells. "
               "Ask the owner to add rules or accept the smell baseline.")
     print()
-    return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None, project=str(proj)), root=proj)
+    return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None, project=str(proj)), root=proj, writing=True)
 
 
 # --------------------------------------------------------------------------
@@ -1488,7 +1488,7 @@ def cmd_progress(a) -> int:
     return 3
 
 
-def cmd_check(a, root: Path | None = None) -> int:
+def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     root = root or find_project_root(getattr(a, "project", None))
     if getattr(a, "probe", False):
         return cmd_probe(a, root)
@@ -1559,7 +1559,7 @@ def cmd_check(a, root: Path | None = None) -> int:
     rep.ok("contract workflow present") if wf.exists() else rep.fail("contract workflow missing")
 
     # 5. skills, resolved by path
-    check_skills(root, rep)
+    check_skills(root, rep, fix=a.fix or writing)
     check_tracked(root, rep, man, a.fix)
 
     # 6. other harness
@@ -1884,19 +1884,25 @@ def settle_block(root: Path, text: str, span, nl: str, baseline: str, rels: list
             return cand, want, f"it would take {len(want)} exception lines"
         before, after = set(sandbox_ignored(root, text[:span[0]] + text[span[1]:] if span else text, probes)), \
             set(sandbox_ignored(root, cand, probes))
-        left = sorted(sandbox_ignored(root, cand, targets))
+        left_rules = sandbox_ignored(root, cand, targets)
+        left = sorted(left_rules)
         freed = sorted(before - after)
         if not left and after == before:
             return cand, want, ""
-        if freed and not left and not fine and not (after - before):
+        if left:
+            # a nested or later rule is the real blocker: name it, not a personal file a block would free
+            src, line, pat = left_rules[left[0]]
+            why_not = f"{rule_home(src, root)}:{line} `{pat}` still ignores {left[0]}"
+        elif freed and not fine and not (after - before):
             # a skill folder holds a personal file the coarse form would expose: free only the Baton files in it
             fine = frozenset(a for f in freed for a in ("/".join(f.split("/")[:i]) for i in range(1, len(f.split("/"))))
                              if is_leaf_package(a))
             if fine:
                 want, containers = generate_lines(root, targets, text[:span[0]] + text[span[1]:] if span else text, fine)
                 continue
-        why_not = ("it would expose " + freed[0]) if freed else ("no set of exceptions in .gitignore frees " +
-                   (", ".join(left[:2]) if left else "them") + (" without changing other paths" if not left else ""))
+        if not why_not:
+            why_not = ("it would expose " + freed[0]) if freed else ("no set of exceptions in .gitignore frees " +
+                       (", ".join(left[:2]) if left else "them") + " without changing other paths")
         break
     return cand, want, why_not
 
@@ -1986,7 +1992,7 @@ def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
         rep.ok(f"{len(rels)} Baton files aren't gitignored")
 
 
-def check_skills(root: Path, rep: Report):
+def check_skills(root: Path, rep: Report, fix: bool = False):
     cfg_path = root / "docs/agents/skills.json"
     if not cfg_path.exists():
         rep.fail("docs/agents/skills.json missing")
@@ -2028,9 +2034,11 @@ def check_skills(root: Path, rep: Report):
         if hit:
             resolved[name] = str(hit)
     out = root / ".work" / "skills.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(resolved, indent=2) + "\n")
-    rep.ok(f"{len(resolved)} skills resolved by path into .work/skills.json")
+    if fix:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(resolved, indent=2) + "\n")
+    rep.ok(f"{len(resolved)} skills resolved by path into .work/skills.json"
+           + ("" if fix else " (not written by a plain check)"))
 
 
 def strip_gitignore(text: str, last_line: str | None = None) -> tuple[str, list[str]]:
