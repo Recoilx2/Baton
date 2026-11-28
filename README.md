@@ -165,6 +165,23 @@ skill notes it if the clone is behind). It refreshes Baton's copy, then syncs
 your project; to change tools, models or roles, say so and it asks again. The update is a pull request the agents review and merge. A
 change to who decides what (a MAJOR contract update) asks you first.
 
+## Removing Baton
+
+Run `python3 tools/agents/setup.py uninstall` in the project's main checkout
+(in a linked worktree it tells you to use the main checkout on a branch, because
+git config such as `core.hooksPath` is shared with it). It removes what install
+put there and keeps your files (`project.json`, `project.md`,
+`CODING_STANDARDS.md`, anything git tracks under `.work/`, a `.work/` you had
+before Baton, and any Baton file you changed); in
+`.claude/settings.local.json` it takes out only the PATH entry it added, leaving
+the rest as indented JSON: a tracked file stays, and an untracked one goes only
+if nothing else is left in it. It prints what it removed, what it kept and why, and
+one fixed sentence about what's left on GitHub (issues, labels from
+`docs/agents/labels.json`, the Small fixes spec and its branch), which it never
+touches. Read its **WARNING** first: files Baton's `.gitignore` lines had been
+hiding (a `.env`, say) become visible to git, and you must not commit secrets.
+It commits nothing: commit the result on a branch and open a PR.
+
 ## Learn more
 
 - [DESIGN.md](DESIGN.md): every decision and its reasoning. For people;

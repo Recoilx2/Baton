@@ -2,7 +2,13 @@
 
 1. **Fuzzy idea** → `bt-grill-with-docs`, grilling style: every open question in
    one round, numbered, each with a recommended answer that "yes" accepts.
-   It records glossary terms and ADRs as decisions land.
+   It records glossary terms and ADRs as decisions land. For a new project
+   (`setup_mode` new in `docs/agents/project.json`), once the stack is chosen,
+   have the owner name any tools, engines, testing setups or services agents
+   will need, and record them in the verify command (`verify_command` in
+   `docs/agents/project.json`); the allowlist change goes through setup
+   (`python3 tools/agents/setup.py` in a setup PR), since only setup edits
+   permission files.
    - Needs facts → `bt-research`. Needs a feel for a design → `bt-prototype`.
    - More than one spec's worth of decisions, or more slices than the lint
      limits allow in one spec → `bt-wayfinder` map; resolve its decisions; then
