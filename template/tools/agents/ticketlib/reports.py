@@ -9,7 +9,7 @@ import time
 import mirror
 
 from .model import (
-    ContractError, KW_BATCH_END, KW_CLAIMED, KW_DECIDED, KW_HANDOFF, KW_LANDED, OWNER_STATES,
+    ContractError, KW_BATCH_END, KW_CLAIMED, KW_DECIDED, KW_HANDOFF, KW_LANDED, OWNER_STATES, is_held,
     active_batch, active_claim, blocked_by_line, door_field, first_line, handoff_fields,
     hours_since, identity_of, keyword_comments, label_names, now, parent_of, parse_duration,
     parse_signature, status_of, strip_comments, ticket_type, to_time,
@@ -55,10 +55,11 @@ def cmd_status(ctx, a):
     groups: dict[str, list] = {}
     for i in issues:
         names = label_names(i["labels"])
-        key = "spec" if "spec" in names else (status_of(names, ctx.labels) or ["needs-triage" if "needs-triage" in names else "no status"])[0]
+        key = "spec" if "spec" in names else (status_of(names, ctx.labels) or
+                                              ["held" if is_held(names, i["comments"]) else "needs-triage" if "needs-triage" in names else "no status"])[0]
         groups.setdefault(key, []).append(i)
     order = ["needs-info", "ready-for-human", "in-progress", "needs-review",
-             "ready-for-agent", "landed-on-integration", "needs-triage", "no status", "spec"]
+             "ready-for-agent", "landed-on-integration", "held", "needs-triage", "no status", "spec"]
     for key in order + [k for k in groups if k not in order]:
         if key not in groups:
             continue

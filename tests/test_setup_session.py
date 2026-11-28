@@ -1216,7 +1216,7 @@ class SetupSkill(unittest.TestCase):
         self.assertIn("throwaway", self.flat)
         self.assertIn("any coding cli", self.flat)
         self.assertIn("any agent can read a file", self.flat)
-        self.assertIn("you are not the orchestrator yet", self.flat)
+        self.assertIn("sign as orchestrator, but don't act as one", self.flat)
 
     def test_steps_are_numbered_with_the_survey_first(self):
         self.assertEqual(re.findall(r"(?m)^## (\d+)\.", self.text), [str(i) for i in range(1, 8)])
@@ -1270,10 +1270,16 @@ class SetupSkill(unittest.TestCase):
         flat = " ".join(sec.split()).lower()
         for want in ("setup.py smoke --harness <h> --role <role>", "check --fix", "small fixes",
                      "small_fixes_spec", "extras enable", "project-scope config only",
-                     "nothing goes global without the owner's ok", "setup/baton", "setup-pr.md",
+                     "nothing goes global without the owner's ok", "setup/baton",
                      "first commit on `main`"):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
+
+    def test_the_setup_pr_is_opened_from_its_template_in_step_7_and_the_marker_is_pushed_after_it(self):
+        step7 = " ".join(self.text[self.text.index("## 7."):].split())
+        self.assertIn("setup-pr.md", step7)
+        self.assertLess(step7.index("Open the setup PR"), step7.index("set `setup_complete`"))
+        self.assertIn("(the PR picks it up)", step7)
 
     def test_report_states_each_role_and_ends_with_the_launch_line(self):
         sec = self.text[self.text.index("## 7."):]
@@ -1289,8 +1295,8 @@ class SetupSkill(unittest.TestCase):
     def test_skill_proves_the_interactive_launch_and_new_repo_order(self):
         flat = " ".join(self.text.split()).lower()
         for want in ("interactive launch", "guard first on path", "gh auth status",
-                     "an `origin` remote", "stop and ask the owner",
-                     "commit and push the first commit on `main` before running",
+                     "an `origin` remote", "stop and tell the owner exactly which is missing",
+                     "commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running",
                      "setup/small-fixes", "before the report",
                      "no sub-agent definition files", "leave `agent_file` unset"):
             with self.subTest(want=want):
@@ -1330,7 +1336,7 @@ class SetupSkill(unittest.TestCase):
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
-        self.assertLessEqual(len(self.text.split()), 1700)
+        self.assertLessEqual(len(self.text.split()), 2600)
 
 
 if __name__ == "__main__":

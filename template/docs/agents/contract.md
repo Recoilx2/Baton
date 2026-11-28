@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 7.6
+Contract-Version: 7.7
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -28,7 +28,7 @@ signature always happen together, the same way in every harness.
   `Claim released`, `Claim retracted`, `Handoff`, `Reviewing`, `Approved`,
   `Changes requested`, `Batch`, `Batch ended`, `Landed`, `Tried`,
   `Integration`, `Base merged`, `Paid run`, `Completed`, `Closed`, `Ready`,
-  `Status`, `Filed`, `Blocked`, `Resolved`, and the note keywords below. Comments
+  `Status`, `Held`, `Filed`, `Blocked`, `Resolved`, and the note keywords below. Comments
   go through `ticket.py note`.
 - `AGENT_SIGNATURE` is per session and per sub-agent, set at launch or
   passed as `--as`; it isn't a fixed project setting. `ticket.py` refuses an
@@ -70,7 +70,7 @@ Defined in `docs/agents/labels.json`; apply with `ticket.py labels --apply`.
 | `ready-for-human` | Agents stop; the owner decides |
 | `landed-on-integration` | Merged into an integration branch; open until `main` |
 
-- `spec` parents carry `spec` only. `needs-triage` means no status yet.
+- `spec` parents carry `spec` only. `needs-triage` means no status yet, unless its latest note is `Held` (`set <n> needs-triage`): then `next` skips it and `status` lists it as held until `check --promote`.
 - `wayfinder:*` issues are exempt from the status count.
 - `bug` / `enhancement` are triage categories for raw issues only; filed
   tickets use their `Type:` line.
@@ -81,7 +81,7 @@ Allowed moves (anything else is refused):
 | From | To |
 |---|---|
 | no status | `ready-for-agent` (`check --promote`; a decision goes to `needs-info`), `needs-info`, `ready-for-human` |
-| `ready-for-agent` | `in-progress` (`claim`), `needs-info`, `ready-for-human` |
+| `ready-for-agent` | `in-progress` (`claim`), `needs-info`, `ready-for-human`, `needs-triage` (orchestrator `set`, to hold it; the note gives the reason) |
 | `in-progress` | `needs-review` / `ready-for-agent` / `needs-info` (`handoff` done / partial / stuck) |
 | `needs-review` | `ready-for-agent` (changes), `landed-on-integration` (`merge`), `needs-info` (review limit) |
 | `needs-info` | `ready-for-agent`, `ready-for-human`, `needs-review` (owner accepts as is) (`set`, with the owner's answer) |

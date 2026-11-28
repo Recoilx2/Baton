@@ -237,6 +237,10 @@ class Ctx:
         self.r.run(["git", "fetch", "--quiet", "origin", branch], check=False)
         return self.r.ok(["git", "merge-base", "--is-ancestor", commit, f"origin/{branch}"])
 
+    def branch_exists(self, name: str) -> bool:
+        code, _, _ = self.r.run_result(["gh", "api", f"repos/{self.repo()}/git/ref/heads/{name}", "--jq", ".object.sha"])
+        return code == 0
+
     def create_branch(self, name: str, base: str):
         sha = self.r.run(["gh", "api", f"repos/{self.repo()}/git/ref/heads/{base}", "--jq", ".object.sha"]).strip()
         self.r.run(["gh", "api", "--method", "POST", f"repos/{self.repo()}/git/refs",

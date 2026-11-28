@@ -491,6 +491,7 @@ class ResumeAndCheckpoint(unittest.TestCase):
             proj = tmp / "proj"
             proj.mkdir()
             git("init", "-q", cwd=proj)
+            git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=proj)   # install reads origin
             subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "install", "--project", str(proj)],
                            cwd=proj, check=False, capture_output=True, text=True)
             for d in (".claude", ".agents"):

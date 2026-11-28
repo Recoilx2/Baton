@@ -2654,6 +2654,17 @@ class SmallFixesAndEvidence(Sim):
         self.assertIn("nothing to do", self.last_output)
         self.assertEqual(len([i for i in self.g.items.values() if i["title"] == "Small fixes"]), 1)
 
+    def test_small_fixes_recreates_a_recorded_specs_missing_branch_and_files_no_second_spec(self):
+        root = self.tmp / "workspace" / "demo"
+        (root / "docs/agents").mkdir(parents=True)
+        (root / "docs/agents/project.json").write_text(json.dumps(dict(PROJECT, small_fixes_spec=None)))
+        self.cc("small-fixes")
+        del self.g.branches["spec/1-small-fixes"], self.g.heads["spec/1-small-fixes"]
+        self.run_as(SIG_CC, "small-fixes", project=dict(PROJECT, small_fixes_spec=1))
+        self.assertIn("Recreated spec/1-small-fixes", self.last_output)
+        self.assertIn("spec/1-small-fixes", self.g.branches)
+        self.assertEqual(len([i for i in self.g.items.values() if i["title"] == "Small fixes"]), 1)
+
     def ship(self, project):
         self.plan()
         for n in (2, 3):                                           # no open children hold the branch

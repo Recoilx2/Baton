@@ -107,13 +107,14 @@ KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED = "Housekeeping", "Retro", "Shipped"
 KW_BASE_MERGED = "Base merged"      # ticket.py merged the base into a PR branch; the approval carries over
 
 
+KW_HELD = "Held"                    # `set <n> needs-triage`: the orchestrator holds a ready ticket out of triage
 KW_PAID_RUN = "Paid run"            # ticket.py ran an owner-approved paid run; one per approval
 
 
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
             KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, KW_PAID_RUN, "Completed",
-            "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved"}
+            "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved", KW_HELD}
 
 
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",
@@ -658,6 +659,17 @@ def label_problems(labels, cfg: dict, state: str = "OPEN", require_status: bool 
     if statuses and "needs-triage" in names:
         problems.append("needs-triage means 'no status yet' but a status is set")
     return problems
+
+
+def is_held(names, comments) -> bool:
+    """A needs-triage ticket whose latest Held, Ready or Status note is a Held: held on purpose, not waiting for triage."""
+    if "needs-triage" not in names:
+        return False
+    last = None
+    for _, c in sorted(enumerate(comments or []), key=lambda p: (p[1].get("createdAt", ""), p[0])):   # ties keep the API's order
+        if first_line(c.get("body", "")) in (KW_HELD, "Ready", "Status") and parse_signature(c.get("body")):
+            last = c
+    return last is not None and first_line(last["body"]) == KW_HELD
 
 
 def allowed(src: str, dst: str, cfg: dict) -> bool:
