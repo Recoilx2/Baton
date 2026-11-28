@@ -174,7 +174,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
   could not prove.
 - Under **Needs you**, with no headless role to smoke-test, ask the owner to confirm that the first orchestrator session's `check --quick` shows the guard OK.
 - Tell the owner in the report that a newer contract arrives as a `setup/sync-<version>` PR (`main` is merged into open `spec/*` and `batch/*` branches).
-- End the report with this last line, using the launch line proved in step 4,
+- End the report with these two lines, using the launch line proved in step 4,
   then end this session: don't carry on as orchestrator.
 
 Merge the setup PR first, then in that fresh session type `/bt-think <your idea>` to start; the README's flow covers the rest.
