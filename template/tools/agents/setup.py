@@ -981,16 +981,18 @@ def cmd_ci(a, root: Path | None = None) -> int:
     if problems:
         sys.exit("not writing the workflow, it wouldn't be valid YAML: " + "; ".join(problems[:3]))
     dst = root / VERIFY_WORKFLOW
-    if dst.exists() and dst.read_bytes() != text.encode():
-        sys.exit(f"{VERIFY_WORKFLOW} already exists with different content; merge or remove yours first, then re-run ci --write")
-    made = not dst.exists()
+    rel = os.path.relpath(dst, root).replace(os.sep, "/")
+    mpath = root / MANIFEST
+    man = json.loads(mpath.read_text()) if mpath.exists() else None
+    recorded = (man or {}).get("created", {}).get("files", {}).get(rel, {}).get("after")
+    if dst.exists() and dst.read_bytes() != text.encode() and sha(dst) != recorded:
+        sys.exit(f"{VERIFY_WORKFLOW} already exists with different content; merge or remove it first, then re-run ci --write")
+    overwrote = dst.exists() and dst.read_bytes() != text.encode()
+    made = not dst.exists() or overwrote             # ours to track: made now, or Baton's unchanged copy we updated
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(text)
-    mpath = root / MANIFEST
     if made and mpath.exists():                              # no manifest: nothing tracked to record in
-        man = json.loads(mpath.read_text())
         created = man.setdefault("created", {})
-        rel = os.path.relpath(dst, root).replace(os.sep, "/")
         created.setdefault("files", {})[rel] = {"after": sha(dst)}
         mpath.write_text(json.dumps(man, indent=2) + "\n")
     cfg["ci_setup_steps"] = steps

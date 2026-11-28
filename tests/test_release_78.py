@@ -372,11 +372,34 @@ class Uninstall78(InstalledProject):
         wf.write_text(original)
         r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("merge or remove yours first", r.stdout + r.stderr)
+        self.assertIn("merge or remove it first", r.stdout + r.stderr)
         self.assertEqual(wf.read_text(), original)
         man = (self.proj / "docs/agents/.contract-manifest.json").read_text()
         self.assertNotIn("FAKE-SECRET-XYZ", man)
         self.assertNotIn(".github/workflows/verify.yml", json.loads(man)["created"].get("files", {}))
+
+    def test_ci_write_updates_its_own_workflow_when_the_setup_step_changes(self):
+        self.install()
+        script = self.proj / "tools/agents/setup.py"
+        mp = self.proj / "docs/agents/.contract-manifest.json"
+        rel = ".github/workflows/verify.yml"
+        first = "- uses: actions/setup-python@v5"
+        second = "- uses: actions/setup-node@v4"
+        r = self.py(script, "ci", "--write", "--setup-step", first, cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        wf = self.proj / rel
+        before = wf.read_text()
+        self.assertEqual(json.loads(mp.read_text())["created"]["files"][rel], {"after": setup.sha(wf)})
+
+        r = self.py(script, "ci", "--write", "--setup-step", second, cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("actions/setup-node@v4", wf.read_text())
+        self.assertNotEqual(wf.read_text(), before)
+        self.assertEqual(json.loads(mp.read_text())["created"]["files"][rel], {"after": setup.sha(wf)})
+
+        u = self.uninstall()
+        self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
+        self.assertFalse(wf.exists(), u.stdout)
 
     def test_the_manifest_records_only_a_sha_for_a_workflow_ci_created(self):
         self.install()
