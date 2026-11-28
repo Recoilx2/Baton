@@ -114,9 +114,18 @@ def project_top(proj: Path) -> Path:
 
 # The manifest is tracked and shared, so install records in its `created` only what is shared and tracked: files that
 # were already there, whether it created .gitignore or added a final newline (and the last line it left then),
-# whether it created .work/, and the CI workflow `ci --write` writes. Anything per-machine (git config, the worktree
-# folder, settings.local.json, what git tracks in .work/) uninstall finds by a fixed rule, never by a record.
+# whether it created .work/, and the sha256 of the CI workflow `ci --write` created. No file content goes in the
+# manifest. Anything per-machine (git config, the worktree folder, settings.local.json, what git tracks in .work/)
+# uninstall finds by a fixed rule, never by a record.
 TAG = "(baton)"          # every .gitignore block Baton writes starts with a comment line ending in this tag
+
+
+def remember_gitignore_last_line(created: dict, text: str, nl: str = "\n"):
+    """The one place that records the last line Baton leaves, in the file's own line endings."""
+    if created.get("gitignore_newline"):
+        lines = text.splitlines(keepends=True)
+        if lines:
+            created["gitignore_last_line"] = lines[-1].replace("\n", nl)
 
 
 def record_gitignore_line(created: dict, raw: bytes, text: str) -> bool:
@@ -125,10 +134,7 @@ def record_gitignore_line(created: dict, raw: bytes, text: str) -> bool:
     before = dict(created)
     if raw and not raw.endswith(b"\n") and text.endswith("\n"):
         created["gitignore_newline"] = True
-    if created.get("gitignore_newline"):
-        lines = text.splitlines(keepends=True)
-        if lines:
-            created["gitignore_last_line"] = lines[-1]
+    remember_gitignore_last_line(created, text)
     return created != before
 
 
@@ -293,8 +299,8 @@ def append_gitignore(gi: Path, text: str, created: dict | None = None):
             if created is not None:
                 created["gitignore_newline"] = True
         text = "\n" + text                                  # a blank line before every block, which uninstall takes off
-    if created is not None and created.get("gitignore_newline"):
-        created["gitignore_last_line"] = text.splitlines(keepends=True)[-1].replace("\n", nl)
+    if created is not None:
+        remember_gitignore_last_line(created, text, nl)
     with gi.open("a", newline="") as f:
         f.write(text.replace("\n", nl))
 
@@ -975,16 +981,18 @@ def cmd_ci(a, root: Path | None = None) -> int:
     if problems:
         sys.exit("not writing the workflow, it wouldn't be valid YAML: " + "; ".join(problems[:3]))
     dst = root / VERIFY_WORKFLOW
-    before = dst.read_bytes() if dst.exists() else None       # bytes: a user's CRLF must survive the round trip
+    if dst.exists() and dst.read_bytes() != text.encode():
+        sys.exit(f"{VERIFY_WORKFLOW} already exists with different content; merge or remove yours first, then re-run ci --write")
+    made = not dst.exists()
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(text)
     mpath = root / MANIFEST
-    man = json.loads(mpath.read_text()) if mpath.exists() else {}
-    created = man.setdefault("created", {})
-    rel = os.path.relpath(dst, root).replace(os.sep, "/")
-    rec = created.setdefault("files", {}).setdefault(rel, {"before": before.decode("latin-1") if before is not None else None})
-    rec["after"] = sha(dst)
-    mpath.write_text(json.dumps(man, indent=2) + "\n")
+    if made and mpath.exists():                              # no manifest: nothing tracked to record in
+        man = json.loads(mpath.read_text())
+        created = man.setdefault("created", {})
+        rel = os.path.relpath(dst, root).replace(os.sep, "/")
+        created.setdefault("files", {})[rel] = {"after": sha(dst)}
+        mpath.write_text(json.dumps(man, indent=2) + "\n")
     cfg["ci_setup_steps"] = steps
     pj.write_text(json.dumps(cfg, indent=2) + "\n")
     print(f"Wrote {VERIFY_WORKFLOW} with {len(steps)} setup step(s); commit it and push so PRs get a verify run.")
@@ -2132,11 +2140,8 @@ def cmd_uninstall(a) -> int:
             continue
         if sha(f) != info.get("after"):
             kept.append((rel, "changed since setup wrote it; delete it yourself if you want"))
-        elif info.get("before") is None:
-            drop(rel)
         else:
-            f.write_bytes(info["before"].encode("latin-1"))
-            removed.append(f"{rel} (put back as it was before the CI step)")
+            drop(rel)
     # per-machine state: found by rule, not by a record the shared manifest would have to carry
     sf = root / LOCAL_SETTINGS
     if sf.is_file():
@@ -2205,7 +2210,7 @@ def cmd_uninstall(a) -> int:
         except OSError:
             if (root / d).is_dir():
                 kept.append((d + "/", "not empty (it holds files that aren't Baton's)"))
-    wt = main_checkout(root).parent / ".worktrees" / main_checkout(root).name
+    wt = main.parent / ".worktrees" / main.name
     if wt.is_dir():
         try:
             wt.rmdir()

@@ -53,7 +53,8 @@ the narrative below; keep its numbers and links.
 **Harnesses:** <each harness, its headless command, and its smoke-test result as recorded in project.md; what failed and what you did>
 **Extras:** <each extra enabled, for which roles, and its smoke-test result; "none" if none. Say if anything was installed globally (only with the owner's OK) or the Context7 key is unset>
 **Needs you:** <the owner merges the setup PR on GitHub; with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
-**Next:** open a fresh interactive session as orchestrator: `AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>` (proved in step 4). This setup session ends here; don't continue as orchestrator in it.
+**Next:** Merge the setup PR first, then in the fresh session opened by the line below, type `/bt-think <your idea>`; the README's flow covers the rest.
+open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>
 
 ## Filled example
 

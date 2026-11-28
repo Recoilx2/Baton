@@ -118,8 +118,11 @@ Decisions made while building (2026-11-13):
   `.gitignore` (it is then deleted once nothing else is in it; an empty
   `.gitignore` with no record, from before 7.8, is deleted too), the exact final
   line install left when it had to add a newline (`check --fix` records the same
-  thing when it writes), and the CI workflow `ci --write` wrote (its before copy
-  is kept as bytes, so a user's CRLF survives restore). By rule, not record:
+  thing when it writes), and the sha256 of the workflow `ci --write` created;
+  no file content goes in the tracked manifest. `ci --write` refuses a differing
+  existing workflow and tells the owner to merge or remove theirs first;
+  uninstall deletes a recorded workflow only while its sha still matches, else
+  keeps and lists it. By rule, not record:
   `core.hooksPath` is read and unset with `--local` only, and reported removed
   only if that command succeeded (a global value is named as left alone);
   `.work/` is removed if install made it (or before 7.8, when git tracks nothing
@@ -151,11 +154,16 @@ Decisions made while building (2026-11-13):
   project-owned files; it also installs from the 7.7 release, syncs and
   uninstalls, checks tracked and user-owned `.work/`, a linked worktree, and that
   `check --fix` in a fresh clone leaves nothing to commit. Later 7.8: plain
-  `check` is read-only (only `--fix`, install and sync write `.work/skills.json`),
+  `check` is read-only (only `--fix` and install write `.work/skills.json`; sync doesn't),
   a failed fix names the rule that still ignores Baton's files rather than a
   personal file it would expose, setup/planning ask about other tools agents
-  must run, and the setup report says to merge the PR then start `/bt-think` in a
-  fresh session.
+  must run, and the setup report and skill end with the merge-then-`/bt-think`
+  next step and the launch line. The skill again names the harness's own agent
+  file format, an empty `notify_command`, which record holds the contract and
+  master commit versus `main_branch` and `setup_mode`, and that the worktree
+  folder is not gitignored; its allowlist includes step 2's tools, planning
+  points at `verify_command` and the harness permission files, and the README
+  states the settings-file rule.
 - **First real-repo setup fixes (2026-11-25, contract 7.7).** MINOR.
   *Ignored Baton files.* `setup.py check` runs `git check-ignore` on every file
   Baton installs (manifest files, project-owned files, settings, skills links,
