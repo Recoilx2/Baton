@@ -246,8 +246,10 @@ class Uninstall78(InstalledProject):
         self.commit()
         git("config", "core.hooksPath", setup.HOOKS, cwd=self.proj)          # even one that was there before
         self.install()
-        self.uninstall()
+        u = self.uninstall()
         self.assertEqual(git("config", "--get", "core.hooksPath", cwd=self.proj, check=False).stdout.strip(), "")
+        removed = u.stdout.split("Removed (")[1].split("Kept (")[0]
+        self.assertIn("git config core.hooksPath", removed)
         git("config", "core.hooksPath", "elsewhere/hooks", cwd=self.proj)
         self.install()
         self.uninstall()
@@ -556,6 +558,16 @@ class Uninstall78(InstalledProject):
         u = self.py(self.setup_py, "uninstall", cwd=self.proj)   # 7.7's setup.py has no uninstall command
         self.assertFalse((self.proj / ".gitignore").exists())
         self.assertIn(".gitignore (install created it", u.stdout)
+
+    def test_a_manifest_without_a_created_record_leaves_no_empty_gitignore(self):
+        self.commit()                                   # no .gitignore before install
+        self.install()
+        mp = self.proj / "docs/agents/.contract-manifest.json"
+        man = json.loads(mp.read_text())
+        del man["created"]                             # what a pre-7.8 install left behind
+        mp.write_text(json.dumps(man, indent=2) + "\n")
+        self.uninstall()
+        self.assertFalse((self.proj / ".gitignore").exists())
 
     def test_sync_records_an_already_identical_new_file_as_preexisting(self):
         self.install()

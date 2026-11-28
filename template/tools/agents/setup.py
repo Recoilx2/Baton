@@ -287,10 +287,7 @@ def append_gitignore(gi: Path, text: str, created: dict | None = None):
     """Append lines to .gitignore in the file's own line ending (never LF into a CRLF file). When install passes
     `created`, remember the last line it leaves and a final newline it had to add, so uninstall can undo just that."""
     nl = "\r\n" if gi.exists() and b"\r\n" in gi.read_bytes() else "\n"
-    if not gi.exists():
-        if created is not None:
-            created["gitignore_created"] = True
-    elif gi.stat().st_size:
+    if gi.exists() and gi.stat().st_size:
         if not gi.read_bytes().endswith(b"\n"):
             text = "\n" + text                              # end the file's last line first
             if created is not None:
