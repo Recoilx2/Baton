@@ -1153,6 +1153,9 @@ class LlmCentricDocs(unittest.TestCase):
             "docs/agents/steps/planning.md": [
                 "More than one spec's worth of decisions",
                 "the lint limits apply to slice and bug tickets",
+                "For a new project (`setup_mode` new in `docs/agents/project.json`), once the stack is chosen, have "
+                "the owner name any tools, engines, testing setups or services agents will need, and record them in "
+                "the allowlist and verify command via setup.",
             ],
             "docs/agents/steps/housekeeping.md": [
                 'at session start, and again whenever `next` says "Housekeeping due"',
@@ -2564,7 +2567,7 @@ class Setup(unittest.TestCase):
         local = json.loads(cfg_path.read_text())
         local["optional"] = ["helper"]
         cfg_path.write_text(json.dumps(local))
-        self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
         resolved = json.loads((self.proj / ".work/skills.json").read_text())
         self.assertTrue(resolved["helper"].startswith(str(skills)))
 
@@ -2575,7 +2578,7 @@ class Setup(unittest.TestCase):
         cfg["required"] = ["matt-skill-not-installed"]
         cfg_path.write_text(json.dumps(cfg))
         rep = setup.Report()
-        setup.check_skills(self.proj, rep)
+        setup.check_skills(self.proj, rep, fix=True)
         self.assertFalse(rep.failed, [m for level, m in rep.lines if level == "FAIL"])
         self.assertNotIn("matt-skill-not-installed", (self.proj / ".work/skills.json").read_text())
 

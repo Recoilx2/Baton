@@ -1281,6 +1281,12 @@ class SetupSkill(unittest.TestCase):
         self.assertLess(step7.index("Open the setup PR"), step7.index("set `setup_complete`"))
         self.assertIn("(the PR picks it up)", step7)
 
+    def test_existing_projects_are_asked_about_other_tools(self):
+        flat = " ".join(self.text.split())
+        self.assertIn("For an existing project (`setup_mode` existing), ask whether agents must run or test with any "
+                      "other tool, engine, testing setup or service, so setup adds it to the allowlist and verify "
+                      "command; none is a fine answer.", flat)
+
     def test_report_states_each_role_and_ends_with_the_launch_line(self):
         sec = self.text[self.text.index("## 7."):]
         flat = " ".join(sec.split()).lower()
@@ -1288,6 +1294,8 @@ class SetupSkill(unittest.TestCase):
                      "setup/sync-<version>", "spec/*", "batch/*", "don't carry on as orchestrator"):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
+        self.assertIn("merge the setup pr first, then in that fresh session type `/bt-think <your idea>` to start; "
+                      "the readme's flow covers the rest.", flat)
         last = [l for l in self.text.splitlines() if l.strip()][-1]
         self.assertEqual(last, "open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator "
                                "PATH=\"<guard dir>:$PATH\" <interactive launch line>")
