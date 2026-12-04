@@ -104,6 +104,17 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Revert check per merged ticket (2026-12-04, contract 7.9).** MINOR. Issue
+  #63: on an aggregate branch (`spec/*` or `batch/*`, ticket PRs merged with
+  `--merge`) the whole-diff check reverted every non-test file and kept every
+  test, so a docs ticket plus a test-only ticket stayed green and the ship
+  review refused. When the first-parent chain from the fork is merge commits
+  only, `revert-check` now judges each ticket merge on its own (first parent as
+  base, second as head), skipping a merge whose second parent is already in the
+  base. The first unit that proves nothing decides and is named
+  (`(merge <sha>: <subject>)`), keeping the result prefixes; all n/a is n/a; else
+  `per merged ticket: <n> proved, <m> n/a`. Any direct commit on the chain keeps
+  the whole-diff check.
 - **Uninstall (2026-11-26, contract 7.8).** MINOR. `setup.py uninstall
   [--project <dir>]` has no file list of its own. It acts on the cwd's own top
   level (or `--project`), and refuses in a linked worktree with a message to run
