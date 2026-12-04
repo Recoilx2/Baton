@@ -109,12 +109,21 @@ Decisions made while building (2026-11-13):
   `--merge`) the whole-diff check reverted every non-test file and kept every
   test, so a docs ticket plus a test-only ticket stayed green and the ship
   review refused. When the first-parent chain from the fork is merge commits
-  only, `revert-check` now judges each ticket merge on its own (first parent as
-  base, second as head), skipping a merge whose second parent is already in the
-  base. The first unit that proves nothing decides and is named
-  (`(merge <sha>: <subject>)`), keeping the result prefixes; all n/a is n/a; else
-  `per merged ticket: <n> proved, <m> n/a`. Any direct commit on the chain keeps
-  the whole-diff check.
+  only, `revert-check` runs verify once on the aggregate tip (failing or unable
+  to run there is the result), then once per ticket that changed both tests and
+  non-test files: it reverses that ticket's own non-test changes there (`git
+  apply -R`; only paths its own non-merge commits changed that the base lacks,
+  taken from first parent to the merge), keeps every test as at the tip, and
+  verify must fail. A merge whose second parent is already in the base is
+  skipped; a batch merged into a spec in one merge is expanded into its own
+  ticket merges. A patch that doesn't reverse cleanly proves nothing. The first
+  unit that proves nothing decides and is named (`(merge <sha>: <subject>)`),
+  keeping the result prefixes; all n/a is n/a; else `per merged ticket: <n>
+  proved, <m> n/a`, with the last proving ticket's output tail. Any direct
+  commit on the chain keeps the whole-diff check. Known limits, both on the
+  refusing side: a merge commit's own conflict-resolution edits aren't
+  revert-checked, and a merged revert PR may be refused where the old check
+  said n/a.
 - **Uninstall (2026-11-26, contract 7.8).** MINOR. `setup.py uninstall
   [--project <dir>]` has no file list of its own. It acts on the cwd's own top
   level (or `--project`), and refuses in a linked worktree with a message to run

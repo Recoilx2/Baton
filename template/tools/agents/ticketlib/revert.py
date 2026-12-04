@@ -43,8 +43,9 @@ def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int
     project's verify fail on `head_ref` with every changed non-test file put back as it is where it branched
     from `base_ref`? Git and verify only; no GitHub. Verify must pass on the head first, and a command that
     can't run proves nothing. An aggregate branch (its first-parent chain from the fork is merge commits only,
-    one per ticket PR) is judged per merged ticket, so a docs ticket and a test-only ticket can't mask each
-    other; any other branch is judged on its whole diff."""
+    one per ticket PR) is checked on its tip, once per merged ticket: that ticket's own non-test changes are
+    reversed there, every test stays as at the tip, and verify must fail. Any other branch is judged on its
+    whole diff."""
     if not (ctx.project.get("verify_command") or "").strip():
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
     r = ctx.r
@@ -52,18 +53,64 @@ def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int
     merges = aggregate_merges(r, base_ref, oid)
     if not merges:
         return revert_check_unit(ctx, base_ref, oid, name)
-    results = []
+    return revert_check_tickets(ctx, base_ref, oid, expand_merges(r, merges), name)
+
+
+def expand_merges(r, merges: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """A merge whose second parent is itself an aggregate relative to its first parent (a batch merged into a
+    spec in one merge) stands for its own ticket merges, recursively."""
+    out = []
     for m, first, second in merges:
-        short, subject = m[:7], r.run(["git", "log", "-1", "--format=%s", m]).strip()
-        code, line, tail = revert_check_unit(ctx, first, second, f"{name}-{short}")
-        if code:
-            return code, f"{line} (merge {short}: {subject})", tail
-        results.append((line, tail))
-    proved = [x for x in results if "n/a" not in x[0]]
-    if not proved:
+        inner = aggregate_merges(r, first, second)
+        out.extend(expand_merges(r, inner) if inner else [(m, first, second)])
+    return out
+
+
+def ticket_patch(ctx, base_ref: str, m: str, first: str, second: str) -> tuple[bool, str]:
+    """(has test files, reverse-ready patch of the ticket's non-test changes): only paths its own non-merge
+    commits changed that `base_ref` doesn't have, so a base merged into the ticket isn't counted as its source;
+    the patch is what the merge brought in (first parent to the merge), limited to those paths."""
+    r = ctx.r
+    out = r.run(["git", "log", "--no-merges", "--format=", "--name-only", "-z", f"{first}..{second}", "--not", base_ref])
+    paths = sorted({p for p in out.split("\0") if p.strip("\n")})
+    paths = [p.strip("\n") for p in paths]
+    source = [p for p in paths if not is_test_file(p, ctx.project)]
+    patch = r.run(["git", "diff", "--binary", "--no-renames", first, m, "--", *[f":(literal){p}" for p in source]]) if source else ""
+    return len(source) < len(paths), patch
+
+
+def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, str, str]], name: str):
+    verify = (ctx.project.get("verify_command") or "").strip()
+    r = ctx.r
+    units = []
+    for m, first, second in merges:
+        tests, patch = ticket_patch(ctx, base_ref, m, first, second)
+        units.append((m, r.run(["git", "log", "-1", "--format=%s", m]).strip(), tests, patch))
+    mixed = [u for u in units if u[2] and u[3].strip()]
+    if not mixed:
         return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
-    return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {len(proved)} proved, "
-               f"{len(results) - len(proved)} n/a)", proved[-1][1])
+    proved_tails = []
+    with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
+        on_tip, _ = run_verify_in(r, wt, verify)
+        if on_tip:
+            return 1, f"Revert check: n/a (verify fails on the head: exit {on_tip})", []
+        for m, subject, _, patch in mixed:
+            where = f" (merge {m[:7]}: {subject})"
+            r.run(["git", "-C", str(wt), "reset", "--hard", "-q", tip])
+            r.run(["git", "-C", str(wt), "clean", "-fdq"])
+            code, _, _ = r.run_result(["git", "-C", str(wt), "apply", "-R", "--binary", "--whitespace=nowarn", "-"], input=patch)
+            if code:
+                return 1, ("Revert check: n/a (verify can't run with the change reverted: the ticket's changes "
+                           f"don't reverse cleanly at the tip){where}"), []
+            code, out = run_verify_in(r, wt, verify)
+            tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
+            if code in CANT_RUN:
+                return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}", tail
+            if code == 0:
+                return 1, f"Revert check: FAILED: verify passes with the change reverted{where}", []
+            proved_tails.append(tail)
+    return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {len(proved_tails)} proved, "
+               f"{len(units) - len(proved_tails)} n/a)", proved_tails[-1])
 
 
 def aggregate_merges(r, base_ref: str, oid: str) -> list[tuple[str, str, str]]:
