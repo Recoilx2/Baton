@@ -5,10 +5,14 @@ what applies in the project's `project.md` and `project.json`, and smoke-tests
 it (`setup.py smoke --harness "Claude Code"`). Last researched 2026-11-21 against
 Claude Code 2.1.326 (the VS Code extension's bundled binary resolved by `setup.py survey`);
 `--model`, `--effort low|medium|high|xhigh|max`, `-p/--print`, `--allowedTools` and
-`--permission-prompts` were re-checked on that binary (and again on 2.1.332, 2026-11-25: `setup.py smoke --harness "Claude Code" --role reviewer` passed 15 of 15), and a headless
+`--permission-prompts` were re-checked on that binary (again on 2.1.332, 2026-11-25, and on 2.1.335, 2026-12-03: `setup.py smoke --harness "Claude Code" --role reviewer` passed 15 of 15 both times; `--effort` values low, medium, high, xhigh, max in `--help` on 2.1.335), and a headless
 `--model opus --effort high --output-format json` run reported `claude-opus-5-5`.
 Facts are marked
 `[verified: source]` or `[unverified]`.
+
+A second 2026-12-03 run on 2.1.335, in an existing Python project (the VS Code extension binary, Alpine/musl): `setup.py smoke --harness "Claude Code" --role reviewer` with model_args `--model claude-opus-5-5 --effort high` passed 17 of 17 (RTK extra only), and the session transcript recorded `"model":"claude-opus-5-5"` [verified: smoke test, 2026-12-03]. Effort is still [unverified] there: it is not recorded in the transcript.
+
+A Claude Code session in auto permission mode may refuse to launch another agent CLI (`opencode run`, `claude -p`) from its Bash tool; the setup session then hands the smoke or launch command to the owner (as the bt-setup skill says). Once the owner had run smoke once, later smoke runs from the session were allowed [verified: setup run, 2026-12-03].
 
 Where an organisation allows only managed hooks, project hooks never run. Items below
 that need a hook are marked "needs a hook" and are unavailable under that policy.
@@ -69,7 +73,7 @@ it as the role's Model proof line in `project.md`.
 ## Sub-agent definitions
 
 Agent definition files for sub-agents live in `.claude/agents/<name>.md` (project) or
-`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332: a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores Baton's `.claude/` files, `setup.py check` fails naming the rule and `check --fix` adds narrow exceptions (from contract 7.7; Recoilx2/baton#52). Write the
+`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332, and again 2026-12-03, 2.1.335 (the meta file also records `"pickedEffortModel":"claude-opus-5-5"`, a model name, not an effort value): a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores Baton's `.claude/` files, `setup.py check` fails naming the rule and `check --fix` adds narrow exceptions (from contract 7.7; Recoilx2/baton#52). Write the
 implementer's and reviewer's files in project scope, each with a one-line purpose pointing at
 `bt-work`; their `model_args` in `project.json` come from the headless flags above once a trial run
 proves them.
@@ -140,6 +144,7 @@ allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` an
 - needs: a hook. Unavailable where hooks are managed-only (project hooks never run). Enabled anyway, the smoke test passed (`rtk --version` runs, the verify command's last line unfiltered), but vacuously: with no hook RTK filters nothing, so a pass here does not show RTK is active [verified: smoke test 2026-11-16].
 - session-start: none (empty).
 - project-scope: needs a hook, so unavailable where hooks are managed-only. Evidence must come from unfiltered output wherever RTK is on.
+- smoke's `extra RTK evidence` check fails when the verify command prints nothing on success; the detail is in `harnesses/opencode.md` (RTK) [verified: smoke test, 2026-12-03].
 
 ### Serena
 - what: symbol-aware code search and edits over language servers; about 20+ tools [unverified count].
@@ -153,6 +158,8 @@ allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` an
   `.` instead of an absolute path (so `.mcp.json` carries no machine path) is unverified].
   Activate per project once at setup (Serena project activation and onboarding). Serena's
   optional SessionStart hook needs a hook, so it is unavailable where hooks are managed-only; the session-start line replaces it.
+- In Serena's `claude-code` context there is no `get_current_config` tool (the one `setup.py`'s smoke names); the smoke model picked `list_memories`, which was refused because it was not in `--allowedTools`. If Serena is enabled for a Claude Code role, allowlist the tool the smoke will call [verified: smoke test, 2026-12-03].
+- smoke's `extra Serena binary` check and its per-role extras limitation are described in `harnesses/opencode.md` (Serena); they apply here too, so a reviewer smoke on Claude Code is run with only the reviewer's extras enabled [verified: smoke test, 2026-12-03; still so in `smoke_extras` after 7.10].
 
 ### Context7
 - what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].
