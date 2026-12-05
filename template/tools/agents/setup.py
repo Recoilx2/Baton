@@ -44,6 +44,8 @@ SKIP_DIRS = {".git", ".work", "node_modules", ".venv", "venv", "env", "__pycache
 RETIRED_KEYS = {"stale_claim_hours": "5.0"}
 # project.json keys renamed, with the version that renamed them; sync moves the value, so a project's own setting survives.
 RENAMED_KEYS = {"restart_after_jobs": ("checkpoint_after_jobs", "7.3")}
+AGENTS_MD_NOTE = ("[agents] Note: AGENTS.md is still the project's own file; where it differs, "
+                  "follow docs/agents/contract.md and the bt-work skill.")
 AGENTS_MARKERS = ("bt-work", "docs/agents/contract.md")   # both are in Baton's template AGENTS.md
 ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
 IGNORED_DIRS = {".work": "Agent scratch (baton)", ".serena": "Serena cache (baton)",
@@ -1676,11 +1678,17 @@ def cmd_progress(a) -> int:
     return 3
 
 
+def agents_md_is_projects_own(root: Path) -> bool:
+    """AGENTS.md exists and lacks Baton's markers (it carries both)."""
+    f = root / "AGENTS.md"
+    return f.exists() and not all(m in f.read_text(errors="replace") for m in AGENTS_MARKERS)
+
+
 def check_agents_md(root: Path, rep: Report):
     """On an existing project install leaves the project's own AGENTS.md alone until its migration cleanup ticket
-    lands, so the first sessions would read stale rules without Baton's. Baton's carries both markers."""
-    f = root / "AGENTS.md"
-    if f.exists() and not all(m in f.read_text(errors="replace") for m in AGENTS_MARKERS):
+    lands, so the first sessions would read stale rules without Baton's. The full check says so; `--quick` (the
+    session-start hook) doesn't warn, since a session can't act on it: print_quick adds one plain line instead."""
+    if agents_md_is_projects_own(root):
         rep.warn("AGENTS.md is the project's own file, not Baton's: agents read stale rules without Baton's until "
                  "the migration cleanup ticket lands (the move listed in .work/migration.md); file or finish it")
 
@@ -1733,7 +1741,8 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
         rep.warn(f"edited by hand (sync won't overwrite): {rel}")
     for rel in missing:
         rep.fail(f"contract file missing: {rel}")
-    check_agents_md(root, rep)
+    if not a.quick:
+        check_agents_md(root, rep)
     master = Path(man.get("master", ""))
     master_v = contract_version(master / "template" / CONTRACT)
     if master_v and local_v and master_v > local_v:
@@ -2449,6 +2458,8 @@ def print_quick(rep: Report, a, root: Path):
     for l, m in rep.lines:
         if l == "FIXED":
             print(f"[agents] Fixed: {m}")
+    if agents_md_is_projects_own(root):
+        print(AGENTS_MD_NOTE)
     problems = [(l, m) for l, m in rep.lines if l in ("WARN", "FAIL")]
     if problems:
         print("[agents] Setup check: " + "; ".join(f"{l} {m}" for l, m in problems))
