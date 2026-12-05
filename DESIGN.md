@@ -144,8 +144,29 @@ Decisions made while building (2026-11-13):
     OpenCode, each only if absent; the key stays a `{env:CONTEXT7_API_KEY}`
     reference, added once the key exists. The key check also asks a login shell
     (non-empty test only) and says "set", "set in a login shell but not in this
-    session" or "not set". `check` warns when AGENTS.md isn't Baton's (an
-    existing project keeps its own until the migration cleanup ticket lands).
+    session" or "not set". The full `check` warns when AGENTS.md isn't Baton's
+    (an existing project keeps its own until the migration cleanup ticket
+    lands). `check --quick`, the session-start hook whose output joins every
+    agent's context, does not warn, since a session can't act on it and the
+    warning showed as "Setup check: WARN ..." every start; it prints one plain
+    line instead (`[agents] Note: AGENTS.md is still the project's own file;
+    where it differs, follow docs/agents/contract.md and the bt-work skill.`),
+    which is no setup problem, so "Setup check: all OK." stands.
+  - *Review lock.* `relay.py review` takes the identity's pid lock for the run
+    and releases it in a `finally`, as `start` does, because two reviews as the
+    same identity (`reviewer#1`) shared one sequence-number space and could
+    overwrite each other's prompt and log. A second one is refused (exit 2); a
+    different identity (`reviewer#2`) runs beside it. `start` signs as an
+    implementer and `review` as a reviewer, so they never hold one identity.
+  - *Tests can't hang.* A broken harness command left a `test_relay` test that
+    waited with no bound, so the suite (or a mutant) stalled until a timeout;
+    its waits are now bounded and a broken relay fails the test in seconds.
+    Cause: the SIGINT test's helper thread polled for a file only the child
+    writes, and the test joined it with no timeout; the SIGTERM test's thread
+    was a non-daemon, so it could also block the interpreter's exit. Both now
+    poll against a deadline (`RelayBase.wait_for`), run as daemon threads and
+    are joined with a timeout; the SIGINT test also asserts both interrupts
+    were sent.
 - **Revert check per merged ticket (2026-12-04, contract 7.9).** MINOR. Issue
   #63: on an aggregate branch (`spec/*` or `batch/*`, ticket PRs merged with
   `--merge`) the whole-diff check reverted every non-test file and kept every

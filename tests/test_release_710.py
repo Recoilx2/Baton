@@ -476,6 +476,68 @@ class RelayReview(RelayBase):
         with self.assertRaises(relay.Refused):
             relay.smoke_line_needed(self.proj, "Fake")
 
+    # the pid lock: one review (or relay) per identity, so its sequence numbers and logs are its own
+    def pid_file(self, ident="reviewer#1"):
+        return relay.Files(self.proj, ident).pid
+
+    def during_first_run(self, effect):
+        """Run `effect()` while the first review's child has just finished and the review is still inside its run."""
+        seen = []
+        self.session(lambda n: seen.append(effect()) if n == 1 else None)
+        return seen
+
+    def test_a_second_review_as_the_same_identity_is_refused_while_one_runs(self):
+        seen = self.during_first_run(lambda: self.review("--as", "reviewer#1"))
+        rc, _, err = self.review()
+        self.assertEqual(rc, 0, err)
+        nested_rc, _, nested_err = seen[0]
+        self.assertEqual(nested_rc, relay.REFUSED)
+        self.assertIn("reviewer#1 is already running", nested_err)
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 1, "the refused review never launched a child")
+        logs = sorted(p.name for p in (self.proj / ".work/relay/reviewer#1").glob("*.log"))
+        self.assertEqual(logs, ["001.log"], "only the first review wrote a log")
+
+    def test_a_review_as_another_identity_runs_beside_it(self):
+        seen = self.during_first_run(lambda: self.review("--as", "reviewer#2"))
+        rc, _, err = self.review()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen[0][0], 0, seen[0][2])
+        base = self.proj / ".work/relay"
+        self.assertTrue((base / "reviewer#1/001.log").exists())
+        self.assertTrue((base / "reviewer#2/001.log").exists(), "its own sequence space")
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 2)
+
+    def test_the_lock_is_held_for_the_run_and_gone_after(self):
+        held = self.during_first_run(lambda: self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0)
+        self.assertEqual(held, [True])
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0, "the identity is free again")
+
+    def test_the_lock_is_gone_after_a_failing_run(self):
+        (self.out / "codes").write_text("1")
+        self.assertEqual(self.review()[0], relay.HALTED)
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], relay.HALTED, "not refused as still running")
+
+    def test_the_lock_is_gone_when_the_run_raises(self):
+        with mock.patch.object(relay.Relay, "run_child", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.review()
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0)
+
+    def test_a_refused_review_leaves_the_running_ones_lock_alone(self):
+        held = self.during_first_run(lambda: (self.review()[0], self.pid_file().exists()))
+        self.assertEqual(self.review()[0], 0)
+        self.assertEqual(held, [(relay.REFUSED, True)])
+
+    def test_a_relay_start_cant_take_a_reviewers_identity(self):
+        rc, _ = self.relay("--once", sig="reviewer#1")
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("implementer", self.relay_err)
+        self.assertFalse(self.pid_file().exists())
+
 
 class DocsSayIt(unittest.TestCase):
     def doc(self, rel):
@@ -699,6 +761,73 @@ class AgentsMd(unittest.TestCase):
             self.assertRegex(r.stdout, r'WARN\s+opencode.json "permissions" must start with')
             self.assertRegex(r.stdout, r'WARN\s+opencode.json "permissions" allow `execute`')
             self.assertEqual((proj / "AGENTS.md").read_text(), "# Our rules\n\nDo it our way.\n")
+
+    # `check --quick` is the session-start hook: its output joins every agent's context
+
+    def installed_project(self, d):
+        import subprocess
+        proj = Path(d) / "demo"
+        proj.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/demo.git"], cwd=proj, check=True)
+        (proj / "AGENTS.md").write_text("# Our rules\n\nDo it our way.\n")
+        subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "install", "--project", str(proj)],
+                       cwd=proj, capture_output=True, text=True)    # exits 1 here: the demo repo has no GitHub
+        self.assertTrue((proj / "tools/agents/setup.py").exists())
+        return proj
+
+    def quick(self, proj):
+        import subprocess
+        r = subprocess.run([sys.executable, str(proj / "tools/agents/setup.py"), "check", "--quick"],
+                           cwd=proj, capture_output=True, text=True)
+        return r.stdout
+
+    def test_quick_check_has_no_warning_but_one_plain_note_and_stays_all_ok(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = self.installed_project(d)
+            own = self.quick(proj)
+            (proj / "AGENTS.md").write_text((TPL / "AGENTS.md").read_text())
+            batons = self.quick(proj)
+        self.assertNotIn("WARN AGENTS.md", own)
+        self.assertNotIn("migration cleanup", own)
+        notes = [l for l in own.splitlines() if l.startswith("[agents] Note:")]
+        self.assertEqual(notes, [setup.AGENTS_MD_NOTE])
+        self.assertIn("docs/agents/contract.md", notes[0])
+        self.assertIn("bt-work", notes[0])
+        self.assertLessEqual(len(notes[0].split()), 30, "the hook's lines are always loaded: keep it short")
+        self.assertNotIn("Note:", batons, "Baton's own AGENTS.md needs no note")
+        status = lambda out: [l for l in out.splitlines() if l.startswith("[agents] Setup check:")]
+        self.assertEqual(status(own), status(batons), "the note is not a setup problem")
+        self.assertEqual(len(own.splitlines()), len(batons.splitlines()) + 1, "exactly one more line")
+
+    def test_quick_check_has_no_note_without_an_agents_md(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = self.installed_project(d)
+            (proj / "AGENTS.md").unlink()
+            self.assertNotIn("Note:", self.quick(proj))
+
+    def test_the_full_check_keeps_its_warning_and_adds_no_note(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = self.installed_project(d)
+            r = subprocess.run([sys.executable, str(proj / "tools/agents/setup.py"), "check"],
+                               cwd=proj, capture_output=True, text=True)
+        self.assertRegex(r.stdout, r"WARN\s+AGENTS.md is the project's own file")
+        self.assertIn("file or finish it", r.stdout)
+        self.assertNotIn("[agents] Note:", r.stdout)
+
+
+class RelayTestsCantHang(RelayBase):
+    def test_a_wait_for_a_file_the_child_never_writes_gives_up(self):
+        import time
+        start = time.monotonic()
+        self.assertFalse(self.wait_for(self.tmp / "never", seconds=0.3))
+        self.assertLess(time.monotonic() - start, 5)
+        (self.tmp / "there").write_text("x")
+        self.assertTrue(self.wait_for(self.tmp / "there", seconds=0.3))
 
 
 class StubGh(unittest.TestCase):

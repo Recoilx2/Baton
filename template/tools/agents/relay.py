@@ -584,15 +584,20 @@ def cmd_review(ctx, a) -> int:
     if not shutil.which(template[0], path=child_env(ctx.root, sig)["PATH"]):
         raise Refused(f"'{template[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
     files = Files(ctx.root, ticket.identity_of(sig))
-    files.work.mkdir(parents=True, exist_ok=True)
-    seq = files.next_seq()
-    prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
-    prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review as `docs/agents/steps/review.md` "
-                           "says (bt-code-review). Post nothing to GitHub and change no files except your findings file.\n\n"
-                           + brief.read_text())
-    argv = project_setup.build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
-    rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
-    rc = rl.run_child(argv, log)
+    if files.holder():
+        raise Refused(f"{files.ident} is already running (pid {files.holder()}); wait for it, or review as another identity (reviewer#2)")
+    files.lock()                                    # one run per identity: the sequence numbers are its own
+    try:
+        seq = files.next_seq()
+        prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
+        prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review as `docs/agents/steps/review.md` "
+                               "says (bt-code-review). Post nothing to GitHub and change no files except your findings file.\n\n"
+                               + brief.read_text())
+        argv = project_setup.build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
+        rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
+        rc = rl.run_child(argv, log)
+    finally:
+        files.unlock()
     say(f"review run {seq} on {harness}: exit {rc}; log {files.rel(log)}")
     return STOPPED if rc == 0 else HALTED
 

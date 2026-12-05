@@ -160,6 +160,16 @@ class RelayBase(Sim):
             fn()
         time.sleep = sleeper
 
+    def wait_for(self, path, seconds=6):
+        """True once `path` exists. A thread that waits on the harness must give up: a broken relay never starts it,
+        and a thread polling forever would hang the test (and the interpreter's exit) instead of failing it."""
+        deadline = time.monotonic() + seconds
+        while not path.exists():
+            if time.monotonic() > deadline:
+                return False
+            self._sleep(0.05)
+        return True
+
     def say_progress(self, n=2, sig=RELAY_SIG):
         self.g.raw_comment(n, ticket.format_comment("Note", "Worked on it.", sig))
 
@@ -611,18 +621,20 @@ class RelayLoop(RelayBase):
         sent = []
 
         def interrupt():
-            while not (self.out / "hanging").exists():
-                time.sleep(0.05)
+            if not self.wait_for(self.out / "hanging"):
+                return                                  # the child never started: the asserts below fail
             for _ in range(2):
                 os.kill(os.getpid(), signal.SIGINT)
                 sent.append(1)
                 time.sleep(0.6)
                 if _ == 0:
                     self.assertFalse((self.out / "got-sigint").exists(), "the first interrupt doesn't touch the child")
-        t = threading.Thread(target=interrupt)
+        t = threading.Thread(target=interrupt, daemon=True)
         t.start()
         rc, out = self.relay()
-        t.join()
+        t.join(8)
+        self.assertFalse(t.is_alive(), "the interrupting thread finished")
+        self.assertEqual(len(sent), 2, "both interrupts were sent: the child started")
         self.assertEqual(rc, 0, out)
         self.assertTrue((self.out / "got-sigint").exists(), "the second interrupt reached the child")
         self.assertIn("second interrupt", out)
@@ -788,10 +800,9 @@ class RelayLoop(RelayBase):
         relay.KILL_GRACE = 0.3
         self.addCleanup(setattr, relay, "KILL_GRACE", 5)
         def term():
-            while not (self.out / "grandchild").exists():
-                time.sleep(0.05)
-            os.kill(os.getpid(), signal.SIGTERM)
-        t = threading.Thread(target=term)
+            if self.wait_for(self.out / "grandchild"):
+                os.kill(os.getpid(), signal.SIGTERM)
+        t = threading.Thread(target=term, daemon=True)
         t.start()
         try:
             rc, out = self.relay()
