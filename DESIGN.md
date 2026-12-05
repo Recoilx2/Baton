@@ -111,19 +111,22 @@ Decisions made while building (2026-11-13):
   review refused. When the first-parent chain from the fork is merge commits
   only, `revert-check` runs verify once on the aggregate tip (failing or unable
   to run there is the result), then once per ticket that changed both tests and
-  non-test files: it reverses that ticket's own non-test changes there (`git
-  apply -R`; only paths its own non-merge commits changed that the base lacks,
-  taken from first parent to the merge), keeps every test as at the tip, and
+  non-test files: it reverses that ticket's own non-test changes there (`git apply -R`, newest
+  commit first, from `git show --no-renames --binary` of the ticket's own
+  non-merge commits that the base lacks, so what a base merged into the ticket
+  changed is never counted as its source), keeps every test as at the tip, and
   verify must fail. A merge whose second parent is already in the base is
   skipped; a batch merged into a spec in one merge is expanded into its own
   ticket merges. A patch that doesn't reverse cleanly proves nothing. The first
   unit that proves nothing decides and is named (`(merge <sha>: <subject>)`),
   keeping the result prefixes; all n/a is n/a; else `per merged ticket: <n>
-  proved, <m> n/a`, with the last proving ticket's output tail. Any direct
-  commit on the chain keeps the whole-diff check. Known limits, both on the
-  refusing side: a merge commit's own conflict-resolution edits aren't
-  revert-checked, and a merged revert PR may be refused where the old check
-  said n/a.
+  proved, <m> n/a`, with each proving ticket's output tail under its merge.
+  Any direct commit on the chain keeps the whole-diff check. Known limits: a
+  merge commit's own edits (a conflict resolution, say) to paths outside its
+  ticket's own commits aren't revert-checked, which errs on the permissive
+  side; a merged revert PR, or a ticket a later ticket edited, may be refused
+  where the old check said n/a, which errs on the refusing side; files git
+  ignores carry over from the tip tree, as in 7.8.
 - **Uninstall (2026-11-26, contract 7.8).** MINOR. `setup.py uninstall
   [--project <dir>]` has no file list of its own. It acts on the cwd's own top
   level (or `--project`), and refuses in a linked worktree with a message to run

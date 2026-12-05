@@ -66,17 +66,31 @@ def expand_merges(r, merges: list[tuple[str, str, str]]) -> list[tuple[str, str,
     return out
 
 
-def ticket_patch(ctx, base_ref: str, m: str, first: str, second: str) -> tuple[bool, str]:
-    """(has test files, reverse-ready patch of the ticket's non-test changes): only paths its own non-merge
-    commits changed that `base_ref` doesn't have, so a base merged into the ticket isn't counted as its source;
-    the patch is what the merge brought in (first parent to the merge), limited to those paths."""
+PATHSPEC_CHUNK = 200        # paths per git command, so a huge commit can't overflow the argument list
+
+
+def ticket_patch(ctx, base_ref: str, first: str, second: str) -> tuple[bool, list[bytes]]:
+    """(has test files, reverse-ready patches of the ticket's non-test changes, newest commit first): built from
+    the ticket's own non-merge commits that `base_ref` doesn't have, one `git show` each, so what a base merged
+    into the ticket changed is never counted as the ticket's. Renames are shown as a delete and an add."""
     r = ctx.r
-    out = r.run(["git", "log", "--no-merges", "--format=", "--name-only", "-z", f"{first}..{second}", "--not", base_ref])
-    paths = sorted({p for p in out.split("\0") if p.strip("\n")})
-    paths = [p.strip("\n") for p in paths]
-    source = [p for p in paths if not is_test_file(p, ctx.project)]
-    patch = r.run(["git", "diff", "--binary", "--no-renames", first, m, "--", *[f":(literal){p}" for p in source]]) if source else ""
-    return len(source) < len(paths), patch
+    commits = r.run(["git", "log", "--no-merges", "--format=%H", f"{first}..{second}", "--not", base_ref]).split()
+    tests, patches = False, []
+    for c in commits:
+        out = r.run(["git", "diff-tree", "--root", "--no-commit-id", "--no-renames", "-r", "--name-only", "-z", c])
+        paths = [p for p in out.split("\0") if p]
+        source = [p for p in paths if not is_test_file(p, ctx.project)]
+        tests = tests or len(source) < len(paths)
+        patch = b""
+        for i in range(0, len(source), PATHSPEC_CHUNK):
+            code, out_b, err = r.run_bytes(["git", "show", "--no-renames", "--binary", "--format=", c, "--",
+                                            *[f":(literal){p}" for p in source[i:i + PATHSPEC_CHUNK]]])
+            if code:
+                raise ContractError(f"`git show {c[:7]}` failed: {err.decode(errors='replace').strip()}")
+            patch += out_b
+        if patch.strip():
+            patches.append(patch)
+    return tests, patches
 
 
 def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, str, str]], name: str):
@@ -84,33 +98,35 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
     r = ctx.r
     units = []
     for m, first, second in merges:
-        tests, patch = ticket_patch(ctx, base_ref, m, first, second)
-        units.append((m, r.run(["git", "log", "-1", "--format=%s", m]).strip(), tests, patch))
-    mixed = [u for u in units if u[2] and u[3].strip()]
+        tests, patches = ticket_patch(ctx, base_ref, first, second)
+        units.append((m, r.run(["git", "log", "-1", "--format=%s", m]).strip(), tests, patches))
+    mixed = [u for u in units if u[2] and u[3]]
     if not mixed:
         return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
-    proved_tails = []
+    proved, shown = 0, []
     with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
         on_tip, _ = run_verify_in(r, wt, verify)
         if on_tip:
             return 1, f"Revert check: n/a (verify fails on the head: exit {on_tip})", []
-        for m, subject, _, patch in mixed:
+        for m, subject, _, patches in mixed:
             where = f" (merge {m[:7]}: {subject})"
             r.run(["git", "-C", str(wt), "reset", "--hard", "-q", tip])
             r.run(["git", "-C", str(wt), "clean", "-fdq"])
-            code, _, _ = r.run_result(["git", "-C", str(wt), "apply", "-R", "--binary", "--whitespace=nowarn", "-"], input=patch)
-            if code:
-                return 1, ("Revert check: n/a (verify can't run with the change reverted: the ticket's changes "
-                           f"don't reverse cleanly at the tip){where}"), []
+            for patch in patches:
+                code, _, _ = r.run_bytes(["git", "-C", str(wt), "apply", "-R", "--binary", "--whitespace=nowarn", "-"], input=patch)
+                if code:
+                    return 1, ("Revert check: n/a (verify can't run with the change reverted: the ticket's changes "
+                               f"don't reverse cleanly at the tip){where}"), []
             code, out = run_verify_in(r, wt, verify)
             tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
             if code in CANT_RUN:
                 return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}", tail
             if code == 0:
                 return 1, f"Revert check: FAILED: verify passes with the change reverted{where}", []
-            proved_tails.append(tail)
-    return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {len(proved_tails)} proved, "
-               f"{len(units) - len(proved_tails)} n/a)", proved_tails[-1])
+            proved += 1
+            shown += [f"merge {m[:7]}: {subject}:", *tail]
+    return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {proved} proved, "
+               f"{len(units) - proved} n/a)", shown)
 
 
 def aggregate_merges(r, base_ref: str, oid: str) -> list[tuple[str, str, str]]:
@@ -119,7 +135,7 @@ def aggregate_merges(r, base_ref: str, oid: str) -> list[tuple[str, str, str]]:
     merge only brings the base in (its second parent is already in `base_ref`)."""
     since = r.run(["git", "merge-base", base_ref, oid]).strip()
     rows = [l.split() for l in r.run(["git", "rev-list", "--first-parent", "--parents", f"{since}..{oid}"]).splitlines()]
-    if not rows or any(len(row) != 3 for row in rows):
+    if any(len(row) != 3 for row in rows):
         return []
     merges = []
     for m, first, second in reversed(rows):
