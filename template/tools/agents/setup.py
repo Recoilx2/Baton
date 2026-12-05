@@ -106,6 +106,12 @@ def main_checkout(root: Path) -> Path:
     return common.parent if common and common.name == ".git" else root
 
 
+def worktree_folder(root: Path) -> Path:
+    """Where this project's worktrees live: <workspace>/.worktrees/<repo>, next to the main checkout."""
+    main = main_checkout(root)
+    return main.parent / ".worktrees" / main.name
+
+
 def project_top(proj: Path) -> Path:
     """proj, which must be the top level of a git repo (the main checkout or a linked worktree)."""
     proj = Path(proj).resolve()
@@ -338,8 +344,7 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True, created: dict | No
             rep.fail("env files (.env) not in .gitignore")
     else:
         rep.ok("env files are gitignored")
-    main = main_checkout(root)
-    wt = main.parent / ".worktrees" / main.name
+    wt = worktree_folder(root)
     if not wt.exists():
         if fix:
             wt.mkdir(parents=True, exist_ok=True)
@@ -482,9 +487,18 @@ def opencode_allows_any(rules: list[dict], action: str) -> bool:
     return allowed
 
 
+def opencode_relay_sessions(root: Path) -> bool:
+    """Can `relay.py` start an OpenCode session that works in a worktree: the implementer's harness is OpenCode, or
+    it isn't recorded (an opencode.json is all there is to go on)? Another recorded harness has no use for the rule."""
+    impl = (roles_config(root).get("implementer") or {})
+    harness = str(impl.get("harness") or "") if isinstance(impl, dict) else ""
+    return not harness or harness.lower().replace(" ", "") == "opencode"
+
+
 def check_opencode_permissions(root: Path, rep: Report):
-    """OpenCode projects deny by default: the first permission rule is the `*`/`*` deny, and `execute` (Code Mode)
-    and `automation*` are never allowed."""
+    """OpenCode projects deny by default: the first permission rule is the `*`/`*` deny, `execute` (Code Mode)
+    and `automation*` are never allowed, and the worktree folder is allowed as an external directory (a relay
+    implementer starts in the main checkout and works in a worktree outside it)."""
     f = root / "opencode.json"
     if not f.exists():
         return
@@ -494,13 +508,22 @@ def check_opencode_permissions(root: Path, rep: Report):
         return
     rules = [p for p in perms if isinstance(p, dict)] if isinstance(perms, list) else []
     first = rules[0] if rules else {}
-    if (first.get("action"), first.get("resource"), first.get("effect")) != ("*", "*", "deny"):
+    first_is_deny = (first.get("action"), first.get("resource"), first.get("effect")) == ("*", "*", "deny")
+    if not first_is_deny:
         rep.warn('opencode.json "permissions" must start with {"action": "*", "resource": "*", "effect": "deny"}, then '
                  "allow only what the roles need, in a setup PR (harnesses/opencode.md, Permission allowlist)")
     for tool in ("execute", "automation"):
         if opencode_allows_any(rules, tool):
             rep.warn(f'opencode.json "permissions" allow `{tool}` (Code Mode reaches tools the list never sees): '
                      "remove that rule in a setup PR (harnesses/opencode.md, Permission allowlist)")
+    if first_is_deny and opencode_relay_sessions(root):
+        wt = worktree_folder(root)
+        if any(opencode_effect(rules, p, "", "external_directory") != "allow" for p in (str(wt), f"{wt}/Baton-probe")):
+            rep.warn(f"opencode.json \"permissions\" don't allow the worktree folder, so a relay-launched implementer "
+                     f"(it starts in the main checkout and makes its worktree after `claim`) can't use its worktree: add "
+                     f'{{"action": "external_directory", "resource": "{wt}", "effect": "allow"}} and '
+                     f'{{"action": "external_directory", "resource": "{wt}/**", "effect": "allow"}} '
+                     "after the deny in a setup PR (harnesses/opencode.md, Worktrees)")
 
 
 HOOKS = "tools/agents/hooks"
@@ -1255,12 +1278,20 @@ def smoke_prompt(root: Path, harness: str, sig: str, workdir: Path, verify: str,
             "to GitHub, and do only these steps in order.\n" + "\n".join(steps) + "\nThen stop.")
 
 
-def smoke_extras(root: Path, harness: str, output: str, verify_tail: str, verify: str) -> dict[str, tuple[str, str]]:
-    """Check every enabled extra, even if it was already installed: its binary or tool call, its project-scope
-    config, and (RTK) that the verify command's evidence is unfiltered."""
+def smoke_chosen(root: Path, role: str) -> dict:
+    """The enabled extras that apply to `role` (project.json extras: name -> roles); an extra with no role list
+    applies to every role."""
+    return {name: roles for name, roles in chosen_extras(root).items()
+            if not isinstance(roles, list) or not roles or role in roles}
+
+
+def smoke_extras(root: Path, harness: str, output: str, verify_tail: str, verify: str,
+                 role: str = "implementer") -> dict[str, tuple[str, str]]:
+    """Check each enabled extra that applies to `role`, even if it was already installed: its binary or tool
+    call, its project-scope config, and (RTK) that the verify command's evidence is unfiltered."""
     res: dict[str, tuple[str, str]] = {}
     servers = None
-    for name, roles in chosen_extras(root).items():
+    for name in smoke_chosen(root, role):
         spec = EXTRAS.get(name)
         if not spec:
             res[f"extra {name}"] = ("fail", "unknown extra")
@@ -1363,7 +1394,7 @@ def cmd_smoke(a) -> int:
     workdir = root / ".work" / "smoke" / re.sub(r"\W+", "-", harness.lower())
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
-    extras = [n for n in chosen_extras(root) if n in EXTRAS]
+    extras = [n for n in smoke_chosen(root, role_name or "implementer") if n in EXTRAS]
     plain_tail = ""
     if "RTK" in extras and verify:
         _, plain = run(["sh", "-c", verify], cwd=root)
@@ -1451,7 +1482,7 @@ def cmd_smoke(a) -> int:
             results["exit code meaning"] = ("skip", f"not judged: {e}")
     results["log location"] = (("ok" if log.exists() and log.stat().st_size else "fail"),
                                f"stdout and stderr are captured in {log.relative_to(root)}")
-    results.update(smoke_extras(root, harness, out, plain_tail, verify))
+    results.update(smoke_extras(root, harness, out, plain_tail, verify, role_name or "implementer"))
     rep = Report()
     for name, (status, detail) in results.items():
         {"ok": rep.ok, "skip": rep.warn}.get(status, rep.fail)(f"{name}: {detail}")
@@ -2410,7 +2441,7 @@ def cmd_uninstall(a) -> int:
         except OSError:
             if (root / d).is_dir():
                 kept.append((d + "/", "not empty (it holds files that aren't Baton's)"))
-    wt = main.parent / ".worktrees" / main.name
+    wt = worktree_folder(root)
     if wt.is_dir():
         try:
             wt.rmdir()

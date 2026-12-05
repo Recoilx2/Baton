@@ -115,7 +115,9 @@ Change permission files only to record the roles' allowlist and setup's ask rule
    and `git` shims both resolve to it.
 7. **Allowlist:** which commands a session may run. Allowlist them narrowly;
    never blanket auto-approve. For OpenCode, start with the `*` deny-all, then
-   allow what the roles need, plus setup's own `ask` rules
+   allow what the roles need, plus setup's own `ask` rules and the worktree folder as an
+   `external_directory` allow (`<folder>` and `<folder>/**`; `check` warns without it, since a
+   relay implementer works in a worktree outside the checkout)
    (`harnesses/opencode.md`, Permission allowlist). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
    tools/agents/setup.py check`, `git`, the verify command, `gh`;
@@ -157,7 +159,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
 `setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else `existing`) says which path this is. Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` (with another credential helper, the same permission on its token) and stop; don't run it yourself.
 
 - Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
-  each headless role and a reviewer on another harness; it must pass. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
+  each headless role and a reviewer on another harness; it must pass. Each run checks only the extras enabled for that role. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
 - Apply the labels with `python3 tools/agents/setup.py check --fix`. When `setup_mode` is `new`,
   first commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).
