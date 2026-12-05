@@ -64,8 +64,11 @@ Ask everything at once, each question with a recommended answer:
    strong model for orchestrator and reviewer, and a capable coding model at
    high effort for the implementer. Put the reviewer on a different model from the
    implementer, a different family where available. `default` is fine where
-   effort is unknown. The owner can change roles, models and effort later in
-   `docs/agents/project.json`; say so.
+   effort is unknown. One reviewer, `roles.reviewer`: a
+   sub-agent on the orchestrator's harness, else one headless run there per
+   review (`relay.py review`; needs a `harness_commands` entry and a passing
+   reviewer smoke, step 6). Say which. The owner can change roles, models and
+   effort later in `docs/agents/project.json`; say so.
 5. **Extras:** which of RTK, Serena, Context7, DeepWiki and Playwright, for which
    roles? Recommend none unless they ask. For an existing project (`setup_mode`
    existing), ask whether agents must run or test with any other tool, engine,
@@ -111,7 +114,8 @@ Change permission files only to record the roles' allowlist and setup's ask rule
 6. **Guard:** how `tools/agents/guard` goes first on PATH; prove its `gh`
    and `git` shims both resolve to it.
 7. **Allowlist:** which commands a session may run. Allowlist them narrowly;
-   never blanket auto-approve. For OpenCode, include setup's own `ask` rules
+   never blanket auto-approve. For OpenCode, start with the `*` deny-all, then
+   allow what the roles need, plus setup's own `ask` rules
    (`harnesses/opencode.md`, Permission allowlist). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
    tools/agents/setup.py check`, `git`, the verify command, `gh`;
@@ -127,7 +131,7 @@ Change permission files only to record the roles' allowlist and setup's ask rule
     the guard first on PATH and `AGENT_SIGNATURE=orchestrator`. This is the line
     the report ends with.
 
-For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are done, but mark them `[pending smoke]`: step 6 proves them by that role's smoke OK lines (`guard on path`, `git guard on path`, `guarded write refused`, `git write refused`, `allowlist allows ticket.py`, `allowlist refuses outside commands`, `signature set`). Prove by hand what smoke doesn't run: the rest of the allowlist, logs (fact 9), a sub-agent's signature, and fact 10.
+For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are done, but mark them `[pending smoke]`: step 6 proves them by that role's smoke OK lines (`guard on path`, `git guard on path`, `guarded write refused`, `git write refused`, `allowlist allows ticket.py`, `allowlist refuses outside commands`, `signature set`; OpenCode also `unlisted tool refused`, `agent loaded`). Prove by hand what smoke doesn't run: the rest of the allowlist, logs (fact 9), a sub-agent's signature, and fact 10.
 
 ## 5. Record the results
 
@@ -142,7 +146,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
   no sub-agent definition files, say so in `project.md`, give model and effort
   in each sub-agent brief, and leave `agent_file` unset. Baton's files, agent files included, stay tracked when the project ignores their folder: `check --fix` writes the exceptions.
 - `harness_commands[<Harness>]`: the headless command from step 4, with
-  `{prompt}` and `{model_args}` as separate words and a narrow allowlist.
+  `{prompt}` and `{model_args}` as separate words (and `{role}` for OpenCode's `--agent {role}`) and a narrow allowlist.
 - `docs/agents/project.md`: one Harness locations line per harness (rules,
   hooks, logs, guard on PATH, signature), and one `Model proof` line per role
   quoting the evidence. Add the verify command and `notify_command` (empty
@@ -153,7 +157,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
 `setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else `existing`) says which path this is. Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` (with another credential helper, the same permission on its token) and stop; don't run it yourself.
 
 - Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
-  each headless role; it must pass. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
+  each headless role and a reviewer on another harness; it must pass. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
 - Apply the labels with `python3 tools/agents/setup.py check --fix`. When `setup_mode` is `new`,
   first commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).

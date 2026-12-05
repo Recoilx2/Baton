@@ -82,3 +82,22 @@ subprocess.run(["git", "init", "-q", "--bare", _EMPTY], check=True, capture_outp
 os.environ["GIT_CONFIG_COUNT"] = "1"
 os.environ["GIT_CONFIG_KEY_0"] = f"url.{_EMPTY}.insteadOf"
 os.environ["GIT_CONFIG_VALUE_0"] = "https://github.com/o/demo.git"
+
+
+# No test, and no process a test starts, may reach the real GitHub: `gh auth status` checks its token against
+# api.github.com and spends the account's API quota. A stub `gh` goes first on PATH for the whole process (children
+# inherit it). It answers `auth status` as "not logged in" and refuses anything else; a test that wants a working
+# `gh` puts its own fake in front of this one.
+STUB_GH_DIR = os.path.join(ROOT, "stub-gh-bin")
+STUB_GH = os.path.join(STUB_GH_DIR, "gh")
+os.makedirs(STUB_GH_DIR)
+with open(STUB_GH, "w") as _f:
+    _f.write('#!/bin/sh\n'
+             'if [ "$1" = "auth" ] && [ "$2" = "status" ]; then\n'
+             '  echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2\n'
+             '  exit 1\n'
+             'fi\n'
+             'echo "baton tests: the real gh is not available here (stub gh got: $*); put a fake gh first on PATH" >&2\n'
+             'exit 1\n')
+os.chmod(STUB_GH, 0o755)
+os.environ["PATH"] = STUB_GH_DIR + os.pathsep + os.environ.get("PATH", "")

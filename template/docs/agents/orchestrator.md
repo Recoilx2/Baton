@@ -24,8 +24,12 @@ You're in charge of the process. You don't write product code unless
 
 ## Every review
 
-Every PR that needs an `Approved` is reviewed by a fresh reviewer sub-agent, in
-single-session mode and in two-harness mode alike. Never review in your own
+Every PR that needs an `Approved` is reviewed by a fresh reviewer, in
+single-session mode and in two-harness mode alike: the one in `roles.reviewer`
+(`project.json`; the owner can change it later). On your own harness, launch it
+as a sub-agent. On another harness, launch one headless run there: `python3 tools/agents/relay.py review --brief <file>` (the same
+`harness_commands` and guard as an implementer session; its log goes to
+`.work/relay/reviewer#1/`, never read in normal running). Never review in your own
 context: you briefed the work, so you can't be the fresh check. A batch run's
 ticket PRs are the exception: the implementer merges them unreviewed, and the
 batch PR is the one reviewed. The
