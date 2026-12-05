@@ -159,7 +159,7 @@ allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` an
   Activate per project once at setup (Serena project activation and onboarding). Serena's
   optional SessionStart hook needs a hook, so it is unavailable where hooks are managed-only; the session-start line replaces it.
 - In Serena's `claude-code` context there is no `get_current_config` tool (the one `setup.py`'s smoke names); the smoke model picked `list_memories`, which was refused because it was not in `--allowedTools`. If Serena is enabled for a Claude Code role, allowlist the tool the smoke will call [verified: smoke test, 2026-12-03].
-- smoke's `extra Serena binary` check and its per-role extras limitation are described in `harnesses/opencode.md` (Serena); they apply here too, so a reviewer smoke on Claude Code is run with only the reviewer's extras enabled [verified: smoke test, 2026-12-03; still so in `smoke_extras` after 7.10].
+- smoke's `extra Serena binary` check is described in `harnesses/opencode.md` (Serena) and applies here too; since 7.11 smoke checks only the extras that apply to the role it smokes, so a reviewer smoke on Claude Code skips an extra enabled only for the implementer [verified: smoke test, 2026-12-03; fixed in 7.11].
 
 ### Context7
 - what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].

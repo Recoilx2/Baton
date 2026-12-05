@@ -657,9 +657,9 @@ class CiWorkflow(SmokeBase):
 
 
 class SmokeExtras(SmokeBase):
-    def enable(self, *names):
+    def enable(self, *names, roles=None):
         for n in names:
-            r = self.py("extras", "enable", n)
+            r = self.py("extras", "enable", n, *(["--roles", roles] if roles else []))
             self.assertEqual(r.returncode, 0, r.stderr)
 
     def mcp(self, *servers, harness="claude"):
@@ -680,7 +680,8 @@ class SmokeExtras(SmokeBase):
             self.assertEqual(self.level(r, name + ":"), "OK", name)
 
     def test_prompt_asks_for_a_tool_call_per_mcp_extra_only(self):
-        self.enable("Serena", "RTK", "DeepWiki")
+        self.enable("Serena", "RTK")
+        self.enable("DeepWiki", roles="implementer")      # DeepWiki is the orchestrator's by default; smoke runs as the implementer
         self.smoke()
         prompt = (self.proj / ".work/smoke/fake/prompt.md").read_text()
         self.assertIn("Call one Serena tool", prompt)
@@ -695,7 +696,7 @@ class SmokeExtras(SmokeBase):
         self.assertEqual(self.level(r, "extra Serena tool call:"), "FAIL")
 
     def test_extra_with_no_answer_at_all(self):
-        self.enable("DeepWiki")
+        self.enable("DeepWiki", roles="implementer")
         self.set_config(harness_commands={"Fake": [sys.executable, str(self.harness), "{prompt}"]})
         # remove the tool-call step from what the fake sees by making it a dud for extras only
         r = self.smoke(mode="extrafail")
