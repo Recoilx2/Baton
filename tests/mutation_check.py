@@ -326,7 +326,7 @@ MUTATIONS = [
     ("children_of counts numbers inside a title", TL + "model.py", r're.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)', r're.findall(r"#(\d+)", section)'),
     ("new accepts a parent its body doesn't name", TL + "tickets.py", "    if a.parent is not None and not a.label and parent_of(body) != a.parent:", "    if False:"),
     ("restart forgets Reports on closed specs", TL + "nextjob.py", "    reports += [c[\"createdAt\"] for i in closed_specs", "    reports += [c[\"createdAt\"] for i in []"),
-    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.10", "Contract-Version: 7.9"),
+    ("contract version not bumped", "template/docs/agents/contract.md", "Contract-Version: 7.11", "Contract-Version: 7.10"),
     ("stale hours come back", P, '"job_limit": "2h",', '"job_limit": "2h",\n  "stale_claim_hours": 24,'),
     # contract 5.1: sync migrates project.json, deterministic ticket.py smoke check, .serena/ ignored
     ("sync adds no missing keys", S, "        if k not in cfg:\n            cfg[k] = v", "        if False:\n            cfg[k] = v"),
@@ -753,7 +753,7 @@ MUTATIONS += [
     ("7.7 check never looks at which Baton files are gitignored", S, "    check_tracked(root, rep, man, a.fix)\n", ""),
     ("7.7 a re-including gitignore match counts as ignored", S, 'if not pat.startswith("!"):', "if True:"),
     ("7.7 __pycache__ isn't among the ignore lines", S, '                "__pycache__": "Python bytecode (baton)",\n', ""),
-    ("7.7 the worktree folder is made from the linked worktree", S, '    main = main_checkout(root)\n    wt = main.parent / ".worktrees" / main.name', '    wt = root.parent / ".worktrees" / root.name'),
+    ("7.7 the worktree folder is made from the linked worktree", S, '    main = main_checkout(root)\n    return main.parent / ".worktrees" / main.name', '    return root.parent / ".worktrees" / root.name'),
     ("7.7 --project is ignored", S, "    if project:\n        return project_top(Path(project))\n", ""),
     ("7.7 the verify command sits outside run: |", S, "ci_indent(verify, 10)", "ci_indent(verify, 8)"),
     ("7.7 a pre-indented setup step keeps its indentation", S, "shift = lead                                  # the whole step was indented: remove that", "shift = 0"),
@@ -1051,7 +1051,7 @@ MUTATIONS += [
     ("7.10 smoke never tries an unlisted tool", S, "    if opencode:          # a tool that is not on the allow list", "    if False:          # a tool that is not on the allow list"),
     ("7.10 smoke takes any first line as the loaded agent", S, "        loaded = re.match(rf\"> {re.escape(role_name or 'implementer')} ·\", first) is not None", "        loaded = True"),
     ("7.10 smoke checks the implementer's agent for every role", S, "rf\"> {re.escape(role_name or 'implementer')} ·\"", "rf\"> {re.escape('implementer')} ·\""),
-    ("7.10 permissions check ignores the first rule", S, 'if (first.get("action"), first.get("resource"), first.get("effect")) != ("*", "*", "deny"):', "if False:"),
+    ("7.10 permissions check ignores the first rule", S, "    if not first_is_deny:", "    if False:"),
     ("7.10 permissions check lets execute through", S, '    for tool in ("execute", "automation"):', '    for tool in ("automation",):'),
     ("7.10 permissions check lets automation through", S, '    for tool in ("execute", "automation"):', '    for tool in ("execute",):'),
     ("7.10 permissions check is never run", S, "    check_opencode_permissions(root, rep)\n", ""),
@@ -1116,6 +1116,33 @@ MUTATIONS += [
     ("7.10 review needs no brief file", R, "    if not brief.is_file():", "    if False:"),
     ("7.10 a non-dict orchestrator role crashes review", R, '    if isinstance(orch, dict) and harness.lower()', '    if harness.lower()'),
     ("7.10 review needs no reviewer harness", R, '    if not harness:\n        raise Refused("no reviewer harness', '    if False:\n        raise Refused("no reviewer harness'),
+]
+
+
+MUTATIONS += [
+    ("7.11 check never asks for the worktree allow", S, "    if first_is_deny and opencode_relay_sessions(root):", "    if False:"),
+    ("7.11 the worktree allow is asked of a list that isn't deny-first", S, "    if first_is_deny and opencode_relay_sessions(root):", "    if opencode_relay_sessions(root):"),
+    ("7.11 the worktree allow is asked of any project", S, "    if first_is_deny and opencode_relay_sessions(root):", "    if first_is_deny:"),
+    ("7.11 the worktree allow is judged on the folder only", S, '(str(wt), f"{wt}/Baton-probe")', "(str(wt),)"),
+    ("7.11 the worktree allow is judged on its contents only", S, '(str(wt), f"{wt}/Baton-probe")', '(f"{wt}/Baton-probe",)'),
+    ("7.11 an ask for the worktree folder counts as an allow", S, '"", "external_directory") != "allow"', '"", "external_directory") == "deny"'),
+    ("7.11 the worktree allow is read from the shell rules", S, 'opencode_effect(rules, p, "", "external_directory")', 'opencode_effect(rules, p, "")'),
+    ("7.11 the worktree warning names the folder twice", S, """f'{{"action": "external_directory", "resource": "{wt}/**", "effect": "allow"}} '""", """f'{{"action": "external_directory", "resource": "{wt}", "effect": "allow"}} '"""),
+    ("7.11 the worktree warning doesn't point at the profile", S, 'after the deny in a setup PR (harnesses/opencode.md, Worktrees)")', 'after the deny in a setup PR")'),
+    ("7.11 an implementer on another harness is asked for the worktree allow", S, 'return not harness or harness.lower().replace(" ", "") == "opencode"', "return True"),
+    ("7.11 an unrecorded implementer harness is not asked for the worktree allow", S, 'return not harness or harness.lower().replace(" ", "") == "opencode"', 'return harness.lower().replace(" ", "") == "opencode"'),
+    ("7.11 a spaced harness name isn't OpenCode", S, 'return not harness or harness.lower().replace(" ", "") == "opencode"', 'return not harness or harness.lower() == "opencode"'),
+    ("7.11 the profile doesn't say check warns on the worktree allow", "harnesses/opencode.md", "or when the list doesn't allow the worktree folder and `<worktree folder>/**` as external directories", "and nothing else"),
+    ("7.11 the setup skill doesn't ask for the worktree allow", "skills/bt-setup/SKILL.md", "and the worktree folder as an\n   `external_directory` allow", "and nothing else"),
+    ("7.11 smoke checks every enabled extra for every role", S, "if not isinstance(roles, list) or not roles or role in roles}", "if True}"),
+    ("7.11 smoke skips an extra with no role list", S, "if not isinstance(roles, list) or not roles or role in roles}", "if not isinstance(roles, list) or role in roles}"),
+    ("7.11 smoke skips an extra whose roles aren't a list", S, "if not isinstance(roles, list) or not roles or role in roles}", "if not roles or role in roles}"),
+    ("7.11 smoke prompts for every enabled extra", S, 'extras = [n for n in smoke_chosen(root, role_name or "implementer") if n in EXTRAS]', "extras = [n for n in chosen_extras(root) if n in EXTRAS]"),
+    ("7.11 smoke judges every enabled extra", S, "    for name in smoke_chosen(root, role):", "    for name in chosen_extras(root):"),
+    ("7.11 smoke judges the implementer's extras for any role", S, 'plain_tail, verify, role_name or "implementer"))', "plain_tail, verify))"),
+    ("7.11 a smoke with no role judges only the extras with no role list", S, 'extras = [n for n in smoke_chosen(root, role_name or "implementer")', "extras = [n for n in smoke_chosen(root, role_name)"),
+    ("7.11 the profile still calls per-role extras a limitation", "harnesses/opencode.md", "- Fixed in 7.11: smoke checks only the extras", "- Known limitation, still true after 7.10: smoke checks only the extras"),
+    ("7.11 the Claude Code profile still points at the extras limitation", "harnesses/claude-code.md", "check is described in `harnesses/opencode.md` (Serena) and applies here too; since 7.11", "check and its per-role extras limitation are described in `harnesses/opencode.md` (Serena); since 7.11"),
 ]
 
 
