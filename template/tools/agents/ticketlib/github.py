@@ -33,6 +33,12 @@ class Runner:
                            capture_output=True, input=input, env=env)
         return r.returncode, r.stdout, r.stderr
 
+    def run_bytes(self, args: list[str], input: bytes | None = None) -> tuple[int, bytes, bytes]:
+        """Like `run_result`, but bytes in and out, for patches whose text isn't UTF-8."""
+        env = {**os.environ, "TICKET_CONTRACT_CALL": "1"}
+        r = subprocess.run(args, cwd=self.cwd, capture_output=True, input=input, env=env)
+        return r.returncode, r.stdout, r.stderr
+
     def run(self, args: list[str], write: bool = False, check: bool = True,
             input: str | None = None, env_extra: dict[str, str] | None = None) -> str:
         if write and self.dry_run:

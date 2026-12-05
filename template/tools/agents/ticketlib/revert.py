@@ -42,12 +42,113 @@ def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int
     """(exit code, the `Revert check:` line, the last lines of verify's output after the revert): does the
     project's verify fail on `head_ref` with every changed non-test file put back as it is where it branched
     from `base_ref`? Git and verify only; no GitHub. Verify must pass on the head first, and a command that
-    can't run proves nothing."""
-    verify = (ctx.project.get("verify_command") or "").strip()
-    if not verify:
+    can't run proves nothing. An aggregate branch (its first-parent chain from the fork is merge commits only,
+    one per ticket PR) is checked on its tip, once per merged ticket: that ticket's own non-test changes are
+    reversed there, every test stays as at the tip, and verify must fail. Any other branch is judged on its
+    whole diff."""
+    if not (ctx.project.get("verify_command") or "").strip():
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
     r = ctx.r
     oid = r.run(["git", "rev-parse", "--verify", f"{head_ref}^{{commit}}"]).strip()
+    merges = aggregate_merges(r, base_ref, oid)
+    if not merges:
+        return revert_check_unit(ctx, base_ref, oid, name)
+    return revert_check_tickets(ctx, base_ref, oid, expand_merges(r, merges), name)
+
+
+def expand_merges(r, merges: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """A merge whose second parent is itself an aggregate relative to its first parent (a batch merged into a
+    spec in one merge) stands for its own ticket merges, recursively."""
+    out = []
+    for m, first, second in merges:
+        inner = aggregate_merges(r, first, second)
+        out.extend(expand_merges(r, inner) if inner else [(m, first, second)])
+    return out
+
+
+PATHSPEC_CHUNK = 200        # paths per git command, so a huge commit can't overflow the argument list
+
+
+def ticket_patch(ctx, base_ref: str, first: str, second: str) -> tuple[bool, list[bytes]]:
+    """(has test files, reverse-ready patches of the ticket's non-test changes, newest commit first): built from
+    the ticket's own non-merge commits that `base_ref` doesn't have, one `git show` each, so what a base merged
+    into the ticket changed is never counted as the ticket's. Renames are shown as a delete and an add."""
+    r = ctx.r
+    commits = r.run(["git", "log", "--no-merges", "--format=%H", f"{first}..{second}", "--not", base_ref]).split()
+    tests, patches = False, []
+    for c in commits:
+        out = r.run(["git", "diff-tree", "--root", "--no-commit-id", "--no-renames", "-r", "--name-only", "-z", c])
+        paths = [p for p in out.split("\0") if p]
+        source = [p for p in paths if not is_test_file(p, ctx.project)]
+        tests = tests or len(source) < len(paths)
+        patch = b""
+        for i in range(0, len(source), PATHSPEC_CHUNK):
+            code, out_b, err = r.run_bytes(["git", "show", "--no-renames", "--binary", "--format=", c, "--",
+                                            *[f":(literal){p}" for p in source[i:i + PATHSPEC_CHUNK]]])
+            if code:
+                raise ContractError(f"`git show {c[:7]}` failed: {err.decode(errors='replace').strip()}")
+            patch += out_b
+        if patch.strip():
+            patches.append(patch)
+    return tests, patches
+
+
+def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, str, str]], name: str):
+    verify = (ctx.project.get("verify_command") or "").strip()
+    r = ctx.r
+    units = []
+    for m, first, second in merges:
+        tests, patches = ticket_patch(ctx, base_ref, first, second)
+        units.append((m, r.run(["git", "log", "-1", "--format=%s", m]).strip(), tests, patches))
+    mixed = [u for u in units if u[2] and u[3]]
+    if not mixed:
+        return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
+    proved, shown = 0, []
+    with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
+        on_tip, _ = run_verify_in(r, wt, verify)
+        if on_tip:
+            return 1, f"Revert check: n/a (verify fails on the head: exit {on_tip})", []
+        for m, subject, _, patches in mixed:
+            where = f" (merge {m[:7]}: {subject})"
+            r.run(["git", "-C", str(wt), "reset", "--hard", "-q", tip])
+            r.run(["git", "-C", str(wt), "clean", "-fdq"])
+            for patch in patches:
+                code, _, _ = r.run_bytes(["git", "-C", str(wt), "apply", "-R", "--binary", "--whitespace=nowarn", "-"], input=patch)
+                if code:
+                    return 1, ("Revert check: n/a (verify can't run with the change reverted: the ticket's changes "
+                               f"don't reverse cleanly at the tip){where}"), []
+            code, out = run_verify_in(r, wt, verify)
+            tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
+            if code in CANT_RUN:
+                return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}", tail
+            if code == 0:
+                return 1, f"Revert check: FAILED: verify passes with the change reverted{where}", []
+            proved += 1
+            shown += [f"merge {m[:7]}: {subject}:", *tail]
+    return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {proved} proved, "
+               f"{len(units) - proved} n/a)", shown)
+
+
+def aggregate_merges(r, base_ref: str, oid: str) -> list[tuple[str, str, str]]:
+    """(merge, first parent, second parent) for each ticket merge on the first-parent chain from the fork to
+    `oid`, oldest first; empty when that chain holds any commit that isn't a two-parent merge, or when every
+    merge only brings the base in (its second parent is already in `base_ref`)."""
+    since = r.run(["git", "merge-base", base_ref, oid]).strip()
+    rows = [l.split() for l in r.run(["git", "rev-list", "--first-parent", "--parents", f"{since}..{oid}"]).splitlines()]
+    if any(len(row) != 3 for row in rows):
+        return []
+    merges = []
+    for m, first, second in reversed(rows):
+        if r.run_result(["git", "merge-base", "--is-ancestor", second, base_ref])[0] == 0:
+            continue
+        merges.append((m, first, second))
+    return merges
+
+
+def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str, list[str]]:
+    """One unit's revert check: `oid` against where it branched from `base_ref`."""
+    verify = (ctx.project.get("verify_command") or "").strip()
+    r = ctx.r
     fork = r.run(["git", "merge-base", base_ref, oid]).strip()
     raw = r.run(["git", "diff", "--name-status", "--no-renames", "-z", fork, oid]).split("\0")
     changed = [(raw[i][:1], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
