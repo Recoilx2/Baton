@@ -203,7 +203,9 @@ class Permissions(unittest.TestCase):
 
     def test_a_deny_first_list_is_quiet(self):
         allow = [{"action": a, "resource": "*", "effect": "allow"} for a in ("read", "edit", "write", "glob", "grep", "skill")]
-        self.assertEqual(self.check([self.DENY] + allow + [{"action": "context7_*", "resource": "*", "effect": "allow"}]), [])
+        # 7.11: and the worktree folder, which a relay implementer needs (the check derives it from the project's own path)
+        wt = [{"action": "external_directory", "resource": r, "effect": "allow"} for r in ("*/.worktrees/*", "*/.worktrees/*/**")]
+        self.assertEqual(self.check([self.DENY] + allow + wt + [{"action": "context7_*", "resource": "*", "effect": "allow"}]), [])
 
     def test_a_list_that_does_not_start_with_the_deny_warns(self):
         for rules in ([{"action": "shell", "resource": "*", "effect": "deny"}], [{"action": "read", "resource": "*", "effect": "allow"}, self.DENY], []):
@@ -236,7 +238,8 @@ class Permissions(unittest.TestCase):
         self.assertTrue(any("allow `automation`" in m for m in msgs), msgs)
 
     def test_a_narrow_allow_cancelled_by_a_later_deny_is_fine(self):
-        self.assertEqual(self.check([self.DENY, {"action": "execute", "resource": "ls *", "effect": "allow"},
+        self.assertEqual(self.check([self.DENY, {"action": "external_directory", "resource": "*", "effect": "allow"},
+                                     {"action": "execute", "resource": "ls *", "effect": "allow"},
                                      {"action": "execute", "resource": "*", "effect": "deny"}]), [])
 
     def test_the_deny_all_already_denies_serena(self):
@@ -554,7 +557,7 @@ class DocsSayIt(unittest.TestCase):
 
     def test_the_contract_states_the_rule_and_the_version(self):
         text = self.doc("docs/agents/contract.md")
-        self.assertIn("Contract-Version: 7.10", text)
+        self.assertIn("Contract-Version: 7.11", text)
         self.assertIn("One reviewer is recorded in `roles.reviewer`", text)
         self.assertIn("a headless run on `roles.reviewer`'s harness", text)
 

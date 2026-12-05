@@ -104,6 +104,35 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **OpenCode check wants the worktree allow; smoke checks only the role's
+  extras (2026-12-05, contract 7.11).** MINOR. Two fixes found after 7.10
+  shipped.
+  - *Worktree allow.* `relay.py` starts every implementer session in the main
+    checkout, and the implementer makes its worktree after `claim` under
+    `<workspace>/.worktrees/<repo>`, so under 7.10's deny-first list that
+    folder is an external directory: without an `external_directory` allow for
+    it and `<folder>/**`, a relay implementer can't use its worktree
+    (harnesses/opencode.md, Worktrees), yet `check` stayed quiet. It now warns,
+    naming the two rules with the real folder path, when the list starts with
+    the `*`/`*` deny and the last matching `external_directory` rule for the
+    folder, or for a path inside it, isn't `allow` (same glob semantics as the
+    shell rules, via `opencode_effect`), so a later deny cancels an earlier
+    allow. A list that isn't deny-first gets only the deny-first warning, and a
+    project whose recorded implementer harness isn't OpenCode isn't judged
+    (no recorded harness counts as OpenCode, since an opencode.json is all
+    there is to go on). The folder comes from one function, `worktree_folder`,
+    which `check`, the folder creation and `uninstall` now share. A warning,
+    not a failure: the deny-first warning is one too, and a project may
+    launch its implementers by hand in the worktree, where no rule is needed.
+  - *Smoke and extras.* `smoke --role` checked every enabled extra, ignoring
+    the roles recorded in `project.json` `extras` (`extras enable --roles`,
+    default per extra). Since 7.10 `check` fails a reviewer harness with no
+    passing reviewer smoke line, so an implementer-only extra (Serena on
+    OpenCode) made the reviewer's smoke fail and blocked `check`. Smoke now
+    checks, prompts for and records only the extras whose role list holds the
+    smoked role (`smoke_chosen`); an extra with no role list applies to every
+    role, and a run with no `--role` is the implementer's, as in 7.10. The
+    recorded line's "passed" list therefore names only those extras.
 - **Reviewer on its own harness, OpenCode deny-by-default and smoke fixes
   (2026-12-04, contract 7.10).** MINOR; the owner's brief was "we aren't making
   big changes, Baton works, we're just smoothing out errors", so each item
