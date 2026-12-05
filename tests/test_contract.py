@@ -25,6 +25,13 @@ MASTER = Path(__file__).resolve().parents[1]
 TPL = MASTER / "template"
 
 
+def template_files(root: Path = TPL):
+    """Every file the template ships: the walk the scanning tests share. Python's bytecode caches (`__pycache__`,
+    `.pyc`) are written by running the tests and are never part of the template, so they are skipped."""
+    return [p for p in sorted(root.rglob("*"))
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".pyo")]
+
+
 def load(name, path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_file_location(name, path, loader=loader)
@@ -1024,7 +1031,7 @@ class LlmCentricDocs(unittest.TestCase):
 
     def test_orchestrator_reviews_in_a_fresh_context_in_both_modes(self):
         text = self.doc("docs/agents/orchestrator.md")
-        for phrase in ("Every PR that needs an `Approved` is reviewed by a fresh reviewer sub-agent",
+        for phrase in ("Every PR that needs an `Approved` is reviewed by a fresh reviewer",
                        "the batch PR is the one reviewed",
                        "in single-session mode and in two-harness mode alike",
                        "Never review in your own context",
@@ -1045,7 +1052,7 @@ class LlmCentricDocs(unittest.TestCase):
 
     def test_review_uses_a_fresh_reviewer_and_approves_a_head(self):
         text = self.doc("docs/agents/steps/review.md")
-        for phrase in ("Use a fresh reviewer sub-agent every time",
+        for phrase in ("Use a fresh reviewer every time",
                        "in single-session mode and in two-harness mode",
                        "reads the diff and runs the product code on its own inputs",
                        "returns 200 words or fewer, with verify and the",
@@ -1141,11 +1148,11 @@ class LlmCentricDocs(unittest.TestCase):
                 "| Wait for verify | `job.py wait verify --max 9m`",
                 "the head has a passing verify receipt, or `merge` runs verify itself",
                 "no `Approved` needed in a batch",
-                "a fresh reviewer sub-agent's findings",
+                "a fresh reviewer's findings",
                 "(in a batch, the implementer merges its own PR)",
             ],
             "docs/agents/steps/review.md": [
-                "the orchestrator posts the verdict from a fresh reviewer sub-agent's findings",
+                "the orchestrator posts the verdict from a fresh reviewer's findings",
             ],
             "docs/agents/steps/ship.md": [
                 "run `bt-code-review` in a fresh reviewer sub-agent",
@@ -1657,18 +1664,15 @@ class Skills(unittest.TestCase):
 
     def test_no_skill_tool_wording_in_template(self):
         """Other CLIs load skills differently, so references give a path instead."""
-        for p in TPL.rglob("*"):
-            if p.is_file():
-                with self.subTest(file=str(p.relative_to(TPL))):
-                    self.assertNotIn("Skill tool", p.read_bytes().decode("utf-8", "ignore"))
+        for p in template_files():
+            with self.subTest(file=str(p.relative_to(TPL))):
+                self.assertNotIn("Skill tool", p.read_bytes().decode("utf-8", "ignore"))
 
     def test_named_bt_skills_all_have_folders(self):
         """A bt- skill named in the template is one the template ships."""
         names = {p.name for p in SKILLS.iterdir() if p.is_dir()}
         names.add("bt-setup")  # setup is installed from the master (skills/bt-setup), not shipped in the template
-        for p in TPL.rglob("*"):
-            if not p.is_file():
-                continue
+        for p in template_files():
             for name in re.findall(r"bt-[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
                                     p.read_bytes().decode("utf-8", "ignore")):
                 with self.subTest(file=str(p.relative_to(TPL)), skill=name):

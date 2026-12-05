@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_contract import LABELS, SIG_CC, SIG_OC, SLICE, TPL, load, ticket  # noqa: E402
+from test_contract import LABELS, SIG_CC, SIG_OC, SLICE, TPL, load, template_files, ticket  # noqa: E402
 from test_scenarios import PROJECT, Sim, handoff  # noqa: E402
 from fake_github import FakeGitHubRunner  # noqa: E402
 
@@ -1101,7 +1101,7 @@ class StaleClaims(Sim):
         self.oc("claim", "2")
         self.g.tick(24 * 60 * 30)
         self.assertEqual(self.audit(), [])
-        mentions = [str(p.relative_to(TPL.parent)) for p in [*TPL.rglob("*"), TPL.parent / "README.md"]
+        mentions = [str(p.relative_to(TPL.parent)) for p in [*template_files(), TPL.parent / "README.md"]
                     if p.is_file() and p.suffix in {".py", ".md", ".json", ""} and "stale_claim_hours" in p.read_text(errors="ignore")
                     and p.name != "setup.py"]       # setup.py's RETIRED_KEYS names it so sync can remove it
         self.assertEqual(mentions, [], "stale_claim_hours is gone from the template and README")

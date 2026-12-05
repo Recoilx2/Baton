@@ -657,7 +657,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
     def downgrade_to_76(self):
         """Make the installed project look like a finished 7.6 one."""
         c = self.proj / "docs/agents/contract.md"
-        c.write_text(c.read_text().replace("Contract-Version: 7.9", "Contract-Version: 7.6"))
+        c.write_text(c.read_text().replace("Contract-Version: 7.10", "Contract-Version: 7.6"))
         mp = self.proj / "docs/agents/.contract-manifest.json"
         man = json.loads(mp.read_text())
         man["contract_version"] = "7.6"
@@ -676,8 +676,8 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         self.downgrade_to_76()
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.project_json()["setup_complete"], "7.9")
-        self.assertEqual(r.stdout.count('project.json: setup_complete = "7.9"'), 1)
+        self.assertEqual(self.project_json()["setup_complete"], "7.10")
+        self.assertEqual(r.stdout.count('project.json: setup_complete = "7.10"'), 1)
 
     def test_the_marker_survives_sync_re_running_itself_with_its_new_copy(self):
         self.install()
@@ -687,7 +687,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("re-running sync with the new copy", r.stdout)
-        self.assertEqual(self.project_json()["setup_complete"], "7.9")
+        self.assertEqual(self.project_json()["setup_complete"], "7.10")
 
     def test_sync_never_marks_an_install_still_being_set_up(self):
         self.install()                                  # killed after install, before the setup PR: the marker is null
@@ -952,9 +952,9 @@ class Progress(unittest.TestCase):
         self.assertNotIn("run `python3 tools/agents/setup.py progress`", flat, "an older project has no progress command")
 
     def test_the_three_repeat_claims_hold_in_code(self):
-        # smoke replaces its harness's line; small-fixes does nothing when the spec is recorded; the template carries the marker
+        # smoke replaces its harness and role's line; small-fixes does nothing when the spec is recorded; the template carries the marker
         src = (TPL / "tools/agents/setup.py").read_text()
-        self.assertIn('not l.startswith(f"- {harness} ")', src)
+        self.assertIn('if l.startswith("- ") and l not in old]', src)
         batch = (TPL / "tools/agents/ticketlib/batch.py").read_text()
         self.assertIn("nothing to do.", batch)
         self.assertIsNone(json.loads((TPL / "docs/agents/project.json").read_text())["setup_complete"])
@@ -964,8 +964,8 @@ class Progress(unittest.TestCase):
         (tmp / "docs/agents").mkdir(parents=True)
         (tmp / "docs/agents/project.json").write_text(json.dumps({"verify_command": "x"}))
         lines = setup.mark_finished(tmp, MASTER)
-        self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.9")
-        self.assertEqual(lines, ['  project.json: setup_complete = "7.9"'])
+        self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.10")
+        self.assertEqual(lines, ['  project.json: setup_complete = "7.10"'])
         (tmp / "docs/agents/project.json").write_text(json.dumps({"setup_complete": "7.6"}))
         self.assertEqual(setup.mark_finished(tmp, MASTER), [])
         self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.6")
