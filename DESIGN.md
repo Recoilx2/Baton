@@ -104,6 +104,69 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Reviewer on its own harness, OpenCode deny-by-default and smoke fixes
+  (2026-12-04, contract 7.10).** MINOR; the owner's brief was "we aren't making
+  big changes, Baton works, we're just smoothing out errors", so each item
+  reuses an existing path.
+  - *Reviewer.* The docs said every review is a sub-agent of the orchestrator,
+    yet setup asked for a reviewer harness and smoke and check accepted one on
+    another harness that nothing ever launched. One reviewer is now recorded in
+    `roles.reviewer`. On the orchestrator's harness it is a sub-agent, as
+    before; on another it is one headless run, `relay.py review --brief <file>`,
+    built the same way as an implementer session (`harness_commands`,
+    `{model_args}`, the guard first on PATH, the log under `.work/relay/`),
+    fresh each time and started by the orchestrator, which reads the findings
+    file, never the log. `setup.py check` fails when that harness has no
+    `harness_commands` entry or no passing reviewer smoke line.
+    `bt-code-review`'s inline mode is unchanged.
+  - *OpenCode permissions.* The list now opens with `*`/`*` deny and allows
+    only what the roles need (probed on OpenCode 2.4.4: the last matching rule
+    wins, a denied tool leaves the model's tool list, MCP tools are
+    `<server>_<tool>`, Code Mode is `execute`/`automation*`, and a leading
+    deny-all also removes the default `/tmp` external-directory allow, so it is
+    allowed again). `execute` is never allowed; `check` warns on a list that
+    doesn't start with the deny or that allows `execute` or `automation*`, for
+    any resource, unless a later `*` deny cancels it.
+    Serena needs no deny of its own once the deny-all is there, so that check
+    reads the effective rule. Smoke proves an unlisted tool is refused by a
+    `webfetch` of a local server that must never be hit. Known gap, recorded
+    and not fixed: `opencode_worktree_remove` stays callable under the
+    deny-all.
+  - *Smoke.* The signature is `<role>#smoke`. Results are one line per harness
+    and role (`- OpenCode reviewer verified ...`); an older one-per-harness
+    line counts as the implementer's and is replaced by the implementer's next
+    run, never duplicated. A headless OpenCode run takes `--agent {role}` so
+    `.opencode/agents/<role>.md` loads; smoke reads the run's first line
+    (`> <role> · <model>`), and the full `check` warns on an OpenCode
+    `harness_commands` entry with no `--agent`.
+  - *Extras and check.* `extras enable Context7` writes the server entry and
+    the `context7_*` allow rule into `opencode.json` of a project that uses
+    OpenCode, each only if absent; the key stays a `{env:CONTEXT7_API_KEY}`
+    reference, added once the key exists. The key check also asks a login shell
+    (non-empty test only) and says "set", "set in a login shell but not in this
+    session" or "not set". The full `check` warns when AGENTS.md isn't Baton's
+    (an existing project keeps its own until the migration cleanup ticket
+    lands). `check --quick`, the session-start hook whose output joins every
+    agent's context, does not warn, since a session can't act on it and the
+    warning showed as "Setup check: WARN ..." every start; it prints one plain
+    line instead (`[agents] Note: AGENTS.md is still the project's own file;
+    where it differs, follow docs/agents/contract.md and the bt-work skill.`),
+    which is no setup problem, so "Setup check: all OK." stands.
+  - *Review lock.* `relay.py review` takes the identity's pid lock for the run
+    and releases it in a `finally`, as `start` does, because two reviews as the
+    same identity (`reviewer#1`) shared one sequence-number space and could
+    overwrite each other's prompt and log. A second one is refused (exit 2); a
+    different identity (`reviewer#2`) runs beside it. `start` signs as an
+    implementer and `review` as a reviewer, so they never hold one identity.
+  - *Tests can't hang.* A broken harness command left a `test_relay` test that
+    waited with no bound, so the suite (or a mutant) stalled until a timeout;
+    its waits are now bounded and a broken relay fails the test in seconds.
+    Cause: the SIGINT test's helper thread polled for a file only the child
+    writes, and the test joined it with no timeout; the SIGTERM test's thread
+    was a non-daemon, so it could also block the interpreter's exit. Both now
+    poll against a deadline (`RelayBase.wait_for`), run as daemon threads and
+    are joined with a timeout; the SIGINT test also asserts both interrupts
+    were sent.
 - **Revert check per merged ticket (2026-12-04, contract 7.9).** MINOR. Issue
   #63: on an aggregate branch (`spec/*` or `batch/*`, ticket PRs merged with
   `--merge`) the whole-diff check reverted every non-test file and kept every

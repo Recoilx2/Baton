@@ -9,13 +9,13 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook | Always | 330 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook (a third note while AGENTS.md is the project's own) | Always | 330 |
 | `bt-work` (the router skill) | Starting any work | 607 |
-| One step file | At that step | 201–839 each (12 files) |
+| One step file | At that step | 201–891 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 963 |
-| `contract.md` | Looking up a GitHub rule | 2,995 |
-| `DESIGN.md` | Never | 20,084 |
+| `orchestrator.md` | Orchestrator only | 1,014 |
+| `contract.md` | Looking up a GitHub rule | 3,038 |
+| `DESIGN.md` | Never | 20,777 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't have to
 read them; the scripts refuse the wrong move and say what to do instead.
@@ -51,18 +51,20 @@ Project-specific rules never go in the template. They go in that project's
 
 Five layers, each catching what the one before can't.
 
-| Layer | What it answers | Where | Status (2026-11-16) |
+| Layer | What it answers | Where | Status (2026-12-04) |
 |---|---|---|---|
 | 1. Loop inventory | Are all the loops there, and do they connect? | `loops.json`, `tests/test_loops.py` | Built |
 | 2. Simulations | Do the loops work end to end? | `tests/fake_github.py`, `tests/test_scenarios.py` | Built |
 | 3. Contract audit | What actually happens on GitHub? | `ticket.py audit [--timeline]` | Built |
-| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 65 entries and changed 2 (contract version, the revert-check presence check); all 67 were run with `--only` on the release head, each caught. 7.4 added 25 entries and changed 2 (contract version, a skill refusal-rule line); all 27 were run with `--only` on the release head, each caught. 7.5 added 5 entries and changed 1 (contract version); all 6 were run with `--only` on the release head, each caught. 7.6 added 7 entries and changed 1 (contract version); all 8 were run with `--only` on the release head, each caught. 7.7 added 154 entries and changed 4 (contract version, the bt-work Extras-line target, the implementer-may-set target, the small-fixes branch target); the 158 were run with `--only` on the release head, each caught, and any timeout was rerun alone and caught. 7.8 added 60 entries and changed 2 (contract version, the finer-form target); the 55 were run with `-j 2 --only "7.8"`, and the 5 new ones with the changed target were run alone, each caught. A later 7.8 review added 16 entries for the CI manifest rule, the shared last-line helper and the restored text, dropped 4 whose targets were gone (the CI before/restore pair and two stale text targets), and changed 4 (CI recording, the last-line helper, the skill's next-step line and planning's tools pointer); the 20 new or changed ones were run with `-j 2 --only "<name>"`, each caught. A second 7.8 fix added 1 entry (the recorded-`after` exception) and changed 3 (the two `ci --write` targets and planning's tools pointer); the 4 new or changed ones were run with `--only "<name>"`, each caught. 7.9 added 25 entries and changed 2 (contract version, the 7.3 `exit 127` target); the 25 new ones were run with `--only "7.9"` and the two changed ones alone on the release head, each caught. |
+| Mutation check | Do the tests catch broken rules? | `python3 tests/mutation_check.py` | Full run on 7.1 (2026-11-23): 450 of 450 caught; the 25 entries whose files changed after that run were rerun on the release head and caught. 7.2 added 19 entries and changed 1 (contract version); all 20 were run with `--only` on the release head, each caught. 7.3 added 65 entries and changed 2 (contract version, the revert-check presence check); all 67 were run with `--only` on the release head, each caught. 7.4 added 25 entries and changed 2 (contract version, a skill refusal-rule line); all 27 were run with `--only` on the release head, each caught. 7.5 added 5 entries and changed 1 (contract version); all 6 were run with `--only` on the release head, each caught. 7.6 added 7 entries and changed 1 (contract version); all 8 were run with `--only` on the release head, each caught. 7.7 added 154 entries and changed 4 (contract version, the bt-work Extras-line target, the implementer-may-set target, the small-fixes branch target); the 158 were run with `--only` on the release head, each caught, and any timeout was rerun alone and caught. 7.8 added 60 entries and changed 2 (contract version, the finer-form target); the 55 were run with `-j 2 --only "7.8"`, and the 5 new ones with the changed target were run alone, each caught. A later 7.8 review added 16 entries for the CI manifest rule, the shared last-line helper and the restored text, dropped 4 whose targets were gone (the CI before/restore pair and two stale text targets), and changed 4 (CI recording, the last-line helper, the skill's next-step line and planning's tools pointer); the 20 new or changed ones were run with `-j 2 --only "<name>"`, each caught. A second 7.8 fix added 1 entry (the recorded-`after` exception) and changed 3 (the two `ci --write` targets and planning's tools pointer); the 4 new or changed ones were run with `--only "<name>"`, each caught. 7.9 added 25 entries and changed 2 (contract version, the 7.3 `exit 127` target); the 25 new ones were run with `--only "7.9"` and the two changed ones alone on the release head, each caught. 7.10 added 79 entries and changed 9 (contract version, the FAILED-smoke-line, any-harness smoke-line and smoke-record targets, the prompt_file placeholder target, the Serena-deny, no-matching-rule and rule-action-glob targets, and the setup skill's smoke-lines target), counted against the final 7.9; the 79 new ones were run with `-j 3 --only "7.10"` and the 9 changed ones each alone on the release head, and each was caught. The first run of the 79 had one setup failure (a target text a refactor had moved: "7.10 the AGENTS.md check needs no file"); it was retargeted and rerun alone, and caught. Earlier runs had two survivors ("7.10 review needs no brief file" and "7.10 an older smoke line's note no longer names its role"); a test was added for each and both were caught. "prompt_file placeholder ignored" and "7.10 an older smoke line verifies nobody" used to time out, because a `test_relay` SIGINT test waited forever for a child that never started; its waits are now bounded, so both are caught by a failing test, not by the 15-minute limit (each rerun alone finished in about the suite's own five minutes). |
 | 4. Pilot | Do real agents follow it? | A throwaway private repo | Needs the owner's go-ahead |
 | 5. Ongoing | Is it still working? | Housekeeping runs the audit at session start and after each ship or batch | Starts with the first project |
 
 The mutation check runs its breaks in parallel (`-j N` / `--jobs N`, default
 CPU count minus one); the full run took about 2 hours on the test container (2026-11-17), so
 run it before a release, not on every change.
+
+The tests run with a stub `gh` first on `PATH` (`tests/_tmp.py`), so they and the processes they start never reach GitHub; `gh auth status` alone would spend API quota on every run. A test that needs a working `gh` puts its own fake in front of the stub.
 
 - **Layer 1** checks that every loop's doc exists and names its skills and
   commands. It also checks that every exit leads to a loop, the owner or an

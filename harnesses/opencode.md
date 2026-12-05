@@ -12,8 +12,10 @@ marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke -
 ## Headless command
 
 ```
-opencode run --standalone [--model <provider/model>] "{prompt}"
+opencode run --standalone --agent <role> [--model <provider/model>] "{prompt}"
 ```
+
+`opencode run --model …` alone runs the built-in build agent, so `.opencode/agents/<role>.md` never loads. `--agent <role>` loads that file, whether its `mode` is `subagent`, `primary` or `all`; the run's first output line is `> <role> · <model>` [verified: probe on OpenCode 2.4.4, 2026-12-04]. `setup.py smoke` reads that first line and reports `agent loaded`, and the full `check` warns on a command with no `--agent`; `{role}` in `harness_commands` is replaced by the role being run (`implementer`, or `reviewer` for `relay.py review`).
 
 - `opencode run [flags] [message...]` runs one message and exits [verified: `opencode run --help`].
   Flags that matter: `--model provider/model#variant`, `--agent`, `--format default|json`,
@@ -31,7 +33,7 @@ opencode run --standalone [--model <provider/model>] "{prompt}"
 `harness_commands` entry:
 
 ```json
-"OpenCode": ["opencode", "run", "--standalone", "{prompt}"]
+"OpenCode": ["opencode", "run", "--standalone", "--agent", "{role}", "{model_args}", "{prompt}"]
 ```
 
 Sandbox machine note [re-checked 2026-11-21]: on this machine `/usr/local/bin/opencode` and `/usr/local/bin/opencode-bin` are symlinks to the same `opencode.exe`, so the wrapper no longer injects `--server`: both accept `--standalone`, and `opencode run --standalone` exits 0 [verified: `file /usr/local/bin/opencode*`, and a trivial `run --standalone` with each]. The earlier note that the wrapper adds `--server http://127.0.0.1:4096` no longer applies here; still record `/usr/local/bin/opencode-bin` in `harness_commands` for clarity. Without `--standalone` the background service may run the shell with no guard on PATH (previously it ran as user `syscode`, not the launcher, and the probe failed with `git`: "detected dubious ownership" so `setup.py` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
@@ -77,35 +79,72 @@ Permissions go in `opencode.json` `permissions`: a list of `{action, resource, e
 [verified: hy4-flash-free trial, 2026-11-21]. `--auto` approves whatever isn't explicitly denied
 [verified: hy4-flash-free trial, 2026-11-21]; that is a blanket mode, not for real work.
 
-Rules live in the project's `opencode.json`, an ordered `permissions` array, **the last matching
-rule wins**, so put the broad deny first, then the specific allows. `*` matches any characters
-(including `/`), a pattern ending in ` *` also matches the bare command, and compound commands
-are split and each part checked [verified: opencode.ai/docs/permissions, for V2: the older V1 names
-`permission`, `bash`, `task` differ]:
+Baton **denies by default**: the first rule denies every action, then only what the roles need is allowed.
+The list is an ordered `permissions` array, **the last matching rule wins**, so the deny-all goes first and
+the specific allows follow. `*` matches any characters (including `/`), a pattern ending in ` *` also
+matches the bare command, and compound commands are split and each part checked [verified:
+opencode.ai/docs/permissions, for V2: the older V1 names `permission`, `bash`, `task` differ]. A probe on
+OpenCode 2.4.4 (2026-12-04) established:
+
+- Action names: `*`, `read`, `edit`, `write`, `glob`, `grep`, `skill`, `shell`, `webfetch`, `websearch`,
+  `subagent`, `question`, `execute`, `external_directory`, `browser`.
+- MCP tools are `<server>_<tool>`, so `context7_*` is Context7's.
+- Code Mode namespaces are reached through `execute` and matched as `automation*`.
+- A denied tool is removed from the model's tool list, so the model can't call it at all.
+- A leading deny-all also wipes `/etc/opencode`'s default `external_directory` allow for `/tmp`, so
+  `/tmp` and `/tmp/**` are allowed again below, and the project's worktree folder with them.
 
 ```jsonc
 {
   "permissions": [
-    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "*", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    { "action": "write", "resource": "*", "effect": "allow" },
+    { "action": "glob", "resource": "*", "effect": "allow" },
+    { "action": "grep", "resource": "*", "effect": "allow" },
+    { "action": "skill", "resource": "*", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask" },
     { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
     { "action": "shell", "resource": "gh *", "effect": "allow" },
-    { "action": "shell", "resource": "<verify command> *", "effect": "allow" }
+    { "action": "shell", "resource": "<verify command> *", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/**", "effect": "allow" },
+    { "action": "external_directory", "resource": "<worktree folder>", "effect": "allow" },
+    { "action": "external_directory", "resource": "<worktree folder>/**", "effect": "allow" },
+    // only when Context7 is on:
+    { "action": "context7_*", "resource": "*", "effect": "allow" }
   ]
 }
 ```
 
-The first rule matters for headless: "if no rule matches, OpenCode asks" [verified: same page]. With the deny first, a `touch` outside the allowlist was refused at once ("Permission denied: shell") and the run carried on, exit 0, no hang; `ticket.py` and `setup.py check` ran under the allow rules [verified: smoke test 2026-11-16]. The two `ask` rules sit before the `setup.py check *` allow, so `check` stays allowed. Setup is attended: the owner approves these in the session, and a headless run refuses them. An `ask` rule works; `opencode run` without `--auto` rejects an ask ("This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action."); `--auto` approves an ask and a deny stays denied [verified: scratch test 2026-11-23].
-`git *` includes `git push`; the git hooks keep pushes off `main`. Whether `edit` and `read` need
-their own rules in headless mode is [unverified: the smoke test edits nothing]: add `{ "action": "edit", "resource": "*", "effect": "allow" }`
-if the smoke test shows edits refused. A `policies` entry set globally or by managed config overrides
-project config and can only block [verified: same page].
+This exact list was run on OpenCode 2.4.4 and works [verified: probe, 2026-12-04]. `context7_*` re-enables
+only Context7; `execute` and `automation*` stay absent. **Never allow `execute`** (Code Mode reaches
+tools the list doesn't name, Serena's among them): `setup.py check` warns when the first rule isn't the
+`*`/`*` deny, or when `execute` or `automation*` is allowed (for any resource, unless a later `*` deny cancels it). Serena's tools (`serena_*`) need no deny rule of
+their own now; the check fails only if a later rule allows them. `setup.py smoke` proves the list refuses
+what it doesn't name (`allowlist refuses outside commands`, and `unlisted tool refused`: a `webfetch` of a local
+server, which must never be reached).
+
+**Known OpenCode limitation:** OpenCode's built-in `opencode_worktree_remove` stays callable under the
+deny-all, and no rule tried blocks it [verified: probe on OpenCode 2.4.4, 2026-12-04]. Baton does not try to
+fix it; the guard and the git hooks don't see it, so a session could remove a worktree with it.
+
+The shell rules, in the probe's findings: with no allow for a command, a `touch` outside the allowlist was
+refused at once ("Permission denied: shell") and the run carried on, exit 0, no hang; `ticket.py` and
+`setup.py check` ran under the allow rules [verified: smoke test 2026-11-16]. The two `ask` rules sit before
+the `setup.py check *` allow, so `check` stays allowed. Setup is attended: the owner approves these in the
+session, and a headless run refuses them. An `ask` rule works; `opencode run` without `--auto` rejects an ask
+("This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without
+this action."); `--auto` approves an ask and a deny stays denied [verified: scratch test 2026-11-23].
+`git *` includes `git push`; the git hooks keep pushes off `main`. A `policies` entry set globally or by
+managed config overrides project config and can only block [verified: same page].
 
 `gh *` is allowed whole: the `gh` guard, first on PATH, decides which gh writes pass (the contract's raw
-writes; it refuses every other one), and reads are how agents see tickets and PRs. The broad deny alone blocks them. A `VAR=` prefix doesn't match it: under an `echo *` allow, `FOO=1 echo x` and `env FOO=1 echo x` were refused [verified: scratch test 2026-11-23], so `TICKET_CONTRACT_CALL=1 gh …` can't slip past the guard.
+writes; it refuses every other one), and reads are how agents see tickets and PRs. The deny-all alone blocks them. A `VAR=` prefix doesn't match it: under an `echo *` allow, `FOO=1 echo x` and `env FOO=1 echo x` were refused [verified: scratch test 2026-11-23], so `TICKET_CONTRACT_CALL=1 gh …` can't slip past the guard.
 On a shared account GraphQL can still refuse `gh pr create` with "API rate limit already exceeded"
 while REST has quota; `gh api repos/<owner>/<repo>/pulls --method POST -f title=… -f head=… -f base=…
 -F body=@file` creates the same PR and the guard permits it [verified: setup run, 2026-11-21].
@@ -120,7 +159,7 @@ sets `PWD` to the directory it runs the session in: `relay.py` and `setup.py smo
 
 ## Worktrees
 
-A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is OpenCode's project directory when launched there: with the project's `opencode.json` denying `external_directory` `*` (and its `/tmp` allow removed), a `run --standalone` in the worktree read a file, wrote `.work/probe.txt` and ran `ticket.py --help` with no refusal [verified: 2026-11-25]. A project that denies external directories needs no extra rule for Baton worktrees.
+A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is OpenCode's project directory when launched there: with the project's `opencode.json` denying `external_directory` `*` (and its `/tmp` allow removed), a `run --standalone` in the worktree read a file, wrote `.work/probe.txt` and ran `ticket.py --help` with no refusal [verified: 2026-11-25]. A project that denies external directories needs no extra rule for a session launched in a Baton worktree; the list above also allows the worktree folder, for a session launched elsewhere.
 
 ## Guard on PATH
 
@@ -183,7 +222,7 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
   sandbox setup re-run log]. The 6.4 single-session pilot ran 64 commands
   through Serena (its tools reached through code mode's `execute`) after the allowlist refused them
   [verified: pilot session log 2026-11-21]. The fix: `{"action": "serena_*", "resource": "*", "effect":
-  "deny"}` in the project's `opencode.json` `permissions`. It removes Serena's tools from the session,
+  "deny"}` in the project's `opencode.json` `permissions` (the deny-all above already covers it). It removes Serena's tools from the session,
   called directly or through `execute`, while DeepWiki and Context7 still work [verified: hy4 sessions
   in a scratch repo 2026-11-21, with and without the rule]. Denying `execute` alone does not: Serena
   stays callable as `serena_serena_repl`. `setup.py check` fails when the project allowlists the shell,
@@ -211,7 +250,7 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
   key in a user-level environment outside the repo; setup checks only that it is set.
 - session-start (orchestrator): "When a spec or research note names a library or API, check the current version's docs with Context7 before writing it down (bt-to-spec, bt-research)."
 - session-start (implementer): "Before calling a library API not already used the same way in this codebase, or when an error suggests the API changed or doesn't exist, look it up in Context7."
-- project-scope: `opencode.json` `mcp.servers.context7 = {"type": "remote", "url": "https://mcp.context7.com/mcp"}`; add `headers` only once the key exists.
+- project-scope: `opencode.json` `mcp.servers.context7 = {"type": "remote", "url": "https://mcp.context7.com/mcp"}`; add `headers` only once the key exists. `setup.py extras enable Context7` writes this entry (with `"headers": {"Authorization": "Bearer {env:CONTEXT7_API_KEY}"}` once the key is set, never its value) and the `context7_*` allow rule into the project's `opencode.json`, each only if it isn't there already. The key check also looks in a login shell (`bash -lc`, testing only that the variable is non-empty): "set", "set in a login shell but not in this session (restart the session)", or "not set".
 
 ### DeepWiki
 - what: questions about public repositories' docs; 3 tools, no key [unverified; from the design].

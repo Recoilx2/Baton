@@ -8,6 +8,7 @@ failure ladder, then a stuck handoff); the relay adds no judgement.
 
   relay.py start --as implementer#1 [--detach] [--once] [--max-jobs N] [--limit 8h]
   relay.py stop [--as <identity> | --all]     the current session finishes, then the relay exits
+  relay.py review --brief <file> [--as reviewer#1] [--limit 1h]   one headless reviewer run (below)
   relay.py status                             one line per relay
   relay.py log [--as <identity>] --tail N     capped tail (default 20, at most 100) of the newest session log
 
@@ -20,6 +21,10 @@ first on PATH. The child's stdout and stderr go ONLY to <seq>.log, never to this
 process, so an orchestrator that starts a relay never reads its output. Then check
 progress: a new signed comment by this identity, or a new commit on the ticket or
 batch branch, since the session started.
+
+`review` is for a reviewer on another harness than the orchestrator's (roles.reviewer): the same
+command, guard, environment and log as an implementer session, one fresh run per review; its findings
+go where the brief says, and the orchestrator reads them. Exit 0 when the run exits 0, 3 otherwise.
 
 Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refused
 (bad config, or this identity is already running: a pid lock); 3 halted for the
@@ -248,9 +253,10 @@ def command_template(ctx, harness: str, model_args: list[str] | None = None) -> 
     return words
 
 
-def smoke_line_needed(root: Path, harness: str):
-    if not project_setup.smoke_verified(root, harness):
-        raise Refused(f'no passing smoke test for {harness}: run `python3 tools/agents/setup.py smoke --harness "{harness}"` first')
+def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):
+    if not project_setup.smoke_verified(root, harness, role):
+        raise Refused(f'no passing smoke test for {harness}: run `python3 tools/agents/setup.py smoke --harness "{harness}" '
+                      f'--role {role}` first')
 
 
 def write_prompt(files: Files, sig: str, job_text: str, seq: str) -> Path:
@@ -554,6 +560,48 @@ def cmd_start(ctx, a) -> int:
         files.unlock()
 
 
+def cmd_review(ctx, a) -> int:
+    """One headless reviewer run on roles.reviewer's harness, from the brief the orchestrator wrote: the same
+    command, environment, guard and log as an implementer session. A reviewer on the orchestrator's harness is
+    a sub-agent instead, and is refused here."""
+    roles = ctx.project.get("roles") or {}
+    rev = roles.get("reviewer") or {}
+    harness = (rev.get("harness") or "").strip() if isinstance(rev, dict) else ""
+    if not harness:
+        raise Refused("no reviewer harness: set roles.reviewer in docs/agents/project.json (the setup session does this)")
+    orch = roles.get("orchestrator")
+    if isinstance(orch, dict) and harness.lower() == str(orch.get("harness") or "").lower():
+        raise Refused(f"the reviewer's harness ({harness}) is the orchestrator's: launch it as a sub-agent")
+    sig = (a.sig or "reviewer#1").strip()
+    if not re.fullmatch(r"reviewer(#[A-Za-z0-9_-]+)?", sig):
+        raise Refused("a review run signs as reviewer#<n>")
+    brief = Path(a.brief)
+    if not brief.is_file():
+        raise Refused(f"no brief file at {a.brief}")
+    margs = model_args_of(rev)
+    template = command_template(ctx, harness, margs)
+    smoke_line_needed(ctx.root, harness, "reviewer")
+    if not shutil.which(template[0], path=child_env(ctx.root, sig)["PATH"]):
+        raise Refused(f"'{template[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
+    files = Files(ctx.root, ticket.identity_of(sig))
+    if files.holder():
+        raise Refused(f"{files.ident} is already running (pid {files.holder()}); wait for it, or review as another identity (reviewer#2)")
+    files.lock()                                    # one run per identity: the sequence numbers are its own
+    try:
+        seq = files.next_seq()
+        prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
+        prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review as `docs/agents/steps/review.md` "
+                               "says (bt-code-review). Post nothing to GitHub and change no files except your findings file.\n\n"
+                               + brief.read_text())
+        argv = project_setup.build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
+        rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
+        rc = rl.run_child(argv, log)
+    finally:
+        files.unlock()
+    say(f"review run {seq} on {harness}: exit {rc}; log {files.rel(log)}")
+    return STOPPED if rc == 0 else HALTED
+
+
 def relay_files(root: Path) -> list[Path]:
     return sorted(job.state_dir(root, "relay", per_worktree=False).glob("*.state"))
 
@@ -635,6 +683,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", default=SESSION_LIMIT, help="safety timeout for one session (90s, 30m, 8h); default 8h")
     s = sub.add_parser("stop", help="ask a relay to exit after its current session")
     ident(s); s.add_argument("--all", action="store_true")
+    s = sub.add_parser("review", help="one headless reviewer run, when roles.reviewer is on another harness than the orchestrator's")
+    ident(s)
+    s.add_argument("--brief", required=True, help="file holding the review brief (the diff file, ticket or spec, base ref, findings path)")
+    s.add_argument("--limit", default="1h", help="safety timeout for the run (90s, 30m, 8h); default 1h")
     sub.add_parser("status", help="one line per relay")
     s = sub.add_parser("log", help=f"the last lines of the newest session log (at most {LOG_CAP})")
     ident(s); s.add_argument("--tail", type=int, default=LOG_DEFAULT)
@@ -652,6 +704,8 @@ def main(argv: list[str] | None = None, runner_factory=ticket.Runner) -> int:
         ctx = ticket.Ctx(root, runner_factory(root, False), a.sig or os.environ.get("AGENT_SIGNATURE"))
         if a.cmd == "stop":
             return cmd_stop(ctx, a)
+        if a.cmd == "review":
+            return cmd_review(ctx, a)
         return cmd_start(ctx, a)
     except (Refused, ticket.ContractError, job.JobError) as e:
         print(f"REFUSED: {job.clip(e, 300)}", file=sys.stderr)

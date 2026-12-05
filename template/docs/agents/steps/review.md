@@ -2,11 +2,15 @@
 
 1. `ticket.py review <pr> start`. It refuses if the other role is already
    reviewing, or if you opened the PR (except an integration or batch PR, where
-   the orchestrator posts the verdict from a fresh reviewer sub-agent's findings).
-2. **Use a fresh reviewer sub-agent every time**, in single-session mode and in
-   two-harness mode. The orchestrator never reviews in its own context: it
-   briefed the work, so it can't be the fresh check. Brief the reviewer (model
-   and effort as in `orchestrator.md`, Sub-agents) with:
+   the orchestrator posts the verdict from a fresh reviewer's findings).
+2. **Use a fresh reviewer every time**, the one in `project.json` `roles.reviewer`,
+   in single-session mode and in two-harness mode. If its harness is yours,
+   launch it as a sub-agent. Otherwise write the brief to a file and launch one
+   headless run: `python3 tools/agents/relay.py review --brief <file>` (exit 0
+   when it finishes; read the findings file, not the log). Either way you
+   control it and each review starts fresh. The orchestrator never reviews in
+   its own context: it briefed the work, so it can't be the fresh check. Brief the
+   reviewer (model and effort as in `orchestrator.md`, Sub-agents) with:
    - the diff file, the ticket(s) or spec, and the base ref by name;
    - a scratch worktree of the PR head, where the reviewer reads the diff and
      runs the product code on its own inputs — the implementer's probes alone
