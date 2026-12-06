@@ -104,6 +104,27 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Smoke finds the OpenCode agent header on any line of either stream
+  (2026-12-06, contract 7.13).** MINOR. One issue, #72 (Novel-Crafter-V2).
+  - *What 7.12 got wrong.* 7.12 fixed the one position #68's report showed (the
+    header as the first line of stderr) and read only each stream's first line.
+    #72's run log of OpenCode 2.4.5 had stderr empty and the header on stdout
+    line 4, after the model's text, and again before each tool step (five times,
+    every one naming `reviewer`). `agent loaded` failed on a working setup and
+    the project recorded `OpenCode reviewer FAILED`. Why the stream and position
+    differ was not established (pipe buffering, the model, or something else); a
+    third position would break a fixed-position rule again.
+  - *The rule.* Check OpenCode only, as before. Every line of both streams, with
+    colours and whitespace stripped, is read; a header is a line matching
+    `^> (\S+) · `. `agent loaded` passes when there is at least one header and
+    every header names the role being run. No header fails with the `--agent
+    {role}` advice and each stream's first line (60 characters), as in 7.12. A
+    header naming another agent fails and names it (it does not suggest that
+    `--agent` is missing). The leading `> ` keeps prose that mentions the role
+    from counting. `run.log` still holds both streams. harnesses/opencode.md says
+    the 2.4.5 behaviour is two issue reports, not a probe of ours.
+  - *Why every header, not any.* A header naming `build` beside one naming the
+    role means the run changed agent partway, which is not a clean load.
 - **Setup PRs get the aggregate rule; smoke reads each stream; three-dot scope
   diffs (2026-12-05, contract 7.12).** MINOR. Three issues from Iron-Fellowship's
   7.11 run.
@@ -112,7 +133,7 @@ Decisions made while building (2026-11-13):
     model's text as the first line, and failed `agent loaded` on a working
     setup (the project then recorded `OpenCode implementer FAILED`). It now
     passes when the first non-empty line of stdout or of stderr (colours
-    stripped) is the header, and on failure shows what each stream's first line
+    stripped) is the header (7.13 reads every line instead), and on failure shows what each stream's first line
     was, cut to 60 characters. `run.log` still holds both streams. The 2.4.5
     behaviour is the issue's report, not a probe of ours (harnesses/opencode.md
     says so).
@@ -201,7 +222,7 @@ Decisions made while building (2026-11-13):
     line counts as the implementer's and is replaced by the implementer's next
     run, never duplicated. A headless OpenCode run takes `--agent {role}` so
     `.opencode/agents/<role>.md` loads; smoke reads the run's first line
-    (`> <role> · <model>`; since 7.12, the first line of stdout or of stderr), and the full `check` warns on an OpenCode
+    (`> <role> · <model>`; since 7.13, any line of either stream), and the full `check` warns on an OpenCode
     `harness_commands` entry with no `--agent`.
   - *Extras and check.* `extras enable Context7` writes the server entry and
     the `context7_*` allow rule into `opencode.json` of a project that uses

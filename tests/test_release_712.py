@@ -1,5 +1,5 @@
-"""7.12: smoke reads each stream's first line (#68), the orchestrator may post the verdict on its own setup PR (#69),
-and scope diffs against the base use three dots (#70).
+"""7.12: smoke reads each stream (#68; 7.13 reads every line instead), the orchestrator may post the verdict on its own
+setup PR (#69), and scope diffs against the base use three dots (#70).
 
 The smoke tests run a fake OpenCode against a throwaway project, like test_release_710 (whose Base they reuse).
 """
@@ -20,9 +20,6 @@ STREAMS = '''    hdr = f"\\x1b[0m> {agent.group(1) if agent else 'build'} · fak
     if "stderr" in mode:        # OpenCode 2.4.5: the header on stderr, the model's text on stdout
         print("I'll start with the bt-work skill", flush=True)
         print(hdr, file=sys.stderr, flush=True)
-    elif "late" in mode:        # the header is there, but not first on either stream
-        print("I'll start with the bt-work skill", flush=True)
-        print(hdr, flush=True)
     elif "long" in mode:        # no header; a very long first line
         print("x" * 300, flush=True)
         print("y" * 300, file=sys.stderr, flush=True)
@@ -62,16 +59,11 @@ class SmokeStreams(Base):
         self.assertIn("stderr:", line)
         self.assertIn("--agent {role}", line)
 
-    def test_a_header_that_is_not_first_on_its_stream_fails(self):
-        r = self.smoke_oc("late")
-        self.assertEqual(self.level(r, "agent loaded:"), "FAIL", r.stdout)
-        self.assertIn("I'll start with the bt-work skill", r.stdout)
-
-    def test_the_failure_shows_the_first_line_of_each_stream_cut_short(self):
+    def test_a_header_naming_another_agent_fails_and_names_it(self):   # 7.12 showed stderr's first line; 7.13 names the agent
         r = self.smoke_oc("wrongrole", role="reviewer")
         self.assertEqual(self.level(r, "agent loaded:"), "FAIL", r.stdout)
         line = next(l for l in r.stdout.splitlines() if "agent loaded:" in l)
-        self.assertIn("stderr: '> implementer · fake-model'", line)
+        self.assertIn("a header names `implementer`, not `reviewer`", line)
 
     def test_the_header_must_name_the_role_being_run(self):
         r = self.smoke_oc("wrongrole", role="reviewer")
@@ -211,7 +203,7 @@ class DocsSayIt(unittest.TestCase):
         text = self.doc(TPL / "docs/agents/contract.md")
         self.assertIn("Setup and sync PRs (`setup/*` heads) the orchestrator opened: the same,", text)
         self.assertIn("A setup PR an implementer opened is reviewed by the other role.", text)
-        self.assertIn("Contract-Version: 7.12", text)
+        self.assertTrue(re.search(r"Contract-Version: 7\.(\d+)", text) and int(re.search(r"Contract-Version: 7\.(\d+)", text).group(1)) >= 12)
 
     def test_the_setup_skill_says_who_reviews_a_sync_pr(self):
         text = self.doc(MASTER / "skills/bt-setup/SKILL.md")
@@ -222,9 +214,7 @@ class DocsSayIt(unittest.TestCase):
 
     def test_the_profile_says_which_stream_holds_the_header_and_that_it_is_a_report(self):
         text = self.doc(MASTER / "harnesses/opencode.md")
-        self.assertIn("On 2.4.5 the header is on stderr", text)
-        self.assertIn("issue report #68 from Iron-Fellowship, 2026-12-05; not a probe we ran", text)
-        self.assertIn("`setup.py smoke` checks the first line of each stream", text)
+        self.assertIn("issue report #68 from Iron-Fellowship, 2026-12-05;", text)   # 7.13 widened the note: see test_release_713
 
     def test_no_text_still_says_smoke_reads_the_joined_first_line(self):
         for p in (MASTER / "harnesses/opencode.md", MASTER / "skills/bt-setup/SKILL.md", MASTER / "DESIGN.md"):
