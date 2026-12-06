@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs, is_aggregate,
-    keyword_comments, parse_signature, role_of,
+    ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs,
+    keyword_comments, orchestrator_may_post_own_verdict, parse_signature, role_of,
 )
 from .approval import pr_author_role
 from .github import read_file
@@ -22,12 +22,12 @@ def last_decided(ctx, refs: list[int]) -> str:
 
 
 def reviewer_allowed(ctx, pr: dict) -> bool:
-    """A different role reviews. The orchestrator may also review its own
-    PR when it only aggregates already-handled tickets (spec/* or batch/*)."""
+    """A different role reviews. The orchestrator may also post the verdict on its own PR when it only
+    aggregates already-handled tickets (spec/* or batch/*) or is a setup/* PR; a fresh reviewer still reviews."""
     me, author = ctx.role(), pr_author_role(pr)
     if author is None:
         raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role>')")
-    return author != me or (is_aggregate(pr["headRefName"]) and ctx.role() == "orchestrator")
+    return author != me or (orchestrator_may_post_own_verdict(pr["headRefName"], author) and me == "orchestrator")
 
 
 def plain_line(line: str) -> str:

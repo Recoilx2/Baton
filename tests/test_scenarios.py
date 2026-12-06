@@ -768,9 +768,7 @@ class SetupPRs(Sim):
         pr = self.open_setup()
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
             self.cc("merge", str(pr), "--owner-go-ahead", "ok")
-        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
-            self.approve(pr)                                     # the author's own role can't review it
-        self.approve(pr, sig=SIG_OC)                             # a fresh reviewer, the other role
+        self.approve(pr)                                         # 7.12: the orchestrator posts a fresh reviewer's verdict on its own setup PR
         with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
             self.cc("merge", str(pr))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
@@ -778,6 +776,30 @@ class SetupPRs(Sim):
         self.cc("merge", str(pr), "--owner-go-ahead", "land the sync")
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assertIn('Owner go-ahead: "land the sync"', self.last_output)
+
+    def test_the_other_role_may_still_review_it(self):
+        pr = self.open_setup()
+        self.approve(pr, sig=SIG_OC)
+        self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+        self.assert_clean()
+
+    def test_an_implementer_cannot_review_its_own_setup_pr(self):
+        self.g.commit("setup/profile")
+        pr = self.g.open_pr("Profile", "Fix.\n\n— " + (ticket.identity_of(SIG_OC) or SIG_OC), "setup/profile", "main")
+        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
+            self.approve(pr, sig=SIG_OC)
+        self.approve(pr)                                         # the orchestrator may review the implementer's
+        self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+        self.assert_clean()
+
+    def test_a_base_merge_keeps_the_orchestrators_own_verdict(self):
+        pr = self.open_setup()
+        self.approve(pr)
+        self.g.commit("main")                                    # main moved on
+        self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+        self.assertIn("Base merged by ticket.py", self.last_output)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_a_minor_sync_needs_no_go_ahead_but_a_major_one_does(self):
         pr = self.open_setup()

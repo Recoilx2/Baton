@@ -557,7 +557,7 @@ class DocsSayIt(unittest.TestCase):
 
     def test_the_contract_states_the_rule_and_the_version(self):
         text = self.doc("docs/agents/contract.md")
-        self.assertIn("Contract-Version: 7.11", text)
+        self.assertIn("Contract-Version: 7.12", text)
         self.assertIn("One reviewer is recorded in `roles.reviewer`", text)
         self.assertIn("a headless run on `roles.reviewer`'s harness", text)
 

@@ -30,6 +30,7 @@ Break the work into **tracer bullet** tickets.
 - A completed slice is demoable or verifiable on its own
 - Size each slice by the limits `lint` enforces (at most 8 acceptance criteria and 10 Touches entries), one seam and one verify command, **not by what fits a context window**
 - Any prefactoring should be done first
+- Write a "nothing else changed" acceptance check as `git diff <base>...HEAD` (three dots, from the merge base), so files the base brought in through a merge of the base don't count as the PR's changes
 
 </vertical-slice-rules>
 

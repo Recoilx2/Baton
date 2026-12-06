@@ -38,7 +38,7 @@ A section reviewer reads this file and nothing else from bt-code-review. There a
 **Checks:**
 
 - Requirements the spec asked for that are missing or partial.
-- Behaviour in the diff that wasn't asked for: scope creep (extra features, options or files). What a reasonable user would expect is a requirement; silence in the spec is not permission to skip it.
+- Behaviour in the diff that wasn't asked for: scope creep (extra features, options or files). Check a "nothing else changed" criterion with `git diff <base>...HEAD` (three dots, from the merge base), not two dots. What a reasonable user would expect is a requirement; silence in the spec is not permission to skip it.
 - Requirements that look implemented but look wrong.
 - New or changed dependencies the ticket doesn't call for.
 - Quote the spec line for each finding; for a reasonable-user expectation, quote the command and output that reproduces the failure. A finding with neither doesn't count.
@@ -53,7 +53,7 @@ A section reviewer reads this file and nothing else from bt-code-review. There a
 
 **Job:** Decide whether the change fits the codebase it landed in, and report only what you can locate.
 
-**Checks:** Inspect code outside the diff only to evaluate a concrete risk you can name.
+**Checks:** Inspect code outside the diff only to evaluate a concrete risk you can name. The diff is the three-dot one (`git diff <base>...HEAD`); a file the base brought in through a merge isn't the change.
 
 - **Reuse**: anything the change re-implements that already exists. Search by domain concept, not only by name, and record where you looked; cite the existing code (`file:line`).
 - **Drift**: where the change departs from an established pattern in the surrounding code (naming, error handling, structure, tests); cite a working example (`file:line`).

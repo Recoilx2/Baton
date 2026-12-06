@@ -1,8 +1,9 @@
 # Review (a fresh reviewer, every round, in both modes)
 
 1. `ticket.py review <pr> start`. It refuses if the other role is already
-   reviewing, or if you opened the PR (except an integration or batch PR, where
-   the orchestrator posts the verdict from a fresh reviewer's findings).
+   reviewing, or if you opened the PR (except an integration, batch or setup/sync
+   PR the orchestrator opened, where the orchestrator posts the verdict from a
+   fresh reviewer's findings).
 2. **Use a fresh reviewer every time**, the one in `project.json` `roles.reviewer`,
    in single-session mode and in two-harness mode. If its harness is yours,
    launch it as a sub-agent. Otherwise write the brief to a file and launch one
