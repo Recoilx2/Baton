@@ -2284,13 +2284,13 @@ class Setup(unittest.TestCase):
     def test_sync_never_changes_an_existing_value(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
-        cfg.update(job_limit="9h", review_rounds=7, extras={"RTK": True}, main_branch="trunk")
+        cfg.update(job_limit="9h", review_rounds=7, extras={"Playwright": ["implementer"]}, main_branch="trunk")
         del cfg["notify_command"]
         self.project_json().write_text(json.dumps(cfg))
         self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
         self.assertEqual((after["job_limit"], after["review_rounds"], after["extras"], after["main_branch"]),
-                         ("9h", 7, {"RTK": True}, "trunk"))
+                         ("9h", 7, {"Playwright": ["implementer"]}, "trunk"))
         self.assertIn("notify_command", after)
 
     def test_sync_twice_changes_nothing(self):
@@ -2319,7 +2319,7 @@ class Setup(unittest.TestCase):
     def test_tool_cache_folders_are_gitignored_by_install_check_fix_and_sync(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         gi = self.proj / ".gitignore"
-        for d in (".serena/", ".playwright-mcp/"):
+        for d in ("__pycache__/", ".playwright-mcp/"):
             self.assertIn(d, gi.read_text().splitlines())
             gi.write_text(gi.read_text().replace(d + "\n", ""))
             rep = setup.Report()
@@ -2413,8 +2413,8 @@ class Setup(unittest.TestCase):
 
     def test_master_commit_ignores_changes_outside_template(self):
         self.master_commit_in_fresh_repo()
-        (self.master / ".serena").mkdir()
-        (self.master / ".serena/cache").write_text("x")
+        (self.master / ".scratch").mkdir()
+        (self.master / ".scratch/cache").write_text("x")
         (self.master / "README.md").write_text("changed")
         self.assertNotIn("+local-changes", setup.master_commit(self.master))
 

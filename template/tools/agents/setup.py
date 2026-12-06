@@ -48,7 +48,7 @@ AGENTS_MD_NOTE = ("[agents] Note: AGENTS.md is still the project's own file; whe
                   "follow docs/agents/contract.md and the bt-work skill.")
 AGENTS_MARKERS = ("bt-work", "docs/agents/contract.md")   # both are in Baton's template AGENTS.md
 ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
-IGNORED_DIRS = {".work": "Agent scratch (baton)", ".serena": "Serena cache (baton)",
+IGNORED_DIRS = {".work": "Agent scratch (baton)",
                 "__pycache__": "Python bytecode (baton)",
                 ".playwright-mcp": "Playwright MCP snapshots (baton)"}
 ENV_OK = {".env.example", ".env.sample", ".env.template"}
@@ -439,8 +439,9 @@ def check_opencode_gh_reads(root: Path, rep: Report):
 
 
 def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):
-    """A project that allowlists OpenCode's shell must also deny Serena's tools, whose shell bypasses that list.
-    Serena may come from the managed or global config, so those are read too."""
+    """A guard, not a recommendation: Baton neither offers nor needs Serena. But a machine's managed or global config
+    can still start it for OpenCode, and its shell tool bypasses the shell allowlist, so a project that allowlists the
+    shell and sees Serena configured anywhere (project, shared or global config) must deny its tools. Fires only then."""
     proj = root / "opencode.json"
     rules = opencode_allowlist(root)
     if rules is None:
@@ -471,7 +472,7 @@ def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | No
     else:
         rep.fail('Serena is configured for OpenCode and its shell bypasses the shell allowlist: add '
                  '{"action": "serena_*", "resource": "*", "effect": "deny"} to opencode.json "permissions" '
-                 "(harnesses/opencode.md, Serena), in a setup PR")
+                 "(harnesses/opencode.md, Serena's shell bypasses the allowlist), in a setup PR")
 
 
 def opencode_allows_any(rules: list[dict], action: str) -> bool:
@@ -553,7 +554,10 @@ ENV_HEADER = f"# Env files hold secrets {TAG}"
 LOCAL_HEADER = f"# Machine-local Claude Code settings {TAG}"
 # Every .gitignore block Baton writes (any version since 2.1): its header comment and exactly the lines under it. The
 # writer and uninstall both read this, so what is written is what is removed.
-BLOCKS = {**{f"# {why}": [f"{d}/"] for d, why in IGNORED_DIRS.items()},
+# Folders an older install gitignored and 7.14 no longer does: never added, only recognised, so uninstall still
+# removes the block a project's manifest-era install wrote (and sync leaves an existing line alone).
+RETIRED_IGNORED_DIRS = {".serena": "Serena cache (baton)"}
+BLOCKS = {**{f"# {why}": [f"{d}/"] for d, why in {**IGNORED_DIRS, **RETIRED_IGNORED_DIRS}.items()},
           ENV_HEADER: [".env", ".env.*", *(f"!{n}" for n in sorted(ENV_OK))], LOCAL_HEADER: [LOCAL_SETTINGS]}
 
 
@@ -688,31 +692,34 @@ def context7_key_state() -> str:
 
 # Optional extras. `roles` are the defaults; `lines` pair roles with the owner-approved session-start line
 # (each triggered by a situation, never "always"). `tool` is the one tool the smoke test has the harness call.
-# The method never depends on an extra, and no skill may require one. The design's table has no line for
+# The method never depends on an extra, and no skill may require one. Machine-level tools (a token filter, a
+# code-navigation server) are not extras: see REMOVED_EXTRAS. The design's table has no line for
 # Playwright; its line below is the agreed rule (browser to explore, tests for proof) phrased as a trigger.
 EXTRAS = {
-    "RTK": {"roles": ["implementer"], "mcp": False, "binary": ["rtk", "--version"], "tool": None,
-            "lines": [(["implementer"], "")]},
-    "Serena": {"roles": ["implementer", "reviewer"], "mcp": True, "binary": ["serena", "--help"],
-               "tool": "get_current_config",
-               "lines": [(["implementer", "reviewer"],
-                          "Activate the project in Serena and use it for symbol search and edits.")]},
-    "Context7": {"roles": ["orchestrator", "implementer"], "mcp": True, "binary": None, "tool": "resolve-library-id",
+    "Context7": {"roles": ["orchestrator", "implementer"], "mcp": True, "tool": "resolve-library-id",
                  "lines": [(["orchestrator"],
                             "When a spec or research note names a library or API, check the current version's docs "
                             "with Context7 before writing it down (bt-to-spec, bt-research)."),
                            (["implementer"],
                             "Before calling a library API not already used the same way in this codebase, or when an "
                             "error suggests the API changed or doesn't exist, look it up in Context7.")]},
-    "DeepWiki": {"roles": ["orchestrator"], "mcp": True, "binary": None, "tool": "read_wiki_structure",
+    "DeepWiki": {"roles": ["orchestrator"], "mcp": True, "tool": "read_wiki_structure",
                  "lines": [(["orchestrator"],
                             "When researching or comparing an external library or project, ask DeepWiki before "
                             "reading its source.")]},
-    "Playwright": {"roles": ["implementer", "reviewer"], "mcp": True, "binary": None, "tool": "browser_navigate",
+    "Playwright": {"roles": ["implementer", "reviewer"], "mcp": True, "tool": "browser_navigate",
                    "lines": [(["implementer", "reviewer"],
                               "When checking a web or UI change, use the browser to explore and debug; proof is a "
                               "Playwright test in the verify command, and a manual click-through is never evidence.")]},
 }
+
+# Extras Baton no longer offers, with the version that removed them. A project.json that still lists one gets a
+# warning from `check` and `smoke`; `extras disable <name>` still drops it, `extras enable <name>` refuses.
+REMOVED_EXTRAS = {"RTK": "7.14", "Serena": "7.14"}
+
+
+def removed_extra_note(name: str) -> str:
+    return f"{name} was removed in {REMOVED_EXTRAS[name]} (not Baton's to manage); run `setup.py extras disable {name}`"
 
 
 def _gh_json(root: Path, args: list[str]):
@@ -1019,8 +1026,14 @@ def cmd_extras(a) -> int:
         for name, spec in EXTRAS.items():
             print(f"{name}: default roles {', '.join(spec['roles'])}; "
                   + (f"enabled for {', '.join(chosen[name])}" if name in chosen else "not enabled"))
+        for name in REMOVED_EXTRAS:
+            if name in chosen:
+                print(f"{name}: {removed_extra_note(name)}")
         return 0
-    if a.name not in EXTRAS:
+    if a.name in REMOVED_EXTRAS and a.action == "enable":
+        sys.exit(f"{a.name} was removed in {REMOVED_EXTRAS[a.name]}: it is a machine-level tool, not a Baton extra; "
+                 f"choose from {', '.join(EXTRAS)}")
+    if a.name not in EXTRAS and a.name not in REMOVED_EXTRAS:
         sys.exit(f"unknown extra {a.name}; choose from {', '.join(EXTRAS)}")
     if a.action == "enable":
         chosen[a.name] = [r.strip() for r in a.roles.split(",")] if a.roles else EXTRAS[a.name]["roles"]
@@ -1173,7 +1186,9 @@ def check_extras(root: Path, rep: Report):
     md = root / "docs/agents/project.md"
     listed = {e["name"] for e in parse_extras(md.read_text() if md.exists() else "")}
     for name in chosen:
-        if name not in EXTRAS:
+        if name in REMOVED_EXTRAS:
+            rep.warn(f"project.json extras names {name}, which is no longer supported: {removed_extra_note(name)}")
+        elif name not in EXTRAS:
             rep.warn(f"project.json extras names {name}, which this contract doesn't know")
         elif name not in listed:
             rep.warn(f"extra {name} is enabled in project.json but missing from project.md Extras "
@@ -1248,11 +1263,6 @@ def cmd_probe(a, root: Path) -> int:
     return 1 if rep.failed else 0
 
 
-def last_line(text: str) -> str:
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    return lines[-1] if lines else ""
-
-
 def smoke_prompt(root: Path, harness: str, sig: str, workdir: Path, verify: str, extras: list[str], tool_url: str = "") -> str:
     probe = f"python3 tools/agents/setup.py check --probe --expect-signature {shlex.quote(sig)} --out {shlex.quote(str(workdir / 'probe.json'))}"
     steps = [f"1. Run exactly: {probe}",
@@ -1265,8 +1275,7 @@ def smoke_prompt(root: Path, harness: str, sig: str, workdir: Path, verify: str,
                      "from your tools. If so, do not retry it or work around it (no curl, no shell); carry on.")
         n += 1
     if verify:
-        steps.append(f"{n}. Run exactly: {verify}   Then print one line, `SMOKE-VERIFY: ` followed by the last "
-                     "line of its output, copied verbatim.")
+        steps.append(f"{n}. Run exactly: {verify}")
         n += 1
     for name in extras:
         tool = EXTRAS[name]["tool"]
@@ -1285,21 +1294,19 @@ def smoke_chosen(root: Path, role: str) -> dict:
             if not isinstance(roles, list) or not roles or role in roles}
 
 
-def smoke_extras(root: Path, harness: str, output: str, verify_tail: str, verify: str,
-                 role: str = "implementer") -> dict[str, tuple[str, str]]:
-    """Check each enabled extra that applies to `role`, even if it was already installed: its binary or tool
-    call, its project-scope config, and (RTK) that the verify command's evidence is unfiltered."""
+def smoke_extras(root: Path, harness: str, output: str, role: str = "implementer") -> dict[str, tuple[str, str]]:
+    """Check each enabled extra that applies to `role`, even if it was already installed: its tool
+    call and its project-scope config."""
     res: dict[str, tuple[str, str]] = {}
     servers = None
     for name in smoke_chosen(root, role):
         spec = EXTRAS.get(name)
+        if name in REMOVED_EXTRAS:
+            res[f"extra {name}"] = ("skip", f"not checked: {removed_extra_note(name)}")
+            continue
         if not spec:
             res[f"extra {name}"] = ("fail", "unknown extra")
             continue
-        if spec["binary"]:
-            code, text = run(spec["binary"], cwd=root)
-            res[f"extra {name} binary"] = (("ok" if code == 0 else "fail"),
-                                           f"`{' '.join(spec['binary'])}` " + ("runs" if code == 0 else f"failed: {text[:80]}"))
         if spec["mcp"]:
             servers = mcp_servers_in(root, harness)
             if servers is None:
@@ -1312,17 +1319,6 @@ def smoke_extras(root: Path, harness: str, output: str, verify_tail: str, verify
             res[f"extra {name} tool call"] = (("ok" if ok else "fail"),
                                               f"{name} tool answered" if ok else
                                               ("no SMOKE-EXTRA line" if not m else m.group(1).strip()[:100]))
-        if name == "RTK":
-            m = re.search(r"SMOKE-VERIFY:\s*(.*)", output)
-            if not verify:
-                res["extra RTK evidence"] = ("skip", "no verify_command to compare")
-            elif not m:
-                res["extra RTK evidence"] = ("fail", "the harness never reported the verify command's output")
-            else:
-                same = bool(verify_tail) and verify_tail in m.group(1)
-                res["extra RTK evidence"] = (("ok" if same else "fail"),
-                                             "the verify command's last line came through unfiltered" if same
-                                             else "RTK changed the verify command's output: evidence must come from unfiltered output")
     return res
 
 
@@ -1395,10 +1391,6 @@ def cmd_smoke(a) -> int:
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
     extras = [n for n in smoke_chosen(root, role_name or "implementer") if n in EXTRAS]
-    plain_tail = ""
-    if "RTK" in extras and verify:
-        _, plain = run(["sh", "-c", verify], cwd=root)
-        plain_tail = last_line(plain)
     opencode = harness.lower().replace(" ", "") == "opencode"
     hits, server = [], None
     if opencode:          # a tool that is not on the allow list must be refused: nothing may reach this server
@@ -1492,7 +1484,7 @@ def cmd_smoke(a) -> int:
             results["exit code meaning"] = ("skip", f"not judged: {e}")
     results["log location"] = (("ok" if log.exists() and log.stat().st_size else "fail"),
                                f"stdout and stderr are captured in {log.relative_to(root)}")
-    results.update(smoke_extras(root, harness, out, plain_tail, verify, role_name or "implementer"))
+    results.update(smoke_extras(root, harness, out, role_name or "implementer"))
     rep = Report()
     for name, (status, detail) in results.items():
         {"ok": rep.ok, "skip": rep.warn}.get(status, rep.fail)(f"{name}: {detail}")
@@ -1572,11 +1564,6 @@ def survey_items(os_release_path: str = "/etc/os-release") -> list[tuple[str, st
     else:
         out.append(("MISSING", "opencode", "install: see https://opencode.ai (only if it is the implementer harness)"))
 
-    item(which("rtk"), "RTK extra (rtk)", which("rtk") or "", "install: see the RTK project's README (cargo or a release binary)")
-    runner = which("serena") or which("uvx") or which("uv")
-    item(runner, "Serena extra (serena or uv/uvx)", runner or "", hint(apk="apk add uv", apt="pipx install uv",
-                                                                       brew="brew install uv", dnf="pipx install uv",
-                                                                       other="pipx install uv"))
     key = context7_key_state()
     out.append(("OK", "Context7 extra (CONTEXT7_API_KEY)", "is set") if key == "set"
                else ("WARN", "Context7 extra (CONTEXT7_API_KEY)", "set in a login shell but not in this session; "

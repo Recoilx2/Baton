@@ -168,39 +168,39 @@ class SmokeRoleExtras(Base):
         self.roles(implementer={"harness": "Fake"}, reviewer={"harness": "Fake"})
 
     def test_an_implementer_only_extra_is_skipped_in_a_reviewer_smoke(self):
-        self.with_extras(Serena=["implementer"], RTK=["implementer"])
+        self.with_extras(Context7=["implementer"], DeepWiki=["implementer"])
         r = self.smoke_role("reviewer")
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertNotIn("extra Serena", r.stdout)
-        self.assertNotIn("extra RTK", r.stdout)
+        self.assertNotIn("extra Context7", r.stdout)
+        self.assertNotIn("extra DeepWiki", r.stdout)
         prompt = (self.proj / ".work/smoke/fake/prompt.md").read_text()
-        self.assertNotIn("Serena", prompt)
+        self.assertNotIn("Context7", prompt)
         line = [l for l in self.smoke_section().splitlines() if "Fake reviewer" in l][0]
         self.assertIn("verified", line)
         self.assertNotIn("extra", line)
         self.assertTrue(setup.smoke_verified(self.proj, "Fake", "reviewer"))
 
     def test_the_same_extra_is_checked_in_an_implementer_smoke(self):
-        self.with_extras(Serena=["implementer"])
+        self.with_extras(Context7=["implementer"])
         r = self.smoke_role("implementer")
-        for check in ("extra Serena binary", "extra Serena project config", "extra Serena tool call"):
+        for check in ("extra Context7 project config", "extra Context7 tool call"):
             self.assertIn(check, r.stdout)
-        self.assertIn("Call one Serena tool", (self.proj / ".work/smoke/fake/prompt.md").read_text())
+        self.assertIn("Call one Context7 tool", (self.proj / ".work/smoke/fake/prompt.md").read_text())
         line = [l for l in self.smoke_section().splitlines() if "Fake implementer" in l][0]
-        self.assertIn("extra Serena binary", line)
+        self.assertIn("extra Context7 tool call", line)
 
     def test_an_implementer_extra_that_fails_does_not_fail_the_reviewer_smoke(self):
-        self.with_extras(Serena=["implementer"])
+        self.with_extras(Context7=["implementer"])
         self.assertEqual(self.smoke_role("implementer", mode="extrafail").returncode, 1)
         r = self.smoke_role("reviewer", mode="extrafail")
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertTrue(setup.smoke_verified(self.proj, "Fake", "reviewer"))
 
     def test_an_extra_with_no_roles_is_checked_for_both(self):
-        self.with_extras(Serena=[])
+        self.with_extras(Context7=[])
         for role in ("implementer", "reviewer", None):
             r = self.smoke_role(role)
-            self.assertIn("extra Serena tool call", r.stdout, (role, r.stdout))
+            self.assertIn("extra Context7 tool call", r.stdout, (role, r.stdout))
 
     def test_a_reviewer_extra_is_checked_in_a_reviewer_smoke_and_not_an_implementer_one(self):
         self.with_extras(Playwright=["reviewer"])
@@ -208,18 +208,18 @@ class SmokeRoleExtras(Base):
         self.assertNotIn("extra Playwright", self.smoke_role("implementer").stdout)
 
     def test_no_role_behaves_as_the_implementer(self):
-        self.with_extras(Serena=["implementer"], DeepWiki=["orchestrator"], Playwright=["reviewer"])
+        self.with_extras(Context7=["implementer"], DeepWiki=["orchestrator"], Playwright=["reviewer"])
         r = self.smoke_role(None)
-        self.assertIn("extra Serena", r.stdout)
+        self.assertIn("extra Context7", r.stdout)
         self.assertNotIn("extra DeepWiki", r.stdout)
         self.assertNotIn("extra Playwright", r.stdout)
 
     def test_an_orchestrator_smoke_checks_the_orchestrators_extras(self):
-        self.set_config(extras={"DeepWiki": ["orchestrator"], "Serena": ["implementer"]})
+        self.set_config(extras={"DeepWiki": ["orchestrator"], "Context7": ["implementer"]})
         self.roles(orchestrator={"harness": "Fake"})
         r = self.smoke_role("orchestrator")
         self.assertIn("extra DeepWiki", r.stdout)
-        self.assertNotIn("extra Serena", r.stdout)
+        self.assertNotIn("extra Context7", r.stdout)
 
     def test_an_unknown_extra_still_fails_for_the_roles_it_names(self):
         self.with_extras(Nonesuch=["reviewer"])
@@ -237,9 +237,7 @@ class SmokeRoleExtras(Base):
         cc = " ".join((MASTER / "harnesses/claude-code.md").read_text().split())
         self.assertNotIn("Known limitation, still true after 7.10", oc)
         self.assertNotIn("per-role extras limitation", cc)
-        self.assertIn("7.11", oc)
-        self.assertIn("Fixed in 7.11", oc)
-        self.assertIn("7.11", cc)
+        self.assertIn("7.11", oc)   # 7.14 removed the per-role extras notes with Serena's profile sections
 
 
 class ContractVersion(unittest.TestCase):
