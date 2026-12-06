@@ -12,7 +12,7 @@ Blocked by: none or #<n>, #<n>
 <!-- What must still pass; what to back up or archive first. -->
 
 ## Acceptance criteria
-<!-- Checkboxes. Each names its proof: a command, probe or test. -->
+<!-- Checkboxes. Each names its proof: a command, probe or test. Check "nothing else changed" with `git diff <base>...HEAD` (three dots), so files the base brought in don't count. -->
 - [ ]
 
 ## Out of scope

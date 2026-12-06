@@ -379,6 +379,13 @@ def is_aggregate(head: str | None) -> bool:
     return bool(head) and head.startswith(AGGREGATE_PREFIXES)
 
 
+def orchestrator_may_post_own_verdict(head: str | None, author_role: str | None) -> bool:
+    """May the orchestrator post the verdict on its own PR for this head? An aggregate (spec/*, batch/*) carries
+    already-handled tickets; a setup/* PR carries no ticket. A fresh reviewer still does the review: only who posts
+    the verdict changes. A setup PR an implementer opened gets no such exception."""
+    return is_aggregate(head) or (bool(head) and head.startswith(SETUP_PREFIX) and author_role == "orchestrator")
+
+
 def path_matches(path: str, pattern: str) -> bool:
     """A glob matches the path or its file name, so 'package.json' catches a
     manifest in a subdirectory without listing every directory."""

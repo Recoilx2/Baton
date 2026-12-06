@@ -29,7 +29,7 @@ A sub-agent starts fresh and never starts sub-agents. Inside one, run all four b
 
 ### 1. Pin the fixed point and sources
 
-Before spawning anyone, confirm the ref resolves (`git rev-parse origin/<base>`) and the diff is non-empty. Capture the diff command once: `git diff origin/<base>...HEAD` (three-dot, against the merge-base), plus `git log origin/<base>..HEAD --oneline`. The spec is the issue in the PR body's `Closes #<n>`; without it, Spec skips and reports "no spec available". Standards are `CODING_STANDARDS.md` at the repo root, and the Standards brief carries the smell baseline.
+Before spawning anyone, confirm the ref resolves (`git rev-parse origin/<base>`) and the diff is non-empty. Capture the diff command once: `git diff origin/<base>...HEAD` (three-dot, against the merge-base), plus `git log origin/<base>..HEAD --oneline`; files the base brought in through a merge of the base aren't the PR's changes. The spec is the issue in the PR body's `Closes #<n>`; without it, Spec skips and reports "no spec available". Standards are `CODING_STANDARDS.md` at the repo root, and the Standards brief carries the smell baseline.
 
 ### 2. Run the sections
 

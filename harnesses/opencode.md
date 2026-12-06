@@ -15,7 +15,7 @@ marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke -
 opencode run --standalone --agent <role> [--model <provider/model>] "{prompt}"
 ```
 
-`opencode run --model …` alone runs the built-in build agent, so `.opencode/agents/<role>.md` never loads. `--agent <role>` loads that file, whether its `mode` is `subagent`, `primary` or `all`; the run's first output line is `> <role> · <model>` [verified: probe on OpenCode 2.4.4, 2026-12-04]. `setup.py smoke` reads that first line and reports `agent loaded`, and the full `check` warns on a command with no `--agent`; `{role}` in `harness_commands` is replaced by the role being run (`implementer`, or `reviewer` for `relay.py review`).
+`opencode run --model …` alone runs the built-in build agent, so `.opencode/agents/<role>.md` never loads. `--agent <role>` loads that file, whether its `mode` is `subagent`, `primary` or `all`; the run's first output line is `> <role> · <model>` [verified: probe on OpenCode 2.4.4, 2026-12-04]. On 2.4.5 the header is on stderr and the model's text on stdout, so it is no longer the first line of the two joined [issue report #68 from Iron-Fellowship, 2026-12-05; not a probe we ran]. `setup.py smoke` checks the first line of each stream and reports `agent loaded` when either is the header, and the full `check` warns on a command with no `--agent`; `{role}` in `harness_commands` is replaced by the role being run (`implementer`, or `reviewer` for `relay.py review`).
 
 - `opencode run [flags] [message...]` runs one message and exits [verified: `opencode run --help`].
   Flags that matter: `--model provider/model#variant`, `--agent`, `--format default|json`,
