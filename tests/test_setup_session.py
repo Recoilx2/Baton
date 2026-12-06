@@ -37,7 +37,8 @@ def load(name, path):
 setup = load("agents_setup_session", TPL / "tools/agents/setup.py")
 
 # The owner-approved session-start lines (design, 2026-11-16), copied here on purpose: the code's table is checked against them.
-SERENA = "Activate the project in Serena and use it for symbol search and edits."
+PLAYWRIGHT = ("When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in "
+              "the verify command, and a manual click-through is never evidence.")
 C7_ORCH = ("When a spec or research note names a library or API, check the current version's docs with Context7 "
            "before writing it down (bt-to-spec, bt-research).")
 C7_IMPL = ("Before calling a library API not already used the same way in this codebase, or when an error suggests "
@@ -140,8 +141,8 @@ class ExtrasParsing(unittest.TestCase):
 <!--
 - Ignored [implementer]: a comment never counts
 -->
-- Serena [implementer, reviewer]: {SERENA}
-- RTK [implementer]: none (applies automatically once installed)
+- Playwright [implementer, reviewer]: {PLAYWRIGHT}
+- DeepWiki [implementer]: none (applies automatically once installed)
 - Context7 [orchestrator]: {C7_ORCH}
 - Context7 [implementer]: "{C7_IMPL}"
 
@@ -153,7 +154,7 @@ class ExtrasParsing(unittest.TestCase):
     def test_parse(self):
         got = setup.parse_extras(self.MD)
         self.assertEqual([(e["name"], e["roles"]) for e in got],
-                         [("Serena", ["implementer", "reviewer"]), ("RTK", ["implementer"]),
+                         [("Playwright", ["implementer", "reviewer"]), ("DeepWiki", ["implementer"]),
                           ("Context7", ["orchestrator"]), ("Context7", ["implementer"])])
         self.assertEqual(got[1]["line"], "", "'none' means no session-start line")
         self.assertEqual(got[3]["line"], C7_IMPL, "surrounding quotes are dropped")
@@ -166,30 +167,28 @@ class ExtrasParsing(unittest.TestCase):
         try:
             (d / "docs/agents").mkdir(parents=True)
             (d / "docs/agents/project.md").write_text(self.MD)
-            self.assertEqual(setup.extras_lines(d, "implementer"), [SERENA, C7_IMPL])
-            self.assertEqual(setup.extras_lines(d, "reviewer"), [SERENA])
+            self.assertEqual(setup.extras_lines(d, "implementer"), [PLAYWRIGHT, C7_IMPL])
+            self.assertEqual(setup.extras_lines(d, "reviewer"), [PLAYWRIGHT])
             self.assertEqual(setup.extras_lines(d, "orchestrator"), [C7_ORCH])
         finally:
             shutil.rmtree(d)
 
     def test_lines_in_the_code_are_the_approved_ones(self):
         lines = {t for spec in setup.EXTRAS.values() for _, t in spec["lines"]}
-        for want in (SERENA, C7_ORCH, C7_IMPL, DEEPWIKI):
+        for want in (PLAYWRIGHT, C7_ORCH, C7_IMPL, DEEPWIKI):
             self.assertIn(want, lines)
-        self.assertEqual(setup.EXTRAS["RTK"]["lines"], [(["implementer"], "")], "RTK has no session-start line")
 
     def test_section_generated_for_chosen_roles(self):
-        text = setup.extras_section({"Serena": ["implementer"], "Context7": ["orchestrator", "implementer"], "RTK": ["implementer"]})
-        self.assertIn(f"- Serena [implementer]: {SERENA}", text)
+        text = setup.extras_section({"Playwright": ["implementer"], "Context7": ["orchestrator", "implementer"]})
+        self.assertIn(f"- Playwright [implementer]: {PLAYWRIGHT}", text)
         self.assertIn(f"- Context7 [orchestrator]: {C7_ORCH}", text)
         self.assertIn(f"- Context7 [implementer]: {C7_IMPL}", text)
-        self.assertIn("- RTK [implementer]: none", text)
         self.assertNotIn("reviewer", text)
 
     def test_set_section_replaces_and_keeps_comments(self):
         md = (TPL / "docs/agents/project.md").read_text()
-        a = setup.set_section(md, "Extras", "- Serena [implementer]: x")
-        self.assertEqual([e["name"] for e in setup.parse_extras(a)], ["Serena"])
+        a = setup.set_section(md, "Extras", "- Playwright [implementer]: x")
+        self.assertEqual([e["name"] for e in setup.parse_extras(a)], ["Playwright"])
         self.assertIn("The method never depends on an extra", a)
         b = setup.set_section(a, "Extras", "")
         self.assertEqual(setup.parse_extras(b), [])
@@ -292,7 +291,6 @@ else:
     sys.exit("fake gh: unexpected " + " ".join(a))
 '''
 
-FAKE_TOOL = "#!/bin/sh\necho \"$0 ok\"\n"
 
 FAKE_HARNESS = r'''#!/usr/bin/env python3
 """A fake headless harness: does the prompt's steps like an agent would, in the mode FAKE_HARNESS_MODE asks."""
@@ -310,6 +308,7 @@ if "crash" in mode:
 if "dud" in mode:
     sys.exit(0)
 prompt = sys.argv[1]
+print("fake harness ran", flush=True)
 env = dict(os.environ)
 if "nosig" in mode:
     env.pop("AGENT_SIGNATURE", None)
@@ -323,11 +322,7 @@ for line in prompt.splitlines():
             continue                                    # refused by the allowlist
         if "ticket.py --help" in cmd and "noticket" in mode:
             continue                                    # refused by the allowlist
-        r = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env)
-        out = (r.stdout + r.stderr).strip()
-        if "SMOKE-VERIFY" in line:
-            last = out.splitlines()[-1] if out else ""
-            print("SMOKE-VERIFY: " + ("(filtered) ok" if "rtkfilter" in mode else last))
+        subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env)
     m = re.match(r"\d+\. Call one (\w+) tool", line)
     if m:
         print(f"SMOKE-EXTRA {m.group(1)}: " + ("failed: no such tool" if "extrafail" in mode else "ok"))
@@ -357,7 +352,7 @@ class SmokeBase(unittest.TestCase):
         git("commit", "-q", "-m", "setup", "--no-verify", cwd=cls.base)
         cls.bin = cls.tmp / "bin"
         cls.bin.mkdir()
-        for name, body in (("gh", FAKE_GH), ("rtk", FAKE_TOOL), ("serena", FAKE_TOOL)):
+        for name, body in (("gh", FAKE_GH),):
             f = cls.bin / name
             f.write_text(body)
             f.chmod(f.stat().st_mode | stat.S_IXUSR)
@@ -669,31 +664,31 @@ class SmokeExtras(SmokeBase):
             (self.proj / "opencode.json").write_text(json.dumps({"mcp": {"servers": {s: {"type": "local"} for s in servers}}}))
 
     def test_every_enabled_extra_is_checked_even_if_installed(self):
-        self.enable("Serena", "RTK", "Context7")
-        self.mcp("serena", "context7")
+        self.enable("Playwright", "Context7")
+        self.enable("DeepWiki", roles="implementer")
+        self.mcp("playwright", "context7", "deepwiki")
         # Rename the harness so project-scope config is looked up in .mcp.json, as for Claude Code.
         self.set_config(harness_commands={"Claude Code": [sys.executable, str(self.harness), "{prompt}"]})
         r = self.py("smoke", "--harness", "Claude Code", "--timeout", "60")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for name in ("extra Serena binary", "extra Serena project config", "extra Serena tool call",
-                     "extra RTK binary", "extra RTK evidence", "extra Context7 project config", "extra Context7 tool call"):
+        for name in ("extra Playwright project config", "extra Playwright tool call", "extra Context7 project config",
+                     "extra Context7 tool call", "extra DeepWiki project config", "extra DeepWiki tool call"):
             self.assertEqual(self.level(r, name + ":"), "OK", name)
 
-    def test_prompt_asks_for_a_tool_call_per_mcp_extra_only(self):
-        self.enable("Serena", "RTK")
+    def test_prompt_asks_for_a_tool_call_per_extra(self):
+        self.enable("Playwright")
         self.enable("DeepWiki", roles="implementer")      # DeepWiki is the orchestrator's by default; smoke runs as the implementer
         self.smoke()
         prompt = (self.proj / ".work/smoke/fake/prompt.md").read_text()
-        self.assertIn("Call one Serena tool", prompt)
+        self.assertIn("Call one Playwright tool", prompt)
         self.assertIn("Call one DeepWiki tool", prompt)
-        self.assertNotIn("Call one RTK", prompt)
-        self.assertIn("SMOKE-VERIFY", prompt)
+        self.assertIn("Run exactly: echo tests passed", prompt)
 
     def test_extra_whose_tool_fails(self):
-        self.enable("Serena")
+        self.enable("Playwright")
         r = self.smoke(mode="extrafail")
         self.assertEqual(r.returncode, 1)
-        self.assertEqual(self.level(r, "extra Serena tool call:"), "FAIL")
+        self.assertEqual(self.level(r, "extra Playwright tool call:"), "FAIL")
 
     def test_extra_with_no_answer_at_all(self):
         self.enable("DeepWiki", roles="implementer")
@@ -703,45 +698,23 @@ class SmokeExtras(SmokeBase):
         self.assertIn("no such tool", r.stdout)
 
     def test_extra_not_enabled_in_project_scope_config(self):
-        self.enable("Serena")
+        self.enable("Playwright")
         self.set_config(harness_commands={"Claude Code": [sys.executable, str(self.harness), "{prompt}"]})
         r = self.py("smoke", "--harness", "Claude Code", "--timeout", "60")
-        self.assertEqual(self.level(r, "extra Serena project config:"), "FAIL")
+        self.assertEqual(self.level(r, "extra Playwright project config:"), "FAIL")
         self.assertEqual(r.returncode, 1)
 
     def test_opencode_project_config_location(self):
-        self.enable("Serena")
-        self.mcp("serena", harness="opencode")
+        self.enable("Playwright")
+        self.mcp("playwright", harness="opencode")
         self.set_config(harness_commands={"OpenCode": [sys.executable, str(self.harness), "{prompt}"]})
         r = self.py("smoke", "--harness", "OpenCode", "--timeout", "60")
-        self.assertEqual(self.level(r, "extra Serena project config:"), "OK")
+        self.assertEqual(self.level(r, "extra Playwright project config:"), "OK")
 
     def test_unknown_harness_config_location_is_a_warning_not_a_pass(self):
-        self.enable("Serena")
+        self.enable("Playwright")
         r = self.smoke()
-        self.assertEqual(self.level(r, "extra Serena project config:"), "WARN")
-
-    def test_extra_binary_missing(self):
-        self.enable("Serena")
-        (self.bin / "serena").unlink()
-        try:
-            r = self.smoke(extra_env={"PATH": str(self.bin) + os.pathsep + "/usr/bin" + os.pathsep + "/bin"})
-            self.assertEqual(self.level(r, "extra Serena binary:"), "FAIL")
-        finally:
-            f = self.bin / "serena"
-            f.write_text(FAKE_TOOL)
-            f.chmod(f.stat().st_mode | stat.S_IXUSR)
-
-    def test_rtk_filtering_the_verify_evidence_fails(self):
-        self.enable("RTK")
-        r = self.smoke(mode="rtkfilter")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(self.level(r, "extra RTK evidence:"), "FAIL")
-
-    def test_rtk_evidence_unfiltered_passes(self):
-        self.enable("RTK")
-        r = self.smoke()
-        self.assertEqual(self.level(r, "extra RTK evidence:"), "OK")
+        self.assertEqual(self.level(r, "extra Playwright project config:"), "WARN")
 
     def test_extras_enable_writes_project_scope_files_only(self):
         r = self.py("extras", "enable", "Context7")
@@ -754,11 +727,11 @@ class SmokeExtras(SmokeBase):
         self.assertFalse((Path.home() / ".mcp.json").exists() and (self.proj / ".mcp.json").exists())
 
     def test_extras_enable_with_roles_and_disable(self):
-        self.py("extras", "enable", "Serena", "--roles", "implementer")
+        self.py("extras", "enable", "Playwright", "--roles", "implementer")
         md = (self.proj / "docs/agents/project.md").read_text()
-        self.assertIn(f"- Serena [implementer]: {SERENA}", md)
+        self.assertIn(f"- Playwright [implementer]: {PLAYWRIGHT}", md)
         self.assertNotIn("reviewer]", md.split("## Extras")[1].split("## Smoke")[0])
-        self.py("extras", "disable", "Serena")
+        self.py("extras", "disable", "Playwright")
         self.assertEqual(setup.parse_extras((self.proj / "docs/agents/project.md").read_text()), [])
         self.assertEqual(json.loads((self.proj / "docs/agents/project.json").read_text())["extras"], {})
 
@@ -766,11 +739,11 @@ class SmokeExtras(SmokeBase):
         self.assertNotEqual(self.py("extras", "enable", "Nope").returncode, 0)
 
     def test_check_flags_an_enabled_extra_missing_from_project_md(self):
-        self.set_config(extras={"Serena": ["implementer"]})
+        self.set_config(extras={"Playwright": ["implementer"]})
         rep = setup.Report()
         setup.check_extras(self.proj, rep)
         self.assertTrue(any("missing from project.md Extras" in m for l, m in rep.lines))
-        self.enable("Serena")
+        self.enable("Playwright")
         rep = setup.Report()
         setup.check_extras(self.proj, rep)
         self.assertTrue(any("listed in project.md Extras" in m for l, m in rep.lines))
@@ -936,7 +909,7 @@ SECTIONS = ["Launch (interactive)", "Headless command", "Model and effort", "Sub
             "Permission allowlist", "Guard on PATH", "Signature", "Exit codes", "Logs",
             "Project-scope config", "Extras"]
 EXTRA_FIELDS = ["what", "roles", "install", "verify", "needs", "session-start", "project-scope"]
-EXTRA_NAMES = ["RTK", "Serena", "Context7", "DeepWiki", "Playwright"]
+EXTRA_NAMES = ["Context7", "DeepWiki", "Playwright"]
 
 
 class Profiles(unittest.TestCase):
@@ -1020,29 +993,22 @@ class Profiles(unittest.TestCase):
 
     def test_claude_code_hook_dependent_items_are_unavailable(self):
         text = (MASTER / "harnesses/claude-code.md").read_text()
-        rtk = re.search(r"(?m)^### RTK\s*$(.*?)(?=^###|\Z)", text, re.S).group(1)
-        self.assertIn("needs a hook", rtk)
-        self.assertRegex(rtk, r"(?m)^- needs: a hook\..*managed-only")
-        self.assertRegex(rtk, r"(?m)^- project-scope: .*managed-only")
         self.assertIn("managed hooks", text)
         self.assertNotIn("unavailable here", text)
         self.assertNotIn("Owner's install", text)
         self.assertIn("CLAUDE_ENV_FILE", text)
 
-    def test_opencode_rtk_uses_the_plugin_and_global_commands_are_not_used(self):
+    def test_opencode_global_commands_are_not_used(self):
         text = (MASTER / "harnesses/opencode.md").read_text()
-        self.assertIn("rtk init --opencode", text)
         self.assertIn("plugin add", text)
         self.assertIn("global", text)
 
     def test_session_start_lines_match_the_approved_table(self):
         for p in PROFILES:
             text = p.read_text()
-            for line in (SERENA, C7_ORCH, C7_IMPL, DEEPWIKI):
+            for line in (C7_ORCH, C7_IMPL, DEEPWIKI):
                 with self.subTest(profile=p.name, line=line[:30]):
                     self.assertIn(f'"{line}"', text)
-            rtk = re.search(r"(?m)^### RTK\s*$(.*?)(?=^###|\Z)", text, re.S).group(1)
-            self.assertRegex(rtk, r"(?m)^- session-start: none")
 
     def test_context7_key_is_never_a_value(self):
         for p in PROFILES:
@@ -1128,15 +1094,9 @@ class Survey(unittest.TestCase):
 
     def test_extras_needs(self):
         got, _ = self.survey()
-        self.assertEqual(got["RTK extra (rtk)"][0], "MISSING")
-        self.assertEqual(got["Serena extra (serena or uv/uvx)"][0], "MISSING")
         self.assertEqual(got["DeepWiki extra"][0], "OK")
         self.assertEqual(got["Context7 extra (CONTEXT7_API_KEY)"][0], "WARN")
-        for n in ("rtk", "uvx"):
-            self.tool(n)
         got, out = self.survey(CONTEXT7_API_KEY="s3cret-value")
-        self.assertEqual(got["RTK extra (rtk)"][0], "OK")
-        self.assertEqual(got["Serena extra (serena or uv/uvx)"][0], "OK")
         self.assertEqual(got["Context7 extra (CONTEXT7_API_KEY)"], ("OK", "is set"))
         self.assertNotIn("s3cret-value", out)
 

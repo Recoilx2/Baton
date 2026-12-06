@@ -10,7 +10,7 @@ Claude Code 2.1.326 (the VS Code extension's bundled binary resolved by `setup.p
 Facts are marked
 `[verified: source]` or `[unverified]`.
 
-A second 2026-12-03 run on 2.1.335, in an existing Python project (the VS Code extension binary, Alpine/musl): `setup.py smoke --harness "Claude Code" --role reviewer` with model_args `--model claude-opus-5-5 --effort high` passed 17 of 17 (RTK extra only), and the session transcript recorded `"model":"claude-opus-5-5"` [verified: smoke test, 2026-12-03]. Effort is still [unverified] there: it is not recorded in the transcript.
+A second 2026-12-03 run on 2.1.335, in an existing Python project (the VS Code extension binary, Alpine/musl): `setup.py smoke --harness "Claude Code" --role reviewer` with model_args `--model claude-opus-5-5 --effort high` passed 17 of 17 (with an extra enabled), and the session transcript recorded `"model":"claude-opus-5-5"` [verified: smoke test, 2026-12-03]. Effort is still [unverified] there: it is not recorded in the transcript.
 
 A Claude Code session in auto permission mode may refuse to launch another agent CLI (`opencode run`, `claude -p`) from its Bash tool; the setup session then hands the smoke or launch command to the owner (as the bt-setup skill says). Once the owner had run smoke once, later smoke runs from the session were allowed [verified: setup run, 2026-12-03].
 
@@ -132,34 +132,9 @@ returns the session ID and cost [verified: headless docs].
 
 ## Extras
 
-Enable only in `.mcp.json` of the project. Never `claude mcp add --scope user` and never
-`rtk init -g` without the owner's explicit OK. In headless mode MCP tools also need an
+Enable only in `.mcp.json` of the project. Never `claude mcp add --scope user` without the
+owner's explicit OK. In headless mode MCP tools also need an
 allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` and `deepwiki` tools run [verified: smoke test 2026-11-16]; without it they are denied.
-
-### RTK
-- what: filters and compacts shell output before it reaches the model.
-- roles: implementer, only where no hook is needed.
-- install: `rtk init` installs a Claude Code hook [verified: `rtk init --help`].
-- verify: `rtk --version`; the smoke test also checks the verify command's last line is unfiltered.
-- needs: a hook. Unavailable where hooks are managed-only (project hooks never run). Enabled anyway, the smoke test passed (`rtk --version` runs, the verify command's last line unfiltered), but vacuously: with no hook RTK filters nothing, so a pass here does not show RTK is active [verified: smoke test 2026-11-16].
-- session-start: none (empty).
-- project-scope: needs a hook, so unavailable where hooks are managed-only. Evidence must come from unfiltered output wherever RTK is on.
-- smoke's `extra RTK evidence` check fails when the verify command prints nothing on success; the detail is in `harnesses/opencode.md` (RTK) [verified: smoke test, 2026-12-03].
-
-### Serena
-- what: symbol-aware code search and edits over language servers; about 20+ tools [unverified count].
-- roles: implementer, reviewer.
-- install: `serena` on PATH, for example via `uv tool install` from the Serena project [unverified for this machine; not tested in the 2026-11-16 smoke run: `serena` was not on PATH and `uv tool install` writes outside the project].
-- verify: `serena --help` runs; the smoke test has the harness call one Serena tool.
-- needs: Python/uv and a language server per language.
-- session-start: "Activate the project in Serena and use it for symbol search and edits."
-- project-scope: `claude mcp add --scope project serena -- serena start-mcp-server --context claude-code --project .`
-  [verified for the command shape: oraios.github.io/serena client page, which uses `--project "$(pwd)"`;
-  `.` instead of an absolute path (so `.mcp.json` carries no machine path) is unverified].
-  Activate per project once at setup (Serena project activation and onboarding). Serena's
-  optional SessionStart hook needs a hook, so it is unavailable where hooks are managed-only; the session-start line replaces it.
-- In Serena's `claude-code` context there is no `get_current_config` tool (the one `setup.py`'s smoke names); the smoke model picked `list_memories`, which was refused because it was not in `--allowedTools`. If Serena is enabled for a Claude Code role, allowlist the tool the smoke will call [verified: smoke test, 2026-12-03].
-- smoke's `extra Serena binary` check is described in `harnesses/opencode.md` (Serena) and applies here too; since 7.11 smoke checks only the extras that apply to the role it smokes, so a reviewer smoke on Claude Code skips an extra enabled only for the implementer [verified: smoke test, 2026-12-03; fixed in 7.11].
 
 ### Context7
 - what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].

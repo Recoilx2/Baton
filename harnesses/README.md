@@ -8,7 +8,7 @@ nothing; the setup session reads it and records what applies in the project's `p
 Each profile has these sections: Launch (interactive), Headless command, Model and effort,
 Sub-agent definitions, Permission allowlist, Guard on PATH, Signature, Exit codes, Logs,
 Project-scope config, and Extras, where each extra
-(RTK, Serena, Context7, DeepWiki, Playwright) records what, roles, install, verify, needs,
+(Context7, DeepWiki, Playwright) records what, roles, install, verify, needs,
 session-start and project-scope. `tests/` checks the headings and fields.
 
 ## A new harness
