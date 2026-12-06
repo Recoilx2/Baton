@@ -1012,7 +1012,7 @@ class SessionStart(unittest.TestCase):
         self.assertIn("Post a Report when `next` says Checkpoint due", " ".join(text.split()))
         self.assertIn("state your role, model and effort", " ".join(text.split()).lower())
         self.assertIn("`Roles:`", text)
-        self.assertLess(len(text.split()), 330)
+        self.assertLess(len(text.split()), 380)
 
     def test_docs_do_not_claim_the_hook_alone_protects_claude_code(self):
         readme = (MASTER / "README.md").read_text()
@@ -1462,7 +1462,8 @@ class MaintainingNumbers(unittest.TestCase):
     def test_always_loaded_layer_stays_capped(self):
         w = lambda p: len(Path(p).read_text().split())
         # 680 is bt-work's count at 6.3 (660) plus the allowed 20-word headroom.
-        self.assertLessEqual(w(TPL / "AGENTS.md") + w(TPL / "CLAUDE.md"), 340)
+        # 7.15 added the Owner bullet (+43 words), so 340 became 380.
+        self.assertLessEqual(w(TPL / "AGENTS.md") + w(TPL / "CLAUDE.md"), 380)
         self.assertLessEqual(w(TPL / "skills/bt-work/SKILL.md"), 680)
 
     def test_word_counts_are_current(self):

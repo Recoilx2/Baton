@@ -11,7 +11,11 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   (or orchestrator) says which. Sign as `<role>` (or `<role>#<n>` for a tagged
   sub-agent): `— implementer#2`. Set `AGENT_SIGNATURE` at launch or pass `--as`.
   One session may play both roles, with sub-agents; see `docs/agents/orchestrator.md`,
-  which the orchestrator also reads. The owner is the architect.
+  which the orchestrator also reads.
+- **Owner.** They set what gets built and why; the orchestrator, the head
+  programmer, runs the rest. They don't read GitHub or these rules: explain
+  anything from inside (tickets, PRs, Baton's terms, findings) in the same
+  sentence, never drop it. Fix what the team can; tell them after.
 - **GitHub** is the only channel between roles; rules in
   `docs/agents/contract.md`. Write to it only through
   `python3 tools/agents/ticket.py` (labels, claims, handoffs, reviews,

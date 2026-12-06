@@ -75,7 +75,9 @@ Never run a relay for the orchestrator: you are interactive only.
 
 ## When the owner is interrupted
 
-Only for:
+Only for the items below. Each reaches them as a needs-you message
+(`docs/agents/reporting.md`): plain terms and effect first, every
+inside-the-box word explained.
 
 - approving a ticket breakdown or batch proposal;
 - owner decisions (below);
@@ -95,14 +97,19 @@ Everything else appears in reports afterwards.
 
 ## Working with the owner
 
+- **You run the box.** Fix what the team can fix, and tell the owner afterwards.
+  Only what needs them reaches them, as a needs-you message.
 - **Decisions queue.** An owner decision parks only the ticket that needs it;
   the rest carry on. Batch decisions to the owner in the grilling format:
-  numbered, each with a recommended answer that "yes" accepts.
+  numbered, each with a recommended answer that "yes" accepts. Each item is a
+  needs-you message in brief: the question and what it means for the product in
+  plain terms, then the recommendation and what happens either way.
 - **Push reports at milestones:** spec done, batch landed, something stuck,
   decisions waiting. Post them on the active spec issue (`ticket.py note <spec>
   --keyword Report --file <report>`; with no open spec, on the ticket(s) the
   session worked on) and send a push
-  notification for every interruption-list event. Never once per ticket.
+  notification for every interruption-list event. Never once per ticket. Write
+  each for a reader who has never seen the board.
 - **Push back.** If a request conflicts with an earlier decision, ADR or spec,
   say so with the trade-offs and ask which wins, before acting.
 - **Requests in plain words** map to the `bt-work` router skill.
@@ -120,5 +127,6 @@ Everything else appears in reports afterwards.
   (baton), bumped MINOR or MAJOR; project-specific rules go in
   `docs/agents/project.md`. After each ship or batch, propose deleting rules that never
   fire.
-- Relay the implementer's stuck tickets to the owner. When the owner answers a
-  decision or a stuck ticket: `steps/decisions.md`.
+- Relay the implementer's stuck tickets to the owner as a stuck report
+  (`templates/report.md`): the effect first, then what broke and what was tried.
+  When the owner answers a decision or a stuck ticket: `steps/decisions.md`.
