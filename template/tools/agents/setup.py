@@ -1463,15 +1463,18 @@ def cmd_smoke(a) -> int:
             ("fail" if hits or not probe else "ok"),
             "a tool outside the allow list ran (webfetch reached a local server)" if hits else
             ("not judged: the harness did nothing" if not probe else "webfetch was refused or is not in the tool list"))
-        # OpenCode 2.4.5 prints the `> <role> · <model>` header on stderr and the model's text on stdout, so
-        # each stream's first line is read on its own (2.4.4 printed the header first in the joined output).
-        firsts = [next((re.sub(r"\x1b\[[0-9;]*m", "", l).strip() for l in text.splitlines() if l.strip()), "")
-                  for text in streams]
+        # OpenCode 2.4.5 prints the `> <agent> · <model>` header on either stream, first or after the model's text
+        # (#68: first line of stderr; #72: stdout line 4), and again before each tool step, so every line of both is read.
+        cleaned = [[re.sub(r"\x1b\[[0-9;]*m", "", l).strip() for l in text.splitlines()] for text in streams]
+        heads = [m.group(1) for lines in cleaned for l in lines if (m := re.match(r"> (\S+) · ", l))]
+        firsts = [next((l for l in lines if l), "") for lines in cleaned]
         want = role_name or "implementer"
-        loaded = any(re.match(rf"> {re.escape(want)} ·", f) for f in firsts)
+        others = sorted(set(heads) - {want})
+        loaded = bool(heads) and not others
         results["agent loaded"] = (("ok" if loaded else "fail"),
-                                   f"the first line of stdout or stderr names the {want} agent" if loaded else
-                                   f"neither stream's first line is `> {want} · <model>` (put `--agent {{role}}` "
+                                   f"every `> <agent> · <model>` header names the {want} agent" if loaded else
+                                   f"a header names {', '.join(f'`{o}`' for o in others)}, not `{want}`" if others else
+                                   f"no line of stdout or stderr is `> {want} · <model>` (put `--agent {{role}}` "
                                    f"in harness_commands); stdout: {firsts[0][:60]!r}; stderr: {firsts[1][:60]!r}")
     if a.exit_probe:
         # Same environment as the main run (guard first, signature set), and bounded: a harness that
