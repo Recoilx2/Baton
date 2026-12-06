@@ -29,7 +29,7 @@ Then, as a ticket (`steps/build.md`):
    failing test committed first with its failing receipt, then the fix. If the
    test and fix already share a commit, split them or hand off with
    `--no-red-proof '<why>'`.
-4. Tell the owner, in plain words: why it broke, why the fix works, and how
-   to spot this kind of bug next time.
+4. Tell the owner, in plain words (`reporting.md`): why it broke, why the fix
+   works, and how to spot this kind of bug next time.
 5. Retro asks what kind of bug this was and what check would catch that kind
    next time.
