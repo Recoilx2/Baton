@@ -9,7 +9,7 @@ Blocked by: none or #<n>, #<n>
 <!-- The exact command that proves it. -->
 
 ## Acceptance criteria
-<!-- Checkboxes. Each names its proof: a command, probe or test. -->
+<!-- Checkboxes. Each names its proof: a command, probe or test. Check "nothing else changed" with `git diff <base>...HEAD` (three dots), so files the base brought in don't count. -->
 - [ ]
 
 ## Out of scope

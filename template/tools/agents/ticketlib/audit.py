@@ -6,7 +6,7 @@ import re
 from .model import (
     CLOSE_ON_MAIN, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_BATCH, KW_CHANGES, NOTE_KEYWORDS,
     RESERVED, SETUP_PREFIX, active_claim, batch_target_before, closing_refs, field, first_line,
-    is_aggregate, is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now,
+    is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now, orchestrator_may_post_own_verdict,
     children_of, parent_of, parse_signature, role_of, status_of, ticket_type, to_time,
 )
 from .approval import approved_heads, pr_author_role
@@ -133,7 +133,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     if merged:
         # Judge the merge by the rule that applied when it happened (cmd_merge).
         author = pr_author_role(pr)
-        author_may = is_aggregate(head)
+        author_may = orchestrator_may_post_own_verdict(head, author)
         approvals = [c for c in keyword_comments(pr.get("comments"), KW_APPROVED)
                      if c["createdAt"] <= pr["mergedAt"]]
         changes = [c for c in keyword_comments(pr.get("comments"), KW_CHANGES) if c["createdAt"] <= pr["mergedAt"]]

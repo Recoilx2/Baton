@@ -104,6 +104,41 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **Setup PRs get the aggregate rule; smoke reads each stream; three-dot scope
+  diffs (2026-12-05, contract 7.12).** MINOR. Three issues from Iron-Fellowship's
+  7.11 run.
+  - *Smoke, #68.* On OpenCode 2.4.5 the `> <role> · <model>` header goes to
+    stderr and the model's text to stdout, so `smoke` joined them, read the
+    model's text as the first line, and failed `agent loaded` on a working
+    setup (the project then recorded `OpenCode implementer FAILED`). It now
+    passes when the first non-empty line of stdout or of stderr (colours
+    stripped) is the header, and on failure shows what each stream's first line
+    was, cut to 60 characters. `run.log` still holds both streams. The 2.4.5
+    behaviour is the issue's report, not a probe of ours (harnesses/opencode.md
+    says so).
+  - *Who reviews a setup PR, #69.* In single-session mode the orchestrator
+    opened a `setup/sync-*` PR and `review start` refused it ("a different role
+    reviews"); the only guide was a test, which said a fresh reviewer signs as
+    the other role. That forced a reviewer sub-agent to sign as the implementer,
+    which contradicts steps/review.md ("the reviewer posts nothing") and reads
+    as an implementer approving work it never built. The owner decided: a
+    `setup/*` head is treated like `spec/*` and `batch/*`. When the orchestrator
+    opened it, the orchestrator may post the verdict, from a fresh reviewer's
+    findings; it never reviews in its own context. One helper in model.py,
+    `orchestrator_may_post_own_verdict(head, author_role)`, holds the rule for
+    `review`, `merge` (the approval check, and the check after a base merge) and
+    the audit's merged-without-approval judgement (`audit` skips setup heads
+    before that point today, so the helper there only keeps the three
+    consistent). A setup PR an implementer opened is not exempt: the
+    implementer still can't review it. MINOR: a fresh reviewer's verdict is
+    still required; only who posts it changed, as for aggregates. The 6.7 entry's
+    "from the other role" now holds for implementer-opened setup PRs only.
+  - *Three dots, #70.* A "nothing else changed" check written as `git diff
+    <base> HEAD` listed 11 files from a merge of the base into the PR branch,
+    none of them the PR's. Baton says merge, never rebase, so this recurs. The
+    ticket templates with acceptance criteria (slice, fix, cleanup, bug),
+    bt-to-tickets and bt-code-review (Spec and Fit, and the diff line) now say to
+    compare with `git diff <base>...HEAD`, from the merge base.
 - **OpenCode check wants the worktree allow; smoke checks only the role's
   extras (2026-12-05, contract 7.11).** MINOR. Two fixes found after 7.10
   shipped.
@@ -166,7 +201,7 @@ Decisions made while building (2026-11-13):
     line counts as the implementer's and is replaced by the implementer's next
     run, never duplicated. A headless OpenCode run takes `--agent {role}` so
     `.opencode/agents/<role>.md` loads; smoke reads the run's first line
-    (`> <role> · <model>`), and the full `check` warns on an OpenCode
+    (`> <role> · <model>`; since 7.12, the first line of stdout or of stderr), and the full `check` warns on an OpenCode
     `harness_commands` entry with no `--agent`.
   - *Extras and check.* `extras enable Context7` writes the server entry and
     the `context7_*` allow rule into `opencode.json` of a project that uses

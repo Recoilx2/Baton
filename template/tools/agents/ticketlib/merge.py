@@ -8,9 +8,9 @@ from pathlib import Path
 
 from .model import (
     ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, SETUP_PREFIX, active_batch, closing_refs,
-    is_aggregate, keyword_comments, label_names, lint_pr, strip_comments,
+    is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, strip_comments,
 )
-from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval
+from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval
 from .github import report
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
@@ -288,7 +288,7 @@ def cmd_merge(ctx, a):
                                 f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
-        author_may = is_aggregate(head)
+        author_may = orchestrator_may_post_own_verdict(head, pr_author_role(pr))
         if not valid_approval(pr, author_may_approve=author_may):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
@@ -341,7 +341,8 @@ def cmd_merge(ctx, a):
                             f"From: {old}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
                 pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
                 pr["headRefOid"] = new                  # GitHub can lag a moment behind the push
-                if not is_aggregate(head) and not a.batch and not valid_approval(pr, False):
+                if (not is_aggregate(head) and not a.batch
+                        and not valid_approval(pr, orchestrator_may_post_own_verdict(head, pr_author_role(pr)))):
                     raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
                 base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
                                "verify green.")

@@ -26,7 +26,7 @@ the project needs is missing; keep its MISSING and WARN items for the report's *
 line. Then run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the
 project and follow its output (a MAJOR update waits for the owner's answer;
 re-run with `--accept-major`). `sync` sets `setup_complete` on a finished older install, so an update needs no marker commit. Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels the update needs). If the owner asked to change tools,
-models or roles, carry on with steps 2 and 4 to 6 on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint, then do step 7's last two bullets and stop.
+models or roles, carry on with steps 2 and 4 to 6 on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint, then do step 7's last two bullets and stop. A fresh reviewer reviews it (`docs/agents/steps/review.md`); the orchestrator posts the verdict and merges.
 
 If the harness refuses `survey`, `home.py` or `sync` in an OpenCode project set up before
 7.2, it lacks the ask rules. Give the owner these to run themselves, with the path
