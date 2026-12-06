@@ -22,7 +22,7 @@ Blocked by: none or #<n>, #<n>
 If you found the cause while reproducing, write it with "(to confirm in diagnosis)"; diagnosis still confirms it. -->
 
 ## Acceptance criteria
-<!-- Checkboxes. Each names its proof: a command, probe or test. -->
+<!-- Checkboxes. Each names its proof: a command, probe or test. Check "nothing else changed" with `git diff <base>...HEAD` (three dots), so files the base brought in don't count. -->
 - [ ]
 
 ## Out of scope

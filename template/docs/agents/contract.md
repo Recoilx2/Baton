@@ -1,6 +1,6 @@
 # GitHub contract
 
-Contract-Version: 7.11
+Contract-Version: 7.12
 
 The same in every repo; don't edit it here. Project-specific settings and rules
 go in `docs/agents/project.json` and `docs/agents/project.md`. Every action
@@ -230,6 +230,9 @@ Merging into `main` closes its tickets and any landed tickets now on `main`.
   - Integration and batch PRs (`spec/*`, `batch/*` heads): a fresh reviewer's
     findings (a sub-agent, or a headless run on `roles.reviewer`'s harness); the orchestrator posts the verdict, since they only
     carry already-handled tickets.
+  - Setup and sync PRs (`setup/*` heads) the orchestrator opened: the same, a
+    fresh reviewer's findings with the orchestrator posting the verdict. A
+    setup PR an implementer opened is reviewed by the other role.
   - Into `main`: also the owner's go-ahead in that session. An integration
     PR also needs a `Cleanup` note on its spec (the final review's cleanup
     tickets, or "none found").

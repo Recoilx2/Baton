@@ -1376,7 +1376,8 @@ class SetupSkill(unittest.TestCase):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
         # 7.10 the reviewer's own harness, the deny-all and the two OpenCode smoke lines (+61).
-        self.assertLessEqual(len(self.text.split()), 2700)
+        # 7.12 who reviews a sync PR (+13).
+        self.assertLessEqual(len(self.text.split()), 2720)
 
 
 if __name__ == "__main__":
