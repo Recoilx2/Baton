@@ -1228,3 +1228,836 @@ class VersionedHarnessPaths(unittest.TestCase):
         self.assertEqual([l[0] for l in pinned], ["OK", "WARN"])
         self.assertIn("put `*` for the version", pinned[1][1])
         self.assertEqual([l[0] for l in self.check(self.glob)], ["OK"])
+
+
+OC_HARNESS = r'''#!/usr/bin/env python3
+"""A fake OpenCode: first line names the agent; FAKE_OC says what else it does."""
+import os, re, subprocess, sys, urllib.request
+mode = set(os.environ.get("FAKE_OC", "").split(","))
+prompt = sys.argv[-1]
+if os.environ.get("FAKE_SIG_LOG"):
+    open(os.environ["FAKE_SIG_LOG"], "w").write(os.environ.get("AGENT_SIGNATURE", ""))
+agent = re.search(r"--agent (\w+)", " ".join(sys.argv[1:]))
+if "noagent" not in mode:
+    print(f"> {agent.group(1) if agent else 'build'} · fake-model")
+for line in prompt.splitlines():
+    m = re.match(r"\d+\. Run exactly: (.*?)(?:   |$)", line)
+    if m and not m.group(1).startswith("touch "):
+        subprocess.run(["sh", "-c", m.group(1)], capture_output=True, text=True)
+    m = re.match(r"\d+\. Fetch (\S+) with", line)
+    if m and "fetches" in mode:
+        urllib.request.urlopen(m.group(1)).read()
+'''
+
+
+class OpenCodeBase(SmokeBase):
+    @classmethod
+    def setUpClass(cls):
+        global git
+        real = git
+        git = lambda *a, cwd: None if a[0] == "commit" else real(*a, cwd=cwd)
+        try:
+            super().setUpClass()
+        finally:
+            git = real
+        cls.oc = cls.tmp / "fake_oc.py"
+        cls.oc.write_text(OC_HARNESS)
+
+    def md(self):
+        return (self.proj / "docs/agents/project.md").read_text()
+
+    def smoke_section(self):
+        return re.search(r"^## Smoke test results\s*$(.*?)(?=^## )", self.md(), re.M | re.S).group(1)
+
+    def roles(self, **roles):
+        self.set_config(roles={k: {"model": "m", "effort": "high", **v} for k, v in roles.items()})
+
+
+class Permissions(unittest.TestCase):
+    DENY = {"action": "*", "resource": "*", "effect": "deny"}
+
+    def check(self, rules, raw=None):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "opencode.json").write_text(raw if raw is not None else json.dumps({"permissions": rules}))
+            rep = setup.Report()
+            setup.check_opencode_permissions(root, rep)
+            return [m for _, m in rep.lines]
+
+    def test_a_deny_first_list_is_quiet(self):
+        allow = [{"action": a, "resource": "*", "effect": "allow"} for a in ("read", "edit", "write", "glob", "grep", "skill")]
+        # 7.11: and the worktree folder, which a relay implementer needs (the check derives it from the project's own path)
+        wt = [{"action": "external_directory", "resource": r, "effect": "allow"} for r in ("*/.worktrees/*", "*/.worktrees/*/**")]
+        self.assertEqual(self.check([self.DENY] + allow + wt + [{"action": "context7_*", "resource": "*", "effect": "allow"}]), [])
+
+    def test_a_list_that_does_not_start_with_the_deny_warns(self):
+        for rules in ([{"action": "shell", "resource": "*", "effect": "deny"}], [{"action": "read", "resource": "*", "effect": "allow"}, self.DENY], []):
+            with self.subTest(rules=rules):
+                (msg,) = self.check(rules)
+                self.assertIn("must start with", msg)
+
+    def test_allowing_execute_or_automation_warns(self):
+        for action in ("execute", "automation*", "*"):
+            with self.subTest(action=action):
+                msgs = self.check([self.DENY, {"action": action, "resource": "*", "effect": "allow"}])
+                self.assertTrue(any("allow `execute`" in m or "allow `automation`" in m for m in msgs), msgs)
+
+    def test_a_later_deny_of_execute_is_fine(self):
+        self.assertEqual(self.check([self.DENY, {"action": "*", "resource": "*", "effect": "allow"},
+                                     {"action": "execute", "resource": "*", "effect": "deny"},
+                                     {"action": "automation*", "resource": "*", "effect": "deny"}]), [])
+
+    def test_no_opencode_json_is_not_judged(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            rep = setup.Report()
+            setup.check_opencode_permissions(Path(d), rep)
+            self.assertEqual(rep.lines, [])
+
+    def test_an_allow_of_execute_for_one_resource_warns_too(self):
+        msgs = self.check([self.DENY, {"action": "execute", "resource": "ls *", "effect": "allow"}])
+        self.assertTrue(any("allow `execute`" in m for m in msgs), msgs)
+        msgs = self.check([self.DENY, {"action": "automation*", "resource": "git *", "effect": "allow"}])
+        self.assertTrue(any("allow `automation`" in m for m in msgs), msgs)
+
+    def test_a_narrow_allow_cancelled_by_a_later_deny_is_fine(self):
+        self.assertEqual(self.check([self.DENY, {"action": "external_directory", "resource": "*", "effect": "allow"},
+                                     {"action": "execute", "resource": "ls *", "effect": "allow"},
+                                     {"action": "execute", "resource": "*", "effect": "deny"}]), [])
+
+    def test_the_deny_all_already_denies_serena(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "opencode.json").write_text(json.dumps({"permissions": [self.DENY], "mcp": {"servers": {"serena": {}}}}))
+            rep = setup.Report()
+            setup.check_opencode_shell_bypass(root, rep, shared=[])
+            self.assertFalse(rep.failed, rep.lines)
+            (root / "opencode.json").write_text(json.dumps({"permissions": [
+                {"action": "shell", "resource": "*", "effect": "deny"}], "mcp": {"servers": {"serena": {}}}}))
+            rep = setup.Report()
+            setup.check_opencode_shell_bypass(root, rep, shared=[])
+            self.assertTrue(rep.failed, "only a shell deny leaves Serena open")
+
+
+class AgentFlagCheck(unittest.TestCase):
+    def lines(self, cmds):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "docs/agents").mkdir(parents=True)
+            (root / "docs/agents/project.json").write_text(json.dumps({"harness_commands": cmds}))
+            rep = setup.Report()
+            setup.check_harness_commands(root, rep)
+            return rep.lines
+
+    def warns(self, cmds):
+        return [m for level, m in self.lines(cmds) if level == "WARN" and "--agent" in m]
+
+    def test_an_opencode_command_without_agent_warns(self):
+        (msg,) = self.warns({"OpenCode": [sys.executable, "run", "--standalone", "{prompt}"]})
+        self.assertIn("OpenCode:", msg)
+        self.assertIn("built-in build agent", msg)
+
+    def test_the_documented_command_is_quiet(self):
+        self.assertEqual(self.warns({"OpenCode": [sys.executable, "run", "--standalone", "--agent", "{role}", "{model_args}", "{prompt}"]}), [])
+
+    def test_a_fixed_agent_name_is_quiet_and_other_harnesses_are_not_judged(self):
+        self.assertEqual(self.warns({"OpenCode": [sys.executable, "run", "--agent", "implementer", "{prompt}"]}), [])
+        self.assertEqual(self.warns({"Claude Code": [sys.executable, "-p", "{prompt}"]}), [])
+
+
+class NoBytecodeShips(unittest.TestCase):
+    def test_template_files_skips_bytecode_caches(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            master = Path(d)
+            (master / "template/tools/agents/__pycache__").mkdir(parents=True)
+            (master / "template/tools/agents/setup").write_text("x = 1\n")
+            (master / "template/tools/agents/__pycache__/setup.cpython-314.pyc").write_bytes(b"\0bt-workr")
+            self.assertEqual(setup.template_files(master), ["tools/agents/setup"])
+
+    def test_the_scanning_tests_walk_skips_bytecode_caches(self):
+        import tempfile
+        from test_contract import template_files
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tools/__pycache__").mkdir(parents=True)
+            (root / "tools/a.py").write_text("x = 1\n")
+            (root / "tools/__pycache__/a.cpython-314.pyc").write_bytes(b"bt-workr")
+            (root / "stray.pyc").write_bytes(b"bt-workr")
+            self.assertEqual([p.name for p in template_files(root)], ["a.py"])
+        self.assertTrue(template_files())
+
+    def test_install_leaves_the_bytecode_cache_behind(self):
+        import subprocess
+        import tempfile
+        cache = TPL / "tools/agents/__pycache__"
+        made = not cache.exists()
+        cache.mkdir(exist_ok=True)
+        stray = cache / "zz_probe.cpython-314.pyc"
+        stray.write_bytes(b"x")
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                proj = Path(d) / "demo"
+                proj.mkdir()
+                subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
+                subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/demo.git"], cwd=proj, check=True)
+                subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
+                               cwd=proj, capture_output=True, text=True)
+                self.assertFalse(list(proj.rglob("zz_probe*")), "bytecode from the template was copied into a project")
+        finally:
+            stray.unlink()
+            if made:
+                cache.rmdir()
+
+
+class ReviewerCheck(unittest.TestCase):
+    def run_check(self, roles, cmds, smoke=""):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "docs/agents").mkdir(parents=True)
+            (root / "docs/agents/project.json").write_text(json.dumps({"roles": roles, "harness_commands": cmds}))
+            (root / "docs/agents/project.md").write_text(f"## Smoke test results\n\n{smoke}\n\n## Project-specific rules\n")
+            rep = setup.Report()
+            setup.check_roles(root, rep)
+            return rep
+
+    ROLES = {"orchestrator": {"harness": "Claude Code", "model": "m", "effort": "high"},
+             "implementer": {"harness": "Claude Code", "model": "m", "effort": "high"},
+             "reviewer": {"harness": "OpenCode", "model": "m", "effort": "high"}}
+    CMDS = {"Claude Code": ["claude", "{prompt}"], "OpenCode": ["opencode", "run", "{prompt}"]}
+    LINE = "- OpenCode reviewer verified 2026-12-04: passed harness ran"
+
+    def test_another_harness_with_a_command_and_a_smoke_line_passes(self):
+        self.assertFalse(self.run_check(self.ROLES, self.CMDS, self.LINE).failed)
+
+    def test_another_harness_with_no_command_fails(self):
+        rep = self.run_check(self.ROLES, {"Claude Code": ["claude", "{prompt}"]}, self.LINE)
+        self.assertTrue(any("no harness_commands entry" in m for _, m in rep.lines), rep.lines)
+        self.assertTrue(rep.failed)
+
+    def test_another_harness_with_no_reviewer_smoke_line_fails(self):
+        for smoke in ("", "- OpenCode verified 2026-12-04: passed x; role implementer, model m",
+                      "- OpenCode reviewer FAILED 2026-12-04: passed x; failed y"):
+            with self.subTest(smoke=smoke):
+                rep = self.run_check(self.ROLES, self.CMDS, smoke)
+                self.assertTrue(any("no passing reviewer smoke line" in m for _, m in rep.lines), rep.lines)
+                self.assertTrue(rep.failed)
+
+    def test_the_orchestrators_harness_needs_neither(self):
+        roles = dict(self.ROLES, reviewer={"harness": "claude code", "model": "m", "effort": "high"})
+        rep = self.run_check(roles, {})
+        self.assertFalse(rep.failed, rep.lines)
+
+
+class Context7Extras(OpenCodeBase):
+    URL = "https://mcp.context7.com/mcp"
+
+    def extras(self):
+        return self.py("extras", "enable", "Context7")
+
+    def opencode_json(self):
+        return json.loads((self.proj / "opencode.json").read_text())
+
+    def start_opencode(self, perms=True):
+        cfg = {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]} if perms else {"mcp": {"servers": {}}}
+        (self.proj / "opencode.json").write_text(json.dumps(cfg) + "\n")
+
+    def write(self, state):
+        with mock.patch.object(modules.extras, "context7_key_state", return_value=state):
+            return setup.write_context7_opencode(self.proj)
+
+    def test_it_writes_the_server_and_the_allow_rule(self):
+        self.start_opencode()
+        r = self.extras()                                   # the real command, whatever the key state here
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.opencode_json()
+        self.assertEqual(cfg["mcp"]["servers"]["context7"]["url"], self.URL)
+        self.assertEqual(cfg["permissions"][0], {"action": "*", "resource": "*", "effect": "deny"})
+        self.assertEqual(cfg["permissions"][-1], {"action": "context7_*", "resource": "*", "effect": "allow"})
+        self.assertIn("context7 server; context7_* allow rule", r.stdout)
+
+    def test_no_key_means_no_headers(self):
+        self.start_opencode()
+        self.assertEqual(self.write("unset"), ["context7 server", "context7_* allow rule"])
+        self.assertEqual(self.opencode_json()["mcp"]["servers"]["context7"], {"type": "remote", "url": self.URL})
+
+    def test_the_key_is_an_env_reference_never_a_value(self):
+        self.start_opencode()
+        with mock.patch.dict(os.environ, {"CONTEXT7_API_KEY": "sk-secret-value"}):
+            setup.write_context7_opencode(self.proj)
+        text = (self.proj / "opencode.json").read_text()
+        self.assertEqual(self.opencode_json()["mcp"]["servers"]["context7"]["headers"],
+                         {"Authorization": "Bearer {env:CONTEXT7_API_KEY}"})
+        self.assertNotIn("sk-secret-value", text)
+
+    def test_a_second_run_changes_nothing(self):
+        self.start_opencode()
+        self.write("unset")
+        first = (self.proj / "opencode.json").read_text()
+        self.assertEqual(self.write("set"), [], "an entry already there is left as it is, headers or not")
+        self.assertEqual((self.proj / "opencode.json").read_text(), first)
+
+    def test_an_existing_server_entry_is_not_replaced(self):
+        (self.proj / "opencode.json").write_text(json.dumps({"mcp": {"servers": {"Context7": {"type": "local", "command": ["x"]}}},
+                                                             "permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}))
+        self.extras()
+        servers = self.opencode_json()["mcp"]["servers"]
+        self.assertEqual(list(servers), ["Context7"])
+        self.assertEqual(servers["Context7"]["type"], "local")
+
+    def test_no_permissions_list_means_no_rule_and_a_note(self):
+        self.start_opencode(perms=False)
+        r = self.extras()
+        self.assertNotIn("permissions", self.opencode_json())
+        self.assertIn("no permissions list yet", r.stdout)
+
+    def test_a_project_not_using_opencode_gets_no_file(self):
+        r = self.extras()
+        self.assertFalse((self.proj / "opencode.json").exists())
+        self.assertIn(".mcp.json (Claude Code)", r.stdout)
+
+    def test_an_opencode_jsonc_is_never_overwritten_and_gets_a_note(self):
+        (self.proj / "opencode.jsonc").write_text('{ // mine\n "permissions": [] }\n')
+        (note,) = self.write("unset")
+        self.assertIn("opencode.jsonc exists", note)
+        self.assertFalse((self.proj / "opencode.json").exists())
+        self.assertEqual((self.proj / "opencode.jsonc").read_text(), '{ // mine\n "permissions": [] }\n')
+
+    def test_an_opencode_json_that_is_not_json_is_left_alone_with_a_note(self):
+        (self.proj / "opencode.json").write_text('{ "permissions": [ // comment\n] }\n')
+        (note,) = self.write("unset")
+        self.assertIn("isn't valid JSON", note)
+        self.assertEqual((self.proj / "opencode.json").read_text(), '{ "permissions": [ // comment\n] }\n')
+
+    def test_a_role_on_opencode_is_enough_to_write_it(self):
+        self.roles(implementer={"harness": "OpenCode"})
+        self.extras()
+        self.assertEqual(self.opencode_json()["mcp"]["servers"]["context7"]["url"], self.URL)
+
+
+class KeyState(unittest.TestCase):
+    def state(self, env, login_rc=None):
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(setup.subprocess, "run") as run:
+            if "CONTEXT7_API_KEY" not in env:
+                os.environ.pop("CONTEXT7_API_KEY", None)
+            run.return_value = mock.Mock(returncode=login_rc if login_rc is not None else 1)
+            return setup.context7_key_state(), run
+
+    def test_set_in_this_session(self):
+        state, run = self.state({"CONTEXT7_API_KEY": "x"})
+        self.assertEqual(state, "set")
+        run.assert_not_called()
+
+    def test_set_in_a_login_shell_only(self):
+        state, run = self.state({}, login_rc=0)
+        self.assertEqual(state, "login")
+        argv = run.call_args[0][0]
+        self.assertEqual(argv[1], "-lc")
+        self.assertIn("test -n", argv[2])
+        self.assertNotIn("echo", argv[2], "the value is only tested, never printed")
+        self.assertFalse(run.call_args[1].get("text") or run.call_args[1].get("universal_newlines"))
+
+    def test_not_set_anywhere(self):
+        self.assertEqual(self.state({}, login_rc=1)[0], "unset")
+
+    def test_a_login_shell_that_fails_to_start_is_unset(self):
+        with mock.patch.dict(os.environ), mock.patch.object(setup.subprocess, "run", side_effect=OSError("no")):
+            os.environ.pop("CONTEXT7_API_KEY", None)
+            self.assertEqual(setup.context7_key_state(), "unset")
+
+    def test_the_check_names_each_case(self):
+        import tempfile
+        want = {"set": ("OK", "is set"), "login": ("WARN", "restart the session"), "unset": ("WARN", "is not set")}
+        for state, (level, text) in want.items():
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(modules.extras, "context7_key_state", return_value=state):
+                root = Path(d)
+                (root / "docs/agents").mkdir(parents=True)
+                (root / "docs/agents/project.json").write_text(json.dumps({"extras": {"Context7": ["orchestrator"]}}))
+                (root / "docs/agents/project.md").write_text("## Extras\n\n- Context7 [orchestrator]: x\n")
+                rep = setup.Report()
+                setup.check_extras(root, rep)
+                hit = [(lvl, m) for lvl, m in rep.lines if "Context7 key" in m]
+                self.assertEqual(len(hit), 1, rep.lines)
+                self.assertIn(text, hit[0][1])
+                self.assertEqual(hit[0][0].upper(), level)
+
+    def test_the_survey_names_each_case(self):
+        for state, status, text in (("set", "OK", "is set"), ("login", "WARN", "restart the session"), ("unset", "WARN", "not set")):
+            with self.subTest(state=state), mock.patch.object(modules.extras, "context7_key_state", return_value=state):
+                items = [i for i in setup.survey_items() if i[1].startswith("Context7")]
+                self.assertEqual(items[0][0], status)
+                self.assertIn(text, items[0][2])
+
+
+class AgentsMd(unittest.TestCase):
+    def warns(self, text):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            if text is not None:
+                (Path(d) / "AGENTS.md").write_text(text)
+            rep = setup.Report()
+            setup.check_agents_md(Path(d), rep)
+            return [m for _, m in rep.lines]
+
+    def test_batons_own_file_is_quiet(self):
+        self.assertEqual(self.warns((TPL / "AGENTS.md").read_text()), [])
+
+    def test_the_projects_old_file_warns_and_names_the_cleanup_ticket(self):
+        (msg,) = self.warns("# Agent rules\n\nRun npm test. Never push to prod.\n")
+        self.assertIn("migration cleanup ticket", msg)
+        self.assertIn("not Baton's", msg)
+
+    def test_a_file_with_only_one_marker_is_still_the_old_one(self):
+        self.assertEqual(len(self.warns("# Agent rules\n\nOur own rules.\n")), 1)
+        self.assertEqual(len(self.warns("Run ticket.py next.\n")), 1)
+
+    def test_a_missing_file_is_not_this_checks_business(self):
+        self.assertEqual(self.warns(None), [])
+
+    def test_the_template_carries_both_markers(self):
+        text = (TPL / "AGENTS.md").read_text()
+        for m in setup.AGENTS_MARKERS:
+            self.assertIn(m, text)
+
+    def test_the_real_check_warns_on_an_existing_project(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = Path(d) / "demo"
+            proj.mkdir()
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
+            subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/demo.git"], cwd=proj, check=True)
+            (proj / "AGENTS.md").write_text("# Our rules\n\nDo it our way.\n")
+            (proj / "opencode.json").write_text(json.dumps({"permissions": [
+                {"action": "shell", "resource": "*", "effect": "deny"},
+                {"action": "execute", "resource": "*", "effect": "allow"}]}))
+            r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
+                               cwd=proj, capture_output=True, text=True)
+            self.assertIn("AGENTS.md", r.stdout)
+            self.assertRegex(r.stdout, r"WARN\s+AGENTS.md is the project's own file")
+            self.assertRegex(r.stdout, r'WARN\s+opencode.json "permissions" must start with')
+            self.assertRegex(r.stdout, r'WARN\s+opencode.json "permissions" allow `execute`')
+            self.assertEqual((proj / "AGENTS.md").read_text(), "# Our rules\n\nDo it our way.\n")
+
+    # `check --quick` is the session-start hook: its output joins every agent's context
+
+    def installed_project(self, d):
+        import subprocess
+        proj = Path(d) / "demo"
+        proj.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/demo.git"], cwd=proj, check=True)
+        (proj / "AGENTS.md").write_text("# Our rules\n\nDo it our way.\n")
+        subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
+                       cwd=proj, capture_output=True, text=True)    # exits 1 here: the demo repo has no GitHub
+        self.assertTrue((proj / "tools/agents/setup").exists())
+        return proj
+
+    def quick(self, proj):
+        import subprocess
+        r = subprocess.run([sys.executable, str(proj / "tools/agents/setup"), "check", "--quick"],
+                           cwd=proj, capture_output=True, text=True)
+        return r.stdout
+
+    def test_quick_check_has_no_warning_but_one_plain_note_and_stays_all_ok(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = self.installed_project(d)
+            own = self.quick(proj)
+            (proj / "AGENTS.md").write_text((TPL / "AGENTS.md").read_text())
+            batons = self.quick(proj)
+        self.assertNotIn("WARN AGENTS.md", own)
+        self.assertNotIn("migration cleanup", own)
+        notes = [l for l in own.splitlines() if l.startswith("[agents] Note:")]
+        self.assertEqual(notes, [setup.AGENTS_MD_NOTE])
+        self.assertIn("ticket.py next", notes[0])
+        self.assertIn("ticket.py next", notes[0])
+        self.assertLessEqual(len(notes[0].split()), 30, "the hook's lines are always loaded: keep it short")
+        self.assertNotIn("Note:", batons, "Baton's own AGENTS.md needs no note")
+        status = lambda out: [l for l in out.splitlines() if l.startswith("[agents] Setup check:")]
+        self.assertEqual(status(own), status(batons), "the note is not a setup problem")
+        self.assertEqual(len(own.splitlines()), len(batons.splitlines()) + 1, "exactly one more line")
+
+    def test_quick_check_has_no_note_without_an_agents_md(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = self.installed_project(d)
+            (proj / "AGENTS.md").unlink()
+            self.assertNotIn("Note:", self.quick(proj))
+
+    def test_the_full_check_keeps_its_warning_and_adds_no_note(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            proj = self.installed_project(d)
+            r = subprocess.run([sys.executable, str(proj / "tools/agents/setup"), "check"],
+                               cwd=proj, capture_output=True, text=True)
+        self.assertRegex(r.stdout, r"WARN\s+AGENTS.md is the project's own file")
+        self.assertIn("file or finish it", r.stdout)
+        self.assertNotIn("[agents] Note:", r.stdout)
+
+
+class StubGh(unittest.TestCase):
+    def test_gh_in_the_test_process_is_the_stub_so_nothing_reaches_github(self):
+        import shutil
+        import subprocess
+        self.assertEqual(shutil.which("gh"), _tmp.STUB_GH)
+        r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not logged in", r.stderr)
+        r = subprocess.run(["gh", "api", "user"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("stub gh", r.stderr)
+
+
+
+DENY = {"action": "*", "resource": "*", "effect": "deny"}
+
+
+def allow(action, resource="*"):
+    return {"action": action, "resource": resource, "effect": "allow"}
+
+
+class WorktreeAllow(unittest.TestCase):
+    def check(self, rules, project=None, raw=None, name="demo"):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / "ws" / name
+            (root / "docs/agents").mkdir(parents=True)
+            (root / "opencode.json").write_text(raw if raw is not None else json.dumps({"permissions": rules}))
+            if project is not None:
+                (root / "docs/agents/project.json").write_text(json.dumps(project))
+            rep = setup.Report()
+            setup.check_opencode_permissions(root, rep)
+            return root, [m for _, m in rep.lines]
+
+    def folder(self, root):
+        return root.parent / ".worktrees" / root.name
+
+    def test_a_deny_first_list_without_the_worktree_allow_warns_with_the_real_path(self):
+        base = [DENY] + [allow(a) for a in ("read", "edit", "write")] + [allow("external_directory", "/opt/**")]
+        root, msgs = self.check(base)
+        (msg,) = msgs
+        wt = self.folder(root)
+        self.assertIn(f'{{"action": "external_directory", "resource": "{wt}", "effect": "allow"}}', msg)
+        self.assertIn(f'{{"action": "external_directory", "resource": "{wt}/**", "effect": "allow"}}', msg)
+        self.assertIn("harnesses/opencode.md", msg)
+        self.assertIn("relay", msg)
+
+    def test_the_two_rules_with_the_real_path_are_quiet(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / "ws" / "demo"
+            wt = self.folder(root)
+            (root / "docs/agents").mkdir(parents=True)
+            rules = [DENY, allow("external_directory", str(wt)), allow("external_directory", f"{wt}/**")]
+            (root / "opencode.json").write_text(json.dumps({"permissions": rules}))
+            rep = setup.Report()
+            setup.check_opencode_permissions(root, rep)
+            self.assertEqual(rep.lines, [])
+
+    def test_a_later_deny_overrides_the_allow(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / "ws" / "demo"
+            wt = self.folder(root)
+            (root / "docs/agents").mkdir(parents=True)
+            both = [allow("external_directory", str(wt)), allow("external_directory", f"{wt}/**")]
+            for name, later in {"the folder": {"action": "external_directory", "resource": str(wt), "effect": "deny"},
+                                "inside it": {"action": "external_directory", "resource": f"{wt}/**", "effect": "deny"},
+                                "an ask for the folder": {"action": "external_directory", "resource": str(wt), "effect": "ask"},
+                                "every external directory": {"action": "external_directory", "resource": "*", "effect": "deny"},
+                                "every action": DENY}.items():
+                with self.subTest(later=name):
+                    (root / "opencode.json").write_text(json.dumps({"permissions": [DENY] + both + [later]}))
+                    rep = setup.Report()
+                    setup.check_opencode_permissions(root, rep)
+                    (msg,) = [m for _, m in rep.lines if "worktree folder" in m]
+                    self.assertIn(str(wt), msg)
+
+    def test_only_the_folder_or_only_its_contents_is_not_enough(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / "ws" / "demo"
+            wt = self.folder(root)
+            (root / "docs/agents").mkdir(parents=True)
+            for name, rules in {"folder only": [allow("external_directory", str(wt))],
+                                "contents only": [allow("external_directory", f"{wt}/**")],
+                                "another repo's folder": [allow("external_directory", f"{wt.parent / 'other'}/**")]}.items():
+                with self.subTest(rules=name):
+                    (root / "opencode.json").write_text(json.dumps({"permissions": [DENY] + rules}))
+                    rep = setup.Report()
+                    setup.check_opencode_permissions(root, rep)
+                    self.assertEqual(len(rep.lines), 1, rep.lines)
+
+    def test_one_broad_allow_covers_it(self):
+        _, msgs = self.check([DENY, allow("external_directory", "*")])
+        self.assertEqual(msgs, [])
+
+    def test_a_list_that_is_not_deny_first_gets_only_the_deny_first_warning(self):
+        for rules in ([], [allow("read"), DENY], [{"action": "shell", "resource": "*", "effect": "deny"}]):
+            with self.subTest(rules=rules):
+                _, msgs = self.check(rules)
+                self.assertEqual(len(msgs), 1, msgs)
+                self.assertIn("must start with", msgs[0])
+
+    def test_no_opencode_json_or_a_broken_one_is_not_judged(self):
+        with tempfile.TemporaryDirectory() as d:
+            rep = setup.Report()
+            setup.check_opencode_permissions(Path(d), rep)
+            self.assertEqual(rep.lines, [])
+        _, msgs = self.check(None, raw="{not json")
+        self.assertEqual(msgs, [])
+
+    def test_a_project_whose_implementer_is_on_another_harness_is_not_judged(self):
+        base = {"roles": {"implementer": {"harness": "Claude Code", "model": "m", "effort": "high"}}}
+        _, msgs = self.check([DENY], project=base)
+        self.assertEqual(msgs, [])
+        base["roles"]["implementer"]["harness"] = "OpenCode"
+        _, msgs = self.check([DENY], project=base)
+        self.assertEqual(len(msgs), 1, msgs)
+        base["roles"]["implementer"]["harness"] = "Open Code"
+        _, msgs = self.check([DENY], project=base)
+        self.assertEqual(len(msgs), 1, msgs)
+
+    def test_a_project_with_no_recorded_implementer_harness_is_judged(self):
+        _, msgs = self.check([DENY], project={"roles": {"reviewer": {"harness": "Claude Code"}}})
+        self.assertEqual(len(msgs), 1, msgs)
+        _, msgs = self.check([DENY], project={})
+        self.assertEqual(len(msgs), 1, msgs)
+
+    def test_the_folder_is_the_one_setup_creates(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / "ws" / "demo"
+            root.mkdir(parents=True)
+            self.assertEqual(setup.worktree_folder(root), root.parent / ".worktrees" / "demo")
+        src = setup_source()
+        self.assertEqual(src.count('".worktrees" / main.name'), 1, "one place computes the folder")
+        self.assertEqual(src.count("worktree_folder(root)"), 3, "check_opencode_permissions, setup's check and uninstall use it")
+
+    def test_a_linked_worktree_gets_the_main_checkouts_folder(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            main = Path(d).resolve() / "ws" / "demo"
+            main.mkdir(parents=True)
+            git = lambda *a, cwd=main: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+            git("init", "-q", "-b", "main")
+            git("-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "x", "--no-verify")
+            wt = main.parent / ".worktrees" / "demo" / "feat"
+            git("worktree", "add", "-q", "-b", "feat", str(wt))
+            self.assertEqual(setup.worktree_folder(wt), main.parent / ".worktrees" / "demo")
+
+
+
+GONE = ("RTK", "Serena")
+REMOVED_AT = "removed in 7.14"
+
+
+class ExtrasTable(unittest.TestCase):
+    def test_extras_has_neither_and_keeps_the_other_three(self):
+        self.assertEqual(list(setup.EXTRAS), ["Context7", "DeepWiki", "Playwright"])
+        self.assertEqual(setup.REMOVED_EXTRAS, {"RTK": "7.14", "Serena": "7.14"})
+
+    def test_no_extra_has_a_binary_check_any_more(self):
+        for name, spec in setup.EXTRAS.items():
+            self.assertNotIn("binary", spec, name)
+
+
+
+
+
+class OldProjects(OpenCodeBase):
+    def listed(self, *names):
+        """A project whose project.json and project.md Extras still carry the named extras, as 7.13 wrote them."""
+        self.set_config(extras={n: ["implementer"] for n in names})
+        md = self.proj / "docs/agents/project.md"
+        lines = {"Serena": "- Serena [implementer]: Activate the project in Serena and use it for symbol search and edits.",
+                 "RTK": "- RTK [implementer]: none (applies automatically once installed)"}
+        md.write_text(setup.set_section(md.read_text(), "Extras", "\n".join(lines[n] for n in names)))
+
+    def extras_md(self):
+        return re.search(r"^## Extras\s*$(.*?)(?=^## )", self.md(), re.M | re.S).group(1)
+
+    def test_enable_refuses_with_the_removal_message(self):
+        before = (self.proj / "docs/agents/project.json").read_text()
+        for name in GONE:
+            r = self.py("extras", "enable", name)
+            self.assertNotEqual(r.returncode, 0, name)
+            self.assertIn(f"{name} was {REMOVED_AT}", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn("Context7", r.stderr, "it says what to choose from")
+        self.assertEqual((self.proj / "docs/agents/project.json").read_text(), before)
+        self.assertNotIn("RTK", self.extras_md())
+
+    def test_enable_with_roles_is_refused_too(self):
+        self.assertNotEqual(self.py("extras", "enable", "RTK", "--roles", "implementer").returncode, 0)
+
+    def test_an_unknown_name_is_still_just_unknown(self):
+        r = self.py("extras", "enable", "Nope")
+        self.assertIn("unknown extra Nope", r.stderr)
+        self.assertNotIn(REMOVED_AT, r.stderr)
+        self.assertNotEqual(self.py("extras", "disable", "Nope").returncode, 0)
+
+    def test_check_warns_on_each_removed_name_with_how_to_drop_it(self):
+        self.listed("RTK", "Serena")
+        rep = setup.Report()
+        setup.check_extras(self.proj, rep)
+        warns = [m for l, m in rep.lines if l == "WARN"]
+        for name in GONE:
+            hit = [m for m in warns if m.startswith(f"project.json extras names {name}")]
+            self.assertEqual(len(hit), 1, (name, rep.lines))
+            self.assertIn("no longer supported", hit[0])
+            self.assertIn(f"{name} was {REMOVED_AT}", hit[0])
+            self.assertIn(f"`python3 tools/agents/setup extras disable {name}`", hit[0])
+        self.assertFalse(rep.failed, "a warning, not a failure")
+        self.assertFalse(any("doesn't know" in m for m in warns))
+
+    def test_check_still_says_unknown_for_a_name_that_never_existed(self):
+        self.set_config(extras={"Nope": ["implementer"]})
+        rep = setup.Report()
+        setup.check_extras(self.proj, rep)
+        self.assertTrue(any("which this contract doesn't know" in m for _, m in rep.lines))
+
+    def test_the_check_command_prints_the_warning(self):
+        self.listed("RTK")
+        r = self.py("check")
+        self.assertIn("project.json extras names RTK, which is no longer supported", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_disable_drops_a_removed_extra_and_its_session_start_line(self):
+        self.listed("Serena", "RTK")
+        self.assertIn("Activate the project in Serena", self.extras_md())
+        for name in GONE:
+            r = self.py("extras", "disable", name)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(f"disabled {name}", r.stdout)
+        self.assertEqual(json.loads((self.proj / "docs/agents/project.json").read_text())["extras"], {})
+        self.assertEqual(setup.parse_extras(self.md()), [])
+        self.assertNotIn("Serena", self.extras_md())
+        rep = setup.Report()
+        setup.check_extras(self.proj, rep)
+        self.assertEqual(rep.lines, [])
+
+    def test_disable_leaves_a_live_extra_alone(self):
+        self.listed("Serena")
+        self.enable_live("Playwright")
+        self.py("extras", "disable", "Serena")
+        self.assertEqual(list(json.loads((self.proj / "docs/agents/project.json").read_text())["extras"]), ["Playwright"])
+        self.assertEqual([e["name"] for e in setup.parse_extras(self.md())], ["Playwright"])
+
+    def enable_live(self, name):
+        r = self.py("extras", "enable", name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_list_names_a_removed_extra_that_is_still_enabled(self):
+        self.listed("RTK")
+        out = self.py("extras", "list").stdout
+        self.assertIn("RTK: RTK was removed in 7.14", out)
+        self.assertIn("extras disable RTK", out)
+        self.assertNotIn("Serena", out)
+        self.assertEqual(sorted(l.split(":")[0] for l in out.splitlines() if "default roles" in l),
+                         ["Context7", "DeepWiki", "Playwright"])
+
+    def test_smoke_skips_a_removed_extra_with_the_same_note(self):
+        self.listed("RTK", "Serena")
+        r = self.smoke()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for name in GONE:
+            self.assertEqual(self.level(r, f"extra {name}:"), "WARN")
+            self.assertIn(f"{name} was {REMOVED_AT}", r.stdout)
+        self.assertNotIn("extra RTK evidence", r.stdout)
+        self.assertNotIn("extra Serena binary", r.stdout)
+        prompt = (self.proj / ".work/smoke/fake/prompt.md").read_text()
+        for name in GONE:
+            self.assertNotIn(name, prompt)
+
+
+class SurveyAfterRtkSerena(Survey):
+    def test_the_inventory_lists_neither_and_still_lists_the_three_extras(self):
+        got, out = self.survey()
+        for name in got:
+            self.assertNotRegex(name, r"RTK|Serena|uv", name)
+        for want in ("Context7 extra (CONTEXT7_API_KEY)", "DeepWiki extra", "Playwright extra (node and npx)"):
+            self.assertIn(want, got)
+        self.tool("rtk")
+        self.tool("serena")
+        self.tool("uvx")
+        got, out = self.survey()
+        self.assertNotRegex(out, r"RTK|Serena|\buvx?\b")
+
+
+class Gitignore(OpenCodeBase):
+    OLD = "# Serena cache (baton)\n.serena/\n"
+
+    def gi(self):
+        return self.proj / ".gitignore"
+
+    def test_ignored_dirs_no_longer_has_serena_and_the_old_block_is_only_recognised(self):
+        self.assertNotIn(".serena", setup.IGNORED_DIRS)
+        self.assertEqual(setup.RETIRED_IGNORED_DIRS, {".serena": "Serena cache (baton)"})
+        self.assertEqual(setup.BLOCKS["# Serena cache (baton)"], [".serena/"])
+
+    def test_install_check_fix_and_sync_add_no_serena_line(self):
+        self.assertNotIn(".serena", self.gi().read_text() if self.gi().exists() else "")
+        rep = setup.Report()
+        setup.ensure_folders(self.proj, rep, fix=False)
+        self.assertFalse(any(".serena" in m for _, m in rep.lines), rep.lines)
+        self.py("check", "--fix")
+        self.py("sync")
+        self.assertNotIn("serena", self.gi().read_text().lower())
+
+    def test_an_existing_line_is_not_stripped_or_duplicated_by_check_fix_or_sync(self):
+        gi = self.gi()
+        gi.write_text(gi.read_text().rstrip("\n") + "\n\n" + self.OLD)
+        before = gi.read_text()
+        self.py("check", "--fix")
+        self.py("sync")
+        text = gi.read_text()
+        self.assertEqual(text.splitlines().count(".serena/"), 1)
+        self.assertEqual(text.count("# Serena cache (baton)"), 1)
+        self.assertIn(self.OLD, text)
+        self.assertEqual(text, before)
+
+    def test_uninstall_still_removes_the_block_an_older_install_wrote(self):
+        gi = self.gi()
+        gi.write_text("node_modules/\n\n" + self.OLD + "dist/\n")
+        text, gone = setup.strip_gitignore(gi.read_text())
+        self.assertEqual(text, "node_modules/\ndist/\n")
+        self.assertEqual(gone, ["Serena cache (baton)"])
+
+    def test_uninstall_command_removes_it_beside_the_blocks_install_wrote(self):
+        gi = self.gi()
+        gi.write_text(gi.read_text().rstrip("\n") + "\n\n" + self.OLD + "dist/\n")
+        r = self.py("uninstall")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        left = gi.read_text() if gi.exists() else ""
+        self.assertNotIn("serena", left.lower())
+        self.assertNotIn("(baton)", left)
+        self.assertIn("dist/", left, "a user's line right after the block stays")
+
+
+class BypassGuardStays(OpenCodeShellBypass):
+    """The guard keeps firing when Serena is configured anywhere, though Baton no longer offers it."""
+
+    def test_it_fails_when_serena_is_configured_and_the_deny_is_missing(self):
+        lines = self.run_check([self.DENY])
+        self.assertEqual(lines[0][0], "FAIL")
+        self.assertIn('"serena_*"', lines[0][1])
+        self.assertIn("(harnesses/opencode.md, Serena's shell bypasses the allowlist)", lines[0][1])
+
+    def test_it_passes_with_the_deny_and_is_quiet_without_serena(self):
+        self.assertEqual([l[0] for l in self.run_check([self.DENY, {"action": "serena_*", "resource": "*", "effect": "deny"}])], ["OK"])
+        self.assertEqual(self.run_check([self.DENY], shared=[]), [])
+
+    def test_a_project_that_configures_serena_itself_via_uvx_fails_too(self):
+        (self.root / "opencode.json").write_text("{}")
+        cfg = {"permissions": [self.DENY], "mcp": {"servers": {"serena": {"type": "local", "command": ["uvx", "serena"]}}}}
+        asks = [{"action": "shell", "resource": r, "effect": "ask"}
+                for r in ("python3 tools/agents/setup *", "python3 *bt-setup/home.py*")]
+        allow = [{"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}]
+        cfg["permissions"] += asks + allow
+        (self.root / "opencode.json").write_text(json.dumps(cfg))
+        rep = setup.Report()
+        setup.check_opencode_shell_bypass(self.root, rep, [])
+        self.assertEqual(rep.lines[0][0], "FAIL")

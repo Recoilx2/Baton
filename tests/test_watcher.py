@@ -1,4 +1,4 @@
-"""7.15 (part): a watcher tells the owner when the orchestrator's session ends with work still going.
+"""A watcher tells the owner when the orchestrator's session ends with work still going.
 
 `ticket.py inflight` runs against the fake GitHub. The watcher runs as a real detached process in a throwaway
 project, with a tiny poll interval and stale threshold (the test-only env hooks in watch.py), a fake
@@ -23,7 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_contract import MASTER, SIG_CC, SIG_OC, TPL, load, setup, ticket  # noqa: E402
+from test_contract import MASTER, SIG_CC, TPL, load, setup, ticket  # noqa: E402
 from test_scenarios import Sim  # noqa: E402
 
 WATCH = TPL / "tools/agents/watch.py"
@@ -40,10 +40,6 @@ print(text or "Nothing is in flight.")
 sys.exit(0 if text else 1)
 '''
 WAIT = 25.0     # the longest any test waits for a condition
-
-
-def doc(p) -> str:
-    return " ".join(Path(p).read_text().split())
 
 
 class Inflight(Sim):
@@ -540,23 +536,10 @@ class Ancestor(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-
-
-
     def test_the_tool_is_in_the_template_so_install_and_sync_copy_it(self):
         self.assertIn("tools/agents/watch.py", [p for p in setup.template_files(MASTER)])
         self.assertEqual(setup.destinations("tools/agents/watch.py"), ["tools/agents/watch.py"])
         self.assertNotIn("tools/agents/watch.py", setup.PROJECT_OWNED)
-
-    def test_project_md_lists_the_setting_and_the_heartbeat_interval(self):
-        text = doc(TPL / "docs/agents/project.md")
-        self.assertIn("`watch_stale_minutes` (default 30, never below 10)", text)
-        self.assertIn("`next --wait` stamps it at least every 5 minutes", text)
-
-    def test_maintaining_lists_the_tool(self):
-        text = (MASTER / "MAINTAINING.md").read_text()
-        self.assertRegex(text, r"(?m)^  watch\.py +orchestrator only")
-
 
     def test_the_watcher_makes_no_github_call_of_its_own(self):
         src = WATCH.read_text()

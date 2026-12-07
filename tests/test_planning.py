@@ -1,4 +1,4 @@
-"""9.0: what must happen is enforced by ticket.py, as a refusal or a `next` step.
+"""What must happen is enforced by ticket.py, as a refusal or a `next` step.
 
 The owner's approval of a spec, the breakdown reviewer's verdict (two rounds, then the owner), `next`
 walking a spec from unapproved to shipped (derived from GitHub only), the session-start briefing,
@@ -495,7 +495,7 @@ class SessionStart(Planning):
         (agents / "setup").mkdir()
         (agents / "setup" / "__main__.py").write_text(textwrap.dedent("""
             import sys
-            print("[agents] Contract 9.0. quick check args:", " ".join(sys.argv[1:]))
+            print("[agents] Contract 8.0. quick check args:", " ".join(sys.argv[1:]))
             print("[agents] Roles: orchestrator Opus (effort high, alpha); implementer Sonnet (effort high, beta)")
             print("[agents] Setup check: all OK.")
         """))
