@@ -1171,6 +1171,32 @@ class OpenCodeSetupAsks(unittest.TestCase):
         self.assertLess(block.index('"resource": "*", "effect": "deny"'), block.index('"resource": "gh *"'))
         self.assertNotIn("gh pr create *", block)
 
+    def job_run_warnings(self, perms):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
+        rep = setup.Report()
+        setup.check_opencode_job_run(tmp, rep)
+        return rep.lines
+
+    def test_an_allowlist_that_lets_job_run_execute_anything_warns_and_names_the_fix(self):
+        for allow in ("python3 tools/agents/job.py *", "python3 tools/agents/job.py run *", "*"):
+            with self.subTest(allow):
+                got = self.job_run_warnings([self.DENY, self.rule(allow, "allow")])
+                self.assertEqual([l[0] for l in got], ["WARN"])
+                self.assertIn("job.py verify *", got[0][1])
+
+    def test_the_subcommand_rules_and_the_doc_example_keep_job_run_closed(self):
+        subs = [self.rule(f"python3 tools/agents/job.py {s} *", "allow") for s in ("verify", "wait", "tail", "status", "revert-check")]
+        self.assertEqual(self.job_run_warnings([self.DENY, *subs]), [])
+        self.assertEqual(self.job_run_warnings([self.rule("python3 tools/agents/job.py *", "allow")]), [], "no shell allowlist, nothing to say")
+        doc = (MASTER / "harnesses/opencode.md").read_text()
+        block = re.search(r"```jsonc\n(.*?)```", doc[doc.index("## Permission allowlist"):], re.S).group(1)
+        rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
+        for s in ("verify --limit 2h", "wait verify --max 100s", "tail verify -n 40", "status", "revert-check 7"):
+            self.assertEqual(setup.opencode_effect(rules, f"python3 tools/agents/job.py {s}"), "allow", s)
+        self.assertNotEqual(setup.opencode_effect(rules, setup.JOB_RUN_SAMPLE), "allow")
+
     def test_skill_refusal_rule_allows_proposing_rules_in_a_setup_pr(self):
         text = " ".join(SKILL.read_text().split())
         self.assertIn("add them to the file it names in the setup PR", text)

@@ -38,7 +38,7 @@ paths, never secret values.
   Small fixes spec and the contract workflow.
 - Skills resolved by path, and `AGENTS.md` (a project's own file is noted, not changed).
 - Harnesses: each headless command's binary resolves, the role table is usable, OpenCode's
-  permission rules, extras and the Context7 key variable (never its value).
+  permission rules (including that `job.py run` isn't allowed), extras and the Context7 key variable (never its value).
 - The gh and git guards: first on PATH, or proved by the session hook.
 - Secrets: `.env` files inside the repo.
 

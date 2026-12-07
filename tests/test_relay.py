@@ -1206,6 +1206,15 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(rec["finished"])
         self.assertIsNotNone(job.passing_receipt(self.root, sha[:7]), "short shas work too")
 
+    def test_revert_check_starts_ticket_py_revert_check_as_a_job(self):
+        self.commit()
+        rc, out = self.job("revert-check", "261")
+        self.assertEqual(rc, 0, out + self.err)
+        self.assertIn("started revert-check", out)
+        st = job.read_json(job.job_paths(self.root, "revert-check")[0])
+        self.assertEqual(st["cmd"], [sys.executable, str(TPL / "tools/agents/ticket.py"), "revert-check", "261"])
+        self.assertNotIn("verify", st, "a revert-check job earns no verify receipt")
+
     def test_verify_runs_the_project_command_through_a_shell(self):
         self.verify_project("echo one && echo 41 passed")
         sha = self.commit()
