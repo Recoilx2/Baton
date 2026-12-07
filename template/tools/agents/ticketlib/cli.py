@@ -213,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
-    if os.environ.get("BATON_SMOKE_MARK"):                  # setup.py smoke's proof that ticket.py ran
+    if os.environ.get("BATON_SMOKE_MARK"):                  # setup smoke's proof that ticket.py ran
         Path(os.environ["BATON_SMOKE_MARK"]).touch()
     a = build_parser().parse_args(argv)
     try:
