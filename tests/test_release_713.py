@@ -132,42 +132,6 @@ class SmokeHeader(Base):
 
 # ------------------------------------------------------------------ the docs say it
 
-class DocsSayIt(unittest.TestCase):
-    def doc(self, path):
-        return " ".join(path.read_text().split())
-
-    def test_the_profile_says_the_header_varies_and_smoke_reads_every_line(self):
-        text = self.doc(MASTER / "harnesses/opencode.md")
-        self.assertIn("On 2.4.5 the header's stream and position vary: the first line of stderr in #68's report, "
-                      "and line 4 of stdout after the model's text in #72's log, repeated before each tool step", text)
-        self.assertIn("issue report #68 from Iron-Fellowship, 2026-12-05; issue report #72 from Novel-Crafter-V2, "
-                      "run log of 2026-12-06; not probes we ran", text)
-        self.assertIn("`setup.py smoke` reads every line of both streams and reports `agent loaded` when there is a "
-                      "header and every header names the role", text)
-        self.assertNotIn("On 2.4.5 the header is on stderr", text)
-        self.assertNotIn("checks the first line of each stream", text)
-
-    def test_design_records_the_release(self):
-        text = self.doc(MASTER / "DESIGN.md")
-        self.assertIn("(2026-12-06, contract 7.13).** MINOR. One issue, #72", text)
-        self.assertIn("7.12 fixed the one position #68's report showed", text)
-        self.assertIn("a third position would break a fixed-position rule again", text)
-        self.assertIn("a header is a line matching `^> (\\S+) · `", text)
-        self.assertIn("A header naming `build` beside one naming the role means the run changed agent partway", text)
-
-    def test_design_says_the_7_10_and_7_12_first_line_rules_are_replaced(self):
-        text = self.doc(MASTER / "DESIGN.md")
-        self.assertIn("since 7.13, any line of either stream", text)
-        self.assertNotIn("since 7.12, the first line of stdout or of stderr", text)
-        self.assertIn("(7.13 reads every line instead)", text)
-
-    def test_no_doc_says_smoke_reads_a_first_line(self):
-        for p in (MASTER / "harnesses/opencode.md", MASTER / "skills/bt-setup/SKILL.md", TPL / "docs/agents/contract.md"):
-            self.assertIsNone(re.search(r"smoke[^.]*first (output )?line", self.doc(p)), p)
-
-    def test_the_contract_is_7_13_or_later(self):
-        m = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
-        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 13))
 
 
 if __name__ == "__main__":

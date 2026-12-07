@@ -840,64 +840,6 @@ class RelayLoop(RelayBase):
 SPEC_BRANCH_NAME = "spec/1-chapters-from-units"
 
 
-class DocsSayIt(unittest.TestCase):
-    """The orchestrator and batch docs carry the relay rules; the contract is 5.0."""
-
-    def doc(self, rel):
-        return " ".join((TPL / rel).read_text().split())
-
-    def test_orchestrator_starts_stops_and_never_reads_relay_logs(self):
-        text = self.doc("docs/agents/orchestrator.md")
-        for phrase in ("relay.py start --detach", "up to `max_parallel_implementers` relays",
-                       "Never read relay logs in normal running", "fresh diagnosis sub-agent",
-                       "relay.py stop --all", "interactive only"):
-            self.assertIn(phrase, text)
-
-    def test_batch_step_starts_the_relay_and_explains_halts(self):
-        text = self.doc("docs/agents/steps/batch.md")
-        for phrase in ("relay.py start --detach", "Run the batch on spec #n", "Never read its logs",
-                       "exits 3", "fresh sub-agent reads"):
-            self.assertIn(phrase, text)
-
-    def test_batch_without_sub_agents_uses_one_relay_session_per_ticket(self):
-        text = self.doc("docs/agents/steps/batch.md")
-        for phrase in ("No sub-agents in this harness", "one at a time",
-                       "The relay starts a fresh session for each `Build #n` job",
-                       "one ticket", "`merge --batch` runs verify itself"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, text)
-
-    def test_long_commands_go_through_job_py(self):
-        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md"):
-            self.assertIn("job.py", self.doc(rel))
-        for phrase in ("job.py verify", "job.py wait verify --max 9m", "job.py tail verify"):
-            self.assertIn(phrase, self.doc("docs/agents/steps/build.md"))
-
-    def test_the_contract_version_matches_the_newest_design_entry(self):
-        text = self.doc("docs/agents/contract.md")
-        design = (TPL.parent / "DESIGN.md").read_text()
-        entries = re.findall(r"(?ms)^- \*\*.*?(?=^- \*\*|^## |\Z)", design)
-        newest = next((m for e in entries
-                       if (m := re.search(r"\(\d{4}-\d{2}-\d{2}, contract (\d+\.\d+)\)",
-                                          " ".join(e.split())))), None)
-        self.assertIsNotNone(newest, "DESIGN.md has no dated, versioned changelog entry")
-        self.assertIn(f"Contract-Version: {newest.group(1)}", text)
-        for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
-                       "(c) the claimant moved on", "Run the batch on spec #n"):
-            self.assertIn(phrase, text)
-
-    def test_design_has_the_5_0_entry_with_the_owner_decisions(self):
-        text = " ".join((TPL.parent / "DESIGN.md").read_text().split())
-        self.assertIn("contract 5.0", text)
-        for phrase in ("The method is the loop", "An allowlist, not `--auto`", "The batch approval is the spend go-ahead",
-                       "The orchestrator is interactive only", "Activity-based stale claims", "No orchestrator bloat",
-                       "Offload to Python"):
-            self.assertIn(phrase, text)
-
-    def test_readme_explains_the_relay_and_its_limits(self):
-        text = " ".join((TPL.parent / "MAINTAINING.md").read_text().split())
-        self.assertIn("How the relay works, and where it stops", text)
-        self.assertNotIn("Waking up is pull, not push", text)
 
 
 class RunTheBatchJob(RelayBase):

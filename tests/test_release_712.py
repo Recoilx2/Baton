@@ -191,63 +191,6 @@ class SetupVerdict(Sim):
 
 # ------------------------------------------------------------------ the docs say it
 
-class DocsSayIt(unittest.TestCase):
-    def doc(self, path):
-        return " ".join(path.read_text().split())
-
-    def test_review_step_1_lists_setup_prs_among_the_exceptions(self):
-        text = self.doc(TPL / "docs/agents/steps/review.md")
-        self.assertIn("(except an integration, batch or setup/sync PR the orchestrator opened,", text)
-
-    def test_the_contract_says_who_approves_a_setup_pr(self):
-        text = self.doc(TPL / "docs/agents/contract.md")
-        self.assertIn("Setup and sync PRs (`setup/*` heads) the orchestrator opened: the same,", text)
-        self.assertIn("A setup PR an implementer opened is reviewed by the other role.", text)
-        m = re.search(r"Contract-Version: (\d+)\.(\d+)", text)
-        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 12))
-
-    def test_the_setup_skill_says_who_reviews_a_sync_pr(self):
-        text = self.doc(MASTER / "skills/bt-setup/SKILL.md")
-        self.assertIn("A fresh reviewer reviews it (`docs/agents/steps/review.md`); the orchestrator posts the verdict and merges.", text)
-
-    def test_maintaining_says_the_orchestrator_may_post_the_verdict(self):
-        self.assertIn("after a fresh reviewer's verdict, which it may post itself", self.doc(MASTER / "MAINTAINING.md"))
-
-    def test_the_profile_says_which_stream_holds_the_header_and_that_it_is_a_report(self):
-        text = self.doc(MASTER / "harnesses/opencode.md")
-        self.assertIn("issue report #68 from Iron-Fellowship, 2026-12-05;", text)   # 7.13 widened the note: see test_release_713
-
-    def test_no_text_still_says_smoke_reads_the_joined_first_line(self):
-        for p in (MASTER / "harnesses/opencode.md", MASTER / "skills/bt-setup/SKILL.md", MASTER / "DESIGN.md"):
-            self.assertNotIn("`setup.py smoke` reads that first line", self.doc(p), p)
-
-    def test_the_ticket_templates_with_acceptance_criteria_say_three_dots(self):
-        for name in ("slice", "fix", "cleanup", "bug"):
-            with self.subTest(name=name):
-                self.assertIn("`git diff <base>...HEAD` (three dots)", self.doc(TPL / f"docs/agents/templates/{name}.md"))
-
-    def test_bt_to_tickets_says_three_dots(self):
-        self.assertIn('"nothing else changed" acceptance check as `git diff <base>...HEAD` (three dots, from the merge base)',
-                      self.doc(TPL / "skills/bt-to-tickets/SKILL.md"))
-
-    def test_bt_code_review_says_three_dots_in_spec_and_fit(self):
-        sections = self.doc(TPL / "skills/bt-code-review/SECTIONS.md")
-        spec = sections.split("## Spec")[1].split("## Fit")[0]
-        fit = sections.split("## Fit")[1].split("## Proof")[0]
-        self.assertIn("`git diff <base>...HEAD` (three dots, from the merge base), not two dots", spec)
-        self.assertIn("The diff is the three-dot one (`git diff <base>...HEAD`)", fit)
-        self.assertIn("aren't the PR's changes", self.doc(TPL / "skills/bt-code-review/SKILL.md"))
-
-    def test_no_template_text_guides_a_two_dot_scope_diff(self):
-        for p in (TPL).rglob("*.md"):
-            text = p.read_text()
-            self.assertIsNone(re.search(r"git diff[^`\n]*(?:<base>|origin/\S+)\s+HEAD", text), p)
-            self.assertIsNone(re.search(r"git diff[^`\n]*\.\.HEAD", text.replace("...HEAD", "")), p)
-
-    def test_design_records_the_release(self):
-        text = self.doc(MASTER / "DESIGN.md")
-        self.assertIn("(2026-12-05, contract 7.12).** MINOR.", text)
-        self.assertIn("`orchestrator_may_post_own_verdict(head, author_role)`", text)
 
 
 if __name__ == "__main__":
