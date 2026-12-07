@@ -32,6 +32,19 @@ so write it in `harness_commands` with `*` for the version:
 when a path pins one. A local (non-remote) VS Code install keeps it under
 `~/.vscode/extensions/` [unverified]. Or install the CLI.
 
+## Resume line
+
+Evidence for setup's "Resume line" fact: the argv that starts a fresh interactive orchestrator session whose first prompt is `/bt-resume` (it reads the latest Report and loops). `watch.py` prints it when a session ends with work in flight.
+
+- Candidate: `claude "/bt-resume"`. The `[prompt]` argument exists ("Your prompt") [verified: `claude --help`, 2.1.332]. That the prompt arrives as the `/bt-resume` command, with the guard first on PATH and `AGENT_SIGNATURE=orchestrator` in the shell, is [unverified: an owner hand-run proves it; smoke is headless].
+- `-c, --continue`: "Continue the most recent conversation in the current directory" [verified: `claude --help`, 2.1.332].
+- `-r, --resume [value]`: "Resume a conversation by session ID or name, or pick from a list" [verified: `claude --help`, 2.1.332].
+- `--fork-session`: "When resuming, create a new session ID" [verified: `claude --help`, 2.1.332].
+- `--from-pr [value]`: "Resume a session linked to a PR" [verified: `claude --help`, 2.1.332].
+- `--session-id <uuid>`, `-n, --name`, and `--bg, --background` ("Start the session in the background and return immediately") [verified: `claude --help`, 2.1.332].
+- No goal or loop flag. `--max-budget-usd` is print-only [verified: `claude --help`, 2.1.332].
+- Baton restarts fresh from a Report, so its resume line uses neither `--continue` nor `--resume`.
+
 ## Headless command
 
 ```
@@ -89,6 +102,7 @@ under `--permission-prompts none` (`touch` refused, never prompted or hung [veri
 (`core.hooksPath`) keep pushes off `main`. For a persistent setting instead of a flag,
 `permissions.allow` in `.claude/settings.json` takes the same rule syntax [verified: headless
 docs link to the settings reference; not read in full].
+The orchestrator's interactive session also needs `Bash(python3 tools/agents/watch.py *)` (the watcher: `start`, `stop`, `status`) [unverified: the same rule shape as `ticket.py`]; a headless implementer session doesn't get it.
 
 ## Guard on PATH
 
