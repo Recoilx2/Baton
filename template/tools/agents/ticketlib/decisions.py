@@ -163,9 +163,8 @@ def spec_state(ctx, spec: dict, prs: list[dict] | None = None) -> tuple[dict | N
     or the spec's integration branch, base main, and `Part of #<n>`. A spec is done when it has
     one and nothing under it is open."""
     n, integ = spec["number"], integration_branch(spec["comments"])
-    prs = prs if prs is not None else ctx.mirror_or_gh(
-        lambda m: m.prs("merged", limit=300),
-        ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json", "number,body,headRefName,baseRefName"])
+    prs = prs if prs is not None else ctx.r.json(      # live: this decides whether a spec is done
+        ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json", "number,body,headRefName,baseRefName"]) or []
     ship = next((p for p in prs if p.get("baseRefName") == ctx.main
                  and ((p.get("headRefName") or "").startswith(f"spec/{n}-") or p.get("headRefName") == integ)
                  and re.search(rf"^\s*Part of\s+#{n}\b", strip_comments(p.get("body") or ""), re.M | re.I)), None)

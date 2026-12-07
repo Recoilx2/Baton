@@ -159,6 +159,22 @@ class Sim(unittest.TestCase):
     def cc(self, *a): return self.run_as(SIG_CC, *a)
     def oc(self, *a): return self.run_as(SIG_OC, *a)
 
+    def stale_copy(self):
+        """A second worktree whose tracker copy is taken now: later writes never reach it."""
+        other = self.tmp / "other" / "demo"
+        (other / "docs/agents").mkdir(parents=True, exist_ok=True)
+        mirror.sync(FakeGitHubRunner(self.g), "o/demo", root=other)
+        return other
+
+    def run_stale(self, other, sig, *argv, **kw):
+        """Run a command whose tracker copy is the stale one: a refusal that read the copy would be wrong."""
+        real = mirror.sync
+        mirror.sync = lambda runner, repo, root=None: mirror.Mirror(mirror.mirror_path(other))
+        try:
+            return self.run_as(sig, *argv, root=other, **kw)
+        finally:
+            mirror.sync = real
+
     def status(self, n: int) -> list:
         return ticket.status_of(self.g.items[n]["labels"], LABELS)
 
@@ -1882,13 +1898,6 @@ class NextLoops(Sim):
 class MirrorRaces(Sim):
     """The copy can lag; a read that guards a write cannot."""
 
-    def stale_copy(self):
-        """A second worktree whose copy was taken before the other agent's write."""
-        other = self.tmp / "other" / "demo"
-        (other / "docs/agents").mkdir(parents=True, exist_ok=True)
-        mirror.sync(FakeGitHubRunner(self.g), "o/demo", root=other)
-        return other
-
     def test_claim_rechecks_fresh_even_when_the_copy_is_stale(self):
         self.plan()
         other = self.stale_copy()
@@ -1896,13 +1905,8 @@ class MirrorRaces(Sim):
         stale = mirror.Mirror(mirror.mirror_path(other))
         self.assertFalse(any(ticket.active_claim(i["comments"])
                              for i in stale.issues("open") if i["number"] == 2))
-        real = mirror.sync
-        mirror.sync = lambda runner, repo, root=None: mirror.Mirror(mirror.mirror_path(other))
-        try:
-            with self.assertRaisesRegex(ticket.ContractError, "already claimed"):
-                self.run_as(SIG_OC, "claim", "2", root=other)   # agent B, stale copy
-        finally:
-            mirror.sync = real
+        with self.assertRaisesRegex(ticket.ContractError, "already claimed"):
+            self.run_stale(other, SIG_OC, "claim", "2")           # agent B, stale copy
 
     def test_handoff_right_after_a_claim_sees_the_claim(self):
         self.plan()
@@ -2091,6 +2095,16 @@ class SpecCloses(Sim):
         self.plan()
         with self.assertRaisesRegex(ticket.ContractError, "ship PR .* hasn't merged"):
             self.cc("close", "1", "--reason", "completed")
+
+    def test_a_ship_pr_merged_after_the_copy_was_taken_still_lets_the_spec_close(self):
+        self.plan()
+        other = self.stale_copy()
+        for n in (2, 3):
+            self.g.items[n]["state"] = "CLOSED"
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        self.run_stale(other, SIG_CC, "close", "1", "--reason", "completed")      # live: the merged ship PR is seen
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
 
     def test_a_pr_that_only_names_the_spec_is_no_ship_pr(self):
         self.plan()
@@ -2809,6 +2823,20 @@ class MergeSafety(Sim):
         self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
         self.assertIn("open PRs still use it as their base", self.last_output)
 
+    def test_the_spec_branch_is_kept_for_a_pr_opened_after_the_copy_was_taken(self):
+        self.plan()
+        self.g.commit(SPEC_BRANCH)
+        for n in (2, 3):
+            self.g.items[n]["state"] = "CLOSED"
+        other = self.stale_copy()                       # no open PR on the spec branch yet
+        self.g.open_pr("other", pr_body(2, 1), self.branch_of(2), SPEC_BRANCH)
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.approve(ship)
+        self.run_stale(other, SIG_CC, "merge", str(ship), "--owner-go-ahead", "ship it")
+        self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
+        self.assertIn("open PRs still use it as their base", self.last_output)
+
 
 class ReviewFixes(Sim):
     """Defects found on the 5.3 release."""
@@ -3044,6 +3072,17 @@ class VerifyReceiptsAndCounters(Sim):
                                     r"Batch #1 is at its parallel cap \(2/2\)\. Next: wait for a ticket to land "
                                     r"\(ticket\.py next --role implementer --wait 4h\)"):
             self.run_as(self.I3, "claim", "4", project=project)
+        self.assertEqual(self.status(4), ["ready-for-agent"])
+
+    def test_the_parallel_cap_is_read_from_github_not_a_stale_copy(self):
+        self.three_unblocked()
+        self.batch_start("2,3,4")
+        project = dict(PROJECT, max_parallel_implementers=2)
+        other = self.stale_copy()                       # taken before any claim
+        self.run_as(self.I1, "claim", "2", project=project)
+        self.run_as(self.I2, "claim", "3", project=project)
+        with self.assertRaisesRegex(ticket.ContractError, r"parallel cap \(2/2\)"):
+            self.run_stale(other, self.I3, "claim", "4", project=project)
         self.assertEqual(self.status(4), ["ready-for-agent"])
 
     def test_batch_next_names_the_free_frontier_and_writes_nothing(self):
