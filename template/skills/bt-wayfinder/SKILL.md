@@ -73,7 +73,7 @@ Invoked with a map; a ticket is optional, and without one you pick the next deci
 1. Load the map, not every ticket body.
 2. Take the named ticket, or the first on the frontier, and **claim it**.
 3. Resolve it as its `wayfinder:<type>` label says (read the label; the body never states the type). Fetch any related or closed ticket on demand (`gh issue view <n>`) and use the skills the Notes name. In doubt, grill.
-4. **Record it.** Post the signed answer (`ticket.py note <n> --keyword Resolution --file <answer>`), then `ticket.py close <n> --reason completed --answer <comment URL>` (add `--findings <link>` for research), append a one-line pointer to Decisions so far, and cherry-pick its finding onto the spec branch.
+4. **Record it.** Post the signed answer (`ticket.py note <n> --keyword Resolution --file <answer>`), then `ticket.py close <n> --reason completed --answer <comment URL>` (add `--findings <link>` for research), append a one-line pointer to Decisions so far, and cherry-pick a research finding onto the next spec branch.
 5. File newly surfaced tickets (blockers first) and graduate fog the answer made specifiable, deleting it from Not yet specified. Rule out of scope any ticket the answer shows is past the destination. Where the decision invalidates other tickets, update them or close them as not-planned with the reason.
 
 Other sessions may edit the tracker concurrently.
