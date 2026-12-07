@@ -12,10 +12,20 @@ from .model import (
 )
 from .github import file_ticket, report
 from .claims import batch_active
+from .planning import breakdown_problems, require_breakdown_approved, require_spec_approved
+from .tickets import check_problems, promote_issue
+
+
+def make_integration(ctx, n: int, spec: dict) -> str:
+    """Create spec #n's integration branch from main and record it on the spec."""
+    branch = f"spec/{n}-{slug(spec['title'])}"
+    ctx.create_branch(branch, ctx.main)
+    ctx.comment("issue", n, KW_INTEGRATION, f"Branch: {branch}\nTickets in this spec are cut from it.")
+    return branch
 
 
 def cmd_integration(ctx, a):
-    """Create the spec's integration branch from main and record it on the spec."""
+    """Create the spec's integration branch from main and record it on the spec. Needs the owner's approval of the spec."""
     ctx.need_role("orchestrator", "create an integration branch")
     spec = ctx.issue(a.spec)
     if "spec" not in label_names(spec["labels"]):
@@ -23,10 +33,8 @@ def cmd_integration(ctx, a):
     existing = integration_branch(spec["comments"])
     if existing:
         raise ContractError(f"#{a.spec} already has integration branch {existing}")
-    branch = f"spec/{a.spec}-{slug(spec['title'])}"
-    ctx.create_branch(branch, ctx.main)
-    ctx.comment("issue", a.spec, KW_INTEGRATION, f"Branch: {branch}\nTickets in this spec are cut from it.")
-    print(branch)
+    require_spec_approved(ctx, spec, "its integration branch")
+    print(make_integration(ctx, a.spec, spec))
     return 0
 
 
@@ -73,7 +81,8 @@ def cmd_small_fixes(ctx, a):
             ctx.create_branch(branch, ctx.main)
             print(f"Recreated {branch} for the Small fixes spec #{existing}.")
             return 0
-        return cmd_integration(ctx, argparse.Namespace(spec=existing))
+        print(make_integration(ctx, existing, ctx.issue(existing)))
+        return 0
     url = file_ticket(ctx, "Small fixes", SMALL_FIXES_SPEC)
     if not url:
         return 0                                        # dry run
@@ -82,7 +91,7 @@ def cmd_small_fixes(ctx, a):
     cfg = json.loads(pj.read_text()) if pj.exists() else {}
     cfg["small_fixes_spec"] = n               # recorded the moment the issue exists, so a failed branch step never files a second spec
     pj.write_text(json.dumps(cfg, indent=2) + "\n")
-    cmd_integration(ctx, argparse.Namespace(spec=n))
+    print(make_integration(ctx, n, ctx.issue(n)))
     print(f"Recorded small_fixes_spec = {n} in docs/agents/project.json; commit it with the setup files.")
     return 0
 
@@ -123,10 +132,12 @@ def cmd_batch(ctx, a):
     nums = [int(x) for x in a.tickets.split(",") if x.strip()]
     spec = ctx.issue(a.spec)
     integ = integration_branch(spec["comments"])
-    if not integ:
-        raise ContractError(f"Spec #{a.spec} has no integration branch; run `ticket.py integration --spec {a.spec}`")
     issues = [ctx.issue(n) for n in nums]
     if a.action == "start":
+        if "spec" not in label_names(spec["labels"]):
+            raise ContractError(f"#{a.spec} isn't a spec")
+        require_spec_approved(ctx, spec, "the batch")
+        require_breakdown_approved(ctx, spec, nums)
         for i in issues:
             problems = lint_ticket(i["body"], ctx.project.get("ticket_limits"))
             if problems:
@@ -136,21 +147,39 @@ def cmd_batch(ctx, a):
                 raise ContractError(f"#{i['number']} isn't part of spec #{a.spec}")
             if active_batch(i["comments"], ctx.orch):
                 raise ContractError(f"#{i['number']} is already in batch {active_batch(i['comments'], ctx.orch)}")
+            if ctx.status(i) not in ("", "ready-for-agent"):
+                raise ContractError(f"#{i['number']} is '{ctx.status(i)}'; only a new or ready ticket starts in a batch")
         clashes = touch_clashes({i["number"]: i["body"] for i in issues})
         if clashes:
             a1, b1, shared = clashes[0]
             raise ContractError(f"#{a1} and #{b1} are both unblocked and both touch {', '.join(sorted(shared))}; "
                                 f"add a blocking edge (`ticket.py block`) so one waits for the other")
+        fresh = [i for i in issues if not ctx.status(i)]
+        for i in fresh:                                 # every ticket must pass before anything is written
+            problems = check_problems(ctx, i)
+            if problems:
+                report(problems, f"#{i['number']}")
+                raise ContractError(f"#{i['number']} fails its check; fix it before the batch starts")
+        if not integ:
+            integ = make_integration(ctx, a.spec, spec)
+            print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
+        for i in fresh:
+            promote_issue(ctx, i)
         target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
         ctx.create_branch(target, integ)
         listing = ", ".join(f"#{n}" for n in nums)
         for n in nums:
             ctx.comment("issue", n, KW_BATCH, f"Target: {target}\nTickets: {listing}")
         ctx.comment("issue", a.spec, "Report", f"Batch started on {target}: {listing}.")
+        ctx.notify(f"{ctx.repo()} spec #{a.spec} ({spec.get('title', '')}) is split into {len(nums)} "
+                   f"{'piece' if len(nums) == 1 else 'pieces'} ({listing}) and building on {target}; "
+                   "nothing needs you until it is ready to ship")
         cap = ctx.project.get("max_parallel_implementers", 3)
         print(target)
         print(f"Run at most {cap} implementers at once (max_parallel_implementers).", file=sys.stderr)
         return 0
+    if not integ:
+        raise ContractError(f"Spec #{a.spec} has no integration branch; `ticket.py batch start` makes it")
     targets = {active_batch(i["comments"], ctx.orch) for i in issues} - {None}
     if not targets:
         # A rerun after Batch ended was posted but the PR couldn't be created.

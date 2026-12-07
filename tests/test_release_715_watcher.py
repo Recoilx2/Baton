@@ -65,7 +65,7 @@ class Inflight(Sim):
 
     def test_a_running_batch_is_in_flight(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.batch_start("2,3")
         self.assertEqual(self.cc("inflight"), 0)
         self.assertIn("in a batch", self.last_output)
 
