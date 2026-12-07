@@ -64,7 +64,7 @@ each role, and optional extras. You confirm or change it in one reply. It
 installs the contract, proves every coding tool you chose, and closes with what
 you have now, what it couldn't do and what it needs from you.
 
-You are left with `AGENTS.md`, `docs/agents/` (contract, step files, project
+You are left with `AGENTS.md`, `docs/agents/` (the contract version, project
 settings), the `bt-` skills, a contract check on GitHub, and a report ending
 with a launch line. The report ends with "open a fresh session as
 orchestrator: <launch line>"; the orchestrator is the agent you talk to from
