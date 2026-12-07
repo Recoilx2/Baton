@@ -49,8 +49,7 @@ def is_git_guard_shim(path: str | None) -> bool:
 
 
 def guard_seen(root: Path, route: str) -> bool:
-    """Did the guard run by `route` ("hook" or "path") in this repo? The marker is an empty file in
-    the git common dir, written by guard/gh and guard/git (keep the name in sync: a test checks)."""
+    """Did the guard run by `route` ("hook" or "path") in this repo? Its marker lives in the git common dir."""
     return (common_dir(root) / f"baton-guard-seen-{route}").exists()
 
 
@@ -64,9 +63,7 @@ def local_path_set(root: Path) -> bool:
 
 
 def ensure_claude_path(root: Path, rep: Report, fix: bool, created: dict | None = None):
-    """Put tools/agents/guard first on PATH for Claude Code's Bash tool with no hooks: `env.PATH` in
-    .claude/settings.local.json (read by the CLI and the VS Code extension alike, kept out of git).
-    The value is literal, so re-run `check --fix` if PATH changes."""
+    """Put tools/agents/guard first on PATH for Claude Code: env.PATH in the gitignored .claude/settings.local.json."""
     guard_dir = str(root / GUARD_DIR)
     f = root / LOCAL_SETTINGS
     try:
@@ -91,8 +88,7 @@ def ensure_claude_path(root: Path, rep: Report, fix: bool, created: dict | None 
 
 
 def check_guard(root: Path, rep: Report, harness: str | None, fix: bool):
-    """The gh and git guards are detected, not assumed: OK if the tool on this PATH is its shim (any harness),
-    else OK if Claude Code's PreToolUse hook has left its marker, else a way to put the shim folder first."""
+    """The gh and git guards are detected, not assumed: the shim on PATH, or the hook's marker, else how to fix it."""
     if fix:
         ensure_claude_path(root, rep, fix=True)
     for tool in ("gh", "git"):

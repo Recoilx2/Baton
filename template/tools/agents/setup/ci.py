@@ -21,8 +21,7 @@ def ci_indent(text: str, spaces: int) -> str:
 
 
 def normalise_step(step: str) -> str:
-    """A --setup-step as a list item at column 0, its other lines kept relative to it: the first line
-    may be bare or indented, the rest indented as in the workflow or relative to `- `."""
+    """A --setup-step as a list item at column 0, its other lines kept relative to it."""
     if "\t" in step:
         sys.exit("--setup-step can't contain tabs; indent with spaces")
     lines = step.strip("\n").splitlines()
@@ -48,8 +47,7 @@ def normalise_step(step: str) -> str:
 
 
 def workflow_problems(text: str) -> list[str]:
-    """Structural checks on the written workflow (no YAML parser here): steps sit at one depth under
-    `steps:`, their lines are deeper, and a `run: |` body is more indented than `run:`."""
+    """Structural checks on the written workflow (no YAML parser here)."""
     rows = [(i, len(l) - len(l.lstrip()), l.strip()) for i, l in enumerate(text.splitlines(), 1)
             if l.strip() and not l.strip().startswith("#")]
     at = next((k for k, (_, _, t) in enumerate(rows) if t == "steps:"), None)

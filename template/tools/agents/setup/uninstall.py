@@ -13,8 +13,7 @@ from .guard import GUARD_DIR, HOOKS
 
 
 def cmd_uninstall(a) -> int:
-    """Undo install from the manifest and fixed rules, never from a list of its own. Deletes nothing that changed since
-    install, keeps the project-owned files, and never touches GitHub or git history."""
+    """Undo install from the manifest and fixed rules, never from a list of its own."""
     if getattr(a, "project", None):
         root = project_top(Path(a.project))
     else:

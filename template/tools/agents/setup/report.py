@@ -49,8 +49,7 @@ def finish(rep: Report, a, root: Path) -> int:
 
 
 def watch_notice(root: Path) -> str:
-    """The watcher's unread notice (the orchestrator's last session ended with work in flight), as one line;
-    `watch.py start` or `stop` clears it."""
+    """The watcher's unread notice, as one line; `watch.py start` or `stop` clears it."""
     try:
         text = " ".join((root / WATCH_NOTICE).read_text().split())
     except OSError:

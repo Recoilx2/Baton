@@ -46,15 +46,13 @@ def smoke_prompt(root: Path, harness: str, sig: str, workdir: Path, verify: str,
 
 
 def smoke_chosen(root: Path, role: str) -> dict:
-    """The enabled extras that apply to `role` (project.json extras: name -> roles); an extra with no role list
-    applies to every role."""
+    """The enabled extras that apply to `role`; one with no role list applies to every role."""
     return {name: roles for name, roles in chosen_extras(root).items()
             if not isinstance(roles, list) or not roles or role in roles}
 
 
 def smoke_extras(root: Path, harness: str, output: str, role: str = "implementer") -> dict[str, tuple[str, str]]:
-    """Check each enabled extra that applies to `role`, even if it was already installed: its tool
-    call and its project-scope config."""
+    """Check each enabled extra for `role`: its tool call and its project-scope config."""
     res: dict[str, tuple[str, str]] = {}
     servers = None
     for name in smoke_chosen(root, role):
@@ -81,8 +79,7 @@ def smoke_extras(root: Path, harness: str, output: str, role: str = "implementer
 
 
 def record_smoke(root: Path, harness: str, results: dict[str, tuple[str, str]], note: str, role: str = ""):
-    """Record the results in project.md's Smoke test results section, one line per harness and role. An older
-    one-per-harness line is the implementer's: this role's line replaces it, never sits beside it."""
+    """Record the results in project.md's Smoke test results section, one line per harness and role."""
     md = root / "docs/agents/project.md"
     text = md.read_text()
     m = re.search(r"^##\s+Smoke test results\s*$(.*?)(?=^##\s|\Z)", re.sub(r"<!--.*?-->", "", text, flags=re.S), re.M | re.S)
@@ -117,8 +114,7 @@ def sink_server(hits: list[str]):
 
 
 def agent_loaded(streams: tuple[str, str], want: str) -> tuple[str, str]:
-    """Did the harness load the `want` agent? It prints `> <agent> · <model>` on either stream, first or after the
-    model's text (#68: first line of stderr; #72: stdout line 4), and again before each tool step: read every line."""
+    """Did the harness load the `want` agent? Its `> <agent> · <model>` header may be on either stream, at any line."""
     cleaned = [[re.sub(r"\x1b\[[0-9;]*m", "", l).strip() for l in text.splitlines()] for text in streams]
     heads = [m.group(1) for lines in cleaned for l in lines if (m := re.match(r"> (\S+) · ", l))]
     others = sorted(set(heads) - {want})

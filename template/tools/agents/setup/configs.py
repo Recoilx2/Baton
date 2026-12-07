@@ -29,8 +29,7 @@ def opencode_glob(pattern: str, text: str) -> bool:
 
 
 def opencode_effect(rules: list[dict], command: str, default: str = "ask", action: str = "shell") -> str:
-    """OpenCode's effect for a shell command (or another `action`): `*` matches anything (`/` too), a pattern
-    ending in ` *` also matches the bare command, the last matching rule wins, and no match asks."""
+    """OpenCode's effect for a command: the last matching rule wins, `*` matches `/` too, no match asks."""
     effect = default
     for p in rules:
         if opencode_glob(str(p.get("action", "")), action) and opencode_glob(str(p.get("resource", "")), command):
@@ -38,6 +37,8 @@ def opencode_effect(rules: list[dict], command: str, default: str = "ask", actio
     return effect
 
 
+PERMS = 'opencode.json "permissions"'
+PR_NOTE = "in a setup PR (harnesses/opencode.md, Permission allowlist)"
 SETUP_SAMPLES = ["python3 tools/agents/setup sync --master /x", "python3 /home/u/.agents/skills/bt-setup/home.py",
                  'python3 "/home/u/.agents/skills/bt-setup/home.py"']
 
@@ -65,28 +66,26 @@ def check_opencode_gh_reads(root: Path, rep: Report):
     """Agents see tickets and PRs through `gh`; the gh guard on PATH refuses the writes the contract doesn't allow."""
     rules = opencode_allowlist(root)
     if rules is not None and opencode_effect(rules, GH_SAMPLE, "") != "allow":
-        rep.warn('opencode.json "permissions" do not allow `gh` reads, so agents can\'t see tickets or PRs: add '
-                 '{"action": "shell", "resource": "gh *", "effect": "allow"} after the broad deny, in a setup PR '
-                 "(the gh guard on PATH still refuses every gh write the contract doesn't allow; harnesses/opencode.md, Permission allowlist)")
+        rep.warn(f'{PERMS} do not allow `gh` reads, so agents can\'t see tickets or PRs: add '
+                 f'{{"action": "shell", "resource": "gh *", "effect": "allow"}} after the broad deny, {PR_NOTE} '
+                 "(the gh guard on PATH still refuses every gh write the contract doesn't allow)")
 
 
 def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):
-    """A guard, not a recommendation: Baton neither offers nor needs Serena. But a machine's managed or global config
-    can still start it for OpenCode, and its shell tool bypasses the shell allowlist, so a project that allowlists the
-    shell and sees Serena configured anywhere (project, shared or global config) must deny its tools. Fires only then."""
+    """A guard, not a recommendation: Baton neither offers nor needs Serena."""
     proj = root / "opencode.json"
     rules = opencode_allowlist(root)
     if rules is None:
         return
     if any(opencode_effect(rules, c) == "deny" for c in SETUP_SAMPLES):
-        rep.warn('opencode.json "permissions" deny setup\'s commands, so the owner can\'t approve an update: add '
+        rep.warn(f'{PERMS} deny setup\'s commands, so the owner can\'t approve an update: add '
                  '{"action": "shell", "resource": "python3 tools/agents/setup *", "effect": "ask"} and '
                  '{"action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask"} after the broad deny, '
-                 "before the tools/agents/setup check allow, in a setup PR (harnesses/opencode.md, Permission allowlist)")
+                 f"before the tools/agents/setup check allow, {PR_NOTE}")
     elif opencode_effect(rules, CHECK_SAMPLE, "") in ("deny", "ask"):
-        rep.warn('opencode.json "permissions" do not allow `tools/agents/setup check` (a headless run rejects an ask): put the '
+        rep.warn(f'{PERMS} do not allow `tools/agents/setup check` (a headless run rejects an ask): put the '
                  '{"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"} rule '
-                 "after the tools/agents/setup * ask rule, in a setup PR (harnesses/opencode.md, Permission allowlist)")
+                 f"after the tools/agents/setup * ask rule, {PR_NOTE}")
     files = [proj] + (OPENCODE_SHARED if shared is None else shared) + [
         Path.home() / ".config/opencode/opencode.json", Path.home() / ".config/opencode/opencode.jsonc"]
     serena = False
@@ -108,8 +107,7 @@ def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | No
 
 
 def opencode_allows_any(rules: list[dict], action: str) -> bool:
-    """Does any rule allow `action` for some resource, not only for `*`? A narrower allow (`execute` for one
-    resource) still lets the tool run, so a later deny of `*` is the only thing that cancels it."""
+    """Does any rule allow `action` for some resource? Only a later deny of `*` cancels a narrower allow."""
     allowed = False
     for p in rules:
         if opencode_glob(str(p.get("action", "")), action):
@@ -121,17 +119,14 @@ def opencode_allows_any(rules: list[dict], action: str) -> bool:
 
 
 def opencode_relay_sessions(root: Path) -> bool:
-    """Can `relay.py` start an OpenCode session that works in a worktree: the implementer's harness is OpenCode, or
-    it isn't recorded (an opencode.json is all there is to go on)? Another recorded harness has no use for the rule."""
+    """Can `relay.py` start an OpenCode session: the implementer's harness is OpenCode, or unrecorded?"""
     impl = (roles_config(root).get("implementer") or {})
     harness = str(impl.get("harness") or "") if isinstance(impl, dict) else ""
     return not harness or harness.lower().replace(" ", "") == "opencode"
 
 
 def check_opencode_permissions(root: Path, rep: Report):
-    """OpenCode projects deny by default: the first permission rule is the `*`/`*` deny, `execute` (Code Mode)
-    and `automation*` are never allowed, and the worktree folder is allowed as an external directory (a relay
-    implementer starts in the main checkout and works in a worktree outside it)."""
+    """OpenCode projects deny by default; `execute` and `automation*` are never allowed; the worktree folder is allowed."""
     f = root / "opencode.json"
     if not f.exists():
         return
@@ -143,12 +138,11 @@ def check_opencode_permissions(root: Path, rep: Report):
     first = rules[0] if rules else {}
     first_is_deny = (first.get("action"), first.get("resource"), first.get("effect")) == ("*", "*", "deny")
     if not first_is_deny:
-        rep.warn('opencode.json "permissions" must start with {"action": "*", "resource": "*", "effect": "deny"}, then '
-                 "allow only what the roles need, in a setup PR (harnesses/opencode.md, Permission allowlist)")
+        rep.warn(f'{PERMS} must start with {{"action": "*", "resource": "*", "effect": "deny"}}, then '
+                 f"allow only what the roles need, {PR_NOTE}")
     for tool in ("execute", "automation"):
         if opencode_allows_any(rules, tool):
-            rep.warn(f'opencode.json "permissions" allow `{tool}` (Code Mode reaches tools the list never sees): '
-                     "remove that rule in a setup PR (harnesses/opencode.md, Permission allowlist)")
+            rep.warn(f"{PERMS} allow `{tool}` (Code Mode reaches tools the list never sees): remove that rule {PR_NOTE}")
     if first_is_deny and opencode_relay_sessions(root):
         wt = worktree_folder(root)
         if any(opencode_effect(rules, p, "", "external_directory") != "allow" for p in (str(wt), f"{wt}/Baton-probe")):
@@ -166,8 +160,7 @@ def opencode_used(root: Path) -> bool:
 
 
 def mcp_servers_in(root: Path, harness: str) -> set[str] | None:
-    """Lower-cased names of the MCP servers enabled in the project-scope config of `harness`, or None if
-    that harness's config location isn't known here."""
+    """Lower-cased names of the MCP servers in `harness`'s project-scope config, or None if unknown."""
     h = harness.lower().replace(" ", "")
     if h == "claudecode":
         files, pick = [root / ".mcp.json"], lambda d: d.get("mcpServers", {})

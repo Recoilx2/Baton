@@ -30,8 +30,7 @@ def remember_gitignore_last_line(created: dict, text: str, nl: str = "\n"):
 
 
 def record_gitignore_line(created: dict, raw: bytes, text: str) -> bool:
-    """`check --fix` rewrote .gitignore: keep the line it left last if a final newline was added. True if the record
-    changed, so callers write the manifest only when there is something to write."""
+    """`check --fix` rewrote .gitignore: keep the line it left last if a final newline was added."""
     before = dict(created)
     if raw and not raw.endswith(b"\n") and text.endswith("\n"):
         created["gitignore_newline"] = True
@@ -40,8 +39,7 @@ def record_gitignore_line(created: dict, raw: bytes, text: str) -> bool:
 
 
 def append_gitignore(gi: Path, text: str, created: dict | None = None):
-    """Append lines to .gitignore in the file's own line ending (never LF into a CRLF file). When install passes
-    `created`, remember the last line it leaves and a final newline it had to add, so uninstall can undo just that."""
+    """Append lines to .gitignore in the file's own line ending (never LF into a CRLF file)."""
     nl = "\r\n" if gi.exists() and b"\r\n" in gi.read_bytes() else "\n"
     if gi.exists() and gi.stat().st_size:
         if not gi.read_bytes().endswith(b"\n"):
@@ -115,10 +113,7 @@ def baton_block(header: str) -> str:
 
 
 def strip_gitignore(text: str, last_line: str | None = None) -> tuple[str, list[str]]:
-    """.gitignore without Baton's lines: the managed block by its markers, and each block by its (baton) header and
-    exactly the lines BLOCKS says Baton wrote under it (the first other line ends it, so a user's line inside or right
-    after stays), with the blank line Baton put before it and, if the file still ends with the line setup left last,
-    the final newline setup added."""
+    """.gitignore without Baton's lines: the managed block, and each (baton) block with exactly what BLOCKS says it wrote."""
     ends_with_ours = bool(last_line) and text.endswith(last_line)
     gone = []
     span = managed_span(text)
@@ -154,8 +149,7 @@ SPAN_RE = re.compile(r"^# >>> baton\b[^\r\n]*\r?\n.*?^# <<< baton\b[^\r\n]*(?:\r
 
 
 def managed_span(text: str) -> tuple[int, int] | None:
-    """Where Baton's one managed block is: everything from its begin marker to its end marker is Baton's, and
-    nothing outside the markers is ever read as Baton's, touched or blamed."""
+    """Where Baton's one managed block is; nothing outside its markers is ever read as Baton's."""
     m = SPAN_RE.search(text)
     return (m.start(), m.end()) if m else None
 

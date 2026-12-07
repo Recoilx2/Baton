@@ -1500,8 +1500,11 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(job.pid_alive(os.getpid()), "old state with no start is unchanged")
         self.job("run", "--name", "reused", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
         sp = job.state_dir(self.root, "jobs") / "reused.json"
+        deadline = time.time() + 20
+        while not job.read_json(sp).get("child_start") and time.time() < deadline:
+            time.sleep(0.05)              # the detached runner writes `child` and `child_start` once; wait, so it can't overwrite ours
         st = job.read_json(sp)
-        self.assertTrue(st.get("runner_start"))
+        self.assertTrue(st.get("runner_start") and st.get("child_start"))
         st["runner_start"] = "some-other-start"           # the pid now belongs to a different process
         job.write_json(sp, st)
         rc, out = self.job("wait", "reused", "--max", "1")

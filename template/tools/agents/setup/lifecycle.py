@@ -22,8 +22,7 @@ from .report import Report
 
 
 def origin_state(root: Path) -> tuple[str, str]:
-    """(origin's default branch, "new" | "existing"): "new" when origin has no branches yet (the branch is then main).
-    Stops with git's message when origin can't be read: nothing is guessed."""
+    """(origin's default branch, "new" | "existing"): "new" when origin has no branches yet (the branch is then main)."""
     state = read_origin(root)
     if isinstance(state, str):
         sys.exit(f"Can't read origin ({scrub(state)[:300]}): fix access to it (step 1), then run install again.")

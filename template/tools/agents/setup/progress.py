@@ -7,9 +7,7 @@ from .base import MANIFEST, PROGRESS_FROM, find_project_root, run, scrub, vstr
 
 
 def cmd_progress(a) -> int:
-    """Read-only, git only: is setup finished? Exit 0 when origin's default branch has a manifest older than 7.7 or a
-    project.json with `setup_complete`; 3 otherwise (it lists origin's setup/* branches and which of them have the
-    marker); 2 when any git call fails, which is never to be read as unfinished."""
+    """Is setup finished? Exit 0 yes, 3 no (lists origin's setup/* branches), 2 can't tell. Git only, read-only."""
     root = find_project_root(getattr(a, "project", None))
 
     def cant(msg: str) -> int:
