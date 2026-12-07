@@ -1,13 +1,50 @@
 # baton
 
-Baton installs a small set of skills and a ticket tool into a project. GitHub is
-the shared record (tickets, decisions, reviews), kept honest by `ticket.py`, so
-any agent in any coding tool can pick up where the last one stopped. You decide
-what gets built and why; the agents run the rest.
+Baton lets coding agents plan, build, review and ship your project through
+GitHub, the same way every time. You decide what gets built and why; the agents
+do the rest, and they can keep going while you're away.
+
+## What it is
+
+Baton combines three things into one small install:
+
+- **Lean skills** in the style of [Matt Pocock's skills](https://github.com/mattpocock/skills):
+  a few short commands, each a few hundred words, that a frontier model can
+  follow without a rulebook.
+- **Engineering discipline** from [Superpowers](https://github.com/obra/superpowers):
+  tests first, proof before "done", systematic debugging, and a fresh reviewer
+  who didn't write the code.
+- **GitHub as the one shared record.** Tickets, decisions, reviews and handoffs
+  live in GitHub issues and PRs, and agents write them only through one script,
+  `ticket.py`. It refuses wrong moves (claiming a blocked ticket, merging without
+  a review, shipping without your go-ahead) and tells the agent what to do instead.
+
+The last part is the point. When every agent writes to GitHub the same way, any
+session in any coding tool (Claude Code, Codex, OpenCode and others) can pick up
+where the last one stopped, and nothing ends up half-written or out of place.
+You can run it in one session with sub-agents, or with two tools handing work
+back and forth.
+
+## Quick start
+
+1. Check the [requirements](#before-you-start) below (git, a GitHub repo, `gh`, Python 3).
+2. In your project folder, add the setup skill and run it:
+   ```
+   npx skills add Recoilx2/baton --skill bt-setup
+   ```
+   Then `/bt-setup` in Claude Code (`$bt-setup` in Codex; in other tools say
+   "set this project up with bt-setup").
+3. Answer setup's one proposal, merge the setup PR it opens, then start a new
+   session and run `/bt-think <your idea>`.
+
+From there it's a few commands: think, plan, approve the spec, build, ship.
+See [The loop](#the-loop).
 
 ## Install
 
-**Before you start (yours to set up).** Baton needs:
+### Before you start
+
+These are yours to set up. Baton needs:
 
 - `git` installed, with `user.name` and `user.email` set.
 - A GitHub repo for the project with Issues turned on, cloned locally, with
@@ -29,15 +66,18 @@ Creating the repo, signing in and choosing GitHub settings are your job.
 write permission, Issues, label creation and `git push --dry-run`; it doesn't
 check `user.name`, `user.email` or the `workflow` scope.
 
-**Route A: as a skill** (needs Node, for `npx`). Get the skill once, then run it in each project.
+### Route A: as a skill (needs Node, for `npx`)
+
+Run this in your project folder:
 
 ```
-npx skills add Recoilx2/baton --skill bt-setup -g
+npx skills add Recoilx2/baton --skill bt-setup
 ```
 
-This installs only `bt-setup`, to `~/.agents/skills/bt-setup` (Codex, OpenCode,
-Gemini CLI), with a link in `~/.claude/skills/bt-setup` (Claude Code). Then,
-in your project:
+This installs only `bt-setup`, into this project's skills folders
+(`.agents/skills/` for Codex, OpenCode and Gemini CLI; `.claude/skills/` for
+Claude Code). To have it in every project instead, add `-g` to install it for
+your user; that's your choice, not the default. Then, in your project:
 
 - **Claude Code:** `/bt-setup`
 - **Codex:** `$bt-setup`
@@ -47,8 +87,9 @@ in your project:
 The skill clones Baton to `~/.cache/baton` (set `BATON_HOME` to move it,
 `BATON_REPO` to use a fork) and keeps it current.
 
-**Route B: any tool, no skills.** Clone Baton anywhere, open your project in
-your coding tool and say:
+### Route B: any tool, no skills
+
+Clone Baton anywhere, open your project in your coding tool and say:
 
 > Read <path-to-baton>/skills/bt-setup/SKILL.md and set this project up.
 
@@ -142,8 +183,9 @@ every report. Baton stops at the merge: deploying and running the software is yo
 
 ## Keeping it current
 
-Run `/bt-setup` again, or `npx skills update -g` first and then `/bt-setup`
-(Route B: `git pull` your clone first). It refreshes Baton's copy, then syncs
+Run `/bt-setup` again, or `npx skills update` in the project first (add `-g`
+if you installed it for your user) and then `/bt-setup` (Route B: `git pull`
+your clone first). It refreshes Baton's copy, then syncs
 your project as a PR the agents review and merge. A change to who decides what
 (a MAJOR contract update) asks you first. To change tools, models or roles, say so.
 
