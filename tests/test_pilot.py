@@ -142,7 +142,7 @@ class CommandBuilding(unittest.TestCase):
         repo = tmp / "repo"
         (repo / "docs/agents").mkdir(parents=True)
         (repo / "tools/agents").mkdir(parents=True)
-        shutil.copy2(TPL / "tools/agents/setup.py", repo / "tools/agents/setup.py")
+        shutil.copy2(TPL / "tools/agents/harness.py", repo / "tools/agents/harness.py")
         cmd = template or [sys.executable, "-c", "import sys; print(sys.argv[1:])", "{model_args}", "{prompt}"]
         cfg = {
             "main_branch": "main",
@@ -155,8 +155,8 @@ class CommandBuilding(unittest.TestCase):
 
     def test_build_command_is_imported_from_the_repo_under_test(self):
         repo = self.make_repo()
-        mod = pilot.load_setup(repo)
-        self.assertEqual(Path(mod.__file__).resolve(), (repo / "tools/agents/setup.py").resolve())
+        mod = pilot.load_harness(repo)
+        self.assertEqual(Path(mod.__file__).resolve(), (repo / "tools/agents/harness.py").resolve())
         self.assertTrue(callable(mod.build_command))
 
     def test_model_args_and_prompt_are_filled(self):

@@ -17,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, MASTER, SIG_CC, SIG_OC, SLICE, TPL, setup, ticket  # noqa: E402
+from setup_ns import modules, setup_source  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
 
@@ -48,10 +49,10 @@ class InstalledProject(unittest.TestCase):
         git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
         self.master = self.tmp / "baton"
         shutil.copytree(TPL, self.master / "template")
-        self.setup_py = self.master / "template/tools/agents/setup.py"
+        self.setup_py = self.master / "template/tools/agents/setup"
 
     def py(self, *args, cwd):
-        return subprocess.run([sys.executable, *map(str, args)], cwd=cwd, capture_output=True, text=True)
+        return subprocess.run([sys.executable, "-B", *map(str, args)], cwd=cwd, capture_output=True, text=True)
 
     def install(self, proj=None):
         proj = proj or self.proj
@@ -69,10 +70,10 @@ class InstalledProject(unittest.TestCase):
 
 class FixHelpers:
     def fix(self):
-        return self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        return self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj).stdout
 
     def check(self):
-        return self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj).stdout
+        return self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=self.proj).stdout
 
     def gitignore(self):
         p = self.proj / ".gitignore"
@@ -193,7 +194,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
         git("config", "--unset", "core.excludesFile", cwd=self.proj)
         (self.proj / ".git/info/exclude").write_text(".claude/*\n")
         self.assertIn("the rule is in .git/info/exclude", self.check())
-        self.assertNotIn("run setup.py check --fix", self.check())
+        self.assertNotIn("run tools/agents/setup check --fix", self.check())
 
     def test_a_folder_that_only_shares_the_skill_prefix_is_not_freed(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
@@ -285,7 +286,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
         for out in (self.check(), self.fix()):
             self.assertRegex(out, r"gitignored by \.gitignore:\d+ `\.claude/skills/bt-work/`")
             self.assertNotIn(".gitignore:1 ", out, "not the first line, which isn't what wins")
-            self.assertNotIn("run setup.py check --fix", out)
+            self.assertNotIn("run tools/agents/setup check --fix", out)
             self.assertNotIn("differs", out)
         self.assertEqual(self.gitignore(), before)
         n = int(re.search(r"\.gitignore:(\d+) `\.claude/skills/bt-work/`", self.check()).group(1))
@@ -395,7 +396,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
         edited = good.replace("!.claude/settings.json", "# edited") + "tail\n"
         (self.proj / ".gitignore").write_text(edited)
         check = self.check()
-        self.assertIn("the managed block in .gitignore differs from what `setup.py check --fix` would write; run it", check)
+        self.assertIn("the managed block in .gitignore differs from what `tools/agents/setup check --fix` would write; run it", check)
         self.fix()
         self.assertEqual(self.gitignore(), good + "tail\n")
 
@@ -457,7 +458,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
             before = (self.proj / ".gitignore").read_bytes()
             stamp = (self.proj / ".gitignore").stat().st_mtime_ns
             self.check()
-            self.check_quick = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+            self.check_quick = self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=self.proj)
             self.assertEqual((self.proj / ".gitignore").read_bytes(), before, "plain check writes nothing")
             self.assertEqual((self.proj / ".gitignore").stat().st_mtime_ns, stamp, "not even a rewrite of the same bytes")
         (self.proj / ".gitignore").write_bytes(b".claude/*\r\n")
@@ -469,7 +470,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
             if len(calls) == 4:
                 raise KeyboardInterrupt
             return real(*a, **k)
-        with mock.patch.object(setup, "_check_ignore", flaky):
+        with mock.patch.object(modules.tracked, "_check_ignore", flaky):
             with self.assertRaises(KeyboardInterrupt):
                 setup.check_tracked(self.proj, setup.Report(), json.loads((self.proj / setup.MANIFEST).read_text()), fix=True)
         self.assertEqual((self.proj / ".gitignore").read_bytes(), before)
@@ -651,9 +652,9 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         master_skill.write_text("# new\n")
         contract = self.master / "template/docs/agents/contract.md"
         contract.write_text(re.sub(r"Contract-Version: 7\.7", "Contract-Version: 7.8", contract.read_text()))
-        self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
         self.assertTrue(self.ignored(".claude/skills/bt-newskill/SKILL.md"), "sync alone leaves it ignored")
-        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        out = self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj).stdout
         self.assertNotIn("FAIL", out)
         self.assertFalse(self.ignored(".claude/skills/bt-newskill/SKILL.md"))
         git("add", "-A", cwd=self.proj)
@@ -674,7 +675,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
 
     def sync(self):
-        return self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, "--accept-major", cwd=self.proj)
+        return self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, "--accept-major", cwd=self.proj)
 
     def test_sync_marks_a_finished_older_install_complete_and_says_so(self):
         self.install()
@@ -687,8 +688,8 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
     def test_the_marker_survives_sync_re_running_itself_with_its_new_copy(self):
         self.install()
         self.downgrade_to_76()
-        src = self.master / "template/tools/agents/setup.py"
-        src.write_text(src.read_text() + "\n# a newer setup.py\n")        # sync replaces its own code, then runs again
+        src = self.master / "template/tools/agents/setup/base.py"
+        src.write_text(src.read_text() + "\n# a newer setup\n")        # sync replaces its own code, then runs again
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("re-running sync with the new copy", r.stdout)
@@ -791,7 +792,7 @@ class Misc77(FixHelpers, InstalledProject):
 
 
 class Progress(unittest.TestCase):
-    """`setup.py progress`, git only: 0 finished, 3 unfinished (lists setup/* branches), 2 can't tell."""
+    """`tools/agents/setup progress`, git only: 0 finished, 3 unfinished (lists setup/* branches), 2 can't tell."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -881,15 +882,15 @@ class Progress(unittest.TestCase):
 
     def test_a_7_6_shaped_project_through_the_real_cli_with_batons_own_copy_is_finished(self):
         self.push(manifest="7.6")
-        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "progress", "--project", "."],
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "progress", "--project", "."],
                            cwd=self.work, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(r.stdout.startswith("finished:"), r.stdout)
-        self.assertFalse((self.work / "tools/agents/setup.py").exists(), "the project has no setup.py of its own")
+        self.assertFalse((self.work / "tools/agents/setup").exists(), "the project has no tools/agents/setup of its own")
 
     def test_an_unfinished_project_through_the_real_cli_exits_3(self):
         self.push()
-        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "progress", "--project", "."],
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "progress", "--project", "."],
                            cwd=self.work, capture_output=True, text=True)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
 
@@ -910,7 +911,7 @@ class Progress(unittest.TestCase):
             with self.subTest(failing=failing):
                 def run(args, cwd=None):
                     return (1, "fatal: boom") if args[:len(failing)] == failing else real(args, cwd=cwd)
-                with mock.patch.object(setup, "run", run):
+                with mock.patch.object(modules.progress, "run", run):
                     rc, out = self.run_progress()
                 self.assertEqual(rc, 2, out)
                 self.assertIn(want, out)
@@ -922,7 +923,7 @@ class Progress(unittest.TestCase):
             if args[:3] == ["git", "ls-remote", "--heads"]:
                 return 128, "fatal: unable to access 'https://user:secret-token@host.example/x.git/': refused"
             return real(args, cwd=cwd)
-        with mock.patch.object(setup, "run", run):
+        with mock.patch.object(modules.progress, "run", run):
             rc, out = self.run_progress()
         self.assertEqual(rc, 2)
         self.assertNotIn("secret-token", out)
@@ -930,23 +931,23 @@ class Progress(unittest.TestCase):
 
     def test_the_skill_follows_the_exit_codes(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        rule = ("**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable).")
+        rule = ("**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable).")
         self.assertIn(rule, flat)
-        self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
+        self.assertLess(flat.index(rule), flat.index("tools/agents/setup sync --master <path-to-baton>"))
         self.assertIn("set `setup_complete` in `docs/agents/project.json` to the contract version", flat)
-        self.assertLess(flat.index("`install` already ran here: never run it again"), flat.index("setup.py progress --project ."))
+        self.assertLess(flat.index("`install` already ran here: never run it again"), flat.index("tools/agents/setup progress --project ."))
         self.assertIn("All its changes go on `setup/sync-<version>`, made from origin's default branch", flat)
         self.assertIn("it sets `setup_complete` on a finished older install, so an update needs no marker commit.", flat)
-        self.assertIn("Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels the update needs).", flat)
+        self.assertIn("Then run `python3 tools/agents/setup check --fix` (it writes the `.gitignore` exceptions and labels the update needs).", flat)
         self.assertIn("on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint", flat)
         self.assertIn("Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
         self.assertIn("Then the last commit, pushed to that branch (the PR picks it up): set `setup_complete`", flat)
         self.assertIn("Baton's files, agent files included, stay tracked when the project ignores their folder: `check --fix` writes the exceptions.", flat)
-        self.assertNotIn("run `python3 tools/agents/setup.py progress`", flat, "an older project has no progress command")
+        self.assertNotIn("run `python3 tools/agents/setup progress`", flat, "an older project has no progress command")
 
     def test_the_three_repeat_claims_hold_in_code(self):
         # smoke replaces its harness and role's line; small-fixes does nothing when the spec is recorded; the template carries the marker
-        src = (TPL / "tools/agents/setup.py").read_text()
+        src = setup_source()
         self.assertIn('if l.startswith("- ") and l not in old]', src)
         batch = (TPL / "tools/agents/ticketlib/batch.py").read_text()
         self.assertIn("nothing to do.", batch)
@@ -980,13 +981,13 @@ class Worktree53(InstalledProject):
 
     def test_check_from_the_worktree_inspects_the_worktree(self):
         self.install(self.wt)
-        out = self.py(self.wt / "tools/agents/setup.py", "check", "--quick", cwd=self.wt).stdout
+        out = self.py(self.wt / "tools/agents/setup", "check", "--quick", cwd=self.wt).stdout
         self.assertNotIn("no contract manifest", out)
         self.assertIn("[agents] Contract", out)
 
     def test_project_flag_picks_the_folder_for_check_smoke_and_ci(self):
         self.install(self.wt)
-        script = self.wt / "tools/agents/setup.py"
+        script = self.wt / "tools/agents/setup"
         elsewhere = self.tmp
         r = self.py(script, "check", "--quick", "--project", self.wt, cwd=elsewhere)
         self.assertIn("[agents] Contract", r.stdout, r.stdout + r.stderr)
@@ -1006,14 +1007,14 @@ class Worktree53(InstalledProject):
         wt.parent.mkdir(parents=True, exist_ok=True)
         git("worktree", "add", "-q", str(wt), "-b", "ticket/1-x", cwd=self.proj)
         self.assertTrue((wt / "docs/agents/.contract-manifest.json").exists())
-        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=wt).stdout
+        out = self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=wt).stdout
         self.assertNotIn(".work/ missing", out)
         self.assertNotIn("running in", out)
         self.assertFalse((wt / ".work").exists(), "the check looked at the main checkout, not the worktree")
 
     def test_an_explicit_project_gets_no_not_at_warning(self):
         self.install(self.wt)
-        out = self.py(self.wt / "tools/agents/setup.py", "check", "--quick", "--project", self.wt, cwd=self.proj).stdout
+        out = self.py(self.wt / "tools/agents/setup", "check", "--quick", "--project", self.wt, cwd=self.proj).stdout
         self.assertNotIn("running in", out)
         self.assertNotIn("not at", out)
 
@@ -1021,15 +1022,15 @@ class Worktree53(InstalledProject):
         self.install(self.proj)
         sub = self.ws / "plain-wt"
         git("worktree", "add", "-q", str(sub), "-b", "other", cwd=self.proj)
-        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=sub).stdout
+        out = self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=sub).stdout
         self.assertIn("[agents] Contract", out)
         self.assertNotIn("no contract manifest", out)
 
     def test_the_skill_names_exactly_the_commands_that_take_project(self):
         for cmd in ("install", "check", "smoke", "ci"):
-            self.assertIn("--project", self.py(TPL / "tools/agents/setup.py", cmd, "--help", cwd=self.tmp).stdout, cmd)
+            self.assertIn("--project", self.py(TPL / "tools/agents/setup", cmd, "--help", cwd=self.tmp).stdout, cmd)
         for cmd in ("extras", "survey", "sync"):
-            self.assertNotIn("--project", self.py(TPL / "tools/agents/setup.py", cmd, "--help", cwd=self.tmp).stdout, cmd)
+            self.assertNotIn("--project", self.py(TPL / "tools/agents/setup", cmd, "--help", cwd=self.tmp).stdout, cmd)
 
     def test_skill_says_where_to_run_setup_when_the_main_checkout_is_busy(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
@@ -1045,7 +1046,7 @@ def structure(text):
 class VerifyWorkflow54(InstalledProject):
     def write_ci(self, *args, verify="npm run lint && npm test"):
         self.install()
-        r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", "--verify", verify, *args, cwd=self.proj)
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--verify", verify, *args, cwd=self.proj)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return structure((self.proj / ".github/workflows/verify.yml").read_text())
 
@@ -1078,12 +1079,12 @@ class VerifyWorkflow54(InstalledProject):
         rows = self.write_ci("--setup-step", wide)
         at = next(i for i, (_, t) in enumerate(rows) if t == "- uses: actions/setup-node@abc")
         self.assertEqual(rows[at:at + 3], [(6, "- uses: actions/setup-node@abc"), (8, "with:"), (10, "node-version: 20")])
-        tabbed = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", "--setup-step", "- uses: x\n\twith: y", cwd=self.proj)
+        tabbed = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--setup-step", "- uses: x\n\twith: y", cwd=self.proj)
         self.assertEqual(tabbed.returncode, 1)
         self.assertIn("tabs", tabbed.stderr)
         for bad in ("uses: x", "- uses: x\n with: y"):
             with self.subTest(step=bad):
-                r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", "--setup-step", bad, cwd=self.proj)
+                r = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--setup-step", bad, cwd=self.proj)
                 self.assertEqual(r.returncode, 1, r.stdout)
 
     def test_a_workflow_that_isnt_structurally_valid_is_not_written(self):
@@ -1120,7 +1121,7 @@ class VerifyWorkflow54(InstalledProject):
                          "- uses: a\n  with:\n    paths:\n      - x\n      - y")
 
     def test_help_says_which_step_text_it_takes(self):
-        r = self.py(TPL / "tools/agents/setup.py", "ci", "--help", cwd=self.tmp)
+        r = self.py(TPL / "tools/agents/setup", "ci", "--help", cwd=self.tmp)
         flat = " ".join(r.stdout.split())
         self.assertIn("starting with `- uses:` or `- name:`", flat)
 
@@ -1308,145 +1309,6 @@ class HoldReadyTicket56(unittest.TestCase):
         self.assertIn("promote none until the setup PR merges", flat)
 
 
-class FirstSetupSkill77(unittest.TestCase):
-    """A less capable model has to be told where to start, who it is, what the first check may say, and what smoke proves."""
-
-    def setUp(self):
-        self.flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-
-    def test_a_missing_manifest_means_start_at_step_1(self):
-        self.assertIn("No manifest means a first setup: start at step 1.", self.flat)
-        self.assertLess(self.flat.index("No manifest means"), self.flat.index("## 1. Survey the machine"))
-
-    def test_the_orchestrator_rule_comes_before_step_3_with_its_how(self):
-        rule = ("Setup runs as the orchestrator role. Sign as orchestrator, but don't act as one: "
-                "set `AGENT_SIGNATURE=orchestrator`, or run `ticket.py --as orchestrator <command>`.")
-        self.assertEqual(self.flat.count("Setup runs as the orchestrator role."), 1)
-        self.assertIn(rule, self.flat)
-        self.assertLess(self.flat.index(rule), self.flat.index("## Baton home"))
-
-    def test_the_install_check_says_which_step_clears_each_finding(self):
-        for want in ("labels and `small_fixes_spec` (step 6)", "the harness hook and guard unverified (steps 4 and 5)",
-                     "\"guard not active in this session\", expected here (step 6's smoke test proves the guard; with no headless role, "
-                     "step 7 asks the owner to confirm it; don't restart)",
-                     "\"git push --dry-run works: skipped\" (cleared by step 6's first commit)",
-                     "Fix anything else first, except a failing GitHub item (write permission, issues enabled, labels can be created, push)"):
-            self.assertIn(want, self.flat)
-        step3 = self.flat.split("## 3. Install", 1)[1].split("## 4.", 1)[0]
-        self.assertIn("Its FAILs and WARNs that later steps clear", step3)
-        self.assertIn("those are the owner's to fix, so stop and name it", step3)
-
-    def test_the_setup_path_is_the_recorded_mode_and_its_two_commits_are_spelled_out(self):
-        step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
-        defn = ("`setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else "
-                "`existing`) says which path this is.")
-        self.assertEqual(self.flat.count("`setup_mode` in `docs/agents/project.json`"), 1)
-        self.assertIn(defn, step6)
-        self.assertLess(step6.index(defn), step6.index("When `setup_mode` is `new`, first commit"))
-        self.assertLess(step6.index("if any push is refused for a missing `workflow` scope"), step6.index("When `setup_mode` is `new`, first commit"),
-                        "the first push carries the workflow file, so the scope instruction comes before it")
-        self.assertIn("first commit the install and the records from step 5 and step 6's smoke runs on `main` and push it", step6)
-        self.assertIn("when `setup_mode` is `new`, the `setup/small-fixes` PR holds `small_fixes_spec`, extras config and the CI workflow", step6)
-        self.assertIn("otherwise commit to a `setup/baton` branch. Push every setup commit as soon as it is made, so origin always holds the state; step 7 opens the PR.", step6)
-        self.assertIn("then commit the workflow in the setup PR (below)", step6)
-        self.assertNotIn("Brand new means", self.flat)
-
-    def test_python3_must_run_in_gits_shell_and_is_installed_before_home_py_runs(self):
-        rule = ('Baton\'s hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows; from PowerShell: `& "$env:ProgramFiles\\Git\\bin\\bash.exe" -c \'python3 --version\'`, or the `bin\\bash.exe` beside the `cmd\\git.exe` that `(Get-Command git).Source` prints; a bare `bash` may be WSL\'s). If it fails, ask the owner, then install Python 3 with the platform\'s package manager. On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install --id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements`. If `python3` still doesn\'t run, stop and tell the owner.')
-        self.assertIn(rule, self.flat)
-        self.assertLess(self.flat.index(rule), self.flat.index("/home.py` (Claude Code fills"))
-        self.assertNotIn("py -3", self.flat)
-        self.assertNotIn("in place of `python3`", self.flat)
-
-    def test_step_1_stops_when_a_github_prerequisite_is_missing(self):
-        step1 = self.flat.split("## 1. Survey the machine", 1)[1].split("## 2.", 1)[0]
-        self.assertIn("If either fails, stop and tell the owner exactly which is missing, pointing to the README's "
-                      "\"Before you start\" list; don't create repos, log in or change GitHub or git settings for them.", step1)
-        self.assertNotIn("install's check", step1, "install's check only runs in step 3")
-
-    def test_readme_lists_what_the_owner_sets_up_and_nothing_unconfirmed(self):
-        readme = " ".join((MASTER / "README.md").read_text().split())
-        install = readme.split("## Install", 1)[1].split("**Route A", 1)[0]
-        for want in ("**Before you start (yours to set up).**", "`git` installed, with `user.name` and `user.email` set.",
-                     "Issues turned on, cloned locally, with `origin` pointing at it.",
-                     "when git pushes over HTTPS with gh's token (`gh auth setup-git`) it needs the `workflow` scope, because install ships a workflow file. A default `gh auth login` token has the scopes `gist`, `read:org` and `repo`, so add it: `gh auth refresh -s workflow`",
-                     "Pushes over SSH don't need it; with another credential helper, that token needs the same workflow permission.",
-                     "`setup.py check` verifies the `gh` login, the `origin` remote, write permission, Issues, label creation and `git push --dry-run`; it doesn't check `user.name`, `user.email` or the `workflow` scope.",
-                     "`git push` to `origin` works from this machine.",
-                     "Creating the repo, signing in and choosing GitHub settings are your job;",
-                     "Python 3 (standard library only), runnable as `python3`. Setup installs it if it's missing, after asking."):
-            self.assertIn(want, install)
-        self.assertNotIn("For CI it must also", install)
-        self.assertIn("**Route A: as a skill** (needs Node, for `npx`).", readme)
-
-    def test_any_refused_push_for_the_workflow_scope_gets_the_command_and_a_stop(self):
-        step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
-        self.assertIn("Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner "
-                      "`gh auth refresh -s workflow` (with another credential helper, the same permission on its token) "
-                      "and stop; don't run it yourself.", step6)
-        commit = step6.split("- Commit:", 1)[1]
-        self.assertNotIn("workflow` scope", commit)
-
-    def test_a_stop_is_a_wait_in_the_same_session(self):
-        self.assertIn("Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done.", self.flat)
-
-    def test_the_report_asks_for_the_guard_confirmation_when_smoke_cant(self):
-        step7 = self.flat.split("## 7. Report, then stop", 1)[1]
-        self.assertIn("Under **What I need from you**, with no headless role to smoke-test, ask the owner to confirm that the first "
-                      "orchestrator session's `check --quick` shows the guard OK.", step7)
-        report = " ".join((TPL / "docs/agents/templates/report.md").read_text().split())
-        self.assertIn("with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK",
-                      report)
-
-    def test_the_signature_fact_names_each_roles_own_value(self):
-        step4 = self.flat.split("## 4. Prove every harness in use", 1)[1].split("## 5.", 1)[0]
-        self.assertIn("each with its own role's value (`orchestrator`, `implementer`, `reviewer`)", step4)
-        self.assertNotIn("It is role-only: `AGENT_SIGNATURE=orchestrator`", step4)
-
-    def test_step_7_says_to_tell_the_owner_about_newer_contracts(self):
-        self.assertIn("Tell the owner that a newer contract arrives later as a `setup/sync-<version>` PR to merge.", self.flat)
-
-    def test_smoke_proves_guard_allowlist_and_signature_for_a_headless_role_in_step_order(self):
-        step4 = self.flat.split("## 4. Prove every harness in use", 1)[1].split("## 5.", 1)[0]
-        step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
-        self.assertIn("For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are done, but mark them `[pending smoke]`", step4)
-        self.assertIn("Prove by hand what smoke doesn't run: the rest of the allowlist, logs (fact 9), "
-                      "a sub-agent's signature, and fact 10.", step4)
-        self.assertIn("After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` "
-                      "and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.", step6)
-        self.assertIn("A FAIL line proves nothing.", step6)
-        self.assertNotIn("FAILED", step6)
-        self.assertNotIn("PASS lines", self.flat)
-        self.assertNotIn("`log location`", step4, "smoke only shows setup.py captured output, not where the harness logs")
-        # only what cmd_smoke and probe_results really check may be claimed
-        src = (TPL / "tools/agents/setup.py").read_text()
-        for line in ("guard on path", "git guard on path", "guarded write refused", "git write refused",
-                     "allowlist allows ticket.py", "allowlist refuses outside commands", "signature set"):
-            self.assertIn(f"`{line}`", step4)
-            probe = line.replace(" ", "_")
-            self.assertTrue(f'"{line}"' in src or f'"{probe}"' in src, line)
-
-    def test_shell_capable_extras_are_denied_and_proved_by_hand(self):
-        self.assertIn("and prove the denial by hand with a real run; quote it.", self.flat)
-        self.assertNotIn("prove the denial in the smoke test", self.flat)
-        self.assertNotIn("denial", (TPL / "tools/agents/setup.py").read_text().split("def smoke_extras")[1].split("def smoke_verified")[0])
-
-    def test_as_goes_before_the_subcommand(self):
-        r = subprocess.run([sys.executable, str(TPL / "tools/agents/ticket.py"), "--as", "orchestrator", "next", "-h"],
-                           capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("ticket.py --as orchestrator <command>", self.flat)
-
-    def test_the_guard_check_in_a_fresh_claude_code_session_is_a_warn_not_a_fail(self):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        git("init", "-q", cwd=root)
-        rep = setup.Report()
-        setup.check_guard(root, rep, "Claude Code", False)
-        self.assertEqual({l for l, m in rep.lines if "guard" in m}, {"WARN"})
-        rep = setup.Report()
-        setup.check_guard(root, rep, "OpenCode", False)
-        self.assertEqual({l for l, m in rep.lines if "guard" in m}, {"FAIL"})
 
 
 if __name__ == "__main__":

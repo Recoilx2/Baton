@@ -492,7 +492,7 @@ class ResumeAndCheckpoint(unittest.TestCase):
             proj.mkdir()
             git("init", "-q", cwd=proj)
             git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=proj)   # install reads origin
-            subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "install", "--project", str(proj)],
+            subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
                            cwd=proj, check=False, capture_output=True, text=True)
             for d in (".claude", ".agents"):
                 self.assertEqual((proj / d / "skills/bt-resume/SKILL.md").read_text(), text, d)
@@ -529,7 +529,7 @@ class SettingsAndSetup(unittest.TestCase):
             proj = tmp / "proj"
             (proj / "docs/agents").mkdir(parents=True)
             (proj / "docs/agents/project.json").write_text(json.dumps({"restart_after_jobs": 3, "mine": 1}))
-            setup = sys.modules["agents_setup"]
+            from setup_ns import setup
             lines = setup.migrate_project_json(proj, master)
             after = json.loads((proj / "docs/agents/project.json").read_text())
             self.assertEqual((after["checkpoint_after_jobs"], "restart_after_jobs" in after, after["mine"]), (3, False, 1))
@@ -541,14 +541,14 @@ class SettingsAndSetup(unittest.TestCase):
     def test_the_update_path_surveys_first_with_the_projects_own_copy(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
         update = flat.split("0 (finished): an update.", 1)[1]
-        for want in ("first run the project's own `python3 tools/agents/setup.py survey`", "read-only",
+        for want in ("first run the project's own `python3 tools/agents/setup survey`", "read-only",
                      "OpenCode's ask rule covers the project's copy", "Ask before any install",
                      "carry on unless something the project needs is missing", "MISSING and WARN items",
                      "setup PR's **Machine** line"):
             self.assertIn(want, update)
         fallback = flat.split("set up before 7.2", 1)[1].split("Put these two rules", 1)[0]
-        self.assertIn("`python3 tools/agents/setup.py survey` (update path), `python3 <the folder", fallback)
-        self.assertLess(update.index("survey"), update.index("`python3 tools/agents/setup.py sync"))
+        self.assertIn("`python3 tools/agents/setup survey` (update path), `python3 <the folder", fallback)
+        self.assertLess(update.index("survey"), update.index("`python3 tools/agents/setup sync"))
 
 
 class Habits(unittest.TestCase):

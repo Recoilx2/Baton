@@ -8,7 +8,7 @@ are in `project.json`.
 In `project.json`; the code reads them and prints what you need (`batch start`
 prints `max_parallel_implementers`; `next` says when a survey, housekeeping, retro or
 checkpoint is due). Setup writes `harness_commands`, the relay's headless command
-per harness; `setup.py smoke` proves it.
+per harness; `tools/agents/setup smoke` proves it.
 
 - `checkpoint_after_jobs` (default 8; projects set up earlier have it as
   `restart_after_jobs`, which is still read): after this many merges and review
@@ -36,7 +36,7 @@ per harness; `setup.py smoke` proves it.
 (`- OpenCode: not used` if so; setup check stops warning once it's there):
 where the harness keeps its rules, hooks and session logs, and how the gh
 guard is put first on its PATH. Claude Code (CLI and VS Code extension), with
-no hooks needed: `python3 tools/agents/setup.py check --fix` sets `env.PATH`
+no hooks needed: `python3 tools/agents/setup check --fix` sets `env.PATH`
 in `.claude/settings.local.json` (machine-local, gitignored; verified to put
 the shim first for the Bash tool); alternatively launch the CLI as
 `PATH="$PWD/tools/agents/guard:$PATH" claude`. `CLAUDE_ENV_FILE` is for
@@ -56,13 +56,13 @@ in each sub-agent brief instead; leave `agent_file` unset in `project.json`. -->
 
 <!-- Optional extras the owner chose at setup, each enabled only in this project's own config (never
 globally), one `- <Extra> [role, role]: <session-start line>` per extra and role set, written by
-`python3 tools/agents/setup.py extras enable <Extra>`. Read your role's lines at session start
+`python3 tools/agents/setup extras enable <Extra>`. Read your role's lines at session start
 (bt-work Session start). The method never depends on an extra: with none enabled, nothing
 changes. Rule: Playwright is for exploring, tests are the proof. -->
 
 ## Smoke test results
 
-<!-- Written by `python3 tools/agents/setup.py smoke --harness <name>`: one `- <Harness> verified <date>: ...`
+<!-- Written by `python3 tools/agents/setup smoke --harness <name>`: one `- <Harness> verified <date>: ...`
 line per harness, what the setup session checked from inside the harness's shell. -->
 
 ## Project-specific rules

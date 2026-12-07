@@ -7,7 +7,7 @@
    have the owner name any tools, engines, testing setups or services agents
    will need, and record them in the verify command (`verify_command` in
    `docs/agents/project.json`); the allowlist change goes through setup
-   (`python3 tools/agents/setup.py` in a setup PR), since only setup edits
+   (`python3 tools/agents/setup` in a setup PR), since only setup edits
    permission files.
    - Needs facts → `bt-research`. Needs a feel for a design → `bt-prototype`.
    - More than one spec's worth of decisions, or more slices than the lint

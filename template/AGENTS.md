@@ -1,6 +1,6 @@
 # Agent rules
 
-Shared by every harness.
+Shared by every harness. Start with `python3 tools/agents/ticket.py next`.
 
 **What this is.** Tickets, decisions, handoffs and reviews live on GitHub; read
 them to pick up where the last agent stopped. Work like a careful engineer:
@@ -21,7 +21,7 @@ prove "done", and stop and ask rather than repeat a fix that failed.
   `python3 tools/agents/ticket.py` (labels, claims, handoffs, reviews,
   comments, merges, closes); the contract lists the four raw `gh` writes.
 - **All work** starts with the `bt-work` skill's **Session start** block
-  (it runs `setup.py check --quick`; hooks may not); load only the step file
+  (it runs `tools/agents/setup check --quick`; hooks may not); load only the step file
   the router points to. Use the `bt-` skills. Can't load skills? Follow
   `.agents/skills/<name>/SKILL.md` (or `.claude/skills/<name>/SKILL.md`). State
   your role, model and effort to the owner, from the `Roles:` line the check

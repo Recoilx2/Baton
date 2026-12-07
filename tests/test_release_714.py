@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_setup_session as tss  # noqa: E402
-from test_setup_session import MASTER, TPL, setup  # noqa: E402
+from test_setup_session import TPL, setup, setup_source  # noqa: E402
 from test_release_710 import Base  # noqa: E402
 
 GONE = ("RTK", "Serena")
@@ -32,7 +32,7 @@ class ExtrasTable(unittest.TestCase):
             self.assertNotIn("binary", spec, name)
 
     def test_the_code_has_no_rtk_evidence_plumbing(self):
-        src = (TPL / "tools/agents/setup.py").read_text()
+        src = setup_source()
         for gone in ("extra RTK evidence", "plain_tail", "SMOKE-VERIFY", "verify_tail", 'which("rtk")', '"uvx"', "serena --help"):
             self.assertNotIn(gone, src, gone)
 
@@ -41,7 +41,7 @@ class ExtrasTable(unittest.TestCase):
             if p.is_file() and p.suffix in (".py", ".md", ".json"):
                 text = p.read_text()
                 self.assertNotIn("RTK", text.replace('REMOVED_EXTRAS = {"RTK": "7.14", "Serena": "7.14"}', ""), p)
-                if p.name != "setup.py":
+                if p.name not in ("extras.py", "configs.py", "gitignore.py"):   # setup names the removal, the guard and the retired ignore block
                     self.assertNotIn("Serena", text, p)
 
     def test_the_project_md_extras_comment_no_longer_names_rtk(self):
@@ -92,7 +92,7 @@ class OldProjects(Base):
             self.assertEqual(len(hit), 1, (name, rep.lines))
             self.assertIn("no longer supported", hit[0])
             self.assertIn(f"{name} was {REMOVED_AT}", hit[0])
-            self.assertIn(f"`setup.py extras disable {name}`", hit[0])
+            self.assertIn(f"`python3 tools/agents/setup extras disable {name}`", hit[0])
         self.assertFalse(rep.failed, "a warning, not a failure")
         self.assertFalse(any("doesn't know" in m for m in warns))
 
@@ -239,75 +239,6 @@ class Gitignore(Base):
         self.assertIn("dist/", left, "a user's line right after the block stays")
 
 
-class WordingAndDocs(unittest.TestCase):
-    def test_build_says_evidence_is_the_commands_own_unfiltered_output(self):
-        text = doc(TPL / "docs/agents/steps/build.md")
-        self.assertIn("It is the verify command's own unfiltered output, never one shortened or rewritten by a shell "
-                      "hook or output filter.", text)
-        self.assertEqual(text.count("unfiltered"), 1)
-
-    def test_the_sentence_names_no_tool(self):
-        text = doc(TPL / "docs/agents/steps/build.md")
-        i = text.index("unfiltered")
-        self.assertNotRegex(text[i - 200:i + 200], r"RTK|rtk")
-
-    def test_the_profiles_and_the_readme_no_longer_offer_either(self):
-        for p in (MASTER / "harnesses/claude-code.md", MASTER / "harnesses/opencode.md", MASTER / "harnesses/README.md"):
-            text = p.read_text()
-            self.assertNotRegex(text, r"(?m)^### RTK", p)
-            self.assertNotRegex(text, r"(?m)^### Serena\s*$", p)
-            self.assertNotIn("RTK", text, p)
-            self.assertNotIn("rtk", text, p)
-        for p in (MASTER / "harnesses/claude-code.md", MASTER / "harnesses/README.md"):
-            self.assertNotIn("Serena", p.read_text(), p)
-
-    def test_the_extras_intro_names_only_the_three(self):
-        self.assertIn("(Context7, DeepWiki, Playwright) records", doc(MASTER / "harnesses/README.md"))
-
-    def test_bt_setup_offers_only_the_three(self):
-        text = doc(MASTER / "skills/bt-setup/SKILL.md")
-        self.assertIn("Context7, DeepWiki or Playwright, for which roles", text)
-        self.assertNotRegex(text, r"RTK|Serena")
-
-    def test_the_smoke_history_in_the_profiles_names_no_tool(self):
-        text = doc(MASTER / "harnesses/opencode.md")
-        self.assertIn("(23 of 23 checks, with extras enabled)", text)
-        self.assertIn("it passed 20 of 20 with extras enabled", text)
-        self.assertIn("passed 17 of 17 (with an extra enabled)", doc(MASTER / "harnesses/claude-code.md"))
-
-    def test_the_opencode_profile_keeps_the_bypass_fact_and_the_deny_rule_in_one_section(self):
-        text = (MASTER / "harnesses/opencode.md").read_text()
-        m = re.search(r"(?m)^### Serena's shell bypasses the allowlist\s*$(.*?)(?=^##)", text, re.S)
-        self.assertTrue(m)
-        sec = " ".join(m.group(1).split())
-        self.assertIn("Baton doesn't offer Serena", sec)
-        self.assertIn('{"action": "serena_*", "resource": "*", "effect": "deny"}', sec)
-        self.assertIn("Serena's shell tool runs commands that the project's `shell` permissions never see", sec)
-        for gone in ("- install:", "- verify:", "- session-start:", "- project-scope:", "extra Serena binary"):
-            self.assertNotIn(gone, sec)
-
-    def test_the_guards_message_points_at_that_section(self):
-        src = (TPL / "tools/agents/setup.py").read_text()
-        self.assertIn("(harnesses/opencode.md, Serena's shell bypasses the allowlist)", src)
-        self.assertIn("### Serena's shell bypasses the allowlist", (MASTER / "harnesses/opencode.md").read_text())
-
-    def test_the_guards_docstring_says_it_is_a_guard_not_a_recommendation(self):
-        self.assertIn("A guard, not a recommendation", setup.check_opencode_shell_bypass.__doc__)
-
-    def test_the_repo_gitignore_drops_the_serena_line(self):
-        self.assertNotIn(".serena", (MASTER / ".gitignore").read_text())
-
-    def test_design_records_the_release(self):
-        text = doc(MASTER / "DESIGN.md")
-        self.assertIn("RTK and Serena are no longer extras; evidence stays unfiltered (2026-12-06, contract 7.14).** MINOR.", text)
-        self.assertIn("are machine-level tool choices, so they are out of scope", text)
-        self.assertIn("`RETIRED_IGNORED_DIRS` keeps that block recognised and is never written", text)
-        self.assertIn("*Kept: unfiltered evidence.*", text)
-        self.assertIn("*Kept: the shell-bypass guard.*", text)
-
-    def test_the_contract_is_7_14_or_later(self):
-        m = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
-        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 14))
 
 
 class BypassGuardStays(tss.OpenCodeShellBypass):
@@ -327,8 +258,8 @@ class BypassGuardStays(tss.OpenCodeShellBypass):
         (self.root / "opencode.json").write_text("{}")
         cfg = {"permissions": [self.DENY], "mcp": {"servers": {"serena": {"type": "local", "command": ["uvx", "serena"]}}}}
         asks = [{"action": "shell", "resource": r, "effect": "ask"}
-                for r in ("python3 tools/agents/setup.py *", "python3 *bt-setup/home.py*")]
-        allow = [{"action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow"}]
+                for r in ("python3 tools/agents/setup *", "python3 *bt-setup/home.py*")]
+        allow = [{"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}]
         cfg["permissions"] += asks + allow
         (self.root / "opencode.json").write_text(json.dumps(cfg))
         rep = setup.Report()

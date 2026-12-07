@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .model import identity_of, keyword_comments, role_of
 
-SETUP_QUICK_CHECK = ["tools/agents/setup.py", "check", "--quick"]     # repoint here when setup.py moves into a package
+SETUP_QUICK_CHECK = ["tools/agents/setup", "check", "--quick"]     # the setup package runs as a directory
 WATCH_START = ["tools/agents/watch.py", "start"]
 DEFAULT_STALE_MINUTES, MIN_STALE_MINUTES = 30, 10                     # the same bounds as watch.py's
 TOOL_TIMEOUT = 120
@@ -43,7 +43,7 @@ def run_tool(root: Path, argv: list[str], role: str | None = None) -> tuple[int,
 
 
 def setup_quick_check(root: Path) -> str | None:
-    """Setup's quick check (hooks, guard, contract version, the Roles line); its output, or None without setup.py."""
+    """Setup's quick check (hooks, guard, contract version, the Roles line); its output, or None without the setup folder."""
     got = run_tool(root, SETUP_QUICK_CHECK)
     if got is None:
         return None
@@ -140,7 +140,7 @@ def session_start(ctx, role: str) -> list[str]:
         return []
     out = ["[session start]"]
     check = setup_quick_check(ctx.root)
-    out.append(check if check is not None else "Setup check not run: tools/agents/setup.py isn't in this project.")
+    out.append(check if check is not None else "Setup check not run: tools/agents/setup isn't in this project.")
     if role == "orchestrator":
         started = run_tool(ctx.root, WATCH_START, role="orchestrator")
         if started is not None:
