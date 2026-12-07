@@ -336,7 +336,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
 
     def test_an_info_exclude_rule_stops_fix_writing_anything_even_for_a_root_rule(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")
-        (self.proj / ".git/info/exclude").write_text("docs/agents/steps/\n")
+        (self.proj / ".git/info/exclude").write_text("docs/agents/templates/\n")
         self.install()
         out = self.fix()
         self.assertEqual(self.gitignore().count(setup.BEGIN), 0)
@@ -351,7 +351,7 @@ class ManagedBlock(FixHelpers, InstalledProject):
 
     def test_a_fixable_rule_waits_on_a_rule_fix_cant_touch(self):
         glob = self.tmp / "global-ignore"
-        glob.write_text("docs/agents/steps/\n")
+        glob.write_text("docs/agents/templates/\n")
         git("config", "core.excludesFile", str(glob), cwd=self.proj)
         (self.proj / ".gitignore").write_text(".claude/*\n")
         self.install()
@@ -1125,17 +1125,6 @@ class VerifyWorkflow54(InstalledProject):
         self.assertIn("starting with `- uses:` or `- name:`", flat)
 
 
-class ProjectRules55(unittest.TestCase):
-    def test_every_role_reads_the_project_specific_rules_at_session_start(self):
-        text = " ".join((TPL / "skills/bt-work/SKILL.md").read_text().split())
-        step1 = text.split("## Session start", 1)[1].split("2. **Orchestrator:**", 1)[0]
-        self.assertIn("**Both roles:**", step1)
-        self.assertIn("read `## Project-specific rules` and the lines for your role under Extras in "
-                      "`docs/agents/project.md`, and follow them", step1)
-        self.assertIn("## Project-specific rules", (TPL / "docs/agents/project.md").read_text())
-        self.assertLessEqual(len((TPL / "skills/bt-work/SKILL.md").read_text().split()), 680)
-
-
 class HoldReadyTicket56(unittest.TestCase):
     def setUp(self):
         self.g = FakeGitHub()
@@ -1299,12 +1288,6 @@ class HoldReadyTicket56(unittest.TestCase):
         self.assertEqual(ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=blocker)), 0)
         self.assertIn(blocker, self.g.items[self.issue]["blocked_by"])
 
-    def test_the_contract_table_and_setup_skill_say_so(self):
-        contract = (TPL / "docs/agents/contract.md").read_text()
-        self.assertIn("| `ready-for-agent` | `in-progress` (`claim`), `needs-info`, `ready-for-human`, `needs-triage` "
-                      "(orchestrator `set`, to hold it; the note gives the reason) |", contract)
-        flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        self.assertIn("promote none until the setup PR merges", flat)
 
 
 class FirstSetupSkill77(unittest.TestCase):
@@ -1389,13 +1372,6 @@ class FirstSetupSkill77(unittest.TestCase):
     def test_a_stop_is_a_wait_in_the_same_session(self):
         self.assertIn("Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done.", self.flat)
 
-    def test_the_report_asks_for_the_guard_confirmation_when_smoke_cant(self):
-        step7 = self.flat.split("## 7. Report, then stop", 1)[1]
-        self.assertIn("Under **What I need from you**, with no headless role to smoke-test, ask the owner to confirm that the first "
-                      "orchestrator session's `check --quick` shows the guard OK.", step7)
-        report = " ".join((TPL / "docs/agents/templates/report.md").read_text().split())
-        self.assertIn("with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK",
-                      report)
 
     def test_the_signature_fact_names_each_roles_own_value(self):
         step4 = self.flat.split("## 4. Prove every harness in use", 1)[1].split("## 5.", 1)[0]

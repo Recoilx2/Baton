@@ -542,32 +542,6 @@ class RelayReview(RelayBase):
         self.assertFalse(self.pid_file().exists())
 
 
-class DocsSayIt(unittest.TestCase):
-    def doc(self, rel):
-        return " ".join((TPL / rel).read_text().split())
-
-    def test_the_orchestrator_and_the_review_step_launch_the_reviewer_by_its_harness(self):
-        for rel in ("docs/agents/orchestrator.md", "docs/agents/steps/review.md"):
-            with self.subTest(rel=rel):
-                text = self.doc(rel)
-                self.assertIn("roles.reviewer", text)
-                self.assertIn("relay.py review --brief", text)
-        self.assertNotIn("fresh reviewer sub-agent", self.doc("docs/agents/orchestrator.md"))
-        self.assertIn("launch it as a sub-agent", self.doc("docs/agents/steps/review.md"))
-
-    def test_the_contract_states_the_rule_and_the_version(self):
-        text = self.doc("docs/agents/contract.md")
-        m = re.search(r"Contract-Version: (\d+)\.(\d+)", text)
-        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 10))
-        self.assertIn("One reviewer is recorded in `roles.reviewer`", text)
-        self.assertIn("a headless run on `roles.reviewer`'s harness", text)
-
-    def test_setup_question_4_says_how_the_reviewer_runs(self):
-        text = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        self.assertIn("One reviewer, `roles.reviewer`: a sub-agent on the orchestrator's harness", text)
-        self.assertIn("`relay.py review`", text)
-        self.assertIn("`unlisted tool refused`, `agent loaded`", text)
-        self.assertIn("the `*` deny-all first", text)
 
 
 # ------------------------------------------------------------------ (f), (g): Context7

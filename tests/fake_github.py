@@ -413,7 +413,7 @@ class FakeGitHubRunner(ticket.Runner):
             if p["state"] != "OPEN":
                 raise AssertionError(f"gh pr merge on a {p['state']} PR")
             if "--delete-branch" in rest:               # gh would delete the local branch too, which a worktree can block
-                raise AssertionError("gh pr merge --delete-branch: local branches are left to steps/after.md")
+                raise AssertionError("gh pr merge --delete-branch: local branches are left to ticket.py tidy")
             match = _opt(rest, "--match-head-commit")
             if match is not None and match != g.heads.get(p["headRefName"]):
                 raise ticket.ContractError("gh pr merge: head branch was modified")

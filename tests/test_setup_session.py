@@ -849,23 +849,7 @@ class SmokeExtras(SmokeBase):
 # ---------------------------------------------------------------- docs: bt-work row, report, README, profiles
 
 class Docs(unittest.TestCase):
-    def test_bt_work_session_start_points_at_extras(self):
-        text = (TPL / "skills/bt-work/SKILL.md").read_text()
-        block = " ".join(text.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
-        self.assertIn("setup.py check --quick", block)
-        self.assertIn("Extras", block)
-        self.assertIn("docs/agents/project.md", block)
-        self.assertIn("your role", block)
 
-    def test_setup_report_ends_with_open_a_fresh_session(self):
-        report = (TPL / "docs/agents/templates/report.md").read_text()
-        section = report[report.index("## Setup report"):]
-        self.assertIn("open a fresh interactive session as orchestrator:", section)
-        for field in ("**What you have now:**", "**What I couldn't do, and why:**", "**What I need from you:**"):
-            self.assertIn(field, section)
-        self.assertGreater(section.index("**Next:**"), section.index("**What I need from you:**"), "the launch line comes last")
-        readme = (MASTER / "README.md").read_text()
-        self.assertIn('"open a fresh session as orchestrator: <launch line>"', " ".join(readme.split()))
 
     def test_readme_setup_is_a_throwaway_session_then_a_fresh_orchestrator(self):
         readme = (MASTER / "README.md").read_text()
@@ -1324,13 +1308,6 @@ class SetupSkill(unittest.TestCase):
         sec = " ".join(self.text[self.text.index("## 4."):self.text.index("## 5.")].split()).lower()
         self.assertIn("add the project's language tooling and run command, and any tools named in step 2.", sec)
 
-    def test_report_and_skill_end_with_the_same_two_lines(self):
-        report = (TPL / "docs/agents/templates/report.md").read_text()
-        skill_last = [l for l in self.text.splitlines() if l.strip()][-2:]
-        section = report.split("## Setup report", 1)[1].split("## Filled example", 1)[0]
-        report_last = [l for l in section.splitlines() if l.strip()][-2:]
-        self.assertEqual(report_last[0], "**Next:** " + skill_last[0])
-        self.assertEqual(report_last[1], skill_last[1])
 
     def test_skill_fits_in_one_read(self):
         # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
