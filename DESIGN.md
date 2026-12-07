@@ -104,6 +104,41 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **RTK and Serena are no longer extras; evidence stays unfiltered
+  (2026-12-06, contract 7.14).** MINOR. The owner's decision. No roles, merging
+  or spending change, and no project had either enabled.
+  - *Why.* Baton coordinates several harnesses and enforces a way of working. A
+    token filter (RTK) and a code-navigation server (Serena) are machine-level
+    tool choices, so they are out of scope. Context7, DeepWiki and Playwright
+    stay as extras, unchanged.
+  - *Removed.* `EXTRAS["RTK"]` and `EXTRAS["Serena"]`, and what only they used:
+    the binary check in smoke, RTK's `extra RTK evidence` check and the
+    `SMOKE-VERIFY` line it read (smoke still has the harness run the verify
+    command), the `rtk` and Serena/`uv` items in the survey, their profile
+    sections and mentions, and bt-setup's offer of them. `.serena` leaves
+    `IGNORED_DIRS`, so a new install, `check --fix` and sync no longer add it.
+  - *Old projects.* `REMOVED_EXTRAS` names them. `extras enable RTK` refuses
+    (removed in 7.14); `check` warns that a name in project.json `extras` is no
+    longer supported and says to run `extras disable <name>`, which still works
+    and drops the project.md Extras lines like any extra's; smoke skips a
+    removed name with the same note instead of failing it. `extras list` shows
+    one still enabled. The Serena session-start line already in project.md stays
+    until the extra is disabled.
+  - *The `.serena` block.* Uninstall reads fixed rules (`BLOCKS`), not the
+    manifest, so a project whose install wrote `# Serena cache (baton)` /
+    `.serena/` must still lose it. `RETIRED_IGNORED_DIRS` keeps that block
+    recognised and is never written. Sync only appends missing lines, so an
+    existing `.serena/` line is neither stripped nor duplicated.
+  - *Kept: unfiltered evidence.* It is method, not a tool rule. `steps/build.md`
+    says the verify output that counts as evidence is the command's own
+    unfiltered output, never one shortened or rewritten by a shell hook or output
+    filter. The project.md Extras comment no longer names RTK. No new smoke check.
+  - *Kept: the shell-bypass guard.* `check_opencode_shell_bypass` still fails
+    when the project allowlists OpenCode's shell, Serena is configured anywhere
+    (a real project's branch configures it through `uvx`) and the deny is
+    missing. It guards Baton's allowlist and recommends nothing. Its message cites
+    harnesses/opencode.md, "Serena's shell bypasses the allowlist", which holds
+    only the bypass fact and the deny rule.
 - **Smoke finds the OpenCode agent header on any line of either stream
   (2026-12-06, contract 7.13).** MINOR. One issue, #72 (Novel-Crafter-V2).
   - *What 7.12 got wrong.* 7.12 fixed the one position #68's report showed (the

@@ -46,7 +46,8 @@ Done means a passing verify receipt on the pushed head; `handoff done` refuses w
      types need no failing receipt.
    - **Evidence:** Paste the real command output in the PR's Evidence (a signed
      comment if long; committed only if `evidence_dir` is set) and the
-     handoff's Proof.
+     handoff's Proof. It is the verify command's own unfiltered output, never
+     one shortened or rewritten by a shell hook or output filter.
    - After any fix (a self-check finding, a review finding or a base merge),
      verify again. Unexpected failure → `steps/failure-ladder.md`.
 8. Push. If the ticket already has an open PR, pushing updates it; otherwise

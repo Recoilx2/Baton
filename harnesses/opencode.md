@@ -2,7 +2,7 @@
 
 Knowledge, not config: it enables nothing. Last researched 2026-11-21 against the installed
 `opencode v2.3.2` (`opencode --help`, `opencode run --help`, `opencode api model.list`) and opencode.ai/docs. Facts are
-marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with DeepWiki, Context7, RTK and Playwright enabled); items below say what it proved. Re-checked 2026-11-25 against `opencode v2.4.1` in a live project (Iron Fellowship PbP): `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/hy4-flash-free#high`; the changes found are marked 2026-11-25 below. Re-checked 2026-12-03 (before 7.10's smoke checks), on `opencode v2.4.1` in the same project: `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/deepseek-v4.1-flash#high`; and on `opencode v2.4.4` in an existing Python project: it passed 20 of 20 with RTK (the global `~/.config/opencode/plugins/rtk.ts` plugin) and Serena enabled [verified: `opencode --version` and smoke tests, 2026-12-03]. Facts from those two runs are marked 2026-12-03 below; the 2026-12-04 probe on 2.4.4 (permissions, `--agent`) is newer and wins where they differ. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
+marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with extras enabled); items below say what it proved. Re-checked 2026-11-25 against `opencode v2.4.1` in a live project (Iron Fellowship PbP): `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/hy4-flash-free#high`; the changes found are marked 2026-11-25 below. Re-checked 2026-12-03 (before 7.10's smoke checks), on `opencode v2.4.1` in the same project: `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/deepseek-v4.1-flash#high`; and on `opencode v2.4.4` in an existing Python project: it passed 20 of 20 with extras enabled [verified: `opencode --version` and smoke tests, 2026-12-03]. Facts from those two runs are marked 2026-12-03 below; the 2026-12-04 probe on 2.4.4 (permissions, `--agent`) is newer and wins where they differ. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
 
 ## Launch (interactive)
 
@@ -200,7 +200,7 @@ lists it]. Both `opencode` and `opencode-bin` now resolve to the same binary on 
   `~/.config/opencode/opencode.json(c)`; managed `/etc/opencode` outranks both. Precedence runs
   global, then project, then managed [verified: opencode.ai/docs/config].
 - Rules: `AGENTS.md` [unverified for v2]; skills in `.agents/skills/` [verified: README, how Baton installs them].
-- MCP servers: `mcp.servers.<name>` with `type` and, for local servers, a `command` array; a remote server is `{"type": "remote", "url": "..."}` [verified: the machine's managed `/etc/opencode/opencode.json` uses that shape for Context7 and DeepWiki, and the smoke test passed with the same entries in the project's `opencode.json`; the managed entries made it impossible to show the project copy alone was loaded]. Headers and OAuth fields are [unverified]. A managed config can already define servers (here context7, deepwiki and serena) and a global plugin (`~/.config/opencode/plugins/rtk.ts`); check `/etc/opencode/` and `~/.config/opencode/` first. `{env:VAR}` inserts an environment
+- MCP servers: `mcp.servers.<name>` with `type` and, for local servers, a `command` array; a remote server is `{"type": "remote", "url": "..."}` [verified: the machine's managed `/etc/opencode/opencode.json` uses that shape for Context7 and DeepWiki, and the smoke test passed with the same entries in the project's `opencode.json`; the managed entries made it impossible to show the project copy alone was loaded]. Headers and OAuth fields are [unverified]. A managed config can already define servers (here context7, deepwiki and serena) and a global plugin; check `/etc/opencode/` and `~/.config/opencode/` first. `{env:VAR}` inserts an environment
   variable, a missing one becoming an empty string [verified: opencode.ai/docs/config].
 - Which config a headless run loads: `opencode debug config` (run in the project) lists every source in order. For a `root` launch on this machine on v2.4.1 it was `/root/.config/opencode`, the project's `opencode.json`, `/workspace/.opencode`, the project's `.opencode/`, and `/etc/opencode/opencode.json` (managed: Context7, DeepWiki, Serena) [verified: 2026-12-03]. The owner's interactive OpenCode service runs as `syscode` with `/config/.config/opencode`, where a global plugin (for example Superpowers) and a global `AGENTS.md` with conflicting ticket rules can live; a `root` `--standalone` run doesn't load that folder, so neither reaches Baton's runs [verified: `opencode debug config` and a probe run asked to report any Superpowers skill or prompt, 2026-12-03]. Check `opencode debug config` before assuming a global plugin conflicts with Baton; don't remove it without the owner's OK. A global config can hold API keys in plain text (a Context7 `Authorization` header, say): never print it, and read only the keys you need (`plugin`, `mcp` names).
 - `opencode mcp add` and `opencode plugin add` write the **global** configuration
@@ -211,21 +211,11 @@ lists it]. Both `opencode` and `opencode-bin` now resolve to the same binary on 
 ## Extras
 
 Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode mcp add` or
-`opencode plugin add` and never `rtk init -g` without the owner's explicit OK.
+`opencode plugin add` without the owner's explicit OK.
 
-### RTK
-- what: filters and compacts shell output before it reaches the model.
-- roles: implementer; the one extra that works here with no hook, through a plugin.
-- install: `rtk init --opencode` installs the OpenCode plugin [verified: `rtk init --help`, rtk 1.2.0];
-  needs OpenCode 1.18.29 or newer [design note; installed is v2.3.0, so met].
-- verify: `rtk --version`; the smoke test checks the verify command's last line is unfiltered [verified: smoke test 2026-11-16]: both passed with RTK enabled (the machine already had the global `rtk.ts` plugin, so this does not show whether a project-scope install works).
-- needs: the plugin. Whether `rtk init --opencode` can be project-scoped (without `-g`, "local project file"
-  in the help text) is [unverified]; if it can't, ask the owner before going global.
-- session-start: none (empty); it applies automatically.
-- project-scope: [unverified] a `plugins` entry in the project's `opencode.json`.
-- smoke's `extra RTK evidence` check fails when the verify command prints nothing on success (for example `python -m compileall -q .`): it needs a non-empty last line. A verify that prints a final result line passes [verified: smoke test, 2026-12-03, on both OpenCode and Claude Code].
-
-### Serena
+### Serena's shell bypasses the allowlist
+Baton doesn't offer Serena (removed as an extra in 7.14). This is only the fact behind the guard `setup.py check` runs when Serena is configured anywhere for OpenCode; the deny rule is below.
+A machine that runs Serena through OpenCode creates an untracked `.serena/` folder in the project; Baton no longer gitignores it [verified: smoke test 2026-11-16].
 - **Allowlist bypass:** the machine's managed config starts Serena for every OpenCode session, and
   Serena's shell tool runs commands that the project's `shell` permissions never see. A 2026-11-21
   setup session whose narrow allowlist refused a command carried on through Serena's shell [verified:
@@ -237,23 +227,10 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
   in a scratch repo 2026-11-21, with and without the rule]. Denying `execute` alone does not: Serena
   stays callable as `serena_serena_repl`. Re-proved on v2.4.1 with the project's Serena deny in place: the model's `serena_run_shell_command` call failed "Unknown tool 'serena_run_shell_command'" and a tool search for "serena" returned 0 items [verified: a `run --standalone` probe, 2026-12-03]; since 7.10 the deny-all above covers it. `setup.py check` fails when the project allowlists the shell,
   Serena is configured anywhere, and that deny is missing.
-- what: symbol-aware code search and edits; about 20+ tools [unverified count]. Not redundant with
-  OpenCode's LSP (diagnostics only, off by default) [design note, unverified].
-- roles: implementer, reviewer.
-- install: `serena` on PATH [unverified for this machine; `serena` was not on PATH and was not tested here]. The machine's managed OpenCode config already starts Serena with `uvx` and `--project-from-cwd`; running OpenCode in a project then created an untracked `.serena/` folder in it [verified: smoke test 2026-11-16]: gitignore it or ask before enabling Serena.
-- verify: `serena --help` runs; the smoke test has the harness call one Serena tool.
-- needs: Python/uv and a language server per language.
-- session-start: "Activate the project in Serena and use it for symbol search and edits." OpenCode will not use it unless told.
-- project-scope: `opencode.json` `mcp.servers.serena = {"type": "local", "command": ["serena", "start-mcp-server", "--context", "ide", "--project", "."]}`
-  (`--context ide` is what Serena's page recommends for terminal clients, naming opencode among them;
-  OpenCode-specific steps are not on that page: [unverified]). Activate per project once at setup.
 - **Serena v2 `agent_interface: REPL`** (in `~/.serena/serena_config.yml`; the new default on the machine checked) exposes only `serena_repl`, which runs Python and bypasses the shell allowlist; denying `serena_serena_repl` therefore removes all of Serena [verified: setup run, 2026-12-03].
 - To get per-tool Serena tools, set the global `agent_interface: tools` (machine-wide; needs the owner's OK). With `serena_serena_repl` and `serena_execute_shell_command` denied in the project's `opencode.json` (the pre-7.10 way), a run asked to write a file through each got "Unknown tool 'serena.serena_repl'" and "Unknown tool 'serena.execute_shell_command'", no file was created, and 23 Serena tools remained (symbol search and edit, memories) [verified: setup run, 2026-12-03]. In the `ide` context `execute_shell_command` is already excluded [verified: setup run, 2026-12-03]. Under the deny-by-default list those two denies are what the deny-all already does, and the per-tool tools stay refused until each is allowed by name after it; an allow of `serena_*` would also allow the REPL, and `setup.py check` fails it [the refusals are unverified (not run on 2.4.4); the `setup.py check` outcome was verified by running `check_opencode_shell_bypass`, 2026-12-05].
 - On 2026-12-03 `setup.py check` accepted any deny rule whose action starts with `serena`, so that narrow deny passed [verified: setup.py check, 2026-12-03]; since 7.10 it reads the effective rule for `serena_serena_repl`, so a narrow `serena_execute_shell_command` deny alone no longer passes unless the deny-all or a REPL deny is in force.
 - OpenCode reaches MCP tools through its code-mode `execute` tool (`tools.serena.<name>`) [verified: run logs, 2026-12-03]; the list above never allows `execute`.
-- A project `opencode.json` `mcp.servers.serena` entry using the same `uvx` command as the managed config satisfies smoke's "Serena project config" check [verified: smoke test, 2026-12-03].
-- smoke's `extra Serena binary` check runs `serena --help`; a machine that starts Serena only through `uvx` fails it although Serena works. `uv tool install -p 3.13 git+https://github.com/oraios/serena` puts `serena` in `~/.local/bin` and the check passes [verified: smoke test, 2026-12-03].
-- Fixed in 7.11: smoke checks only the extras that apply to the role it smokes, by their roles in `project.json` `extras` (`setup.py extras enable <name> --roles ...` records them; an extra with no role list applies to every role, and a run with no `--role` is the implementer's). Before 7.11, smoke checked every enabled extra on every harness, so an extra enabled only for the implementer (Serena on OpenCode) failed the reviewer's smoke on Claude Code, and since 7.10 that failure also blocked `check` [verified: smoke test, 2026-12-03; `smoke_extras` read on main, 2026-12-05].
 
 ### Context7
 - what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].
