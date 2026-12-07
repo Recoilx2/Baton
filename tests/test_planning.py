@@ -328,7 +328,7 @@ class NextWalksASpec(Planning):
 
         self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
         target = self.last_output.strip()
-        self.assertEqual(self.job(), "", "a running batch is the implementer's; the orchestrator waits")
+        self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"), "one harness: a sub-agent runs the batch")
         pr = self.claim_and_pr(2)
         self.oc("merge", str(pr), "--batch")
         pr3 = self.claim_and_pr(3)
@@ -490,11 +490,103 @@ class TwoHarnesses(Planning):
 
     def test_one_harness_never_needs_a_relay(self):
         self.project = dict(NOTIFY, roles={"orchestrator": {"harness": "alpha"}, "implementer": {"harness": "alpha"}})
-        self.assertEqual(self.job(), "")
+        self.assertFalse(self.job().startswith("Start the implementer relay"))
 
     def test_a_reported_batch_needs_no_relay(self):
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed 2 and 3."))
         self.assertTrue(self.job().startswith("End batch on spec #1"))
+    def test_a_halted_relay_is_diagnosed_before_it_is_restarted(self):
+        self._halted = session.halted_relays
+        session.halted_relays = lambda ctx: [("implementer#1", "3 sessions in a row failed")]
+        sys.modules["ticketlib.nextjob"].halted_relays = session.halted_relays
+        try:
+            job = self.job()
+        finally:
+            session.halted_relays = self._halted
+            sys.modules["ticketlib.nextjob"].halted_relays = self._halted
+        self.assertIn("implementer#1 halted: 3 sessions in a row failed", job)
+        self.assertIn("bt-diagnosing-bugs", job)
+        self.assertLess(job.index("bt-diagnosing-bugs"), job.index("relay.py start"))
+
+    def test_the_halt_reason_comes_from_the_relay_state_file(self):
+        import subprocess
+        import tempfile
+        from types import SimpleNamespace
+        root = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        state = root / ".git" / "baton" / "relay"
+        state.mkdir(parents=True)
+        (state / "implementer#1.state").write_text(json.dumps({"state": "halted", "result": "session ended without progress"}))
+        (state / "implementer#2.state").write_text(json.dumps({"state": "running"}))
+        self.assertEqual(session.halted_relays(SimpleNamespace(root=root)), [("implementer#1", "session ended without progress")])
+
+
+class OneHarness(Planning):
+    """No relay is configured: the orchestrator gives an active batch to an `implementer#1` sub-agent."""
+
+    def setUp(self):
+        super().setUp()
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.tickets()
+        self.verdict("approve")
+        self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+
+    def test_an_active_batch_with_no_claim_is_dispatched_to_a_sub_agent(self):
+        job = self.job()
+        self.assertTrue(job.startswith("Dispatch the batch on spec #1 (target batch/1-"), job)
+        self.assertIn("`implementer#1` runs bt-implement-spec", job)
+
+    def test_a_held_claim_means_wait_and_a_lost_one_means_dispatch_again(self):
+        self.oc("claim", "2")
+        self.assertEqual(self.job(), "")
+        self.cc("set", "2", "ready-for-agent", "--note", "the session restarted")      # the claim ended with the restart
+        self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"))
+
+    def test_a_reported_batch_is_ended_not_dispatched(self):
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed 2 and 3."))
+        self.assertTrue(self.job().startswith("End batch on spec #1"))
+
+
+class ReportDue(Planning):
+    def test_the_idle_path_says_report_due_while_merges_are_unreported_and_stays_quiet_after(self):
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.tickets(blocked_two=False)
+        self.verdict("approve")
+        self.cc("check", "2", "--promote")
+        self.cc("check", "3", "--promote")
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
+        self.g.items[3]["labels"] = {"needs-info"}                  # only the owner can move what is left
+        err = self.err_of()[1]
+        self.assertIn("Report due: 2 merges and verdicts are unreported", err)
+        self.cc("note", "1", "--keyword", "Report", "--file", self.file("Session report."))
+        self.assertNotIn("Report due", self.err_of()[1])
+
+
+class ReportDecisions(Planning):
+    def test_report_lists_implementer_decisions_from_handoffs_but_not_none(self):
+        from test_scenarios import handoff
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.tickets(blocked_two=False)
+        self.verdict("approve")
+        self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.oc("claim", "2")
+        self.oc("handoff", "2", "--file", self.file(handoff("stuck").replace(
+            "**Decisions:** none", "**Decisions:** kept the old column; costs a migration later if wrong")))
+        self.oc("claim", "3")
+        self.oc("handoff", "3", "--file", self.file(handoff("stuck")))
+        self.cc("report")
+        out = self.last_output
+        self.assertIn("## Implementer decisions", out)
+        self.assertIn("#2: kept the old column; costs a migration later if wrong", out)
+        self.assertNotIn("#3:", out.split("## Implementer decisions")[1])
 
 
 class SessionStart(Planning):

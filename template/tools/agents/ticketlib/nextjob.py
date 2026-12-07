@@ -16,7 +16,7 @@ from .model import (
 )
 from .approval import owner_gate, valid_approval
 from .planning import planning_pending, spec_stage
-from .session import live_relays, two_harness
+from .session import halted_relays, live_relays, two_harness
 
 
 def owner_answered(comments: list[dict]) -> bool:
@@ -204,8 +204,9 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     survey = survey_due(ctx)
     if survey:
         return survey
-    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs)
-    return chore or planning_job(ctx, issues, prs, info) or relay_job(ctx)
+    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info)
+    return chore or planning_job(ctx, issues, prs, info) or relay_job(ctx) \
+        or batch_dispatch_job(ctx, issues, by_n)
 
 
 def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None) -> str | None:
@@ -243,8 +244,29 @@ def relay_job(ctx) -> str | None:
         return None
     if not next_job(ctx, "implementer", relay=True):
         return None
+    halted = halted_relays(ctx)
+    if halted:
+        who, why = halted[0]
+        return (f"Relay {who} halted: {why}. Diagnose before restarting: dispatch a fresh sub-agent with bt-diagnosing-bugs "
+                f"to read `relay.py log --as {who} --tail 100` and name the cause; fix what the team can, tell the owner "
+                f"what stopped, then restart with `python3 tools/agents/relay.py start --detach --as {who}`.")
     return ("Start the implementer relay: `python3 tools/agents/relay.py start --detach --as implementer#1` "
             "(`relay.py status` shows whether one is running); never read its logs.")
+
+
+def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
+    """One harness: no relay will run an active batch, so the orchestrator gives it to an `implementer#1` sub-agent.
+    Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart."""
+    if two_harness(ctx):
+        return None
+    for r in batch_runs(ctx, issues, by_n):
+        held = any((status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress" and active_claim(i["comments"])
+                   for i in r["members"])
+        if r["open"] and not held:
+            return (f"Dispatch the batch on spec #{r['spec']} (target {r['target']}): a fresh sub-agent as `implementer#1` "
+                    f"runs bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier). It claims within minutes: "
+                    f"dispatch once, then wait on `next`.")
+    return None
 
 
 def agent_closed_specs(ctx) -> list[dict]:
@@ -313,7 +335,7 @@ def retro_due(ctx, issues: list[dict]) -> str | None:
     return None
 
 
-def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> str | None:
+def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info: dict | None = None) -> str | None:
     """After this many merges and review verdicts on open specs since the
     orchestrator's last Report note, post a Report and keep working. Counted from
     GitHub activity, not from a model's guess at how full its context is.
@@ -343,6 +365,8 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> st
         for kw in (KW_APPROVED, KW_CHANGES):
             events += [c["createdAt"] for c in keyword_comments(p.get("comments"), kw, by=ctx.orch)
                        if c["createdAt"] > since]
+    if info is not None:
+        info["unreported"] = len(events)            # `idle_note` says "Report due" before the orchestrator stops
     if len(events) >= every:
         return ("Checkpoint due: post your Report on the open spec (`ticket.py report` has the facts; "
                 "`ticket.py note <spec> --keyword Report --file <report>`) and keep working")
@@ -450,14 +474,16 @@ def idle_note(info: dict) -> str:
     ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
                    f'it does and how it was proved. Ship it?" and merge with `ticket.py merge {s["pr"]} --owner-go-ahead '
                    f'"<their words>"` once they say yes.' for s in info.get("ship", []))
+    due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
+           if info.get("unreported") else "")
     if info["flight"]:
         return (f"{ship} Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
                 f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can."
                 + (f" Only the owner can unblock what is left: {', '.join(info['owner'])}."
                    if info["owner"] else ""))
     if info["owner"]:
-        return f"{ship} Only the owner can unblock what is left: {', '.join(info['owner'])}. Report and stop."
-    return " Nothing is left."
+        return f"{ship} Only the owner can unblock what is left: {', '.join(info['owner'])}.{due} Report and stop."
+    return f" Nothing is left.{due}"
 
 
 def survey_due(ctx) -> str | None:

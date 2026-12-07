@@ -173,6 +173,24 @@ def two_harness(ctx) -> bool:
     return bool(ih and oh and ih != oh)
 
 
+def halted_relays(ctx) -> list[tuple[str, str]]:
+    """(identity, halt reason) of each relay on this machine whose state file says `halted` and which isn't running."""
+    live = set(live_relays(ctx))
+    here = str(Path(__file__).resolve().parent.parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import job
+        out = []
+        for f in sorted(job.state_dir(ctx.root, "relay", per_worktree=False).glob("*.state")):
+            st = job.read_json(f)
+            if st.get("state") == "halted" and f.stem not in live:
+                out.append((f.stem, str(st.get("result") or "no reason recorded")))
+        return out
+    except Exception:                           # an unreadable state dir means "can't tell": no diagnosis job
+        return []
+
+
 def live_relays(ctx) -> list[str]:
     """Identities with a running relay on this machine (a pid file whose process is alive)."""
     here = str(Path(__file__).resolve().parent.parent)
