@@ -13,7 +13,7 @@ the suite when it goes stale:
 | `bt-work` (the router skill) | Starting any work | 607 |
 | One step file | At that step | 201–895 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
-| `orchestrator.md` | Orchestrator only | 1,014 |
+| `orchestrator.md` | Orchestrator only | 1,057 |
 | `contract.md` | Looking up a GitHub rule | 3,072 |
 | `DESIGN.md` | Never | 22,124 |
 
@@ -139,6 +139,7 @@ tools/agents/
   setup.py                     install, check, sync
   job.py                       run a long command detached, wait for it in Python (capped output)
   relay.py                     starts headless implementer sessions for the jobs `next` names
+  watch.py                     orchestrator only: tells the owner when the session ends with work in flight
   guard/gh                     allowlist: reads and the contract's raw writes pass, every other gh write is refused
   hooks/                       git hooks: no pushes to main or force-pushes, Refs #n, key scan
 .work/                         scratch (gitignored); skills.json resolved by setup

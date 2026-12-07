@@ -2475,6 +2475,19 @@ def finish(rep: Report, a, root: Path) -> int:
     return 1 if rep.failed else 0
 
 
+WATCH_NOTICE = ".work/watch/notice.md"       # written by tools/agents/watch.py when it couldn't use notify_command
+
+
+def watch_notice(root: Path) -> str:
+    """The watcher's unread notice (the orchestrator's last session ended with work in flight), as one line;
+    `watch.py start` or `stop` clears it."""
+    try:
+        text = " ".join((root / WATCH_NOTICE).read_text().split())
+    except OSError:
+        return ""
+    return text if len(text) <= 600 else text[:599] + "…"
+
+
 def print_quick(rep: Report, a, root: Path):
     """Short block for the session-start hook; its output joins the agent's context."""
     role = ("Your role (orchestrator or implementer) comes from the owner or the orchestrator; "
@@ -2488,6 +2501,9 @@ def print_quick(rep: Report, a, root: Path):
             print(f"[agents] Fixed: {m}")
     if agents_md_is_projects_own(root):
         print(AGENTS_MD_NOTE)
+    notice = watch_notice(root)
+    if notice:
+        print(f"[agents] Notice: {notice}")
     problems = [(l, m) for l, m in rep.lines if l in ("WARN", "FAIL")]
     if problems:
         print("[agents] Setup check: " + "; ".join(f"{l} {m}" for l, m in problems))

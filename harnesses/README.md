@@ -5,7 +5,7 @@ nothing; the setup session reads it and records what applies in the project's `p
 `project.md`. Mark every fact `[verified: source]` or `[unverified]`; a smoke test
 (`setup.py smoke --harness <name>`) turns unverified into verified.
 
-Each profile has these sections: Launch (interactive), Headless command, Model and effort,
+Each profile has these sections: Launch (interactive), Resume line, Headless command, Model and effort,
 Sub-agent definitions, Permission allowlist, Guard on PATH, Signature, Exit codes, Logs,
 Project-scope config, and Extras, where each extra
 (Context7, DeepWiki, Playwright) records what, roles, install, verify, needs,

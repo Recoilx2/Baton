@@ -229,10 +229,10 @@ MUTATIONS = [
     ("batch end ignores the start note's ticket list", TL + "nextjob.py", 'if m else ",".join(str(i["number"]) for i in members)', 'if False else ",".join(str(i["number"]) for i in members)'),
     ("batch end offered to implementers", TL + "nextjob.py", "                return f\"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md.\"\n        return None\n", "                return f\"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md.\"\n        return batch_end_job(ctx, issues, by_n)\n"),
     ("pr list without --limit", TL + "nextjob.py",
-     '                                  ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",\n'
-     '                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),',
-     '                                  ["gh", "pr", "list", "--state", "open", "--json",\n'
-     '                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),'),
+     '                                   ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",\n'
+     '                                    "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),',
+     '                                   ["gh", "pr", "list", "--state", "open", "--json",\n'
+     '                                    "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),'),
     ("idle checks always run the full check", TL + "reports.py", '        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):', "        if True:"),
     ("idle checks never re-check after a change", TL + "reports.py", '        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):', "        if not checked or stamp is None:"),
     ("idle checks skip the full check when the probe fails", TL + "reports.py", '        if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):', "        if not checked or (stamp != mirror.UNCHANGED and stamp != seen):"),
@@ -1004,7 +1004,7 @@ MUTATIONS += [
     ("7.3 checkpoint tells the orchestrator to stop", TL + "nextjob.py", 'and keep working"', 'and continue in a fresh session"'),
     ("7.3 after.md has the checkpoint end the session", "template/docs/agents/steps/after.md", "as in step 4, and keep working.", "as in step 4, and continue in a fresh session."),
     ("7.3 sync loses a project's restart setting", S, "            cfg[new] = cfg.pop(old)", "            cfg.pop(old)"),
-    ("7.3 resume skips the session start", BR, "If this session hasn't run `bt-work`'s Session start, run it. Then read", "Read"),
+    ("7.3 resume skips the session start", BR, "If this session hasn't run `bt-work`'s Session start, run it, then `python3 tools/agents/watch.py start` (the orchestrator only). Then read", "Read"),
     ("7.3 resume never loops on next", BR, "and loop on `ticket.py next --role orchestrator` as it describes, stopping only where it says to.", "and stop."),
     ("7.3 resume is offered to the model", BR, "disable-model-invocation: true\n", ""),
     ("7.3 resume isn't installed", "template/docs/agents/skills.json", '    "bt-status",\n    "bt-resume",\n', '    "bt-status",\n'),
@@ -1257,6 +1257,53 @@ MUTATIONS += [
     ('7.14 DESIGN drops the retired-block note', 'DESIGN.md', '`RETIRED_IGNORED_DIRS` keeps that block', 'a table keeps that block'),
     ('7.14 DESIGN drops what was kept for evidence', 'DESIGN.md', '*Kept: unfiltered evidence.*', '*Evidence.*'),
     ('7.14 DESIGN drops what was kept for the guard', 'DESIGN.md', '*Kept: the shell-bypass guard.*', '*The guard.*'),
+]
+
+
+W = "template/tools/agents/watch.py"
+MUTATIONS += [
+    ('7.15 watch inflight exits 0 for nothing', TL + "reports.py", "    return 0 if anything else 1", "    return 0"),
+    ('7.15 watch inflight exits 1 for something', TL + "reports.py", "    return 0 if anything else 1", "    return 1"),
+    ('7.15 watch inflight drops the titles', TL + "nextjob.py", '{" ".join((i.get("title") or "").split())[:FLIGHT_TITLE]}', "x"),
+    ('7.15 watch inflight names every item', TL + "nextjob.py", "    if n > FLIGHT_SHOWN:", "    if False:"),
+    ('7.15 watch next never stamps the heartbeat', TL + "reports.py", "            beat(ctx.root)                  # every run", "            pass                            # every run"),
+    ('7.15 watch next stamps the heartbeat for every role', TL + "reports.py", '        if a.role == "orchestrator":\n            beat(ctx.root)', '        if True:\n            beat(ctx.root)'),
+    ('7.15 watch the wait sleeps without stamping', TL + "reports.py", '        if role == "orchestrator":\n            beat(root)', '        if False:\n            beat(root)'),
+    ('7.15 watch the wait sleeps its whole interval at once', TL + "reports.py", 'step = min(seconds, HEARTBEAT_EVERY) if role == "orchestrator" else seconds', "step = seconds"),
+    ('7.15 watch the stale floor is gone', W, "return max(minutes, MIN_STALE_MINUTES) * 60", "return minutes * 60"),
+    ('7.15 watch the default stale threshold changes', W, "DEFAULT_STALE_MINUTES = 30", "DEFAULT_STALE_MINUTES = 5"),
+    ('7.15 watch a stale heartbeat never counts', W, "    if age > stale:", "    if False:"),
+    ('7.15 watch a dead ancestor never counts', W, 'if anc and not job.pid_alive(anc.get("pid"), anc.get("start")):', "if False:"),
+    ('7.15 watch notifies with nothing in flight', W, "    if not anything:\n        log(root,", "    if False:\n        log(root,"),
+    ('7.15 watch a failed check counts as nothing in flight', W, "    return True, \"I couldn't check what was still in flight.\"\n\n\ndef tell_owner", "    return False, \"I couldn't check what was still in flight.\"\n\n\ndef tell_owner"),
+    ('7.15 watch notifies twice', W, "    tell_owner(root, cfg, text)\n    log(root, f\"told", "    tell_owner(root, cfg, text)\n    tell_owner(root, cfg, text)\n    log(root, f\"told"),
+    ('7.15 watch the watcher keeps its record after it exits', W, "    state_file(root).unlink(missing_ok=True)\n    if not anything:", "    if not anything:"),
+    ('7.15 watch stop leaves the watcher record', W, "    state_file(root).unlink(missing_ok=True)            # first:", "    pass            # first:"),
+    ('7.15 watch start leaves the old watcher', W, "    replaced = stop_watcher(root)", "    replaced = False"),
+    ('7.15 watch start keeps an old heartbeat', W, "    beat(root)                                          # the clock starts now", "    pass                                          # the clock starts now"),
+    ('7.15 watch start keeps an old notice', W, "    clear_notice(root)                                  # the owner is back", "    pass                                  # the owner is back"),
+    ('7.15 watch any role may run it', W, '    if role != "orchestrator":', "    if False:"),
+    ('7.15 watch the watcher is not detached', W, "    proc = job.detach(argv, watch_dir(root) / \"watch.log\", root)", "    proc = subprocess.Popen(argv, cwd=root)"),
+    ('7.15 watch makes its own GitHub call', W, 'else [sys.executable, str(Path(__file__).resolve().parent / "ticket.py"), "inflight"]', 'else ["gh", "api", "user"]'),
+    ('7.15 watch the log is thrown away', W, 'with open(watch_dir(root) / "watch.log", "a") as f:', "with open(os.devnull, 'a') as f:"),
+    ('7.15 watch no notice file', W, '    (wd / "notice.md").write_text(text + "\\n")', "    pass"),
+    ('7.15 watch check --quick prints no notice', S, '    if notice:\n        print(f"[agents] Notice: {notice}")', "    if False:\n        print(f\"[agents] Notice: {notice}\")"),
+    ('7.15 watch ignores resume_command', W, "    if isinstance(cmd, str) and cmd.strip():", "    if False:"),
+    ('7.15 watch the fallback resume line changes', W, 'FALLBACK_RESUME = "start a new orchestrator session and type /bt-resume"', 'FALLBACK_RESUME = "start a new session"'),
+    ('7.15 watch the text drops what is in flight', W, "while work was still going: {line} ", "while work was still going. "),
+    ('7.15 watch the repo name is the checkout folder', W, "            return common.parent.name", "            return root.name"),
+    ('7.15 watch the walk stops at python', W, '    return name in SKIP_COMM or name.startswith(("python", "pypy"))', "    return name in SKIP_COMM"),
+    ('7.15 watch the walk stops at a login shell', W, 'os.path.basename(comm).lstrip("-").lower()', "os.path.basename(comm).lower()"),
+    ('7.15 watch the ps fallback asks for the wrong columns', W, '["ps", "-o", "ppid=,comm=", "-p"', '["ps", "-o", "pid=,comm=", "-p"'),
+    ('7.15 watch orchestrator.md drops the start step', OM, "check passes, run `python3 tools/agents/watch.py start`, once per session (it", "check passes, you may run it, once per session (it"),
+    ('7.15 watch orchestrator.md drops the stop step', OM, "`python3 tools/agents/watch.py stop` and report those items.", "report those items."),
+    ('7.15 watch bt-resume drops the start', BR, "run it, then `python3 tools/agents/watch.py start` (the orchestrator only). Then read", "run it. Then read"),
+    ('7.15 watch project.md drops the setting', PM, "`watch_stale_minutes` (default 30, never below 10)", "`watch_stale_minutes`"),
+    ('7.15 watch project.json drops the setting', "template/docs/agents/project.json", '  "watch_stale_minutes": 30,\n', ""),
+    ('7.15 watch the opencode example lacks the allow', HO, '    { "action": "shell", "resource": "python3 tools/agents/watch.py *", "effect": "allow" },\n', ""),
+    ('7.15 watch the claude profile drops --resume', HC, "- `-r, --resume [value]`:", "- `-r`:"),
+    ('7.15 watch the opencode profile drops --session', HO, "- `--session, -s string`:", "- `-s`:"),
+    ('7.15 watch the claude resume line is called verified', HC, "is [unverified: an owner hand-run proves it; smoke is headless]", "is [verified: an owner hand-run proves it; smoke is headless]"),
 ]
 
 

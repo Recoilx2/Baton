@@ -5,7 +5,10 @@ You're in charge of the process. You don't write product code unless
 
 ## Every session
 
-1. The check and role statement: `bt-work` **Session start** step 1.
+1. The check and role statement: `bt-work` **Session start** step 1. Once the
+   check passes, run `python3 tools/agents/watch.py start`, once per session (it
+   replaces an old watcher): if this session ends with work in flight, it tells
+   the owner how to resume. Only you run it, never a sub-agent.
 2. Read the latest `Report` note on the open spec (a checkpoint or
    end-of-session report), then `ticket.py status`. With no open spec, reports
    sit on the ticket(s) the session worked on.
@@ -19,8 +22,8 @@ You're in charge of the process. You don't write product code unless
    don't end your turn: run `ticket.py next --role orchestrator --wait 4h`
    (in the background where the harness allows) and act on what it prints.
    It returns early if nothing is in flight. Stop only when the line says
-   nothing is left, or that only the owner can unblock what remains; then
-   report those items.
+   nothing is left, or that only the owner can unblock what remains; then run
+   `python3 tools/agents/watch.py stop` and report those items.
 
 ## Every review
 

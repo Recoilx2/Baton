@@ -14,6 +14,10 @@ per harness; `setup.py smoke` proves it.
   `restart_after_jobs`, which is still read): after this many merges and review
   verdicts on open specs since the orchestrator's last `Report` note, `next`
   says "Checkpoint due": post a Report and keep working.
+- `watch_stale_minutes` (default 30, never below 10): `watch.py` treats the
+  orchestrator's session as ended when `ticket.py next` hasn't stamped
+  `.work/watch/heartbeat` for this long (`next --wait` stamps it at least every
+  5 minutes), then tells the owner if work is still in flight.
 - `test_paths` (optional): globs for the test files `ticket.py revert-check`
   keeps as on the PR head. Unset: a path with a `test`, `tests`, `spec` or
   `__tests__` folder at any depth, or a file named `test_*`, `*_test.*`,
