@@ -352,7 +352,7 @@ class Uninstall78(InstalledProject):
         r = self.py(old / "template/tools/agents/setup.py", "install", "--project", self.proj, "--verify", "true", cwd=self.proj)
         self.assertTrue((self.proj / "docs/agents/.contract-manifest.json").exists(), r.stdout + r.stderr)
         self.assertEqual(json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())["contract_version"], "7.7")
-        s = self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        s = self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, "--accept-major", cwd=self.proj)
         self.assertEqual(s.returncode, 0, s.stderr)
         u = self.uninstall()
         self.assertEqual(u.returncode, 0, u.stdout + u.stderr)

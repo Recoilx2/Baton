@@ -5,7 +5,6 @@
     "implementer-start"
   ],
   "interruptions": {
-    "breakdown": "approving a ticket breakdown or batch proposal",
     "decision": "owner decisions",
     "merge-main": "merges into `main`",
     "paid-run": "paid runs",
@@ -96,7 +95,7 @@
         "batch"
       ],
       "exits": {
-        "proposal": "owner:breakdown",
+        "breakdown-not-approved": "owner:stuck",
         "approved-batch": "batch",
         "single-ticket": "build",
         "approved-batch-two-harness": "relay"

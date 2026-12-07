@@ -104,6 +104,87 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **The orchestrator owns the ticket breakdown and the batch; a fresh reviewer
+  checks it; the owner is told, not asked (2026-12-06, contract 8.0).** MAJOR:
+  who decides what changes. The owner's decision.
+  - *Why.* The owner sits above the architect: they set what gets built and
+    why, in the grill and the spec, and don't read tickets. Asking them to
+    approve a breakdown or a batch proposal asked them to judge something they
+    can't see into, and stopped an unattended run at its start. Tickets are
+    meant to run AFK: after the spec, spec to breakdown to implementation runs
+    without them. Nothing in the code enforced the breakdown approval, so this
+    is a rule change only.
+  - *What moved.* The owner's spec approval is the go-ahead for the breakdown
+    and the batch, always. The owner is never asked to approve a breakdown or a
+    batch proposal. `orchestrator.md` drops "approving a ticket breakdown or
+    batch proposal" from the interruption list and moves the breakdown and
+    batch to the agents' column. `planning.md` steps 3 to 5 become shape, fresh
+    review, then tell; `batch.md`, `bt-to-tickets`, `bt-plan`, the README flow,
+    the pilot scenarios, MAINTAINING.md's relay paragraph and `loops.json` (the
+    `breakdown` interruption is gone; a breakdown the reviewer won't approve
+    exits to the owner as stuck work) follow. The old "the batch approval is
+    the spend go-ahead" (5.0) now reads: the owner's spec approval.
+    `bt-to-tickets` step 4, inherited from mattpocock's to-tickets, asked the
+    owner three questions (granularity, blocking edges, merge or split) and
+    iterated until the owner approved; it became an optional walkthrough,
+    then the breakdown review, and the three questions serve both.
+  - *What stays with the owner.* The spec; shipping to `main`, asked plainly
+    ("X is ready. Here's what it does and how it was proved. Ship it?");
+    reverts; money and paid runs; stuck work; MAJOR rule changes; and owner
+    decisions. A one-way decision that surfaces during the breakdown becomes an
+    owner decision (`steps/decisions.md`) that parks only the tickets it
+    affects. Owner-review paths keep their PR-level gate (`owner_gate` in
+    `ticketlib/approval.py`, unchanged).
+  - *The breakdown review.* A fresh reviewer, a sub-agent that didn't write the
+    breakdown, launched as PR reviewers are (`roles.reviewer`), checks every
+    breakdown before the orchestrator publishes it or starts the batch. It
+    checks that every ticket is in the spec's scope and the spec is covered;
+    granularity (more, smaller tickets suit LLM implementers, so too coarse is
+    the main failure and when in doubt it splits, along the feature and never
+    across layers; a thin ticket is flagged only if it can't be verified alone,
+    and tickets touching the same files serialize, so splitting buys
+    parallelism only across different files); blocking order, including between tickets that touch the same
+    files (exports, schemas, migrations, the ADR folder); that every ticket runs
+    unattended (a verify command, no human, no paid calls); that no ticket holds
+    an open owner question; and that each slice is within the lint limits. It
+    returns `approve` or `changes` with findings, in 200 words or fewer, and
+    posts nothing. The orchestrator fixes and re-checks, at most 2 rounds, like
+    PR review. Two rounds without approval is stuck work for the owner, a
+    needs-you message. It is not a GitHub PR review, so it doesn't go through
+    `ticket.py review`; each round is recorded on the spec as a `Note`
+    (`ticket.py note <spec> --keyword Note`, first line `Breakdown review round
+    <n>: approve` or `changes`). The existing kind fits, so no new GitHub write
+    and no code: rules only.
+  - *The walkthrough (optional).* After the spec, while the owner is still in
+    that conversation, the orchestrator asks once: "Want to go through how I'm
+    splitting this, or should I break it down and start?" This is
+    mattpocock's to-tickets quiz, made optional. If they want to, it presents
+    the breakdown and quizzes them (granularity, blocking edges, merge or
+    split) and iterates there; the fresh review still runs afterwards. If
+    they say go, don't answer, or the plan came from outside a live
+    conversation, it skips to the fresh review. It never waits for the owner
+    after the conversation: the walkthrough is never a gate. The told-not-asked
+    message goes out either way.
+  - *Interpretations.* The reviewer also lists every place the breakdown
+    interprets the spec instead of following it: something the spec leaves open
+    that a ticket had to settle. Each goes through the door rule. A two-way
+    interpretation is filed as a decision ticket and the orchestrator decides it
+    itself (`ticket.py decide`: Choice, Evidence, Undo) and carries on; nothing
+    waits on the owner and there is no pause for it. A one-way one (a Door check
+    tick: data migration, public API or format, external dependency, money,
+    security or an owner-only spec area) is an owner decision that parks only
+    the affected tickets, and the rest of the batch runs. The told-not-asked
+    message lists the two-way choices, one line each, so the owner can veto ("say
+    if any of these is wrong"), and they appear in the end Report's "Decided
+    without you".
+  - *Told, not asked.* After the reviewer approves, one short message in the
+    reporting style: "I've split this into 7 pieces: <each by what it
+    delivers>. Starting now; nothing needs you until it's ready to ship." The
+    owner can still say stop.
+  - *Release.* Contract 8.0. `setup.py sync` already refuses a major bump
+    without `--accept-major`, so 7.x to 8.0 needs the owner's OK (a test covers
+    it). Version pins in the 7.11 to 7.14 release tests now compare
+    `(major, minor)`.
 - **The owner sits above the architect; setup proposes; a watcher covers the
   session ending (2026-12-06, contract 7.15).** MINOR. The owner's decision.
   Wording, setup's conversation and a notice: no roles, merging or spending
@@ -1372,7 +1453,7 @@ are the machinery underneath. This ruleset is the layer on top that steers them.
 
 | Role | Default | Does |
 |---|---|---|
-| Architect | The owner | Makes product and architecture decisions. Approves plans, scope, spending and merges. Doesn't read the code. |
+| Architect | The owner | Makes product and architecture decisions. Approves the spec, spending and merges to `main`. Doesn't read the code. |
 | Orchestrator and reviewer | Claude Code | Always in charge of the process. Runs setup, owns the contract, labels and gate. Turns decisions into specs and tickets, reviews by running the code, and reports to the owner. |
 | Implementer | OpenCode | Claims tickets, writes the code and tests, opens PRs. |
 
@@ -1498,8 +1579,8 @@ the agent picks the skills.
 | Owner says | System does | Owner gets back |
 |---|---|---|
 | "Let's think about X" | Grill session; records decisions and terms | All open questions in one round, numbered, each with a recommended answer ("yes" accepts it) |
-| "Plan it" | Writes the spec, then breaks it into tickets | The breakdown, for approval |
-| "Do this" / "Build it" | Runs the work loop on approved tickets | A report when done or stuck |
+| "Plan it" | Writes the spec for approval, then breaks it into tickets, a fresh reviewer checks them and the batch starts | The spec, for approval; then one message saying how it was split |
+| "Do this" / "Build it" | Runs the work loop on ready tickets | A report when done or stuck |
 | "X is broken" | Bug lane | Root cause and the fix |
 | "Where are we?" | Reads the tracker | Done, in progress, blocked, waiting on the owner |
 | "Review it" | Review lane | Findings, by severity |
@@ -1515,6 +1596,7 @@ the agent picks the skills.
 | How to test | How the product behaves |
 | How to fix, within the ticket's scope | Architecture trade-offs |
 | Retries, within the failure ladder | Scope changes |
+| The ticket breakdown and the batch (a fresh reviewer checks it first) | |
 | | Anything that costs money (for example, paid model runs) |
 | Merges into integration branches (orchestrator, after its own review) | Merges into `main` |
 | | Whether a spec or rule that looks wrong is wrong |
@@ -1552,14 +1634,14 @@ followed.
     `to-spec` from the map.
   - Needs facts → `research` (findings doc, committed).
   - Needs a feel for a design → `prototype` (throwaway branch, never merged).
-- **"Plan it"** → `to-spec`, then `to-tickets` in the same session → owner
-  approves the breakdown → ticket check.
+- **"Plan it"** → `to-spec`, then `to-tickets` in the same session → a
+  fresh reviewer checks the breakdown, the owner is told → ticket check.
   - Passes → `ready-for-agent`.
   - Fails → fix the ticket before anyone claims it.
 - **Small change that fits one session** → skip the spec; one slice ticket,
   then build.
 - **Shape every breakdown to run as a batch.** It's a goal for `to-tickets`,
-  and a check before the orchestrator asks for approval:
+  and a check before the fresh reviewer sees it:
   1. Decisions come first. Anything that needs the owner is settled in the
      grill and the spec; no ticket in a batch holds an open owner question.
   2. Every ticket runs unattended: a verify command needing no human and no
@@ -1567,7 +1649,8 @@ followed.
   3. Blocking edges are correct, including "touches the same files" edges, so
      parallel tickets don't collide.
   4. A stuck ticket only blocks its dependants.
-  5. The breakdown ends with a batch proposal (see Building many tickets).
+  5. A fresh reviewer approves it, then the owner is told, not asked (see
+     Building many tickets).
 
 ### Building one ticket ("do this")
 
@@ -1594,18 +1677,19 @@ followed.
 
 ### Building many tickets (batch run)
 
-The goal: the owner approves once and can leave while the implementer runs
-for hours.
+The goal: the owner approves the spec once and can leave while the
+implementer runs for hours.
 
-- **Orchestrator posts a batch proposal:** "Batch B1: these tickets, onto this
-  ticket branch, nothing needs you until the end." The owner says go.
+- **Orchestrator tells the owner, once the breakdown review approves:**
+  "I've split this into 7 pieces: <each by what it delivers>. Starting now;
+  nothing needs you until it's ready to ship." The owner can still say stop.
 - **Implementer runs `implement-spec`** onto that target branch, never `main`
   or `spec/*`. One PR per ticket, merged into the target on green. The `gh`
   wrapper allows merges only into the named target.
   - A ticket gets stuck → only its dependants stop; the rest carry on.
   - At the end → a handoff on each ticket, then one review of the whole batch
     diff by the orchestrator before the target goes anywhere.
-- **The owner hears from it three times:** the proposal, a stuck halt
+- **The owner hears from it three times:** the start message, a stuck halt
   (dependants only), and the end-of-batch report.
 
 ### Review (orchestrator, fresh context)
@@ -1669,14 +1753,13 @@ Agents act within their authority without asking. The owner is brought in only
 at the points listed here.
 
 1. **A fixed list of when the owner is interrupted:**
-   - approving a ticket breakdown or batch proposal;
    - owner decisions (see Who decides what);
    - merges to `main`;
    - paid runs;
    - stuck halts.
 
-   Everything else (fixes, retries, review rounds, integration merges, MINOR
-   contract updates) appears in reports afterwards, never as a question
+   Everything else (fixes, retries, review rounds, the ticket breakdown and
+   batch, integration merges, MINOR contract updates) appears in reports afterwards, never as a question
    beforehand.
 2. **Queue decisions; don't stop the work.** An owner decision parks only the
    ticket that needs it; agents carry on with anything not blocked by it.
@@ -1727,7 +1810,7 @@ at the points listed here.
 1. `research` or `prototype`, if there are unknowns.
 2. `grill-with-docs`: decisions, glossary, ADRs.
 3. `to-spec`: the spec issue.
-4. `to-tickets`: the owner approves the breakdown before anything is published.
+4. `to-tickets`: a fresh reviewer checks the breakdown before anything is published; the owner is told.
 5. **Ticket check (ours):** a ticket can't be claimed until it matches its
    template.
 6. `implement` with `tdd`, one ticket at a time, starting from a clean baseline

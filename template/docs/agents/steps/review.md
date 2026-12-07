@@ -85,3 +85,31 @@ each finding against the code before changing anything.
    what doesn't hold up. Never reply with bare agreement ("you're right"); say
    what you checked. Push to the same PR, verify, and hand off
    `done`.
+
+## Breakdown review (before the tickets are published)
+
+Every breakdown goes to a fresh reviewer (launched as in step 2) before you
+publish it or start the batch; a new one each round. It is not a PR review: no
+`ticket.py review`. Brief it with the spec's body, the drafted tickets
+(`.work/`) and a scratch path for findings (`.work/reviews/spec-<n>/`). It checks:
+
+- every ticket is in the spec's scope, and the spec is covered;
+- granularity is right. For LLM implementers more, smaller tickets are better,
+  so too coarse is the main failure: when in doubt, split, along the feature
+  (more behaviour per step), never across layers. Flag a thin ticket only when
+  it can't be verified alone, never for being small. Tickets touching the same
+  files block one another, so splitting buys parallelism only across different
+  files;
+- blocking order is right: each edge genuinely gates, including between
+  tickets touching the same files (exports, schemas, migrations, the ADR folder);
+- every ticket runs unattended: a verify command, no human, no paid calls;
+- no ticket holds an open owner question;
+- each slice is within the lint limits;
+- every place the breakdown interprets the spec (something it leaves open that
+  a ticket settled) is listed, one line each.
+
+It returns 200 words or fewer: `approve` or `changes`, a finding per line naming
+the ticket, then the interpretations; it posts nothing. Record each round on the
+spec: `ticket.py note <spec> --keyword Note --file <f>`, first line
+`Breakdown review round <n>: approve` (or `changes`). At most 2 rounds; without
+`approve` after two, publish nothing and report stuck work to the owner.

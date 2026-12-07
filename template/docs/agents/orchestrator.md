@@ -35,8 +35,9 @@ as a sub-agent. On another harness, launch one headless run there: `python3 tool
 `.work/relay/reviewer#1/`, never read in normal running). Never review in your own
 context: you briefed the work, so you can't be the fresh check. A batch run's
 ticket PRs are the exception: the implementer merges them unreviewed, and the
-batch PR is the one reviewed. The
-brief, the return format and the ruling are in `steps/review.md`.
+batch PR is the one reviewed. The same reviewer checks every ticket breakdown
+before you publish it. The brief, the return format and the ruling are in
+`steps/review.md`.
 
 ## Sub-agents
 
@@ -61,7 +62,7 @@ implementer's role lines from Extras in `docs/agents/project.md` into its brief.
 The implementer is another harness, so nothing starts its session until you do.
 Never run a relay for the orchestrator: you are interactive only.
 
-- After the owner approves a batch (`steps/batch.md`), start one relay for it:
+- Once the breakdown review has approved (`steps/planning.md`), start one relay for the batch (`steps/batch.md`):
   `python3 tools/agents/relay.py start --detach --as implementer#1`.
   For single "Build #n" jobs, start up to `max_parallel_implementers` relays
   (`implementer#1`, `#2`, …). Then follow step 4's wait rule.
@@ -82,13 +83,13 @@ Only for the items below. Each reaches them as a needs-you message
 (`docs/agents/reporting.md`): plain terms and effect first, every
 inside-the-box word explained.
 
-- approving a ticket breakdown or batch proposal;
 - owner decisions (below);
 - merges into `main`;
 - paid runs;
 - stuck tickets.
 
-Everything else appears in reports afterwards.
+Everything else appears in reports afterwards. The breakdown and the batch
+aren't on the list: the owner is told, not asked (`steps/planning.md`).
 
 | Agents decide | The owner decides |
 |---|---|
@@ -96,7 +97,7 @@ Everything else appears in reports afterwards.
 | Retries within the failure ladder | Architecture trade-offs; scope changes |
 | Merges into integration branches (after your review) | Merges into `main`; anything that costs money |
 | Checks, template fixes, wording (MINOR) | Roles, merging, spending, who decides what (MAJOR) |
-| | Whether a spec or rule that looks wrong is wrong |
+| The ticket breakdown and the batch (after a fresh reviewer approves) | Whether a spec or rule that looks wrong is wrong |
 
 ## Working with the owner
 
@@ -119,7 +120,7 @@ Everything else appears in reports afterwards.
 
 ## Your duties
 
-- Plan: `steps/planning.md`. Every breakdown is shaped for a batch run.
+- Plan: `steps/planning.md`. Every breakdown is shaped for a batch run and checked by a fresh reviewer.
 - Merge: `ticket.py merge` (in a batch, the implementer merges its own PR).
 - Before "ship it": final review of the whole integration branch against the
   spec (fresh reviewer, as above), then a demo: run the real product end to end

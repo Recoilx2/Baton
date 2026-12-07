@@ -203,7 +203,8 @@ class DocsSayIt(unittest.TestCase):
         text = self.doc(TPL / "docs/agents/contract.md")
         self.assertIn("Setup and sync PRs (`setup/*` heads) the orchestrator opened: the same,", text)
         self.assertIn("A setup PR an implementer opened is reviewed by the other role.", text)
-        self.assertTrue(re.search(r"Contract-Version: 7\.(\d+)", text) and int(re.search(r"Contract-Version: 7\.(\d+)", text).group(1)) >= 12)
+        m = re.search(r"Contract-Version: (\d+)\.(\d+)", text)
+        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 12))
 
     def test_the_setup_skill_says_who_reviews_a_sync_pr(self):
         text = self.doc(MASTER / "skills/bt-setup/SKILL.md")

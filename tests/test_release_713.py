@@ -166,8 +166,8 @@ class DocsSayIt(unittest.TestCase):
             self.assertIsNone(re.search(r"smoke[^.]*first (output )?line", self.doc(p)), p)
 
     def test_the_contract_is_7_13_or_later(self):
-        m = re.search(r"Contract-Version: 7\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
-        self.assertTrue(m and int(m.group(1)) >= 13)
+        m = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
+        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 13))
 
 
 if __name__ == "__main__":
