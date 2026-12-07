@@ -16,6 +16,7 @@
   "ladders_per_ticket": 2,
   "max_parallel_implementers": 3,
   "notify_command": "",
+  "resume_command": "",
   "watch_stale_minutes": 30,
   "small_fixes_spec": null,
   "harness_commands": {},

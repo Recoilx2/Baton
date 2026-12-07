@@ -104,6 +104,45 @@ Decisions made while building (2026-11-13):
   independence stays by role. The `AGENT_SIGNATURE` check stays; the
   orchestrator gives each sub-agent its own signature; none inherits the
   orchestrator's. Contract 2.3.
+- **The owner sits above the architect; setup proposes; a watcher covers the
+  session ending (2026-12-06, contract 7.15).** MINOR. The owner's decision.
+  Wording, setup's conversation and a notice: no roles, merging or spending
+  change (moving the ticket breakdown and batch approval to the orchestrator
+  is 8.0, a MAJOR).
+  - *Why.* In real repos, agents wrote to the owner as if they watched GitHub
+    and knew Baton ("GitHub refused a bug filing on an unrequested action").
+    The owner is a capable engineer above the architect: they set what and why,
+    and don't read the tickets. Setup asked a round of questions, narrated its
+    mechanics and closed with a status dump.
+  - *Rules.* AGENTS.md's "The owner is the architect" becomes an Owner bullet:
+    the orchestrator is the head programmer; explain anything from inside in
+    the same sentence, never drop it; fix what the team can, tell them after.
+    reporting.md applies its first-day test to every message, lists the
+    inside-the-box words (numbers, branches, Baton terms, findings), and gives
+    the needs-you order: doing, happened, means, need (options and a
+    recommendation), either way. Owner-facing step and template text follows.
+  - *Setup.* A "Talking to the owner" section: an opening, one proposal with a
+    reason per line in place of the questionnaire, at most one stop that
+    batches the owner-only blockers, and a close of What you have now / What I
+    couldn't do, and why / What I need from you / Next. The detail moves to the
+    setup PR. New harness fact 11, the resume line, recorded as
+    `resume_command`. SKILL.md stays under its cap.
+  - *The watcher.* The orchestrator loops until only the owner can unblock
+    what's left, but nothing noticed when a harness ended the session (context,
+    crash, turn limit, closed terminal). Every `next --role orchestrator` and
+    each `--wait` slice (at most 5 minutes) stamps `.work/watch/heartbeat`.
+    `watch.py start` (orchestrator only, once per session, replacing an old
+    one) detaches a watcher that treats the session as gone when the heartbeat
+    is older than `watch_stale_minutes` (default 30, floor 10), or sooner when
+    the long-lived process it runs under dies. A process younger than 10 s is a
+    per-command wrapper and isn't watched; the heartbeat is the authority,
+    because some harnesses run the shell from a background service. It then
+    runs `ticket.py inflight` once (read-only; exit 0 something, 1 nothing)
+    and, only with work in flight, tells the owner once in plain words with
+    the resume line, through `notify_command` and `.work/watch/notice.md`,
+    which `check --quick` prints at the next session start. `watch.py stop`
+    ends it quietly at a normal stop. No harness's goal mode is assumed: the
+    checkpoint Report and `/bt-resume` stay the handoff.
 - **RTK and Serena are no longer extras; evidence stays unfiltered
   (2026-12-06, contract 7.14).** MINOR. The owner's decision. No roles, merging
   or spending change, and no project had either enabled.
@@ -1346,10 +1385,13 @@ and chatting until the owner hands over.
 
 ## Audience: how agents talk to the owner
 
-Agents write as **a systems engineer talking to an architect who has never
-seen the code**. The architect is a programmer, so full technical terms are fine:
-schema, validator, retry, race condition. What the architect lacks is the
-project's private vocabulary, history and file layout.
+The owner sits above the architect (7.15): they set what gets built and why,
+and the orchestrator is the head programmer who runs everything else. Agents
+write to them as **the head programmer to the person they report to**: a
+capable engineer, so full technical terms are fine (schema, validator, retry,
+race condition), who never reads GitHub or Baton's rules. What they lack is the
+project's private vocabulary, history and file layout, and Baton's own terms;
+anything from inside is explained in the same sentence, never dropped.
 
 The test: *would a senior engineer from another team, reading this on their
 first day, understand it without opening the code or the tickets?*
