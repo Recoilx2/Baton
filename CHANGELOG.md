@@ -2,6 +2,25 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.1: fixes from the first real pilot (2026-12-07, contract 8.1).** MINOR.
+  Five errors from a real spec run (Iron-Fellowship, spec #224 and batch PR #261),
+  each fixed in code where it can be.
+  - *Research findings kept (#78).* `housekeep` deleted closed `research/*`
+    branches whose `docs/research/` files never reached main. It now leaves such
+    a branch and says why; `bt-wayfinder` cherry-picks a finding onto the next
+    spec branch instead of deleting the branch.
+  - *`job.py run` is not an agent command (#79).* The allowlist setup writes
+    names `job.py` verify, wait, tail, status and revert-check, never `run`, which
+    runs anything. `setup check` warns when an OpenCode allowlist permits it.
+  - *One plain command per call (#80).* The allowlist checks each part of a
+    compound command, so relay prompts and the OpenCode agent files say so.
+  - *Waits fit a 2-minute tool timeout (#81).* `job.py wait --max 100s` (repeat
+    while running) replaces `9m`; `job.py revert-check` runs the revert check as
+    a job so its output isn't lost to a backgrounded shell.
+  - *Audit skips pre-install history (#82).* Closed issues and PRs created before
+    the manifest's `installed` time are counted in one line, not listed, so a new
+    violation shows.
+
 - **Baton 8.0: lean skills, setup in its own folder, the rules layer deleted
   (2026-12-07, contract 8.0).** MAJOR. The owner's decision. It also carries the
   earlier "8.0 orchestrator owns the breakdown" change (the owner approves the
