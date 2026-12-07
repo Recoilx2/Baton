@@ -473,9 +473,11 @@ class Text(unittest.TestCase):
 class Ancestor(unittest.TestCase):
     """The walk up the process tree, over a synthetic parent map."""
 
-    def walk(self, tree: dict, start: int):
+    def walk(self, tree: dict, start: int, ages: dict | None = None):
+        ages = ages or {}
         with mock.patch.object(watch, "proc_info", side_effect=lambda pid: tree.get(pid)), \
-                mock.patch.object(watch.job, "process_start", side_effect=lambda pid: f"s{pid}"):
+                mock.patch.object(watch.job, "process_start", side_effect=lambda pid: f"s{pid}"), \
+                mock.patch.object(watch, "ancestor_age", side_effect=lambda st: ages.get(st, 3600.0)):
             return watch.find_ancestor(start)
 
     def test_skips_python_shells_and_wrappers_and_picks_the_harness(self):
@@ -487,6 +489,25 @@ class Ancestor(unittest.TestCase):
         tree = {11: (10, "python3"), 10: (9, "python3.12"), 9: (8, "env"), 8: (7, "-bash"), 7: (6, "harness"), 6: (1, "init")}
         self.assertEqual(self.walk(tree, 11)["comm"], "harness")
         self.assertEqual(self.walk({20: (19, "sh"), 19: (18, "pypy3"), 18: (17, "tool"), 17: (1, "init")}, 20)["comm"], "tool")
+
+    def test_a_young_ancestor_is_a_per_command_wrapper_and_not_watched(self):
+        tree = {10: (9, "python3"), 9: (8, "bash"), 8: (7, "wrapper"), 7: (1, "harness")}
+        self.assertIsNone(self.walk(tree, 10, {"s8": 0.4}))
+        self.assertIsNone(self.walk(tree, 10, {"s8": None}), "an unknown age is not watched either")
+        self.assertEqual(self.walk(tree, 10, {"s8": watch.MIN_ANCESTOR_AGE + 1})["comm"], "wrapper")
+
+    def test_sandbox_wrappers_are_skipped(self):
+        tree = {10: (9, "bash"), 9: (8, "bwrap"), 8: (7, "harness"), 7: (1, "init")}
+        self.assertEqual(self.walk(tree, 10)["comm"], "harness")
+
+    def test_ancestor_age_reads_ticks_and_lstart(self):
+        self.assertIsNone(watch.ancestor_age(None))
+        self.assertIsNone(watch.ancestor_age("not a time"))
+        lstart = time.strftime("%a %b %d %H:%M:%S %Y", time.localtime(time.time() - 120))
+        self.assertAlmostEqual(watch.ancestor_age(lstart), 120, delta=5)
+        if Path("/proc/self/stat").exists():
+            me = watch.job.process_start(os.getpid())
+            self.assertGreaterEqual(watch.ancestor_age(me), 0)
 
     def test_only_shells_up_to_init_records_none(self):
         tree = {10: (9, "python3"), 9: (8, "bash"), 8: (1, "sh")}
