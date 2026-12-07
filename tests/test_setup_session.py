@@ -861,9 +861,9 @@ class Docs(unittest.TestCase):
         report = (TPL / "docs/agents/templates/report.md").read_text()
         section = report[report.index("## Setup report"):]
         self.assertIn("open a fresh interactive session as orchestrator:", section)
-        for field in ("**Harnesses:**", "**Extras:**"):
+        for field in ("**What you have now:**", "**What I couldn't do, and why:**", "**What I need from you:**"):
             self.assertIn(field, section)
-        self.assertGreater(section.index("**Next:**"), section.index("**Needs you:**"), "the launch line comes last")
+        self.assertGreater(section.index("**Next:**"), section.index("**What I need from you:**"), "the launch line comes last")
         readme = (MASTER / "README.md").read_text()
         self.assertIn('"open a fresh session as orchestrator: <launch line>"', " ".join(readme.split()))
 
@@ -1127,7 +1127,7 @@ class Survey(unittest.TestCase):
         skill = SKILL.read_text()
         self.assertIn("`python3 <path-to-baton>/template/tools/agents/setup.py survey`", skill)
         self.assertLess(skill.index("survey"), skill.index("## 2."))
-        self.assertIn("**Machine:**", (TPL / "docs/agents/templates/report.md").read_text())
+        self.assertIn("**Machine:**", (TPL / "docs/agents/templates/setup-pr.md").read_text())
 
 
 class InstallRoutes(unittest.TestCase):
@@ -1183,13 +1183,13 @@ class SetupSkill(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^## (\d+)\.", self.text), [str(i) for i in range(1, 8)])
         self.assertLess(self.text.index("## 1. Survey the machine"), self.text.index("## 2."))
 
-    def test_one_round_of_questions_with_recommendations(self):
+    def test_one_proposal_with_a_reason_per_line(self):
         sec = self.text[self.text.index("## 2."):self.text.index("## 3.")]
         flat = " ".join(sec.split()).lower()
-        self.assertIn("one round of questions", flat)
-        self.assertIn("each question with a recommended answer", flat)
+        self.assertIn("one proposal", flat)
+        self.assertIn("a line per item with its reason", flat)
         for want in ("verify command", "notifications", "one session with sub-agents",
-                     "separate implementer harness", "same cli as the orchestrator",
+                     "separate implementer harness", "same cli",
                      "orchestrator, implementer and reviewer", "harness, model and effort",
                      "strong model for orchestrator and reviewer", "high effort for the implementer",
                      "`default` is fine", "extras"):
@@ -1232,7 +1232,7 @@ class SetupSkill(unittest.TestCase):
         for want in ("setup.py smoke --harness <h> --role <role>", "check --fix", "small fixes",
                      "small_fixes_spec", "extras enable", "project-scope config only",
                      "nothing goes global without the owner's ok", "setup/baton",
-                     "first commit on `main`"):
+                     "commit the install and the records from step 5 and step 6's smoke runs on `main`"):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
 
@@ -1244,7 +1244,7 @@ class SetupSkill(unittest.TestCase):
 
     def test_existing_projects_are_asked_about_other_tools(self):
         flat = " ".join(self.text.split())
-        self.assertIn("For an existing project (`setup_mode` existing), ask whether agents must run or test with any "
+        self.assertIn("for an existing project (`setup_mode` existing), ask whether agents must run or test with any "
                       "other tool, engine, testing setup or service, so setup adds it to the allowlist and verify "
                       "command; none is a fine answer.", flat)
 
@@ -1252,7 +1252,7 @@ class SetupSkill(unittest.TestCase):
         sec = self.text[self.text.index("## 7."):]
         flat = " ".join(sec.split()).lower()
         for want in ("report.md", "harness, model and effort", "proved or could not prove",
-                     "setup/sync-<version>", "spec/*", "batch/*", "don't carry on as orchestrator"):
+                     "setup/sync-<version>", "don't carry on as orchestrator"):
             with self.subTest(want=want):
                 self.assertIn(want, flat)
         self.assertIn("merge the setup pr first, then in the fresh session opened by the line below, type "
@@ -1283,7 +1283,7 @@ class SetupSkill(unittest.TestCase):
 
     def test_step_6_offers_ci_and_names_the_write_command(self):
         sec = " ".join(self.text[self.text.index("## 6."):self.text.index("## 7.")].split()).lower()
-        for want in ("offer ci to the owner", "recommended", "pull_request", "independent proof",
+        for want in ("the owner accepted the proposal's ci line", "pull_request", "independent proof",
                      "setup.py ci --write", "--setup-step", "actions/setup-python", "commit the workflow"):
             with self.subTest(want=want):
                 self.assertIn(want, sec)
@@ -1337,6 +1337,7 @@ class SetupSkill(unittest.TestCase):
         # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
         # 7.10 the reviewer's own harness, the deny-all and the two OpenCode smoke lines (+61).
         # 7.12 who reviews a sync PR (+13).
+        # 7.15 the opening, the proposal and the resume line, paid for by cutting repeats (+12 net; the cap is unchanged).
         self.assertLessEqual(len(self.text.split()), 2720)
 
 
@@ -1492,9 +1493,11 @@ class OpenCodeSetupAsks(unittest.TestCase):
     def test_skill_update_path_names_the_two_ask_rules(self):
         text = " ".join(SKILL.read_text().split())
         for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output (any line before the printed path, any MAJOR prompt)", "<the last line it prints>", "carry on once they say it is done",
-                     '"resource": "python3 tools/agents/setup.py *", "effect": "ask"',
-                     '"resource": "python3 *bt-setup/home.py*", "effect": "ask"'):
+                     "the two `ask` rules for `python3 tools/agents/setup.py *` and `python3 *bt-setup/home.py*`"):
             self.assertIn(want, text)
+        profile = (MASTER / "harnesses/opencode.md").read_text()      # the rules themselves live in the profile's allowlist
+        for resource in ("python3 tools/agents/setup.py *", "python3 *bt-setup/home.py*"):
+            self.assertIn(f'"resource": "{resource}", "effect": "ask"', profile)
 
     GH = "gh issue view 1"
 

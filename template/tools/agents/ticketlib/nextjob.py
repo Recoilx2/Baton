@@ -69,6 +69,25 @@ def full_comment_issues(ctx, issues: list[dict], by_n: dict | None = None) -> li
     return out
 
 
+def load_issues(ctx) -> tuple[list[dict], dict]:
+    """Every open issue, by number, with the comments that decide a job in full; and the same rows by number."""
+    issues = sorted(ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                     ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                                      "number,title,body,labels,comments,state,createdAt"]),
+                    key=lambda i: i["number"])
+    by_n = {i["number"]: i for i in issues}
+    if not ctx.using_copy():
+        issues = full_comment_issues(ctx, issues, by_n)
+    return issues, by_n
+
+
+def load_prs(ctx) -> list[dict]:
+    return sorted(ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                                   ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
+                                    "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),
+                  key=lambda p: p["number"])
+
+
 def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> str | None:
     """The one job that is `role`'s turn, as an instruction any agent can follow.
     `info`, if given, is filled in for the orchestrator with what is still in
@@ -77,13 +96,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     never offered to it as separate jobs. Interactive implementers keep being
     offered each ready batch ticket, and the batch job only while nobody holds
     a claim in it."""
-    issues = sorted(ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
-                                     ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
-                                      "number,title,body,labels,comments,state,createdAt"]),
-                    key=lambda i: i["number"])
-    by_n = {i["number"]: i for i in issues}
-    if not ctx.using_copy():
-        issues = full_comment_issues(ctx, issues, by_n)
+    issues, by_n = load_issues(ctx)
 
     def st(i):
         s = status_of(i.get("labels"), ctx.labels)
@@ -92,10 +105,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     if role == "owner":
         waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
         return "\n".join(waiting) or None
-    prs = sorted(ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
-                                  ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
-                                   "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),
-                 key=lambda p: p["number"])
+    prs = load_prs(ctx)
 
     def ready_for_review(p):
         refs = closing_refs(p["body"])
@@ -325,9 +335,8 @@ def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
     return None
 
 
-def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
-    """What keeps the orchestrator working (in-progress or needs-review tickets,
-    a running batch) and what only the owner can move (owner states; PRs into main)."""
+def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tuple[dict, str]], list[str]]:
+    """(in flight as (issue, status or ""), owner items): the one place that says which is which."""
     into_main: set[int] = set()
     for p in prs:
         if p["baseRefName"] == ctx.main:
@@ -342,12 +351,43 @@ def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
         if s in OWNER_STATES or (s == "needs-review" and i["number"] in into_main):
             owner.append(f"#{i['number']}")
         elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
-            flight.append(f"#{i['number']} {s or 'in a batch'}")
+            flight.append((i, s))
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
             owner.append(f"#{i['number']}")
     owner += [f"PR #{p['number']} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
-    return {"flight": flight, "owner": sorted(set(owner))}
+    return flight, sorted(set(owner))
+
+
+def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
+    """What keeps the orchestrator working (in-progress or needs-review tickets,
+    a running batch) and what only the owner can move (owner states; PRs into main)."""
+    flight, owner = classify_flight(ctx, issues, prs)
+    return {"flight": [f"#{i['number']} {s or 'in a batch'}" for i, s in flight], "owner": owner}
+
+
+FLIGHT_WORDS = {"in-progress": "in progress", "needs-review": "in review"}   # any other status here means "in a batch"
+FLIGHT_SHOWN = 5                    # items named in the line; the rest are counted
+FLIGHT_TITLE = 60
+
+
+def inflight_line(ctx) -> tuple[str, bool]:
+    """(one line saying what is in flight, whether anything is). Read-only: `ticket.py inflight`."""
+    issues, _ = load_issues(ctx)
+    flight, _owner = classify_flight(ctx, issues, load_prs(ctx))
+    if not flight:
+        return "Nothing is in flight.", False
+    counts: dict[str, int] = {}
+    for _, s in flight:
+        word = FLIGHT_WORDS.get(s, "in a batch")
+        counts[word] = counts.get(word, 0) + 1
+    n = len(flight)
+    items = [f'ticket #{i["number"]} "{" ".join((i.get("title") or "").split())[:FLIGHT_TITLE]}" ({FLIGHT_WORDS.get(s, "in a batch")})'
+             for i, s in flight[:FLIGHT_SHOWN]]
+    if n > FLIGHT_SHOWN:
+        items.append(f"and {n - FLIGHT_SHOWN} more")
+    return (f"{n} {'ticket' if n == 1 else 'tickets'} in flight ({', '.join(f'{c} {w}' for w, c in counts.items())}): "
+            + "; ".join(items) + ".", True)
 
 
 def idle_note(info: dict) -> str:

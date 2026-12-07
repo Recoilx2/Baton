@@ -63,14 +63,16 @@ starts sub-agents.
    and opens the batch PR (batch branch into the integration branch).
 2. Review the whole batch diff on that PR (`steps/review.md`), then
    `ticket.py merge <batch PR>`.
-3. Report to the owner: batch landed, or what's stuck. List every
-   handoff's **Decisions** entry, each with what it costs if wrong; that
-   list is the only place the agents' decisions reach the owner.
+3. Report to the owner (`reporting.md`): batch landed, or what's stuck, as
+   effects in product terms. List every handoff's **Decisions** entry, each
+   with what it is and what it costs if wrong; that list is the only place
+   the agents' decisions reach the owner.
 
 **Relay halts.** `relay.py` exits 3 and notifies the owner when a session ends
 with no progress or two sessions in a row fail. Then a fresh sub-agent reads
 `relay.py log --tail 100` and returns a short summary (as in failure-ladder
-step 2); you relay it and follow `steps/decisions.md`. Housekeeping releases
+step 2); tell the owner what stopped and what it means (a stuck report,
+`templates/report.md`), and follow `steps/decisions.md`. Housekeeping releases
 the halted relay's claims (`ticket.py stale --release`, rule b).
 
 The owner hears from a batch three times: the proposal, a stuck ticket

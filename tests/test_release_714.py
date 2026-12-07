@@ -266,7 +266,7 @@ class WordingAndDocs(unittest.TestCase):
 
     def test_bt_setup_offers_only_the_three(self):
         text = doc(MASTER / "skills/bt-setup/SKILL.md")
-        self.assertIn("which of Context7, DeepWiki and Playwright, for which roles", text)
+        self.assertIn("Context7, DeepWiki or Playwright, for which roles", text)
         self.assertNotRegex(text, r"RTK|Serena")
 
     def test_the_smoke_history_in_the_profiles_names_no_tool(self):

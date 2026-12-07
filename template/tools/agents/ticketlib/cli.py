@@ -30,7 +30,7 @@ from .tickets import (
     cmd_block, cmd_check, cmd_labels, cmd_lint, cmd_lint_event, cmd_new, cmd_note, cmd_quick,
     cmd_sync, cmd_worktree,
 )
-from .reports import cmd_next, cmd_report, cmd_stale, cmd_status
+from .reports import cmd_inflight, cmd_next, cmd_report, cmd_stale, cmd_status
 from .audit import cmd_audit
 from .tidy import cmd_tidy
 
@@ -160,6 +160,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--wait", help="keep checking for this long (90s, 30m, 4h or seconds)")
     s.add_argument("--every", type=float, default=120, help="seconds between checks with --wait (default 120)")
     s.set_defaults(fn=cmd_next)
+
+    s = sub.add_parser("inflight", help="what work is in flight, in one line (exit 0 something, 1 nothing, 2 error); read-only")
+    s.set_defaults(fn=cmd_inflight)
 
     s = sub.add_parser("stale", help="list (and optionally release) stale claims: activity, not time")
     s.add_argument("--release", action="store_true")

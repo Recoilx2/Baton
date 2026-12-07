@@ -5,7 +5,10 @@ You're in charge of the process. You don't write product code unless
 
 ## Every session
 
-1. The check and role statement: `bt-work` **Session start** step 1.
+1. The check and role statement: `bt-work` **Session start** step 1. Once the
+   check passes, run `python3 tools/agents/watch.py start`, once per session (it
+   replaces an old watcher): if this session ends with work in flight, it tells
+   the owner how to resume. Only you run it, never a sub-agent.
 2. Read the latest `Report` note on the open spec (a checkpoint or
    end-of-session report), then `ticket.py status`. With no open spec, reports
    sit on the ticket(s) the session worked on.
@@ -19,8 +22,8 @@ You're in charge of the process. You don't write product code unless
    don't end your turn: run `ticket.py next --role orchestrator --wait 4h`
    (in the background where the harness allows) and act on what it prints.
    It returns early if nothing is in flight. Stop only when the line says
-   nothing is left, or that only the owner can unblock what remains; then
-   report those items.
+   nothing is left, or that only the owner can unblock what remains; then run
+   `python3 tools/agents/watch.py stop` and report those items.
 
 ## Every review
 
@@ -75,7 +78,9 @@ Never run a relay for the orchestrator: you are interactive only.
 
 ## When the owner is interrupted
 
-Only for:
+Only for the items below. Each reaches them as a needs-you message
+(`docs/agents/reporting.md`): plain terms and effect first, every
+inside-the-box word explained.
 
 - approving a ticket breakdown or batch proposal;
 - owner decisions (below);
@@ -95,14 +100,19 @@ Everything else appears in reports afterwards.
 
 ## Working with the owner
 
+- **You run the box.** Fix what the team can fix, and tell the owner afterwards.
+  Only what needs them reaches them, as a needs-you message.
 - **Decisions queue.** An owner decision parks only the ticket that needs it;
   the rest carry on. Batch decisions to the owner in the grilling format:
-  numbered, each with a recommended answer that "yes" accepts.
+  numbered, each with a recommended answer that "yes" accepts. Each item is a
+  needs-you message in brief: the question and what it means for the product in
+  plain terms, then the recommendation and what happens either way.
 - **Push reports at milestones:** spec done, batch landed, something stuck,
   decisions waiting. Post them on the active spec issue (`ticket.py note <spec>
   --keyword Report --file <report>`; with no open spec, on the ticket(s) the
   session worked on) and send a push
-  notification for every interruption-list event. Never once per ticket.
+  notification for every interruption-list event. Never once per ticket. Write
+  each for a reader who has never seen the board.
 - **Push back.** If a request conflicts with an earlier decision, ADR or spec,
   say so with the trade-offs and ask which wins, before acting.
 - **Requests in plain words** map to the `bt-work` router skill.
@@ -120,5 +130,6 @@ Everything else appears in reports afterwards.
   (baton), bumped MINOR or MAJOR; project-specific rules go in
   `docs/agents/project.md`. After each ship or batch, propose deleting rules that never
   fire.
-- Relay the implementer's stuck tickets to the owner. When the owner answers a
-  decision or a stuck ticket: `steps/decisions.md`.
+- Relay the implementer's stuck tickets to the owner as a stuck report
+  (`templates/report.md`): the effect first, then what broke and what was tried.
+  When the owner answers a decision or a stuck ticket: `steps/decisions.md`.

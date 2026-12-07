@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import re
 import sys
 import time
+from pathlib import Path
 
 import mirror
 
@@ -16,7 +18,52 @@ from .model import (
 )
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
-from .nextjob import comments_truncated, idle_note, latest_update, next_job
+from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job
+
+
+HEARTBEAT_EVERY = 300       # the longest the orchestrator's heartbeat goes unrefreshed while `next --wait` runs (seconds)
+
+
+def heartbeat_file(root: Path) -> Path:
+    return Path(root) / ".work" / "watch" / "heartbeat"
+
+
+def beat(root: Path):
+    """Stamp .work/watch/heartbeat with the time: how watch.py knows the orchestrator's session is alive.
+    A local file write, never a GitHub call, and never a reason for `next` to fail."""
+    path = heartbeat_file(root)
+    tmp = path.with_name(f"heartbeat.{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(f"{time.time():.3f}\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def read_beat(root: Path) -> float | None:
+    """The heartbeat's time (seconds since the epoch), or None when there is none."""
+    try:
+        return float(heartbeat_file(root).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def nap(root: Path, role: str, seconds: float):
+    """Sleep `seconds`; the orchestrator's heartbeat is stamped after each slice of at most HEARTBEAT_EVERY."""
+    while seconds > 0:
+        step = min(seconds, HEARTBEAT_EVERY) if role == "orchestrator" else seconds
+        time.sleep(step)
+        seconds -= step
+        if role == "orchestrator":
+            beat(root)
+
+
+def cmd_inflight(ctx, a):
+    """Print what is in flight in one line. Exit 0 when something is, 1 when nothing is, 2 on error. Read-only."""
+    line, anything = inflight_line(ctx)
+    print(line)
+    return 0 if anything else 1
 
 
 def cmd_next(ctx, a):
@@ -26,6 +73,8 @@ def cmd_next(ctx, a):
     deadline = now() + dt.timedelta(seconds=parse_duration(a.wait, "--wait")) if a.wait else None
     seen, checked, info = None, False, {}
     while True:
+        if a.role == "orchestrator":
+            beat(ctx.root)                  # every run and every --wait poll: watch.py reads it
         stamp = latest_update(ctx) if deadline else None
         if not checked or stamp is None or (stamp != mirror.UNCHANGED and stamp != seen):
             info = {}
@@ -44,7 +93,7 @@ def cmd_next(ctx, a):
         if a.role == "orchestrator" and not info["flight"]:
             print(f"Nothing for the orchestrator.{note}", file=sys.stderr)
             return 0
-        time.sleep(max(1.0, a.every))
+        nap(ctx.root, a.role, max(1.0, a.every))
 
 
 def cmd_status(ctx, a):

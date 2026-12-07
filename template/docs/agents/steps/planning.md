@@ -28,7 +28,8 @@
    - blocking edges are correct, including between tickets that touch the
      same files (export lists, schemas, migrations, the ADR folder);
    - a stuck ticket blocks only its dependants.
-4. In that case, show the owner the breakdown, with a batch proposal:
+4. In that case, show the owner the breakdown, with a batch proposal, each
+   ticket by what it delivers (its number only as a reference):
    "Batch: these tickets, onto a batch branch, nothing needs you until the end."
 5. **After approval:** `ticket.py integration --spec <n>` (once per spec; it
    creates `spec/<n>-<slug>`), publish the tickets (blockers first), run

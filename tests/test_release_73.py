@@ -540,11 +540,11 @@ class SettingsAndSetup(unittest.TestCase):
 
     def test_the_update_path_surveys_first_with_the_projects_own_copy(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        update = flat.split("this is an update.", 1)[1] if "this is an update." in flat else flat.split("this is an update:", 1)[1]
+        update = flat.split("0 (finished): an update.", 1)[1]
         for want in ("first run the project's own `python3 tools/agents/setup.py survey`", "read-only",
                      "OpenCode's ask rule covers the project's copy", "Ask before any install",
                      "carry on unless something the project needs is missing", "MISSING and WARN items",
-                     "report's **Machine** line"):
+                     "setup PR's **Machine** line"):
             self.assertIn(want, update)
         fallback = flat.split("set up before 7.2", 1)[1].split("Put these two rules", 1)[0]
         self.assertIn("`python3 tools/agents/setup.py survey` (update path), `python3 <the folder", fallback)
