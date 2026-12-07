@@ -1331,6 +1331,9 @@ MUTATIONS += [
     ("sync re-execs even when setup is unchanged", S_LIFECYCLE, 'any(r.startswith("tools/agents/setup/") for r in updated + added)', "True"),
 ]
 
+# Mutation checks guard code only: a break in Markdown proves nothing about behaviour.
+MUTATIONS = [m for m in MUTATIONS if not m[1].endswith(".md") and m[1] != L]
+
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

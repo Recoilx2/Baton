@@ -2,76 +2,31 @@
 name: bt-domain-modeling
 description: "Build and sharpen the project's domain model while designing: challenge terms against GLOSSARY.md, stress-test relationships, record terms and ADRs as they land. Use when a term is vague, overloaded or conflicts with the glossary, when writing GLOSSARY.md or an ADR, or when another skill calls for it. Not for merely reading the glossary."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/domain-modeling/SKILL.md (computedHash b78689833404), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. -->
+<!-- Derived from mattpocock/skills skills/engineering/domain-modeling/SKILL.md; now a Baton fork. -->
 
 # Domain Modeling
 
-Actively build and sharpen the project's domain model as you design. This is the *active* discipline: challenging terms, inventing edge-case scenarios, and writing the glossary and decisions down the moment they crystallise. (Merely *reading* `GLOSSARY.md` for vocabulary is not this skill: that's a one-line habit any skill can do. This skill is for when you're changing the model, not just consuming it.)
+The *active* discipline: challenge terms, invent edge-case scenarios, and write the glossary and decisions down the moment they crystallise. (Merely *reading* `GLOSSARY.md` for vocabulary is a habit, not this skill.)
 
-## File structure
+## Files
 
-Most repos have a single context:
-
-```
-/
-├── GLOSSARY.md
-├── docs/
-│   └── adr/
-│       ├── 0001-event-sourced-orders.md
-│       └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-If a `GLOSSARY-MAP.md` exists at the root, the repo has multiple contexts. The map points to where each one lives:
-
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/
-│   └── adr/                          ← system-wide decisions
-├── src/
-│   ├── ordering/
-│   │   ├── GLOSSARY.md
-│   │   └── docs/adr/                 ← context-specific decisions
-│   └── billing/
-│       ├── GLOSSARY.md
-│       └── docs/adr/
-```
-
-Create files lazily: only when you have something to write. If no `GLOSSARY.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
-
-Commit glossary and ADR changes on the branch of the ticket you're working (or the spec's `spec/<n>-…` branch once it has one); they reach `main` through a PR, never directly.
+- `GLOSSARY.md` at the repo root, and ADRs in `docs/adr/NNNN-slug.md`. If `GLOSSARY-MAP.md` exists the repo has several contexts: the map says where each context's `GLOSSARY.md` and `docs/adr/` live; pick the one the topic belongs to.
+- Create each file lazily, when the first term or decision lands.
+- Commit glossary and ADR changes on the ticket's branch (or the spec's `spec/<n>-…` branch). They reach `main` through a PR, never directly.
 
 ## During the session
 
-### Challenge against the glossary
+- **Challenge against the glossary.** When a term conflicts with `GLOSSARY.md`, say so at once: "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
+- **Sharpen fuzzy language.** Propose a precise canonical term for a vague or overloaded one: "'Account': the Customer or the User?"
+- **Stress-test with scenarios.** Invent concrete edge cases that force precision about the boundaries between concepts.
+- **Cross-reference the code.** When the owner says how something works, check the code. On a contradiction, surface it: "Your code cancels whole Orders, but you said partial cancellation is possible. Which is right?"
+- **Update `GLOSSARY.md` inline**, as each term resolves, in the format of [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md). It holds terms only: no implementation details, no spec, no scratch notes.
+- **Respect the ADRs.** When an answer contradicts an existing ADR, say which ADR, and record which one wins: supersede the ADR (below) or drop the new answer.
 
-When the owner uses a term that conflicts with the existing language in `GLOSSARY.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y. Which is it?"
+## ADRs
 
-### Sharpen fuzzy language
+Offer one only when all three hold: **hard to reverse**, **surprising without context** (a future reader will ask "why on earth?"), and **a real trade-off** (genuine alternatives, chosen for specific reasons). Otherwise skip it. Format: [ADR-FORMAT.md](./ADR-FORMAT.md). Take the number at merge time, so parallel branches don't collide.
 
-When the owner uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account': do you mean the Customer or the User? Those are different things."
+## When a decision changes
 
-### Discuss concrete scenarios
-
-When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the owner to be precise about the boundaries between concepts.
-
-### Cross-reference with code
-
-When the owner states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible. Which is right?"
-
-### Update GLOSSARY.md inline
-
-When a term is resolved, update `GLOSSARY.md` right there. Don't batch these up: capture them as they happen. Use the format in [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md).
-
-`GLOSSARY.md` should be totally devoid of implementation details. Do not treat `GLOSSARY.md` as a spec, a scratch pad, or a repository for implementation decisions. It is a glossary and nothing else.
-
-### Offer ADRs sparingly
-
-Only offer to create an ADR when all three are true:
-
-1. **Hard to reverse**: the cost of changing your mind later is meaningful
-2. **Surprising without context**: a future reader will wonder "why did they do it this way?"
-3. **The result of a real trade-off**: there were genuine alternatives and you picked one for specific reasons
-
-If any of the three is missing, skip the ADR. Use the format in [ADR-FORMAT.md](./ADR-FORMAT.md).
+The code says what the app does; an ADR adds why. When the code moves on from an ADR, write a new ADR for the new decision, list the old approach under its Considered Options ("we did this, and dropped it, because..."), and delete the old ADR; git keeps it. Delete any ADR that fails the bar above.

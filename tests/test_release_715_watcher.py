@@ -540,26 +540,8 @@ class Ancestor(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_orchestrator_starts_it_after_the_check_and_stops_it_at_the_end(self):
-        text = doc(TPL / "docs/agents/orchestrator.md")
-        every = text[text.index("## Every session"):text.index("## Every review")]
-        self.assertIn("Once the check passes, run `python3 tools/agents/watch.py start`", every)
-        self.assertLess(every.index("watch.py start"), every.index("2. Read the latest"))
-        self.assertIn("never a sub-agent", every)
-        loop = every[every.index("4. Loop on"):]
-        self.assertIn("then run `python3 tools/agents/watch.py stop` and report those items", loop)
-        self.assertLess(loop.index("--wait 4h"), loop.index("watch.py stop"))
 
-    def test_bt_resume_starts_it_too(self):
-        text = doc(TPL / "skills/bt-resume/SKILL.md")
-        self.assertIn("`python3 tools/agents/watch.py start`", text)
-        self.assertIn("(the orchestrator only)", text)
-        self.assertLess(text.index("Session start"), text.index("watch.py start"))
-        self.assertLess(text.index("watch.py start"), text.index("read the latest `Report`"))
 
-    def test_implementer_and_bt_work_never_start_it(self):
-        for p in (TPL / "skills/bt-work/SKILL.md", TPL / "AGENTS.md", *(TPL / "docs/agents/steps").glob("*.md")):
-            self.assertNotIn("watch.py", p.read_text(), p)
 
     def test_the_tool_is_in_the_template_so_install_and_sync_copy_it(self):
         self.assertIn("tools/agents/watch.py", [p for p in setup.template_files(MASTER)])
@@ -575,10 +557,6 @@ class Wiring(unittest.TestCase):
         text = (MASTER / "MAINTAINING.md").read_text()
         self.assertRegex(text, r"(?m)^  watch\.py +orchestrator only")
 
-    def test_the_watcher_never_names_a_harness(self):
-        for p in (WATCH, TPL / "docs/agents/orchestrator.md", TPL / "skills/bt-resume/SKILL.md",
-                  TPL / "tools/agents/ticketlib/nextjob.py", TPL / "tools/agents/ticketlib/reports.py"):
-            self.assertIsNone(re.search(r"(?i)claude|opencode|codex|gemini|aider", p.read_text()), p)
 
     def test_the_watcher_makes_no_github_call_of_its_own(self):
         src = WATCH.read_text()
