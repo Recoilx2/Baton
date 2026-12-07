@@ -13,7 +13,6 @@ Surface architectural friction and propose **deepening opportunities**: refactor
 The grilling needs the owner, so the orchestrator **proposes** the survey and the owner says go; the owner may also ask any time. Triggers are activity, never the calendar:
 
 - after each ship to `main`, surveying the areas the spec touched;
-- `ticket.py next` says "Architecture survey due" (`survey_every_merged_tickets` in `project.json`, default 10 ticket PRs merged since the last `Survey` note); post the note with the report: `python3 tools/agents/ticket.py note <spec> --keyword Survey --file <report>`;
 - a large spec is about to be planned: aim the survey at it ("how can we make this change easy?") before `bt-to-spec`;
 - `bt-diagnosing-bugs` finds no sensible place to test;
 - retro finds agents repeatedly struggling in one area.

@@ -1,6 +1,6 @@
 ---
 name: bt-triage
-description: "Triage raw issues no agent created (reports from the owner or outside; anything needs-triage or unlabelled): reproduce, categorise, grill if needed, file a bug or slice ticket. Use when the owner says \"X is broken\" or \"look at #42\", or to clear needs-triage. Not for bugs an agent found, and not for pull requests."
+description: "Triage raw issues no agent created (reports from the owner or outside; anything needs-triage or unlabelled): reproduce, categorise, grill if needed, file a bug or slice ticket. Use when the owner says \"look at #42\" about a raw issue, or to clear needs-triage. The owner's \"X is broken\" is bt-fix; not for bugs an agent found, and not for pull requests."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/triage/SKILL.md; now a Baton fork. -->
 

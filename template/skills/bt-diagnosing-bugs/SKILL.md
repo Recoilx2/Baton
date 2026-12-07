@@ -22,8 +22,8 @@ No sub-agents? Run the phases inline, same five answers.
 
 - **No fix without a root cause.** A fix the confirmed hypothesis doesn't explain is a guess.
 - **Never repeat a failed fix.** Keep `tried.md` (what you changed, predicted, saw) and read it, plus any earlier `Ladder` notes on the ticket, before every attempt. The claimant records each attempt with `python3 tools/agents/ticket.py tried <n> --file <f>`.
-- **Three failed fixes start a ladder.** `tried` then says so: post a `Ladder` note (`ticket.py note <n> --keyword Ladder --file <what failed, fixes tried>`) and diagnose again in a fresh sub-agent; the ticket now runs at the hard role. A failure your own fix caused is the same failure. The note refuses once the ticket's ladders are used: hand off stuck. Fixed means the exact check that failed now passes, output shown.
-- **Stop at once, stuck**, when the spec or rule is wrong (also file a decision ticket; never code around it), no loop that reproduces it can be built, or the code has no testable place (name the missing seam).
+- **Three failed fixes start a ladder.** `tried` then says so: post a `Ladder` note (`ticket.py note <n> --keyword Ladder --file <what failed, fixes tried>`) and diagnose again in a fresh sub-agent briefed with the hard role's model and effort (`roles.implementer.hard` in `docs/agents/project.json`); the ticket now runs at the hard role. A failure your own fix caused is the same failure. The note refuses once the ticket's ladders are used: hand off stuck. Fixed means the exact check that failed now passes, output shown.
+- **Stop at once, stuck**, when the spec or rule is wrong (also file a decision ticket; never code around it), no loop that reproduces it can be built (stuck only once every applicable loop type is tried, or when the trigger needs another OS or device), or the code has no testable place (name the missing seam).
 - **Redact every secret** you show (`<REDACTED>`); build loops against env vars; quote only signal lines. If redacted output can't diagnose it, say stuck.
 
 Without `tools/agents/ticket.py`, keep `tried.md` and notes under `.scratch/`.

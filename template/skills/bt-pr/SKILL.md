@@ -4,25 +4,7 @@ description: "Write and open a pull request body from docs/agents/templates/pr.m
 ---
 <!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md; the Summary's menu of visuals comes from Dex Horthy's show-me skill (humanlayer, https://github.com/humanlayer/humanlayer), copied in so standalone installs have no dependency. Now a Baton fork. -->
 
-Write the PR body on `docs/agents/templates/pr.md`, keeping its header lines and signature. Skip preambles and keep prose brief; use the domain language of `GLOSSARY.md`.
-
-```markdown
-Closes #<n>   (or "Part of #<n>")
-Probes: <command> <green|red + reason>
-
-## Summary
-<diagram, diff-sketch, or tree>
-
-## Evidence
-- **Before:** <command> → <trimmed red output>
-  **After:** <same command> → <trimmed green output>
-
-## Merge Danger
-**Door:** <one-way or two-way>
-<optional: description>
-**Blast Radius:** <one-word description>
-<optional: ramifications of merge>
-```
+Write the PR body on `docs/agents/templates/pr.md`, the only format: keep its header lines, sections and signature. Skip preambles and keep prose brief; use the domain language of `GLOSSARY.md`.
 
 **Closes or Part of.** A ticket PR into its spec's branch says `Closes #<ticket>`. A PR from a `spec/*` or `batch/*` branch, which closes no ticket, says `Part of #<spec>`; the final PR to `main` closes the spec. Without `tools/agents/ticket.py` the header lines are optional.
 
@@ -42,7 +24,7 @@ Pick the smallest view that makes the key point clear, placed beside the short t
 
 ## Evidence
 
-Concrete proof the change works: **paste the command and its trimmed real output, red then green**, the failing run before the fix, then the same command passing after it. The green is the verify command's own output, unfiltered (for a long suite, the `job.py wait` receipt line); trim the red to the lines that carry the signal. Never retype, invent, or turn output into pseudocode. For a bug fix, include the revert-and-fail run. "Tests are green" alone isn't evidence. Screenshots are S-tier when the change is visual and the environment allows; a command with its real output is A-tier.
+Concrete proof the change works: **paste the command and its trimmed real output, red then green**, the failing run before the fix, then the same command passing after it. The green is the verify command's own output, unfiltered (for a long suite, the `job.py wait` receipt line); trim the red to the lines that carry the signal. Never retype, invent, or turn output into pseudocode. For a bug fix, include the revert-and-fail run. "Tests are green" alone isn't evidence.
 
 ## Merge Danger
 
