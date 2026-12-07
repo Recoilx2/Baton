@@ -105,15 +105,15 @@ class Uninstall78(InstalledProject):
             self.assertIn(f"{rel}: the project's own (project-owned)", u.stdout)
 
     def test_a_file_that_was_already_there_and_identical_is_not_ours_to_delete(self):
-        mine = self.proj / "docs/agents/steps"
+        mine = self.proj / "docs/agents/templates"
         mine.mkdir(parents=True)
-        src = next((TPL / "docs/agents/steps").glob("*.md"))
+        src = next((TPL / "docs/agents/templates").glob("*.md"))
         (mine / src.name).write_bytes(src.read_bytes())
         self.commit()
         self.install()
         u = self.uninstall()
         self.assertTrue((mine / src.name).exists())
-        self.assertIn(f"docs/agents/steps/{src.name}: was there before Baton; kept", u.stdout)
+        self.assertIn(f"docs/agents/templates/{src.name}: was there before Baton; kept", u.stdout)
 
     def test_an_existing_empty_gitignore_is_kept_and_a_users_own_lines_stay(self):
         (self.proj / ".gitignore").write_bytes(b"")
@@ -636,17 +636,17 @@ class Uninstall78(InstalledProject):
 
     def test_sync_records_an_already_identical_new_file_as_preexisting(self):
         self.install()
-        new = self.master / "template/docs/agents/steps/new.md"
+        new = self.master / "template/docs/agents/templates/new.md"
         new.write_text("# new\n")
-        dst = self.proj / "docs/agents/steps/new.md"
+        dst = self.proj / "docs/agents/templates/new.md"
         dst.write_bytes(new.read_bytes())          # already there, identical, before sync
         s = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
         self.assertEqual(s.returncode, 0, s.stderr)
         man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
-        self.assertIn("docs/agents/steps/new.md", man["created"]["preexisting"])
+        self.assertIn("docs/agents/templates/new.md", man["created"]["preexisting"])
         u = self.uninstall()
         self.assertTrue(dst.exists())
-        self.assertIn("docs/agents/steps/new.md: was there before Baton; kept", u.stdout)
+        self.assertIn("docs/agents/templates/new.md: was there before Baton; kept", u.stdout)
 
     # 9. no hand-kept state and one fixed GitHub sentence.
     def test_fix_names_the_nested_rule_not_a_personal_file_it_would_expose(self):

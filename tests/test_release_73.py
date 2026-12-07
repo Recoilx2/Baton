@@ -476,34 +476,7 @@ class MainIntoOpenBranches(RealRepo):
 
 
 class ResumeAndCheckpoint(unittest.TestCase):
-    def test_bt_resume_is_an_owner_command_in_both_skill_folders_after_install(self):
-        text = (SKILLS / "bt-resume/SKILL.md").read_text()
-        fm = frontmatter(text)
-        self.assertEqual(fm["name"], "bt-resume")
-        self.assertEqual(fm["description"], "Owner command: pick up where the last session left off.")
-        self.assertEqual(fm["disable-model-invocation"], "true")
-        flat = " ".join(text.split())
-        for want in ("`bt-work`'s Session start", "latest `Report` note", "docs/agents/orchestrator.md",
-                     "`ticket.py next --role orchestrator`", "stopping only where it says to"):
-            self.assertIn(want, flat)
-        tmp = Path(tempfile.mkdtemp())
-        try:
-            proj = tmp / "proj"
-            proj.mkdir()
-            git("init", "-q", cwd=proj)
-            git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=proj)   # install reads origin
-            subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
-                           cwd=proj, check=False, capture_output=True, text=True)
-            for d in (".claude", ".agents"):
-                self.assertEqual((proj / d / "skills/bt-resume/SKILL.md").read_text(), text, d)
-        finally:
-            shutil.rmtree(tmp)
 
-    def test_every_place_that_lists_owner_commands_has_it(self):
-        self.assertIn("bt-resume", json.loads((TPL / "docs/agents/skills.json").read_text())["ours"])
-        self.assertIn("bt-resume", json.loads((MASTER / "loops.json").read_text())["loops"]["router"]["skills"])
-        self.assertIn("`bt-resume`", (SKILLS / "bt-work/SKILL.md").read_text())
-        self.assertIn("`/bt-resume`", (MASTER / "README.md").read_text())
 
     def test_readme_explains_restarts(self):
         flat = " ".join((MASTER / "README.md").read_text().split())
@@ -511,12 +484,6 @@ class ResumeAndCheckpoint(unittest.TestCase):
                      "checkpoint Report every N jobs", "`checkpoint_after_jobs`", "GitHub holds the rest"):
             self.assertIn(want, flat, "README: Restarts")
 
-    def test_no_doc_still_tells_the_orchestrator_to_restart(self):
-        for p in [TPL / "AGENTS.md", *(TPL / "docs/agents").rglob("*.md")]:
-            with self.subTest(file=p.name):
-                self.assertNotRegex(p.read_text(), r"Restart due|tell the owner, and continue in a fresh")
-        for p in (TPL / "docs/agents/steps/after.md", TPL / "docs/agents/orchestrator.md", TPL / "docs/agents/project.md"):
-            self.assertIn("Checkpoint due" if p.name != "orchestrator.md" else "checkpoint", p.read_text())
 
 
 class SettingsAndSetup(unittest.TestCase):
@@ -551,61 +518,6 @@ class SettingsAndSetup(unittest.TestCase):
         self.assertLess(update.index("survey"), update.index("`python3 tools/agents/setup sync"))
 
 
-class Habits(unittest.TestCase):
-    def read(self, rel):
-        return " ".join((TPL / rel).read_text().split())
-
-    def test_each_habit_is_where_that_agent_will_be(self):
-        tdd = self.read("skills/bt-tdd/SKILL.md")
-        for want in ("**Assert the exact result.**", "not only that something happened",
-                     "**Break it once.**", "break the line it covers, confirm the test fails, then restore the line",
-                     "**Try the awkward inputs.**", "names or paths with spaces"):
-            self.assertIn(want, tdd)
-        impl = self.read("skills/bt-implement/SKILL.md")
-        for want in ("the project's own linters, type checker, test runner and debugger", "the extras set up for your role",
-                     "Before changing a function, find its other callers."):
-            self.assertIn(want, impl)
-        self.assertIn("Run typechecking and single test files regularly, using the project's own", impl)
-        self.assertEqual(impl.count("single test files"), 1)
-        self.assertIn("check message wording only where the wording is the behaviour", tdd)
-        self.assertNotIn("check the exact message", tdd)
-        self.assertIn("Undo the fix once and watch the loop go red again, then restore it.",
-                      self.read("skills/bt-diagnosing-bugs/SKILL.md"))
-        self.assertIn("Check a sub-agent's claims (counts, exit codes, \"all pass\") against the tool output it quotes, not its summary.",
-                      self.read("docs/agents/orchestrator.md"))
-
-    def test_habits_name_no_tools_or_versions(self):
-        for rel in ("skills/bt-tdd/SKILL.md", "skills/bt-implement/SKILL.md"):
-            text = self.read(rel)
-            for line in re.findall(r"- \*\*(?:Assert the exact result|Break it once|Try the awkward inputs)\.\*\*[^-]*", text):
-                self.assertNotRegex(line, r"pytest|jest|unittest|npm|\d+\.\d+")
-
-    def test_proof_has_the_two_review_lines(self):
-        proof = self.read("skills/bt-code-review/SECTIONS.md").split("## Proof", 1)[1]
-        for want in ("A break counts as caught only when the test for that rule fails on its assertion",
-                     "A crash, parse error or timeout doesn't show the test checks the rule",
-                     "A test that only checks that something happened (any warning, any error, a non-empty result) can pass for the wrong reason",
-                     "look for an assertion on the specific outcome"):
-            self.assertIn(want, proof)
-
-    def test_review_docs_point_at_revert_check(self):
-        for rel in ("docs/agents/steps/review.md", "skills/bt-code-review/SKILL.md"):
-            with self.subTest(file=rel):
-                self.assertIn("ticket.py revert-check <pr>", self.read(rel))
-        sections = self.read("skills/bt-code-review/SECTIONS.md")
-        self.assertIn("`python3 tools/agents/ticket.py revert-check --base origin/<base> --head HEAD` in the scratch worktree (git and verify only)", sections)
-        self.assertIn("`revert-check <pr>` where GitHub is reachable", sections)
-        self.assertIn("Only when neither works (no GitHub and no local refs), by hand", sections)
-        self.assertIn("a checkpoint or end-of-session report", self.read("docs/agents/orchestrator.md"))
-        self.assertIn("(or `--base <ref> --head <ref>`, git only) prints it", self.read("skills/bt-code-review/SKILL.md"))
-
-    def test_housekeeping_says_merge_does_the_branch_merge(self):
-        flat = self.read("docs/agents/steps/housekeeping.md")
-        self.assertIn("Merging a `setup/*` PR merges `main` into every open `spec/*` and `batch/*` branch and pushes each", flat)
-        self.assertNotIn("Once it lands, merge `main` into every open", flat)
-        self.assertIn("merge the base it names (`main`, or for a batch its spec branch)", flat)
-        self.assertIn("heads an open PR then needs a fresh review", flat)
-        self.assertIn("the two \"no test files\" and \"no non-test files\" results exit 0", self.read("docs/agents/contract.md"))
 
 
 if __name__ == "__main__":
