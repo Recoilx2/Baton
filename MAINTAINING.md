@@ -30,7 +30,7 @@ Project-specific rules never go in the template. They go in that project's `docs
 
 Write behaviour tests: run the real code against the in-memory GitHub (`tests/fake_github.py`) and assert what happened. Never pin wording, because a test that asserts a sentence only blocks improving it; the one document lint is structural (commands, flags and repo paths a skill names exist, and word budgets hold). Name test files for what they test, never for a release, and keep a regression test for every real bug fix. Mutation checks apply only to gating code: claims, approval, merge, verify and the revert check, the guard and hooks, setup's allowlist and safety checks, and the spec-approval and breakdown gates. Never target Markdown.
 
-**Mutation status (2026-12-07):** the runner now checks the unmutated suite first, counts only failing assertions as caught and runs only the modules for each file; the 8.0 entries are pruned to gating code, and the full run on the 8.0 release head is still to do before the owner merges.
+**Mutation status (2026-12-07):** the runner checks the unmutated suite first, counts only failing assertions as caught and runs only the modules for each file. The 8.0 entries are pruned to gating code; all 303 were caught on the 8.0 release head before it merged.
 
 ## Setup and harness profiles
 

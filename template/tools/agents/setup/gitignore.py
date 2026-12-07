@@ -140,8 +140,8 @@ def strip_gitignore(text: str, last_line: str | None = None) -> tuple[str, list[
     return text, gone
 
 
-# Baton's one managed block in .gitignore. BEGIN is a stable marker: every project already carries this exact line.
-BEGIN = "# >>> baton (managed by tools/agents/setup.py; edit outside this block)"
+# Baton's one managed block in .gitignore. SPAN_RE finds it by the "# >>> baton" prefix, so older wording is replaced on sync.
+BEGIN = "# >>> baton (managed by tools/agents/setup; edit outside this block)"
 
 END = "# <<< baton"
 
