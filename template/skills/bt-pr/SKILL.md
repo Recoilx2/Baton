@@ -1,163 +1,31 @@
 ---
 name: bt-pr
-description: "Write and open a pull request body from docs/agents/templates/pr.md. Use whenever opening or rewriting a PR: steps/build.md step 8, each ticket PR in a batch, the integration PR to main (steps/ship.md), or when asked for a PR description."
+description: "Write and open a pull request body from docs/agents/templates/pr.md. Use whenever opening or rewriting a PR: each ticket PR, a batch or integration PR, the PR to main, or when asked for a PR description."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md (computedHash a66195583d0f), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: Evidence now pastes the command and trimmed real output, red then green, including the revert-and-fail run from build.md, because pseudocode cannot prove a test ran. -->
+<!-- Derived from mattpocock/skills skills/engineering/pr/SKILL.md; the Summary's menu of visuals comes from Dex Horthy's show-me skill (humanlayer, https://github.com/humanlayer/humanlayer), copied in so standalone installs have no dependency. Now a Baton fork. -->
 
-Write the PR body on `docs/agents/templates/pr.md`, keeping its header lines and signature:
+Write the PR body on `docs/agents/templates/pr.md`, the only format: keep its header lines, sections and signature. Skip preambles and keep prose brief; use the domain language of `GLOSSARY.md`.
 
-```markdown
+**Closes or Part of.** A ticket PR into its spec's branch says `Closes #<ticket>`. A PR from a `spec/*` or `batch/*` branch, which closes no ticket, says `Part of #<spec>`; the final PR to `main` closes the spec. Without `tools/agents/ticket.py` the header lines are optional.
+
+**Probes.** The command you ran and its result, on one line; it becomes the merge commit's body. After the base is merged in, re-run it and update the line.
+
 ## Summary
 
-<diagram, diff-sketch, or tree>
+Pick the smallest view that makes the key point clear, placed beside the short text it supports. Keep only the calls, files, props, states and boundaries the reviewer needs. Use one or several; rarely all.
+
+- logic: pseudocode
+- runtime control flow: a call tree
+- UI structure: a component tree with the state and module boundaries that matter
+- file responsibility or a broad refactor: a shallow file tree with a `#` comment per entry
+- component interaction or data flow: Mermaid (`sequenceDiagram`)
+- what changes, where the surrounding shape already exists: a `diff` of the tree, call stack or control flow
+- most of it new, or ownership and order matter: the whole block
 
 ## Evidence
 
-- **Before:** <command> → <trimmed red output>
-  **After:** <same command> → <trimmed green output>
+Concrete proof the change works: **paste the command and its trimmed real output, red then green**, the failing run before the fix, then the same command passing after it. The green is the verify command's own output, unfiltered (for a long suite, the `job.py wait` receipt line); trim the red to the lines that carry the signal. Never retype, invent, or turn output into pseudocode. For a bug fix, include the revert-and-fail run. "Tests are green" alone isn't evidence.
 
 ## Merge Danger
 
-**Door:** <one-way or two-way>
-
-<optional: description>
-
-**Blast Radius:** <one-word description>
-
-<optional: potential ramifications of merge>
-```
-
-Skip all preambles and keep prose brief. Use the project's domain language from `GLOSSARY.md`.
-
-### Summary
-
-Pick the smallest view that makes the key point clear.
-
-- Show logic or an algorithm as pseudocode:
-
-```text
-on(save)
-  if content is unchanged
-    return cached result
-  write new content
-  return fresh result
-```
-
-- Show runtime control flow as a call tree:
-
-```text
-submitForm
-  createSession
-    persistPrompt
-    launchAgent
-  navigateToSession
-```
-
-- Show UI structure as a component tree, including state and module boundaries that matter:
-
-```text
-<SessionPage> (apps/example/src/routes/session.tsx)
-  useSessionEvents()
-  <SessionToolbar>
-    <RunSkillButton> (packages/ui)
-```
-
-- Show file responsibility or a broad refactor as a shallow file tree:
-
-```text
-src/
-├── commands/       # parses user actions
-├── sessions/       # owns session state
-└── transport/      # sends API requests
-```
-
-- Show component interaction, control flow, or data flow with Mermaid:
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant UI
-    participant Daemon
-    User->>UI: choose command
-    UI->>Daemon: send expanded prompt
-    Daemon-->>UI: stream result
-```
-
-- Use `diff` when the point is what changes and the surrounding shape already exists. Match the diff shape to the topic.
-
-For a component change:
-
-```diff
- <SessionPage>
-   useSessionEvents()
-   <SessionToolbar>
-+    <RunSkillButton />
-   <SessionTimeline>
-+    <SkillResultCard />
-```
-
-For a file-layout change:
-
-```diff
- src/
- ├── commands/
-+│   └── show-me.ts       # expands the slash command
- ├── sessions/
--└── transport.ts
-+└── transport/
-+    ├── client.ts
-+    └── stream.ts
-```
-
-For a call-tree or call-stack change:
-
-```diff
- submitForm
-   createSession
-     persistPrompt
-+    expandSkillMention
-     launchAgent
--  navigateToSession
-+  navigateToSession
-+    subscribeToEvents
-```
-
-For a state or control-flow change:
-
-```diff
- on(save)
--  write content
-+  if content is unchanged
-+    return cached result
-+  write new content
-+  invalidate cache
-```
-
-- Show the whole block when most of it is new, when omitted context would hide ownership or order, or when the reviewer needs a copyable target shape:
-
-```ts
-function expandSkill(command: string): string {
-  const skillName = command.slice(1);
-  return `use the ${skillName} skill`;
-}
-```
-
-#### Guidance
-
-Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed to show the reviewer what changed.
-
-You may use one of these, you may use several, it is unlikely you will use all of them. Use your judgement and don't overwhelm the reviewer.
-
-### Evidence
-
-Concrete evidence that the change works: **paste the command and the trimmed real output, red then green** — the failing run before the fix, then the same command passing after it. Trim to the lines that carry the signal; don't retype, invent or turn the output into pseudocode. For a bug fix, paste the failing run from before the fix. For a long suite, the `job.py wait` receipt line is the green output. "Tests are green" alone isn't evidence.
-
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
-
-Execution-based evidence is A-tier: a command and its real output, not a description of them.
-
-### Merge Danger
-
-Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
-
-The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
+**Door:** a two-way door can be walked back; a PR that is cheap to roll back is lower risk. Destructive or hard-to-reverse changes (data, public interfaces, dependencies) are one-way doors. **Blast radius:** what the change reaches, such as layout shift, breakage for consumers, or mobile responsiveness. Consider all possibilities.

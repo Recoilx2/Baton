@@ -29,6 +29,9 @@ from ticketlib.revert import *  # noqa: E402,F401,F403
 from ticketlib.tickets import *  # noqa: E402,F401,F403
 from ticketlib.reports import *  # noqa: E402,F401,F403
 from ticketlib.audit import *  # noqa: E402,F401,F403
+from ticketlib.planning import *  # noqa: E402,F401,F403
+from ticketlib.session import *  # noqa: E402,F401,F403
+from ticketlib.housekeep import *  # noqa: E402,F401,F403
 from ticketlib.cli import *  # noqa: E402,F401,F403
 from ticketlib.cli import main  # noqa: E402
 

@@ -1,62 +1,48 @@
 ---
 name: bt-work
-description: Router for all ticket and project work in a repo set up with baton. Use at the start of any task (the owner asks to think, plan, build, fix, review, ship, or "where are we?"), when holding a ticket, when something fails, when a PR needs review, or when a session is ending. It names the one step file and skill to use next.
+description: The orchestrator's skill for a repo set up with baton. Use at the start of any session in such a repo, when `ticket.py next` hands you a job, when a relay halts, when the owner answers a decision, or when work ends. The implementer role starts at `ticket.py next --role implementer`.
 ---
-<!-- baton's own router, 2026-11-13. -->
+<!-- Baton's own skill, replacing the orchestrator rules and router. 2026-12-07. -->
 
-# Work router
+# Work
 
-Find the situation, read that one step file in `docs/agents/steps/`, and use
-the `bt-` skills it names. No outside skills: Baton owns all of them.
+You are the head programmer: you run the loop, the owner decides only what `AGENTS.md` lists.
 
-## Session start
+## The loop
 
-1. **Both roles:** run `python3 tools/agents/setup.py check --quick` (hooks may
-   not run it). Act on every WARN or FAIL; "gh guard not seen" says exactly how
-   to put the guard on PATH. Its `[agents] Roles:` line names your model and
-   effort: state your role, model and effort to the owner, and sign as the role
-   alone. Then read `## Project-specific rules` and the lines for your role under Extras in `docs/agents/project.md`, and follow them (none listed means none apply).
-2. **Orchestrator:** follow "Every session" in `docs/agents/orchestrator.md`
-   (the last `Report`, housekeeping, then the `next` loop and its wait rule).
-3. **Implementer:** run `ticket.py next --role implementer` and do what it
-   prints. For a "Build #n" job, `ticket.py claim <n>`, then `steps/build.md`.
-   Nothing printed means nothing to do. To wait for work: `ticket.py next
-   --role implementer --wait 4h` in the background (tool calls time out; it
-   wakes when a job appears).
+Run `python3 tools/agents/ticket.py next --role orchestrator`, do what it prints, run it again. It names the skill for each job. When it prints nothing, read the line it sends to stderr.
 
-An owner command (`bt-think`, `bt-plan`, `bt-build`, `bt-fix`, `bt-review`,
-`bt-ship`, `bt-status`, `bt-resume`, `bt-architecture`) names its step file directly: skip
-the table.
+- Work in flight: don't end your turn. Run `next --role orchestrator --wait 4h` and act on what it prints.
+- Stop only when nothing is left, or only the owner can unblock what remains. Post a Report first (`ticket.py report` has the facts; `ticket.py note <spec> --keyword Report --file <f>`; `next` says "Report due"). Then `python3 tools/agents/watch.py stop` and tell the owner what waits on them.
+- Act on every WARN or FAIL in the session-start check that a session can fix; report the rest to the owner.
 
-| Situation | Step file |
-|---|---|
-| The owner has an idea or wants to plan ("let's think about X", "plan it") | `planning.md` |
-| You hold a ready ticket ("do this", "build it", or a `Build #n` job from `next`) | `build.md`; in a batch, then `batch.md` step 3 (merge your own PR) |
-| A small change with no spec ("fix this", "change that") | `ticket.py quick --title … --what … --verify "<command>"` (see `planning.md` step 6), then build and review |
-| Something failed unexpectedly during a ticket | `failure-ladder.md` |
-| An approved batch run, or `next` said "Run the batch on spec #n" | `batch.md` |
-| A PR is `needs-review` (orchestrator), or "review it" | `review.md` |
-| A bug report, or "X is broken" | `bugs.md` |
-| A ticket merged, or the session is ending | `after.md` |
-| "Ship it", or a bad change on `main` | `ship.md` |
-| The owner answered a decision or a stuck ticket | `decisions.md` |
-| A paid run is wanted | `paid-run.md` |
-| Code getting hard to change, or "look at the architecture" | `architecture.md` |
-| After a ship or batch (orchestrator) | `housekeeping.md` |
-| "Where are we?" | `ticket.py status`, then the status format in `docs/agents/templates/report.md` |
-| "I don't follow" | `bt-wait-what` |
-| A step only a human can do (API keys, a dashboard, an account) | `bt-wizard` |
-| Writing or changing rules, templates or skills (orchestrator) | `bt-writing-for-agents` |
+## Sub-agents
+
+- Paste the ticket or spec body into the brief; a sub-agent may not reach GitHub. Name the model and effort.
+- Each gets its own identity (`implementer#<n>`, `reviewer#<n>`) in `AGENT_SIGNATURE`. Only you dispatch sub-agents.
+- One harness: after `batch start`, `next` hands the batch to one `implementer#1` sub-agent running `bt-implement-spec`; dispatch it once, and again after a restart.
+
+## Reviews
+
+A PR that needs an `Approved` goes to a fresh reviewer, `roles.reviewer`: a sub-agent on your harness, otherwise `relay.py review --brief <file>`; read its findings file, not its log. A batch's ticket PRs merge unreviewed; the batch PR is the one reviewed. Findings on a batch or integration PR become one fix ticket listing them all (`ticket.py new --from <pr> --parent <spec>`). If `merge` refuses for a conflict, changed diff or failing verify, `ticket.py set <n> ready-for-agent --note "<what merge said>"`. After merging a batch PR, tell the owner what landed, what is stuck, and every Decisions entry from the Batch report (`ticket.py report` lists them) with what it costs if wrong.
+
+## Relays (two harnesses)
+
+Nothing starts the implementer until you do; never run a relay for yourself. Start one when `next` says so. Never read relay logs: `next`, `status` and `relay.py status` report outcomes. A halt (exit 3) means diagnosis before any restart: `next` names it (a fresh sub-agent reads `relay.py log --tail 100`); tell the owner what stopped and what it means.
+
+## When the owner answers
+
+Record it where it was asked: `ticket.py note <n> --keyword Decided --file <their words>`, never words copied from another ticket. Then:
+
+- Decision ticket: `ticket.py close <n> --reason completed --answer <note URL>`, except a paid run (below), which runs first. Two-way doors you decide yourself (`ticket.py decide <n> --file f` with `Choice:`, `Evidence:`, `Undo:`) and tell them after; a one-way door parks only the tickets it touches.
+- Stuck ticket: `ticket.py set <n> ready-for-agent --note "<line>" --owner "<their words>"` (update the ticket first if scope changed), `set <n> needs-review` to accept it as is, or `close --reason not-planned --note`.
+- An answer that contradicts an earlier decision, ADR or spec: record which wins, with a new ADR via `bt-domain-modeling` if architectural. A request that conflicts with one: say so, with the trade-offs, and ask which wins.
+
+## Stuck work, paid runs, checkpoints
+
+- A paid run is any run where the product calls a paid API. Keys not set up, or any step only a human can do: `bt-wizard`. Ask on a decision ticket: what it runs, proof it's ready (stub runs passing), expected cost (from earlier logs, or "unmeasured"), what success is. Once approved there, from a clean checkout: `ticket.py paid-run <n> -- <command>`; never set the paid switch yourself. Paid runs carry no code; fixes become tickets. Report the real cost in a note; the ticket closes after its Paid run note.
+- After a ship: `bt-retro`. You approve MINOR rule changes; the owner decides MAJOR ones.
 
 ## Always
 
-- A question the ticket doesn't answer (new seam, scope, behaviour): move the
-  ticket to `needs-info` with a decision request (`ticket.py set`). Never
-  guess.
-- A bug outside your ticket: file it on `docs/agents/templates/bug.md` with
-  `ticket.py new --from <n>`, then carry on.
-- Every label, claim, handoff, review, merge, close and comment goes
-  through `python3 tools/agents/ticket.py`; `docs/agents/contract.md` lists the
-  four raw `gh` writes.
-- Stopping for any reason: post a handoff (`docs/agents/templates/handoff.md`,
-  `ticket.py handoff`).
+- Raw `gh` writes are only `gh pr create`, `gh pr edit` (a PR body), `gh issue edit` (a ticket body or `needs-triage`) and `gh issue create -R <master_repo>` (a retro candidate). Never `gh pr review --approve`. Never post secrets.

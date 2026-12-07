@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import re
@@ -7,13 +8,15 @@ import shlex
 from pathlib import Path
 
 from .model import (
-    ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, SETUP_PREFIX, active_batch, closing_refs,
+    ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED, SETUP_PREFIX, active_batch, closing_refs,
     is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, strip_comments,
 )
 from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval
 from .github import report
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
+from .session import run_tool
+from .tidy import cmd_tidy
 from .decisions import (
     close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under, unblock_dependants,
 )
@@ -27,7 +30,7 @@ def landing_recorded(issue: dict, n: int) -> bool:
 
 def delete_remote_head(ctx, head: str):
     """Delete the merged PR's branch on GitHub. Best effort: local branches and
-    worktrees are left to steps/after.md, and a failure here is only a note."""
+    worktrees are left to `ticket.py tidy`, and a failure here is only a note."""
     try:
         ctx.r.run(["gh", "api", "--method", "DELETE", f"repos/{ctx.repo()}/git/refs/heads/{head}"], write=True)
     except (ContractError, OSError) as e:
@@ -37,11 +40,10 @@ def delete_remote_head(ctx, head: str):
 def spec_branch_in_use(ctx, branch: str, spec: int | None) -> str:
     """Why a just-merged spec branch is still needed, or '' if it can go. An
     open PR may still target it, and open children are still cut from it."""
-    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
-                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"])
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"]) or []   # live
     if any(p.get("baseRefName") == branch for p in prs):
         return "open PRs still use it as their base"
-    if open_tickets_under(ctx, branch, spec):
+    if open_tickets_under(ctx, branch, spec, fresh=True):
         return f"spec #{spec} still has open tickets" if spec else "open tickets still use it"
     return ""
 
@@ -393,15 +395,54 @@ def cmd_merge(ctx, a):
         else:
             ctx.transition(issue, "landed-on-integration", KW_LANDED, note)
             unblock_dependants(ctx, issue["number"])
+    shipped = False
     if base == ctx.main:
         close_landed(ctx)
         close_landed_on_main(ctx, refs, sha)
         if spec and head.startswith("spec/"):
+            post_shipped(ctx, int(spec.group(1)), a.number, sha, a.owner_go_ahead)
             close_spec_if_done(ctx, int(spec.group(1)), pr)
+            shipped = True
     print(note)
+    if shipped:
+        after_ship(ctx)
     if head.startswith(SETUP_PREFIX):
         main_into_open_branches(ctx)
     return 0
+
+
+def post_shipped(ctx, spec_n: int, pr_n: int, sha: str, words: str | None):
+    """The `Shipped` note on the spec: `next` reads it to name housekeeping and the retro. Posted once per ship PR."""
+    spec = ctx.issue(spec_n)
+    if any(f"PR #{pr_n} " in c["body"] for c in keyword_comments(spec["comments"], KW_SHIPPED)):
+        return
+    body = f"PR #{pr_n} merged into {ctx.main} as {sha}."
+    if words:
+        body += f'\nOwner go-ahead: "{words}"'
+    ctx.comment("issue", spec_n, KW_SHIPPED, body)
+
+
+def after_ship(ctx):
+    """A ship leaves worktrees, receipts and relays behind: tidy them, and stop the relays when no batch still runs.
+    Bookkeeping after the merge never fails the merge; a miss is named with its command."""
+    try:
+        cmd_tidy(ctx, argparse.Namespace(tidy_dry=False))
+    except (ContractError, OSError) as e:
+        print(f"note: tidy didn't finish ({' '.join(str(e).split())[-200:]}); run `ticket.py tidy`")
+    try:
+        open_issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                       ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json", "number,comments"])
+        if any(active_batch(i["comments"], ctx.orch) for i in open_issues):
+            print("note: relays kept, because another spec's batch is still running")
+            return
+        if ctx.r.dry_run:
+            print("DRY-RUN: would run relay.py stop --all")
+            return
+        got = run_tool(ctx.root, ["tools/agents/relay.py", "stop", "--all"], role="orchestrator")
+        if got is not None:
+            print(got[1] or "relays: none were running")
+    except (ContractError, OSError) as e:
+        print(f"note: couldn't stop the relays ({' '.join(str(e).split())[-200:]}); run `python3 tools/agents/relay.py stop --all`")
 
 
 def failing_checks(ctx, n: int) -> list[str]:

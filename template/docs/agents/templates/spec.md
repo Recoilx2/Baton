@@ -3,13 +3,13 @@ Part of: #<parent> or none
 Blocked by: none or #<n>, #<n>
 
 ## Problem Statement
-<!-- The problem, from the owner's point of view. -->
+<!-- The problem, from the owner's point of view. Use the glossary's words and respect the area's ADRs. -->
 
 ## Solution
 <!-- The decided approach. -->
 
 ## User Stories
-<!-- Numbered. -->
+<!-- One story per distinct behaviour, no duplicates: every implementer reads this, so merge repeats and leave out behaviours that belong to another spec. Numbered: "As an <actor>, I want <feature>, so that <benefit>". -->
 
 ## Owner decided
 <!-- Their answers from the grill, in their words, only theirs. -->
@@ -21,10 +21,10 @@ Blocked by: none or #<n>, #<n>
 <!-- Two or three, each with why chosen or set aside. -->
 
 ## Implementation Decisions
-<!-- Decisions made, with links to ADRs. -->
+<!-- The decisions made, linking the ADRs that record them: modules built or changed, their interfaces, owner clarifications, schema and API contracts. No file paths or code snippets; they go stale. A prototype snippet that encodes a decision prose can't (state machine, schema, type shape) may go inline, trimmed and marked as from a prototype. -->
 
 ## Testing Decisions
-<!-- The agreed seams: where behaviour is tested. -->
+<!-- The agreed seams: where behaviour is tested. Prefer existing seams and the highest one; fewer is better, one is ideal. Say what makes a good test (external behaviour, not internals), which modules are tested, prior art, and the verify command: the one command that proves the work (a new project names the one it will use). -->
 
 ## Children
 <!-- Write exactly: Pending to-tickets. GitHub's sub-issue list then holds the children; nobody edits this section later. -->

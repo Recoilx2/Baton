@@ -9,7 +9,7 @@ Read by the **setup session**: a throwaway conversation in any coding CLI. Any a
 
 Setup runs as the orchestrator role. Sign as orchestrator, but don't act as one: set `AGENT_SIGNATURE=orchestrator`, or run `ticket.py --as orchestrator <command>`.
 
-If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise put it in the close and carry on. Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done. When `setup.py check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them there.
+If the harness refuses a command, never change its permission rules or settings to get that command through, and never run it another way. Give the owner the exact command and why. Stop if the step can't finish without it; otherwise put it in the close and carry on. Whenever you stop for the owner, wait in this session and carry on from that step once they say it's done. When `tools/agents/setup check` names allowlist rules, add them to the file it names in the setup PR; the owner reviews them there.
 
 ## Talking to the owner
 
@@ -27,19 +27,19 @@ Run `python3 <the folder this SKILL.md is in>/home.py` (Claude Code fills that
 in as `${CLAUDE_SKILL_DIR}` when it loads the skill). It finds or refreshes
 Baton and prints its path last: use that as `<path-to-baton>` in every later command. If it says this skill differs from Baton's, read and follow the SKILL.md it names instead. If `home.py` fails, report that and stop.
 
-**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable). 0 (finished): an update. All its changes go on `setup/sync-<version>`, made from origin's default branch: first run the project's own `python3 tools/agents/setup.py survey` (read-only; OpenCode's ask rule covers the project's copy). Ask before any install; carry on unless something the project needs is missing; keep its MISSING and WARN items for the setup PR's **Machine** line. Then run `python3 tools/agents/setup.py sync --master <path-to-baton>` in the project and follow its output (a MAJOR update waits for the owner's answer; re-run with `--accept-major`); it sets `setup_complete` on a finished older install, so an update needs no marker commit. Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels the update needs). If the owner asked to change tools, models or roles, carry on with steps 2 and 4 to 6 on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint, then do step 7's last two bullets and stop. A fresh reviewer reviews it (`docs/agents/steps/review.md`); the orchestrator posts the verdict and merges.
+**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable). 0 (finished): an update. All its changes go on `setup/sync-<version>`, made from origin's default branch: first run the project's own `python3 tools/agents/setup survey` (read-only; OpenCode's ask rule covers the project's copy). Ask before any install; carry on unless something the project needs is missing; keep its MISSING and WARN items for the setup PR's **Machine** line. Then run `python3 tools/agents/setup sync --master <path-to-baton>` in the project and follow its output (a MAJOR update waits for the owner's answer; re-run with `--accept-major`); it sets `setup_complete` on a finished older install, so an update needs no marker commit. Then run `python3 tools/agents/setup check --fix` (it writes the `.gitignore` exceptions and labels the update needs). If the owner asked to change tools, models or roles, carry on with steps 2 and 4 to 6 on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint, then do step 7's last two bullets and stop. A fresh reviewer reviews it (`bt-code-review`); the orchestrator posts the verdict and merges.
 
 If the harness refuses `survey`, `home.py` or `sync` in an OpenCode project set up before
-7.2, give the owner these to run themselves: `python3 tools/agents/setup.py survey` (update path), `python3 <the folder this SKILL.md is in>/home.py`, then
-`python3 tools/agents/setup.py sync --master <the last line it prints>`. Ask the owner
+7.2, give the owner these to run themselves: `python3 tools/agents/setup survey` (update path), `python3 <the folder this SKILL.md is in>/home.py`, then
+`python3 tools/agents/setup sync --master <the last line it prints>`. Ask the owner
 for the output (any line before the printed path, any MAJOR prompt) and carry on once they say it is done.
-Put the two `ask` rules for `python3 tools/agents/setup.py *` and `python3 *bt-setup/home.py*` in the `setup/sync-<version>` PR, after the broad shell deny and before the `setup.py check *` allow.
+Put the two `ask` rules for `python3 tools/agents/setup *` and `python3 *bt-setup/home.py*` in the `setup/sync-<version>` PR, after the broad shell deny and before the `tools/agents/setup check *` allow.
 
 No manifest means a first setup: start at step 1.
 
 ## 1. Survey the machine
 
-Run `python3 <path-to-baton>/template/tools/agents/setup.py survey` (read-only): one `OK`, `MISSING` or `WARN` line per item. Ask before any machine-wide install; keep findings for the setup PR's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
+Run `python3 <path-to-baton>/template/tools/agents/setup survey` (read-only): one `OK`, `MISSING` or `WARN` line per item. Ask before any machine-wide install; keep findings for the setup PR's **Machine** line. Confirm `gh auth status` succeeds and an `origin`
 remote exists. If either fails, stop and tell the owner exactly which is missing, pointing to the README's "Before you start" list; don't create repos, log in or change GitHub or git settings for them.
 
 ## 2. Send one proposal
@@ -59,7 +59,7 @@ After the survey, send **one proposal**: a line per item with its reason, inferr
 Run from the master copy:
 
 ```
-python3 <path-to-baton>/template/tools/agents/setup.py install \
+python3 <path-to-baton>/template/tools/agents/setup install \
   --project . --verify "<command>"
 ```
 
@@ -93,7 +93,7 @@ On "API rate limit exceeded", check `gh api rate_limit` and wait for its reset.
    what the roles need, setup's own `ask` rules and the worktree folder as an
    `external_directory` allow (`<folder>` and `<folder>/**`). Every role needs `python3
    tools/agents/ticket.py`, `python3 tools/agents/job.py`, `python3
-   tools/agents/setup.py check`, `git`, the verify command, `gh`;
+   tools/agents/setup check`, `git`, the verify command, `gh`;
    the orchestrator also needs `python3 tools/agents/relay.py` and `python3 tools/agents/watch.py`; add the
    project's language tooling and run command, and any tools named in step 2. An extra or MCP server that can run shell
    commands or arbitrary code bypasses that
@@ -131,28 +131,27 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
 
 `setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else `existing`) says which path this is. Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` (with another credential helper, the same permission on its token) and stop; don't run it yourself.
 
-- Run `python3 tools/agents/setup.py smoke --harness <H> --role <role>` for
+- Run `python3 tools/agents/setup smoke --harness <H> --role <role>` for
   each headless role and a reviewer on another harness; it must pass. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
-- Apply the labels with `python3 tools/agents/setup.py check --fix`. When `setup_mode` is `new`,
+- Apply the labels with `python3 tools/agents/setup check --fix`. When `setup_mode` is `new`,
   first commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running
   `python3 tools/agents/ticket.py small-fixes` (it needs `main` there).
   `small-fixes` files the standing Small fixes spec and records its number as
   `small_fixes_spec` in `project.json`.
-- Enable chosen extras with `python3 tools/agents/setup.py extras enable <Extra>
+- Enable chosen extras with `python3 tools/agents/setup extras enable <Extra>
   [--roles a,b]` in project-scope config only. Nothing goes global without the
   owner's OK; say so.
 - If the owner accepted the proposal's CI line: a minimal `pull_request` workflow runs verify on every PR as independent proof. Run
-  `python3 tools/agents/setup.py ci --write`, repeating `--setup-step "<yaml
+  `python3 tools/agents/setup ci --write`, repeating `--setup-step "<yaml
   step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below).
 - Commit: when `setup_mode` is `new`, the `setup/small-fixes` PR holds `small_fixes_spec`, extras config and the CI workflow, in this same session, before the report; otherwise commit to a `setup/baton`
   branch. Push every setup commit as soon as it is made, so origin always holds the state; step 7 opens the PR.
 
 ## 7. Report, then stop
 
-- Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`). Use `docs/agents/templates/setup-pr.md`; check its body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, end it with `— orchestrator` as the last line, after any other footer. Then the last commit, pushed to that branch (the PR picks it up): set `setup_complete` in `docs/agents/project.json` to the contract version; `setup.py progress` reads it.
+- Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`). Use `docs/agents/templates/setup-pr.md`; check its body with `python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes, end it with `— orchestrator` as the last line, after any other footer. Then the last commit, pushed to that branch (the PR picks it up): set `setup_complete` in `docs/agents/project.json` to the contract version; `tools/agents/setup progress` reads it.
 - Write the close in the `docs/agents/templates/report.md` Setup report format. For each role, state its harness, model and effort, and what step 4 proved or could not prove. Under **What I need from you**, with no headless role to smoke-test, ask the owner to confirm that the first orchestrator session's `check --quick` shows the guard OK. Tell the owner that a newer contract arrives later as a `setup/sync-<version>` PR to merge.
-- End the close with these two lines, using the launch line proved in step 4,
-  then end this session: don't carry on as orchestrator.
+- End the close with these two lines, then end this session (don't carry on as orchestrator). The first is the launch line proved in step 4; the second is the next step, and it is always the last line:
 
-Merge the setup PR first, then in the fresh session opened by the line below, type `/bt-think <your idea>`; the README's flow covers the rest.
-open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>
+open a new session as orchestrator: AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>
+Next: merge the setup PR, then start a new session and run `/bt-think`.

@@ -281,7 +281,7 @@ def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
 
 
 def cmd_tidy(ctx, a):
-    """Clean what Baton leaves behind (steps/after.md). Every skip is reported."""
+    """Clean what Baton leaves behind: merged worktrees, closed tickets' dirs, stale receipts, old relay logs. Every skip is reported."""
     dry = bool(ctx.r.dry_run or getattr(a, "tidy_dry", False))
     keep = ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS)
     if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:

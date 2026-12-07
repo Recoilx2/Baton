@@ -89,7 +89,7 @@ KW_LANDED, KW_TRIED = "Landed", "Tried"
 TRIED_LIMIT = 3
 
 
-FAILURE_LADDER_DOC = "docs/agents/steps/failure-ladder.md"
+FAILURE_LADDER_SKILL = "bt-diagnosing-bugs"
 
 
 KW_CLEANUP = "Cleanup"
@@ -107,6 +107,10 @@ KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED = "Housekeeping", "Retro", "Shipped"
 KW_BASE_MERGED = "Base merged"      # ticket.py merged the base into a PR branch; the approval carries over
 
 
+KW_SPEC_APPROVED = "Spec approved"  # `approve-spec`: the owner's go-ahead for the breakdown and the whole batch
+KW_BREAKDOWN = "Breakdown review"   # `breakdown`: a fresh reviewer's verdict on a spec's tickets, one note per round
+
+
 KW_HELD = "Held"                    # `set <n> needs-triage`: the orchestrator holds a ready ticket out of triage
 KW_PAID_RUN = "Paid run"            # ticket.py ran an owner-approved paid run; one per approval
 
@@ -114,7 +118,7 @@ KW_PAID_RUN = "Paid run"            # ticket.py ran an owner-approved paid run; 
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
             KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, KW_PAID_RUN, "Completed",
-            "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved", KW_HELD}
+            "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved", KW_HELD, KW_SPEC_APPROVED, KW_BREAKDOWN}
 
 
 NOTE_KEYWORDS = {"Note": "any", "Resolution": "any", "Batch report": "implementer",

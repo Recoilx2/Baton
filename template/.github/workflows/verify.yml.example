@@ -1,7 +1,7 @@
 name: verify
 
 # Template: the setup session writes .github/workflows/verify.yml from this file
-# with `python3 tools/agents/setup.py ci --write`. It runs the project's verify
+# with `python3 tools/agents/setup ci --write`. It runs the project's verify
 # command on every PR, so the remote result is independent proof of the head.
 on:
   pull_request:
