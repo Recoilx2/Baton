@@ -68,7 +68,8 @@ def cmd_inflight(ctx, a):
 
 
 def cmd_next(ctx, a):
-    """Print the job that is this role's turn; print nothing if none. Read-only.
+    """Print the job that is this role's turn; print nothing if none. Read-only, apart from the session
+    marker and, on the first call of a session, what `session_start` runs (setup's check, the watcher).
     With --wait, poll until one appears or the time is up. A poll is one cheap
     call; the full check runs again only when something in the repo changed."""
     deadline = now() + dt.timedelta(seconds=parse_duration(a.wait, "--wait")) if a.wait else None

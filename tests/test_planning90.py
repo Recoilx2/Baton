@@ -17,6 +17,7 @@ from test_contract import SIG_CC, SIG_OC, SLICE, ticket  # noqa: E402
 from test_scenarios import DECISION, PROJECT, SPEC, SPEC_BRANCH, Sim, pr_body  # noqa: E402
 
 session = sys.modules["ticketlib.session"]
+AGENTS = Path(__file__).resolve().parents[1] / "template" / "tools" / "agents"
 NOTIFY = dict(PROJECT, notify_command="notify-test {message}")
 
 
@@ -777,6 +778,45 @@ class LiveRelays(unittest.TestCase):
         (state / "implementer#3.pid").write_text("not json")
         ctx = SimpleNamespace(root=root)
         self.assertEqual(session.live_relays(ctx), ["implementer#1"])
+
+
+class CodeStringsNameSkills(unittest.TestCase):
+    """The rules prose is gone: no string in the code points at a step file, a template or a section of bt-work."""
+
+    FILES = sorted(AGENTS.glob("ticketlib/*.py")) + [AGENTS / n for n in ("relay.py", "job.py", "watch.py", "ticket.py", "mirror.py")]
+    BANNED = ("steps/", "orchestrator.md", "reporting.md", "docs/agents/templates", "issue-tracker.md", "triage-labels.md",
+              "domain.md", "failure-ladder", "bt-work →")
+
+    def test_no_code_string_names_a_rules_file(self):
+        for f in self.FILES:
+            text = f.read_text()
+            for word in self.BANNED:
+                with self.subTest(file=f.name, word=word):
+                    self.assertNotIn(word, text)
+
+    def test_the_jobs_name_the_skill_to_run(self):
+        issues = ("bt-implement", "bt-implement-spec", "bt-code-review", "bt-triage", "bt-ship", "bt-to-tickets",
+                  "bt-diagnosing-bugs", "bt-retro")
+        text = (AGENTS / "ticketlib" / "nextjob.py").read_text() + (AGENTS / "ticketlib" / "planning.py").read_text() \
+            + (AGENTS / "ticketlib" / "claims.py").read_text() + (AGENTS / "ticketlib" / "model.py").read_text()
+        for skill in issues:
+            with self.subTest(skill=skill):
+                self.assertIn(skill, text)
+
+
+class ProjectRoot(unittest.TestCase):
+    """Skills look for tools/agents/ticket.py; ticket.py finds its project through labels.json."""
+
+    def test_the_root_is_the_nearest_folder_with_labels_json(self):
+        import tempfile
+        root = Path(tempfile.mkdtemp())
+        (root / "docs" / "agents").mkdir(parents=True)
+        (root / "docs" / "agents" / "labels.json").write_text("{}")
+        deep = root / "a" / "b"
+        deep.mkdir(parents=True)
+        self.assertEqual(ticket.find_root(deep), root)
+        with self.assertRaisesRegex(ticket.ContractError, "labels.json"):
+            ticket.find_root(Path(tempfile.mkdtemp()))
 
 
 if __name__ == "__main__":

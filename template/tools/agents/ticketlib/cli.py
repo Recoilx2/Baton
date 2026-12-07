@@ -170,7 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--spec", type=int, help="limit to one spec's tickets and PRs")
     s.set_defaults(fn=cmd_report)
 
-    s = sub.add_parser("next", help="the one job that is this role's turn (prints nothing if none)")
+    s = sub.add_parser("next", help="the one job that is this role's turn, naming the skill and the command (prints nothing if none); the first call of a session also prints the briefing (setup check, watcher, Roles, last Report, project rules)")
     s.add_argument("--role", required=True, choices=["implementer", "orchestrator", "owner"])
     s.add_argument("--wait", help="keep checking for this long (90s, 30m, 4h or seconds)")
     s.add_argument("--every", type=float, default=120, help="seconds between checks with --wait (default 120)")
