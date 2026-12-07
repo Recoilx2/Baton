@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, FAILURE_LADDER_DOC, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
+    ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
     claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, identity_of,
     is_wayfinder, keyword_comments, label_names, lint_handoff, parent_of, parse_signature, slug,
@@ -176,8 +176,8 @@ def cmd_tried(ctx, a):
     used = [c for c in keyword_comments(issue["comments"], KW_TRIED)
             if c["createdAt"] > since and identity_of(parse_signature(c["body"])) == me]
     attempt = len(used) + 1
-    stop = ("Three fixes have failed since the last ladder: climb the failure ladder "
-            f"({FAILURE_LADDER_DOC}).")
+    stop = ("Three fixes have failed since the last ladder: stop guessing and run "
+            f"{FAILURE_LADDER_SKILL} in a fresh sub-agent (it names the ladder's steps).")
     if attempt > TRIED_LIMIT:
         raise ContractError(stop)
     ctx.comment("issue", a.number, KW_TRIED, f"Attempt {attempt}.\n\n{body}")
