@@ -33,15 +33,12 @@ def _check_ignore(cwd: Path, rels: list[str], by_rules: bool, extra: list[str] =
 
 
 def ignored_files(root: Path, rels: list[str], by_rules: bool = False) -> dict[tuple[str, str, str], list[str]]:
-    """Files git would ignore, by the rule that does it (source, line, pattern). Tracked files count
-    only with by_rules, which judges the rules alone. A git error raises GitError, never "not ignored"."""
+    """Files git would ignore, by the rule that does it (source, line, pattern)."""
     return _check_ignore(root, rels, by_rules) if rels else {}
 
 
 def sandbox_ignored(root: Path, text: str, paths: list[str]) -> dict[str, tuple[str, str, str]]:
-    """Which of `paths` would the project ignore if its root .gitignore read `text`? Asked of a temporary repo with the
-    project's other ignore files (nested, info/exclude, core.excludesFile) and the same layout, so the project's own
-    files are never touched. Returns path -> (source, line, pattern) for the ignored ones, judged by rules alone."""
+    """Which of `paths` would be ignored if the root .gitignore read `text`? Asked of a temporary copy of the ignore setup."""
     if not paths:
         return {}
     code, gx = run(["git", "config", "--get", "core.excludesFile"], cwd=root)
@@ -92,8 +89,7 @@ def beyond_symlink(root: Path, rel: str) -> bool:
 
 
 def points_outside(root: Path, p: Path) -> bool:
-    """Does the symlink p lead out of the repo? A loop or a dangling link resolves to a path that doesn't exist (this
-    works the same on every Python, unlike strict resolving), and counts as leading out."""
+    """Does the symlink p lead out of the repo? A loop or a dangling link counts as leading out."""
     real = os.path.realpath(p)
     if not os.path.exists(real):
         return True
@@ -162,10 +158,7 @@ def is_leaf_package(node: str) -> bool:
 
 
 def generate_lines(root: Path, targets: list[str], baseline: str, fine: frozenset = frozenset()) -> tuple[list[str], list[str]]:
-    """The smallest exceptions, judged against the project's own rules (`baseline`): a plain `!path` for a path that is
-    itself ignored; for one under an ignored folder, `!folder` then `folder/*` (so what isn't Baton's stays ignored) down
-    to it. A skill folder is freed whole, unless it is in `fine`, where it gets the folder form like any other.
-    Returns (lines, the folders that got a `folder/*`)."""
+    """The smallest exceptions to the project's own rules: `!path`, or `!folder` and `folder/*` down to the path."""
     nodes_all = sorted({"/".join(p.split("/")[:i + 1]) for p in targets for i in range(len(p.split("/")))})
     ignored = set(sandbox_ignored(root, baseline, nodes_all))
     lines, seen, containers, leaves = [], set(), [], []
@@ -202,8 +195,7 @@ def generate_lines(root: Path, targets: list[str], baseline: str, fine: frozense
 
 
 def write_gitignore(gi: Path, text: str, read: bytes) -> bool:
-    """Replace .gitignore in one step, so a kill never leaves half a file, and only if it is still what was read
-    (False when someone changed it meanwhile). The temporary file is unique and never left behind."""
+    """Replace .gitignore atomically, and only if it is still what was read (False if it changed meanwhile)."""
     fd, name = tempfile.mkstemp(prefix=gi.name + ".", suffix=".baton-tmp", dir=gi.parent)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -219,9 +211,7 @@ def write_gitignore(gi: Path, text: str, read: bytes) -> bool:
 
 def settle_block(root: Path, text: str, span, nl: str, baseline: str, rels: list[str], targets: list[str],
                 want: list[str], containers: list[str]):
-    """The one place that decides the block, for `check` and `--fix` alike, in the sandbox: the coarse form, or the
-    finer one when a skill folder holds a personal file the coarse form would expose. Returns (the whole .gitignore
-    that would result, its block lines, why no block works: "" when one does)."""
+    """The one place that decides the block, for `check` and `--fix` alike: the coarse form, or the finer one."""
     fine: frozenset = frozenset()
     why_not, cand = "", text
     for _ in range(2):
@@ -258,9 +248,7 @@ def settle_block(root: Path, text: str, span, nl: str, baseline: str, rels: list
 
 
 def check_tracked(root: Path, rep: Report, man: dict, fix: bool):
-    """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them. Baton keeps one
-    managed block in .gitignore; `--fix` rewrites it whole and nothing outside its markers is ever read or touched.
-    Everything is decided in a temporary copy of the ignore setup: only `--fix` writes the real file, once."""
+    """Every file Baton installs must be committable: a rule like `.claude/*` silently drops them."""
     agent_files = recorded_agent_files(root)
     rels = sorted({*man.get("files", {}), *(r for r in PROJECT_OWNED), ".claude/settings.json", *agent_files})
     rels = [r for r in rels if (root / r).is_file() or (root / r).is_symlink()]   # a broken link still counts

@@ -113,8 +113,7 @@ def read_origin(root: Path) -> tuple[str, str] | str:
 
 
 def find_project_root(project: str | None = None) -> Path:
-    """--project's folder; else the main checkout, unless that isn't installed and the cwd's top level is
-    (a worktree set up on its own, before its PR merged)."""
+    """--project's folder; else the main checkout, unless only the cwd's worktree is installed."""
     if project:
         return project_top(Path(project))
     here = Path.cwd().resolve()

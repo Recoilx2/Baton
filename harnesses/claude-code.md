@@ -1,49 +1,18 @@
 # Harness profile: Claude Code
 
-Knowledge, not config: it enables nothing. The setup session reads it, records
-what applies in the project's `project.md` and `project.json`, and smoke-tests
-it (`tools/agents/setup smoke --harness "Claude Code"`). Last researched 2026-11-21 against
-Claude Code 2.1.326 (the VS Code extension's bundled binary resolved by `tools/agents/setup survey`);
-`--model`, `--effort low|medium|high|xhigh|max`, `-p/--print`, `--allowedTools` and
-`--permission-prompts` were re-checked on that binary (again on 2.1.332, 2026-11-25, and on 2.1.335, 2026-12-03: `tools/agents/setup smoke --harness "Claude Code" --role reviewer` passed 15 of 15 both times; `--effort` values low, medium, high, xhigh, max in `--help` on 2.1.335), and a headless
-`--model opus --effort high --output-format json` run reported `claude-opus-5-5`.
-Facts are marked
-`[verified: source]` or `[unverified]`.
-
-A second 2026-12-03 run on 2.1.335, in an existing Python project (the VS Code extension binary, Alpine/musl): `tools/agents/setup smoke --harness "Claude Code" --role reviewer` with model_args `--model claude-opus-5-5 --effort high` passed 17 of 17 (with an extra enabled), and the session transcript recorded `"model":"claude-opus-5-5"` [verified: smoke test, 2026-12-03]. Effort is still [unverified] there: it is not recorded in the transcript.
-
-A Claude Code session in auto permission mode may refuse to launch another agent CLI (`opencode run`, `claude -p`) from its Bash tool; the setup session then hands the smoke or launch command to the owner (as the bt-setup skill says). Once the owner had run smoke once, later smoke runs from the session were allowed [verified: setup run, 2026-12-03].
-
-Where an organisation allows only managed hooks, project hooks never run. Items below
-that need a hook are marked "needs a hook" and are unavailable under that policy.
+Knowledge, not config: it enables nothing. The setup session reads it, records what applies in `project.md` and `project.json`, and smoke-tests it (`tools/agents/setup smoke --harness "Claude Code"`).
+Researched on Claude Code 2.1.326 to 2.1.335 (the VS Code extension's bundled binary), headless `--model opus --effort high --output-format json` reported `claude-opus-5-5`; smoke passed 15 of 15 and 17 of 17.
+Tags: `[v: <how>]` verified; `[?]` unverified. Where an organisation allows only managed hooks, project hooks never run, and what needs a hook is unavailable.
+In auto permission mode a session may refuse to launch another agent CLI from its Bash tool; the setup session then hands the smoke or launch command to the owner [v: 2026-12-03].
 
 ## Launch (interactive)
 
-`AGENT_SIGNATURE=orchestrator claude`
-[verified: README, used since 3.x]
-
-VS Code only, no `claude` on PATH: the bundled binary is
-`~/.vscode-server/extensions/anthropic.claude-code-<version>/resources/native-binary/claude`
-(remote) [verified: found and run with `--version` and `--help`, 2.1.325]. The folder
-changes with each extension version (four versions sat side by side here on 2026-11-22),
-so write it in `harness_commands` with `*` for the version:
-`~/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude`.
-`relay.py`, `tools/agents/setup smoke` and `check` resolve it to the newest version; `check` warns
-when a path pins one. A local (non-remote) VS Code install keeps it under
-`~/.vscode/extensions/` [unverified]. Or install the CLI.
+`AGENT_SIGNATURE=orchestrator claude`. With only the VS Code extension there is no `claude` on PATH; its binary is `~/.vscode-server/extensions/anthropic.claude-code-<version>/resources/native-binary/claude` and the folder changes with each version, so write `*` for the version in `harness_commands`. `relay.py`, `smoke` and `check` resolve it to the newest version, and `check` warns when a path pins one [v: 2.1.325]. A local install keeps it under `~/.vscode/extensions/` [?]. Or install the CLI.
 
 ## Resume line
 
-Evidence for setup's "Resume line" fact: the argv that starts a fresh interactive orchestrator session whose first prompt is `/bt-resume` (it reads the latest Report and loops). `watch.py` prints it when a session ends with work in flight.
-
-- Candidate: `claude "/bt-resume"`. The `[prompt]` argument exists ("Your prompt") [verified: `claude --help`, 2.1.332]. That the prompt arrives as the `/bt-resume` command, with the guard first on PATH and `AGENT_SIGNATURE=orchestrator` in the shell, is [unverified: an owner hand-run proves it; smoke is headless].
-- `-c, --continue`: "Continue the most recent conversation in the current directory" [verified: `claude --help`, 2.1.332].
-- `-r, --resume [value]`: "Resume a conversation by session ID or name, or pick from a list" [verified: `claude --help`, 2.1.332].
-- `--fork-session`: "When resuming, create a new session ID" [verified: `claude --help`, 2.1.332].
-- `--from-pr [value]`: "Resume a session linked to a PR" [verified: `claude --help`, 2.1.332].
-- `--session-id <uuid>`, `-n, --name`, and `--bg, --background` ("Start the session in the background and return immediately") [verified: `claude --help`, 2.1.332].
-- No goal or loop flag. `--max-budget-usd` is print-only [verified: `claude --help`, 2.1.332].
-- Baton restarts fresh from a Report, so its resume line uses neither `--continue` nor `--resume`.
+`watch.py` prints the argv that starts a fresh orchestrator session whose first prompt is `/bt-resume`. Candidate: `claude "/bt-resume"` (`[prompt]` exists [v: `--help` 2.1.332]); that it arrives as the command, with the guard and signature in the shell, is [? an owner hand-run proves it].
+Baton restarts fresh from a Report, so it uses neither `-c, --continue` nor `-r, --resume [value]`; `--fork-session`, `--from-pr [value]`, `--session-id`, `-n, --name` and `--bg` exist. There is no goal or loop flag; `--max-budget-usd` is print-only [v: `--help` 2.1.332].
 
 ## Headless command
 
@@ -51,18 +20,8 @@ Evidence for setup's "Resume line" fact: the argv that starts a fresh interactiv
 claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts none
 ```
 
-- `-p` prints the response and exits [verified: `--help`, code.claude.com/docs/en/headless].
-- The prompt goes first: `--allowedTools` takes a variadic list, so a prompt placed
-  after it would be read as a tool name [verified: `--help` shows `<tools...>`].
-- `--permission-prompts none` (v2.1.259+): a call that would prompt is denied instead
-  of waiting, so an unattended session never hangs [verified: headless docs].
-- Without `--bare`, `-p` reads CLAUDE.md, skills, project settings and `.mcp.json`
-  [verified: headless docs]. Do not use `--bare`: it skips CLAUDE.md and `.mcp.json`
-  servers, and Baton's rules arrive through them.
-- No `--dangerously-skip-permissions`, and no `--permission-mode bypassPermissions`.
-- Since v2.1.302 `-p` starts in Manual mode when nothing sets a mode [verified: headless docs].
-
-`harness_commands` entry (a list; `{prompt}` is replaced, `{prompt_file}` also works):
+- The prompt goes first: `--allowedTools` takes a variadic list and would swallow it. `--permission-prompts none` denies a call that would prompt, so an unattended session never hangs [v: headless docs].
+- Don't use `--bare` (it skips CLAUDE.md and `.mcp.json`, where Baton's rules arrive), `--dangerously-skip-permissions` or `bypassPermissions`. Since 2.1.302 `-p` starts in Manual mode unless something sets one.
 
 ```json
 "Claude Code": ["claude", "-p", "{prompt}", "--allowedTools",
@@ -70,118 +29,39 @@ claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts non
   "--permission-prompts", "none"]
 ```
 
-Run with the extension's binary (full path) on the sandbox machine, this exact shape ran headless with no policy refusal: `--allowedTools` and `--permission-prompts none` were accepted, exit 0 [verified: smoke test 2026-11-16]. Whether the owner's own enterprise policy differs is still decided per machine by the smoke test.
+This shape ran headless with no policy refusal, exit 0 [v: smoke, 2026-11-16]; an owner's enterprise policy may differ, and the smoke test decides per machine.
 
 ## Model and effort
 
-`claude --model <model>` chooses the model, and `--effort low|medium|high|xhigh|max` sets the
-effort, but which levels a model accepts depends on the model [unverified]. Where effort cannot be
-set or checked, record `default` in `project.json`. The environment variable
-`CLAUDE_CODE_EFFORT_LEVEL` overrides every effort setting, including `--effort` and the agent files
-below, so setup checks that it is unset before trusting any effort value [unverified]. Confirm the
-model that ran from the `--output-format json` result or the session transcript [unverified]; quote
-it as the role's Model proof line in `project.md`.
-`harness_commands` may place the verified flags among the `{model_args}` words [unverified].
+`--model <model>` picks the model and `--effort low|medium|high|xhigh|max` the effort; which levels a model takes varies [?]. Where effort can't be set or checked, record `default`. `CLAUDE_CODE_EFFORT_LEVEL` overrides every effort setting, so setup checks it is unset [?]. Confirm the model that ran from the `--output-format json` result or the transcript (`"model":"claude-opus-5-5"` [v: 2.1.335]); effort isn't recorded there [?]. Quote it as the role's Model proof in `project.md`.
 
 ## Sub-agent definitions
 
-Agent definition files for sub-agents live in `.claude/agents/<name>.md` (project) or
-`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332, and again 2026-12-03, 2.1.335 (the meta file also records `"pickedEffortModel":"claude-opus-5-5"`, a model name, not an effort value): a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores Baton's `.claude/` files, `tools/agents/setup check` fails naming the rule and `check --fix` adds narrow exceptions (from contract 7.7; Recoilx2/baton#52). Write the
-implementer's and reviewer's files in project scope, each with a one-line purpose pointing at
-`bt-work`; their `model_args` in `project.json` come from the headless flags above once a trial run
-proves them.
+`.claude/agents/<name>.md` (project) or `~/.claude/agents/` (user), frontmatter `model:` and `effort:`. `model:` is [v: 2.1.332, 2.1.335: the sub-agent's `agent-<id>.meta.json` under `~/.claude/projects/<project>/<session>/subagents/` records `"model":"claude-opus-5-5"`, which is its Model proof]; `effort:` is [?]. Write project-scope implementer and reviewer files with a one-line purpose pointing at `bt-work`. If `.gitignore` ignores Baton's `.claude/` files, `check` fails naming the rule and `check --fix` adds narrow exceptions.
 
 ## Permission allowlist
 
-Narrow, never blanket. Syntax: `Bash(<prefix> *)`, the trailing ` *` is a prefix match;
-the space before `*` matters (`Bash(git diff *)` does not match `git diff-index`)
-[verified: headless docs]. `Bash(<verify command> *)` also matches the bare verify command with no arguments [verified: smoke test 2026-11-16]. Allow: `ticket.py`, `tools/agents/setup check` (the session-start check
-and the smoke probe), `git`, the project's verify command, language tooling the project
-needs, plus `Read`, `Edit`, `Write`. Anything else (for example `curl`, `touch`) is denied
-under `--permission-prompts none` (`touch` refused, never prompted or hung [verified: smoke test 2026-11-16]). `Bash(git *)` includes `git push`; the git hooks
-(`core.hooksPath`) keep pushes off `main`. For a persistent setting instead of a flag,
-`permissions.allow` in `.claude/settings.json` takes the same rule syntax [verified: headless
-docs link to the settings reference; not read in full].
-The orchestrator's interactive session also needs `Bash(python3 tools/agents/watch.py *)` (the watcher: `start`, `stop`, `status`) [unverified: the same rule shape as `ticket.py`]; a headless implementer session doesn't get it.
+Narrow, never blanket. `Bash(<prefix> *)` is a prefix match and the space before `*` matters (`Bash(git diff *)` doesn't match `git diff-index`) [v: headless docs]; `Bash(<verify command> *)` also matches the bare command [v: smoke]. Allow `ticket.py`, `setup check`, `git`, the verify command, the project's language tooling, `Read`, `Edit`, `Write`; anything else (`curl`, `touch`) is denied under `--permission-prompts none` and never hangs [v: smoke]. `Bash(git *)` includes `git push`; the git hooks keep pushes off `main`. `permissions.allow` in `.claude/settings.json` takes the same syntax. The orchestrator's interactive session also needs `Bash(python3 tools/agents/watch.py *)` [?]; a headless implementer doesn't.
 
-## Guard on PATH
+## Guard on PATH, signature, exit codes, logs
 
-`tools/agents/setup check --fix` writes `env.PATH` (guard folder first) into the gitignored
-`.claude/settings.local.json`; the CLI and the VS Code extension both read it
-[verified: contract 4.5, run with the extension's binary]. A headless child launched by
-the relay or smoke test also gets the guard first in its own environment. No hooks needed.
-`CLAUDE_ENV_FILE` is for hooks only: it needs a hook, so it is unavailable where hooks are managed-only.
-
-## Signature
-
-`AGENT_SIGNATURE` in the environment at launch, per session; sub-agents `export` it in
-every shell command (shell state doesn't persist) [verified: README, 4.x runs].
-
-## Exit codes
-
-0 on success (a clean run, even one where a denied call was reported), an invalid flag exits 1 [verified: smoke test 2026-11-16]; nonzero when the run fails; SIGTERM exits 143 and records no result for
-the interrupted turn; send SIGINT to end a turn first [verified: headless docs]. A
-failure inside the run (for example missing auth) is printed as the result on stdout.
-
-## Logs
-
-Stdout and stderr go wherever the launcher sends them (smoke: `.work/smoke/<harness>/run.log`;
-relay: `.work/relay/<id>/<seq>.log`). Session transcripts are
-`~/.claude/projects/<project>/<session-id>.jsonl`, `<project>` being the working directory
-with non-alphanumerics replaced by `-`; `-p` sessions are kept out of the picker but
-resumable by ID [verified: code.claude.com/docs/en/sessions]. `--output-format json`
-returns the session ID and cost [verified: headless docs].
+- `setup check --fix` writes `env.PATH` (guard folder first) into the gitignored `.claude/settings.local.json`; the CLI and the extension both read it, no hooks needed [v: contract 4.5]. A relay or smoke child gets the guard first in its own environment. `CLAUDE_ENV_FILE` needs a hook.
+- `AGENT_SIGNATURE` goes in the environment at launch; sub-agents `export` it in every shell command, since shell state doesn't persist.
+- Exit 0 on success (even when a denied call was reported), 1 for an invalid flag [v: smoke]; SIGTERM exits 143 and records nothing for the interrupted turn, so send SIGINT first. A failure inside the run, such as missing auth, is the result on stdout.
+- Output goes where the launcher sends it (`.work/smoke/<harness>/run.log`, `.work/relay/<id>/<seq>.log`). Transcripts are `~/.claude/projects/<project>/<session-id>.jsonl`; `--output-format json` returns the session ID and cost.
 
 ## Project-scope config
 
-- Rules: `AGENTS.md` via `CLAUDE.md` (`@AGENTS.md`); skills `.claude/skills/` [verified: README].
-- Settings: `.claude/settings.json` (committed), `.claude/settings.local.json` (machine-local) [verified].
-- MCP servers: `.mcp.json` at the project root, or
-  `claude mcp add --scope project <name> ...`; the default scope is local and private to you,
-  not the project [verified: code.claude.com/docs/en/mcp]. `${VAR}` and `${VAR:-default}` expand in
-  `command`, `args`, `env`, `url` and `headers`; an unset variable leaves the literal text in
-  place [verified: same page].
-- Interactive sessions ask before using a project server; `claude -p` loads them without asking
-  [verified: same page; [verified: smoke test 2026-11-16]: `.mcp.json` servers loaded and answered with no approval step].
+- Rules: `AGENTS.md` via `CLAUDE.md` (`@AGENTS.md`); skills in `.claude/skills/`; settings in `.claude/settings.json` (committed) and `settings.local.json` (machine-local).
+- MCP servers: `.mcp.json` at the project root (or `claude mcp add --scope project`; the default scope is private to you). `${VAR}` and `${VAR:-default}` expand in `command`, `args`, `env`, `url` and `headers`; an unset variable leaves the literal text. `claude -p` loads project servers without asking [v: smoke].
 
 ## Extras
 
-Enable only in `.mcp.json` of the project. Never `claude mcp add --scope user` without the
-owner's explicit OK. In headless mode MCP tools also need an
-allowlist entry: `mcp__<server>` (the `.mcp.json` server name) let `context7` and `deepwiki` tools run [verified: smoke test 2026-11-16]; without it they are denied.
+Enable only in the project's `.mcp.json`; never `claude mcp add --scope user` without the owner's OK. In headless mode MCP tools need an allowlist entry `mcp__<server>` [v: smoke].
 
-### Context7
-- what: current library docs; 2 tools, `resolve-library-id` and `query-docs` [verified: github.com/upstash/context7].
-- roles: orchestrator (for specs), implementer.
-- install: nothing local; remote server `https://mcp.context7.com/mcp` [verified: same page].
-- verify: the smoke test has the harness call `resolve-library-id` [verified: smoke test 2026-11-16]: answered with no key set (the check only WARNs that `CONTEXT7_API_KEY` is unset). Project entry without the `headers` block works; with the block and the variable unset the literal `${CONTEXT7_API_KEY}` would be sent, so add `headers` only once the key exists.
-- needs: a key is optional but recommended, passed as `Authorization: Bearer <key>` [verified: same page].
-  Use the variable `CONTEXT7_API_KEY` and reference it as `"Authorization": "Bearer ${CONTEXT7_API_KEY}"`
-  in `.mcp.json` [`${VAR}` expansion in headers verified: Claude Code MCP docs; the name `CONTEXT7_API_KEY`
-  is Context7's own name in other clients' docs but is not stated for Claude Code: unverified as an official
-  name, and since we choose the name in our own config, any name works]. The owner puts the key in a
-  user-level environment outside the repo; setup only checks the variable is set, never its value.
-- session-start (orchestrator): "When a spec or research note names a library or API, check the current version's docs with Context7 before writing it down (bt-to-spec, bt-research)."
-- session-start (implementer): "Before calling a library API not already used the same way in this codebase, or when an error suggests the API changed or doesn't exist, look it up in Context7."
-- project-scope: `.mcp.json` entry `{"type": "http", "url": "https://mcp.context7.com/mcp", "headers": {"Authorization": "Bearer ${CONTEXT7_API_KEY}"}}`.
-
-### DeepWiki
-- what: questions about public repositories' docs; 3 tools, no key [unverified; from the design].
-- roles: orchestrator.
-- install: nothing local; remote server `https://mcp.deepwiki.com/mcp` [verified: smoke test 2026-11-16]: connected from the project `.mcp.json` as `{"type": "http", "url": ...}`, no key.
-- verify: the smoke test has the harness call one DeepWiki tool [verified: smoke test 2026-11-16]: a tool answered (the tool name was not recorded; `read_wiki_structure` still unverified).
-- needs: network; public repositories only.
-- session-start: "When researching or comparing an external library or project, ask DeepWiki before reading its source."
-- project-scope: `.mcp.json` entry with `"type": "http"` and that URL.
-
-### Playwright
-- what: browser control through MCP; about 25 tools [unverified].
-- roles: implementer, reviewer, on web or UI projects only.
-- install: `npx @playwright/mcp@latest` [verified: smoke test 2026-11-16]: the server starts. Browsers are a machine-wide binary, inert until a project enables it. On glibc hosts the Playwright-managed browser works as is. On Alpine (musl) the Playwright-managed chromium is a glibc build and cannot execute (`spawn .../chrome ENOENT`); use the system Chromium (`apk add chromium`, owner's call) through `--executable-path /usr/bin/chromium --headless`, plus `--no-sandbox` when running as root [verified: smoke test 2026-11-16, Chromium 156: the Playwright tool call answered].
-- verify: the smoke test has the harness call one Playwright tool; passed on Claude Code with the allowlist entry `mcp__playwright` [verified: smoke test 2026-11-16]. The run log records only the result line, so the exact tool name the harness called is [unverified] there (OpenCode's log names `browser_navigate`).
-- needs: Node and a browser download.
-- session-start: "When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in the verify command, and a manual click-through is never evidence." (Our wording: the design had the rule but no line.)
-- project-scope: `.mcp.json` stdio entry `{"type": "stdio", "command": "npx", "args": ["@playwright/mcp@latest", "--executable-path", "/usr/bin/chromium", "--headless", "--no-sandbox"]}`; drop `--executable-path` on a glibc host with Playwright's own browser, and add `mcp__playwright` to `--allowedTools` [verified: smoke test 2026-11-16].
+- **Context7:** current library docs (`resolve-library-id`, `query-docs`); `{"type": "http", "url": "https://mcp.context7.com/mcp", "headers": {"Authorization": "Bearer ${CONTEXT7_API_KEY}"}}`; orchestrator and implementer. The key is optional; add `headers` only once it exists, or the literal `${CONTEXT7_API_KEY}` is sent. The variable name is our own choice; the owner keeps the key in a user-level environment outside the repo, and setup checks only that it is set. The smoke test calls `resolve-library-id` [v: smoke, no key].
+- **DeepWiki:** public repositories' docs, no key; `{"type": "http", "url": "https://mcp.deepwiki.com/mcp"}`; orchestrator [v: smoke].
+- **Playwright:** browser control, for web or UI projects (implementer, reviewer); `{"type": "stdio", "command": "npx", "args": ["@playwright/mcp@latest", ...]}` [v: smoke]. On Alpine (musl) its own chromium is a glibc build and can't run: add `--executable-path /usr/bin/chromium --headless`, plus `--no-sandbox` as root [v: Chromium 156].
 
 ## Not offered
 

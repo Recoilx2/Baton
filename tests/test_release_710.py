@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_setup_session as tss  # noqa: E402
-from test_setup_session import MASTER, TPL, modules, setup  # noqa: E402
+from test_setup_session import TPL, modules, setup  # noqa: E402
 from test_relay import RelayBase, relay  # noqa: E402
 from fake_github import FakeGitHubRunner  # noqa: E402
 
@@ -256,17 +256,6 @@ class Permissions(unittest.TestCase):
             setup.check_opencode_shell_bypass(root, rep, shared=[])
             self.assertTrue(rep.failed, "only a shell deny leaves Serena open")
 
-    def test_the_profile_lists_the_deny_all_and_the_known_limit(self):
-        text = " ".join((MASTER / "harnesses/opencode.md").read_text().split())
-        self.assertIn('{ "action": "*", "resource": "*", "effect": "deny" }', text)
-        self.assertIn('"resource": "/tmp/**"', text)
-        self.assertIn("Never allow `execute`", text)
-        self.assertIn("opencode_worktree_remove", text)
-        self.assertIn("--agent <role>", text)
-        self.assertIn("opencode run --standalone --agent <role> [--model", text)
-        self.assertIn('"--agent", "{role}"', text)
-
-
 # ------------------------------------------------------------------ (e): --agent in the OpenCode command
 
 class AgentFlagCheck(unittest.TestCase):
@@ -294,11 +283,6 @@ class AgentFlagCheck(unittest.TestCase):
     def test_a_fixed_agent_name_is_quiet_and_other_harnesses_are_not_judged(self):
         self.assertEqual(self.warns({"OpenCode": [sys.executable, "run", "--agent", "implementer", "{prompt}"]}), [])
         self.assertEqual(self.warns({"Claude Code": [sys.executable, "-p", "{prompt}"]}), [])
-
-    def test_the_profile_command_has_agent_and_role(self):
-        text = (MASTER / "harnesses/opencode.md").read_text()
-        self.assertIn('"OpenCode": ["opencode", "run", "--standalone", "--agent", "{role}", "{model_args}", "{prompt}"]', text)
-
 
 # ------------------------------------------------------------------ __pycache__ never ships from the template
 

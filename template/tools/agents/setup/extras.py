@@ -18,8 +18,7 @@ CONTEXT7_ENV = "CONTEXT7_API_KEY"   # the convention; unverified for Claude Code
 
 
 def context7_key_state() -> str:
-    """"set" (this session sees the variable), "login" (a login shell sets it but this session doesn't: restart
-    the session) or "unset". Only whether it is non-empty is tested; the value is never read or printed."""
+    """"set", "login" (a login shell has it but this session doesn't: restart) or "unset"; the value is never read."""
     if os.environ.get(CONTEXT7_ENV):
         return "set"
     bash = shutil.which("bash")
@@ -34,11 +33,8 @@ def context7_key_state() -> str:
     return "unset"
 
 
-# Optional extras. `roles` are the defaults; `lines` pair roles with the owner-approved session-start line
-# (each triggered by a situation, never "always"). `tool` is the one tool the smoke test has the harness call.
-# The method never depends on an extra, and no skill may require one. Machine-level tools (a token filter, a
-# code-navigation server) are not extras: see REMOVED_EXTRAS. The design's table has no line for
-# Playwright; its line below is the agreed rule (browser to explore, tests for proof) phrased as a trigger.
+# Optional extras: default `roles`; `lines` pair roles with the session-start line (a trigger, never "always");
+# `tool` is the one tool the smoke test has the harness call. No skill may require an extra.
 EXTRAS = {
     "Context7": {"roles": ["orchestrator", "implementer"], "mcp": True, "tool": "resolve-library-id",
                  "lines": [(["orchestrator"],
@@ -57,8 +53,7 @@ EXTRAS = {
                               "Playwright test in the verify command, and a manual click-through is never evidence.")]},
 }
 
-# Extras Baton no longer offers, with the version that removed them. A project.json that still lists one gets a
-# warning from `check` and `smoke`; `extras disable <name>` still drops it, `extras enable <name>` refuses.
+# Removed extras: `check` and `smoke` warn when a project still lists one; `extras disable` drops it, `enable` refuses.
 REMOVED_EXTRAS = {"RTK": "7.14", "Serena": "7.14"}
 
 
@@ -80,11 +75,10 @@ def extras_section(chosen: dict) -> str:
 
 
 def write_context7_opencode(root: Path) -> list[str]:
-    """Put the Context7 server and its `context7_*` allow rule into the project's opencode.json, each only if
-    absent. The key is an env reference, added only once the key exists; its value is never read."""
+    """Put the Context7 server and its `context7_*` allow rule into the project's opencode.json, each only if absent."""
     f = root / "opencode.json"
     if (root / "opencode.jsonc").exists() and not f.exists():
-        return ["opencode.jsonc exists: add the Context7 server and the context7_* allow rule by hand (harnesses/opencode.md)"]
+        return ["opencode.jsonc exists: add the Context7 server and the context7_* allow rule by hand"]
     try:
         cfg = json.loads(f.read_text()) if f.is_file() else {}
     except ValueError:
@@ -102,8 +96,7 @@ def write_context7_opencode(root: Path) -> list[str]:
     perms = cfg.get("permissions")
     rule = {"action": "context7_*", "resource": "*", "effect": "allow"}
     if not isinstance(perms, list):
-        done.append("no permissions list yet: add the deny-all list first, then the context7_* allow rule "
-                    "(harnesses/opencode.md, Permission allowlist)")
+        done.append("no permissions list yet: add the deny-all list first, then the context7_* allow rule")
     elif rule not in perms:
         perms.append(rule)
         done.append("context7_* allow rule")
@@ -164,11 +157,8 @@ def check_extras(root: Path, rep: Report):
             rep.ok(f"extra {name} listed in project.md Extras")
     if "Context7" in chosen:
         key = context7_key_state()
-        if key == "set":
-            rep.ok(f"Context7 key: {CONTEXT7_ENV} is set (value not read out)")
-        elif key == "login":
-            rep.warn(f"Context7 key: {CONTEXT7_ENV} is set in a login shell but not in this session (value not read "
-                     "out): restart the session so the harness sees it")
-        else:
-            rep.warn(f"Context7 key: {CONTEXT7_ENV} is not set. The key is optional but recommended; put it in a "
-                     "user-level environment outside the repo (the variable name is unverified: see harnesses/)")
+        say = {"set": (rep.ok, f"Context7 key: {CONTEXT7_ENV} is set (value not read out)"),
+               "login": (rep.warn, f"Context7 key: {CONTEXT7_ENV} is set in a login shell but not in this session: restart the session"),
+               "unset": (rep.warn, f"Context7 key: {CONTEXT7_ENV} is not set. It is optional but recommended; put it in a "
+                                   "user-level environment outside the repo")}[key]
+        say[0](say[1])

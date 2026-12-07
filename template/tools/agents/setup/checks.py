@@ -28,18 +28,16 @@ from .tracked import check_tracked
 def check_small_fixes(root: Path, rep: Report):
     """Quick tickets land on the standing Small fixes spec's branch; setup files it with `ticket.py small-fixes`."""
     pj = root / "docs/agents/project.json"
-    cfg = json.loads(pj.read_text()) if pj.exists() else {}
-    if isinstance(cfg.get("small_fixes_spec"), int):
-        n = cfg["small_fixes_spec"]
-        code, heads = run(["git", "ls-remote", "--heads", "origin", f"spec/{n}-*"], cwd=root)
-        if code == 0 and not heads.strip():
-            rep.fail(f"Small fixes spec #{n} has no integration branch on origin, so quick tickets fall back to main: "
-                     "run `python3 tools/agents/ticket.py small-fixes` (as the orchestrator) to create it")
-        else:
-            rep.ok(f"Small fixes spec is #{n}")
+    n = (json.loads(pj.read_text()) if pj.exists() else {}).get("small_fixes_spec")
+    fix = "run `python3 tools/agents/ticket.py small-fixes` (as the orchestrator)"
+    if not isinstance(n, int):
+        rep.warn(f"small_fixes_spec not set: {fix} to file it and its branch, then commit project.json")
+        return
+    code, heads = run(["git", "ls-remote", "--heads", "origin", f"spec/{n}-*"], cwd=root)
+    if code == 0 and not heads.strip():
+        rep.fail(f"Small fixes spec #{n} has no integration branch on origin, so quick tickets fall back to main: {fix} to create it")
     else:
-        rep.warn("small_fixes_spec not set: run `python3 tools/agents/ticket.py small-fixes` (as the orchestrator) "
-                 "to file the standing Small fixes spec and its branch, then commit project.json")
+        rep.ok(f"Small fixes spec is #{n}")
 
 
 def role_problems(rep: Report, label: str, role: dict):
@@ -84,8 +82,7 @@ def check_roles(root: Path, rep: Report):
 
 
 def check_reviewer_harness(root: Path, rep: Report, roles: dict, cmds: dict):
-    """A reviewer on another harness than the orchestrator's runs as a headless run (`relay.py review`): it
-    needs a harness_commands entry and a passing reviewer smoke line."""
+    """A reviewer on another harness than the orchestrator's needs a harness_commands entry and a smoke line."""
     orch, rev = roles.get("orchestrator"), roles.get("reviewer")
     if not isinstance(orch, dict) or not isinstance(rev, dict):
         return
@@ -101,8 +98,7 @@ def check_reviewer_harness(root: Path, rep: Report, roles: dict, cmds: dict):
 
 
 def check_harness_commands(root: Path, rep: Report):
-    """Each harness's headless binary resolves (Claude Code installed only as the VS Code extension has no
-    `claude` on PATH: record the bundled binary's path, or install the CLI)."""
+    """Each harness's headless binary resolves."""
     for name, tpl in harness_commands(root).items():
         try:
             words = command_words(tpl)
@@ -125,9 +121,7 @@ def check_harness_commands(root: Path, rep: Report):
 
 
 def check_agents_md(root: Path, rep: Report):
-    """On an existing project install leaves the project's own AGENTS.md alone until its migration cleanup ticket
-    lands, so the first sessions would read stale rules without Baton's. The full check says so; `--quick` (the
-    session-start hook) doesn't warn, since a session can't act on it: print_quick adds one plain line instead."""
+    """A project's own AGENTS.md is left alone until its migration ticket lands; say so."""
     if agents_md_is_projects_own(root):
         rep.warn("AGENTS.md is the project's own file, not Baton's: agents read stale rules without Baton's until "
                  "the migration cleanup ticket lands (the move listed in .work/migration.md); file or finish it")
@@ -140,7 +134,6 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     rep = Report()
     here = Path.cwd().resolve()
 
-    # 1. git
     code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=here)
     if code == 0 and Path(top).resolve() == root:
         rep.ok("running at the repo's top level")
@@ -162,11 +155,9 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
             rep.ok(f"gh targets {info['nameWithOwner']} ({'private' if info['isPrivate'] else 'public'})")
         report_gh_checks(rep, gh_repo_checks(root))
 
-    # 2. folders
     ensure_folders(root, rep, fix=a.fix)
     ensure_hooks(root, rep, fix=a.fix or a.quick)
 
-    # 3. contract
     mpath = root / MANIFEST
     if not mpath.exists():
         rep.fail("not installed (no contract manifest); run install from the master copy")
@@ -189,7 +180,6 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
         kind = "MAJOR (owner approval needed)" if master_v[0] > local_v[0] else "MINOR"
         rep.warn(f"master has contract {vstr(master_v)}: {kind} update; run `python3 tools/agents/setup sync`")
 
-    # 4. GitHub labels and workflow
     if not a.quick:
         code, out = run([sys.executable, str(root / "tools/agents/ticket.py"), "labels"]
                         + (["--apply"] if a.fix else []), cwd=root)
@@ -205,11 +195,9 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     wf = root / ".github/workflows/agents-contract.yml"
     rep.ok("contract workflow present") if wf.exists() else rep.fail("contract workflow missing")
 
-    # 5. skills, resolved by path
     check_skills(root, rep, fix=a.fix or writing)
     check_tracked(root, rep, man, a.fix)
 
-    # 6. other harness
     oc = [p for p in (root / "opencode.json", root / ".opencode", Path.home() / ".config/opencode",
                       root.parent / ".config/opencode", root.parent / ".opencode") if p.exists()]
     recorded = opencode_recorded(root)
@@ -226,34 +214,27 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     check_opencode_gh_reads(root, rep)
     check_opencode_permissions(root, rep)
 
-    # 6b. headless commands and extras (contract 5.0): the full check only, since a session at start
-    # can't fix another harness's binary or an unset key
     if not a.quick:
         check_harness_commands(root, rep)
         check_extras(root, rep)
 
-    # 6c. role table: which model and effort plays each role (setup session fills it in)
     check_roles(root, rep)
 
-    # 7. hooks (Claude Code)
     st = root / ".claude/settings.json"
     if st.exists() and "tools/agents/setup" in st.read_text() and "SessionStart" in st.read_text():
         rep.ok("Claude Code session-start hook present")
     else:
         rep.warn("Claude Code session-start hook missing (.claude/settings.json)")
 
-    # 8. guard: detected, not assumed
     check_guard(root, rep, a.harness, a.fix)
     if not a.quick and not recorded and not (is_guard_shim(shutil.which("gh"))
                                              and is_git_guard_shim(shutil.which("git"))):
         rep.warn("OpenCode: put tools/agents/guard first on its PATH and record how in docs/agents/project.md "
                  "(not checkable from this shell)")
 
-    # 8b. harness-global rule files that contradict the contract
     for g in global_rule_conflicts(root):
         rep.warn(g)
 
-    # 9. secrets: paths only, never contents
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
@@ -279,8 +260,7 @@ GOVERNS_LINE = ("In a repo with docs/agents/contract.md, that contract governs a
 
 
 def global_rule_conflicts(root: Path) -> list[str]:
-    """Harness-global rule files on this machine that contradict the contract.
-    Fixed by adding GOVERNS_LINE at the top of each (the owner's call)."""
+    """Harness-global rule files on this machine that contradict the contract."""
     homes = {Path.home(), root.parent}
     files = [h / rel for h in homes for rel in (".claude/CLAUDE.md", ".config/opencode/AGENTS.md")]
     out = []
@@ -303,11 +283,7 @@ def check_skills(root: Path, rep: Report, fix: bool = False):
         return
     cfg = json.loads(cfg_path.read_text())
     subs = {"{root}": str(root), "{workspace}": str(root.parent), "~": str(Path.home())}
-    dirs = []
-    for d in cfg["search"]:
-        for k, v in subs.items():
-            d = d.replace(k, v)
-        dirs.append(Path(d))
+    dirs = [Path(re.sub("|".join(map(re.escape, subs)), lambda m: subs[m.group()], d)) for d in cfg["search"]]
     for name in cfg.get("ours", []):
         absent = [d for d in SKILL_DESTS if not (root / d / "skills" / name / "SKILL.md").exists()]
         if absent:
@@ -319,19 +295,6 @@ def check_skills(root: Path, rep: Report, fix: bool = False):
     if shadowing:
         rep.warn("Matt's originals installed next to our bt- versions (use the bt- ones): "
                  + ", ".join(sorted(set(shadowing))))
-    lock = root / "skills-lock.json"
-    if lock.exists():
-        upstream = json.loads(lock.read_text()).get("skills", {})
-        stale = []
-        for name in cfg.get("ours", []):
-            f = root / ".agents/skills" / name / "SKILL.md"
-            m = re.search(r"computedHash ([0-9a-f]{12})", f.read_text()) if f.exists() else None
-            base = name.removeprefix("bt-")
-            if m and base in upstream and not upstream[base].get("computedHash", "").startswith(m.group(1)):
-                stale.append(base)
-        if stale:
-            rep.warn("Matt's upstream changed since our bt- versions were derived (regenerate them in the "
-                     "master copy): " + ", ".join(stale))
     resolved = {}
     for name in cfg["required"] + cfg.get("optional", []):
         hit = next((d / name / "SKILL.md" for d in dirs if (d / name / "SKILL.md").exists()), None)

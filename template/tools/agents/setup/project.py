@@ -53,8 +53,7 @@ def migrate_project_json(root: Path, master: Path) -> list[str]:
 
 
 def correct_main_branch(root: Path) -> list[str]:
-    """A 7.6 project carries the template's `main_branch: "main"` whatever its repo uses: take origin's default branch
-    when it is something else (an unreadable origin changes nothing)."""
+    """An old project carries the template's main_branch "main" whatever its repo uses: take origin's default."""
     pj = root / "docs/agents/project.json"
     if not pj.exists():
         return []

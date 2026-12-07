@@ -21,7 +21,7 @@ questions that are yours.
   Pushes over SSH don't need it; with another credential helper, that token
   needs the same workflow permission.
 - `git push` to `origin` works from this machine.
-- Python 3 (standard library only), runnable as `python3`. Setup installs it if
+- Python 3.9 or newer (standard library only), runnable as `python3`. Setup installs it if
   it's missing, after asking.
 - If your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) can read it.
 

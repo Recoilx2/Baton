@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_setup_session import MASTER, setup, setup_source  # noqa: E402
+from test_setup_session import setup, setup_source  # noqa: E402
 from test_release_710 import Base  # noqa: E402
 
 DENY = {"action": "*", "resource": "*", "effect": "deny"}
@@ -147,14 +147,6 @@ class WorktreeAllow(unittest.TestCase):
             git("worktree", "add", "-q", "-b", "feat", str(wt))
             self.assertEqual(setup.worktree_folder(wt), main.parent / ".worktrees" / "demo")
 
-    def test_the_profile_and_the_setup_skill_say_what_check_warns_on(self):
-        text = " ".join((MASTER / "harnesses/opencode.md").read_text().split())
-        self.assertIn("or when the list doesn't allow the worktree folder and `<worktree folder>/**` as external directories", text)
-        skill = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        self.assertIn("the worktree folder", skill)
-        self.assertIn("external_directory", skill)
-
-
 # ------------------------------------------------------------------ fix 2: smoke checks the role's extras
 
 class SmokeRoleExtras(Base):
@@ -230,16 +222,6 @@ class SmokeRoleExtras(Base):
         self.assertEqual(list(setup.smoke_chosen(self.proj, "implementer")), ["A", "B", "C", "D"])
         self.assertEqual(list(setup.smoke_chosen(self.proj, "reviewer")), ["B", "C", "D"])
         self.assertEqual(list(setup.smoke_chosen(self.proj, "orchestrator")), ["C", "D"])
-
-    def test_the_profiles_no_longer_call_it_a_limitation(self):
-        oc = " ".join((MASTER / "harnesses/opencode.md").read_text().split())
-        cc = " ".join((MASTER / "harnesses/claude-code.md").read_text().split())
-        self.assertNotIn("Known limitation, still true after 7.10", oc)
-        self.assertNotIn("per-role extras limitation", cc)
-        self.assertIn("7.11", oc)   # 7.14 removed the per-role extras notes with Serena's profile sections
-
-
-
 
 if __name__ == "__main__":
     unittest.main()

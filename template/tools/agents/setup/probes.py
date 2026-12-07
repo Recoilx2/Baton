@@ -26,9 +26,7 @@ def _gh_json(root: Path, args: list[str]):
 
 
 def gh_repo_checks(root: Path) -> dict[str, tuple[str, str]]:
-    """Name -> (status, detail), status "ok", "fail" or "skip". Reads only: viewerPermission is WRITE,
-    MAINTAIN or ADMIN; issues enabled; labels can be created (the API's `permissions.push`, not an actual
-    create); `git push --dry-run` works."""
+    """Name -> (status, detail), status "ok", "fail" or "skip"."""
     out: dict[str, tuple[str, str]] = {}
     info, raw = _gh_json(root, ["gh", "repo", "view", "--json", "nameWithOwner,viewerPermission,hasIssuesEnabled"])
     if not isinstance(info, dict):
@@ -74,8 +72,7 @@ PROBE_NAMES = ["guard_on_path", "gh_read", "guarded_write_refused", "signature_s
 
 
 def probe_results(root: Path, expect_sig: str = "") -> dict[str, tuple[str, str]]:
-    """Run inside a harness's shell by `check --probe`: everything the smoke test needs from there. Writes
-    nothing to GitHub: each guarded write is only tried when its tool is the guard, which refuses it first."""
+    """Run inside a harness's shell by `check --probe`: everything the smoke test needs from there."""
     out: dict[str, tuple[str, str]] = {}
     which = shutil.which("gh")
     guard = is_guard_shim(which)
