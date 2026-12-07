@@ -252,7 +252,7 @@ def cmd_paid_run(ctx, a):
     issue = ctx.issue(a.number)
     if ticket_type(issue["body"]) != "decision":
         raise ContractError(f"#{a.number} isn't a decision ticket: ask for the paid run with one "
-                            "(templates/report.md, paid-run request), and run it once the owner approves there")
+                            "(a decision ticket whose Decision is the paid run: its command and cost), and run it once the owner approves there")
     if keyword_comments(issue["comments"], KW_PAID_RUN):
         raise ContractError(f"#{a.number}'s approval was already used: one paid run per approval. "
                             "Ask the owner again on a new decision ticket")
@@ -287,7 +287,7 @@ def cmd_paid_run(ctx, a):
     ctx.comment("issue", a.number, KW_PAID_RUN,
                 f"Ran: `{switch}=1 {' '.join(command)}`\nExit: {code}\nLog: {log.relative_to(ctx.root)}\n"
                 f"{approval}\n\nLast lines:\n```\n{tail}\n```\n\nCost and result: report them from the log "
-                "(steps/paid-run.md). This approval is now used.")
+                "(`ticket.py note` them on this ticket). This approval is now used.")
     print(f"paid run on #{a.number}: exit {code}; log {log}")
     return 0 if code == 0 else 1
 

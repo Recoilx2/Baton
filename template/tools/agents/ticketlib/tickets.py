@@ -16,6 +16,7 @@ from .model import (
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
+from .planning import require_spec_approved
 
 
 def current_branch() -> str | None:
@@ -138,27 +139,43 @@ def blocked_mismatch(ctx, issue: dict) -> list[str]:
     return out
 
 
-def cmd_check(ctx, a):
-    issue = ctx.issue(a.number)
+def check_problems(ctx, issue: dict) -> list[str]:
+    """What stops a ticket from being made ready: its template, its blocking edges, its labels."""
     names = label_names(issue["labels"])
     # No status yet is normal for a new ticket: it waits for --promote.
     problems = label_problems(names, ctx.labels, issue["state"], require_status=False)
     exempt = ("needs-triage" in names and not is_held(names, issue["comments"])) or is_wayfinder(names)
     if not exempt:
         problems = lint_ticket(issue["body"], ctx.project.get("ticket_limits")) + blocked_mismatch(ctx, issue) + problems
-    report(problems, f"#{a.number}")
-    if problems or not a.promote:
-        return 1 if problems else 0
+    return problems
+
+
+def promote_issue(ctx, issue: dict):
+    """Give a checked ticket its first status. A ticket under a spec waits for the owner's approval of that spec."""
     ctx.need_role("orchestrator", "promote a ticket to ready-for-agent")
     if ticket_type(issue["body"]) == "spec":
         raise ContractError("A spec is never promoted; it carries 'spec' only")
     if ctx.status(issue):
-        raise ContractError(f"#{a.number} already has status '{ctx.status(issue)}'")
+        raise ContractError(f"#{issue['number']} already has status '{ctx.status(issue)}'")
+    parent = parent_of(issue["body"])
+    if parent and ticket_type(issue["body"]) != "decision":
+        under = ctx.issue(parent)
+        if "spec" in label_names(under["labels"]):
+            require_spec_approved(ctx, under, "making its tickets ready")
     if ticket_type(issue["body"]) == "decision":
         # Agents never claim a decision; it waits on the owner.
         ctx.transition(issue, "needs-info", "Ready", "Matches its template; waiting on the owner's decision.")
     else:
         ctx.transition(issue, "ready-for-agent", "Ready", "Matches its template; startable once no open blockers.")
+
+
+def cmd_check(ctx, a):
+    issue = ctx.issue(a.number)
+    problems = check_problems(ctx, issue)
+    report(problems, f"#{a.number}")
+    if problems or not a.promote:
+        return 1 if problems else 0
+    promote_issue(ctx, issue)
     return 0
 
 

@@ -143,6 +143,8 @@ class Sim(unittest.TestCase):
         ctx.root, ctx.sig = root or self.tmp / "workspace" / "demo", sig
         ctx.r = self.make_runner(ctx.root) if getattr(self, "make_runner", None) else FakeGitHubRunner(self.g)
         ctx.labels, ctx.project = LABELS, project or self.project
+        if a.cmd == "next" and a.role != "owner" and not getattr(self, "fresh_session", False):
+            ticket.stamp_session(ctx.root, ticket.session_identity(ctx, a.role))     # not the first `next` of a session
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text(json.dumps(ctx.project))
@@ -179,9 +181,26 @@ class Sim(unittest.TestCase):
         """The session-start duty: housekeeping done and recorded on the spec."""
         self.cc("note", str(n), "--keyword", "Housekeeping", "--file", self.file("Housekeeping done."))
 
+    def approve_spec(self, n: int = 1):
+        """The owner's go-ahead on the spec, recorded as ticket.py requires before any breakdown or batch."""
+        self.cc("approve-spec", str(n), "--owner", "Yes, build it")
+
+    def approve_breakdown(self, n: int = 1):
+        """A fresh reviewer approved the spec's open tickets."""
+        self.cc("breakdown", str(n), "approve", "--file", self.file("approve: scope, order and size are right"))
+
+    def batch_start(self, tickets: str, spec: str = "1"):
+        """`batch start`, after the breakdown verdict it requires (recorded here unless one already covers the tickets)."""
+        n = int(spec)
+        state, _, last = ticket.breakdown_state(self.g.issue_view(n)["comments"])
+        if state != "approve" or {int(t) for t in tickets.split(",")} - ticket.tickets_of(last):
+            self.approve_breakdown(n)
+        self.cc("batch", "start", "--tickets", tickets, "--spec", spec)
+
     def plan(self):
         """Orchestrator: spec with its integration branch, two slices (#3 blocked by #2), promoted."""
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
         self.cc("integration", "--spec", "1")
         self.assertIn(SPEC_BRANCH, self.g.branches)
         self.cc("new", "--title", "Cut chapters", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
@@ -323,7 +342,7 @@ class MainLoop(Sim):
         self.plan()
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
             self.oc("batch", "start", "--tickets", "2,3", "--spec", "1")
-        self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.batch_start("2,3")
         target = self.last_output.strip()
         self.assertTrue(target.startswith("batch/1-") and target in self.g.branches)
         pr = self.claim_and_pr(2)
@@ -936,7 +955,7 @@ class AuditFindingsFixed(Sim):
 
     def test_batch_merge_brings_the_base_in_itself(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         target = [b for b in self.g.branches if b.startswith("batch/")][0]
         pr = self.claim_and_pr(2)
         self.g.commit(target)                                     # a sibling landed first
@@ -1122,7 +1141,7 @@ class AuditFindingsFixed(Sim):
 
     def test_merge_refuses_to_close_a_spec(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         base = self.last_output.strip()
         self.claim_and_pr(2)
         self.g.commit(SPEC_BRANCH)
@@ -1406,7 +1425,7 @@ class RulesHold(Sim):
 
     def test_batch_merge_needs_a_verify_receipt_not_a_green_probes_line(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         target = self.last_output.strip()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = target
@@ -1431,15 +1450,17 @@ class RulesHold(Sim):
 
     def test_batch_start_refuses_unblocked_tickets_that_share_a_touch(self):
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
         self.cc("integration", "--spec", "1")
         self.touching("One", "- `planner`\n- Shared Config")
         self.touching("Two", "shared config, cache")
         with self.assertRaisesRegex(ticket.ContractError, "#2 and #3 .*shared config.*blocking edge"):
-            self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+            self.batch_start("2,3")
         self.assertFalse([b for b in self.g.branches if b.startswith("batch/")])
 
     def test_batch_start_allows_blocked_or_disjoint_touches_and_reports_the_cap(self):
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
         self.cc("integration", "--spec", "1")
         self.touching("One", "planner")
         self.touching("Two", "planner", blocked="2")       # blocked: serial, so fine
@@ -1447,16 +1468,16 @@ class RulesHold(Sim):
         self.touching("Four", "planner", blocked="3")      # blocked by #3 which is blocked by #2: transitive
         for n in (2, 3, 4, 5):
             self.cc("check", str(n), "--promote")
-        self.cc("batch", "start", "--tickets", "2,3,4,5", "--spec", "1")
+        self.batch_start("2,3,4,5")
         self.assertTrue(self.last_output.strip().startswith("batch/1-"))
 
     def test_tickets_without_touches_are_not_checked(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
 
     def test_stale_skips_tickets_in_a_batch(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         self.oc("claim", "2")
         self.g.tick(25 * 60)
         self.cc("stale", "--release")
@@ -1577,7 +1598,7 @@ class NextLoops(Sim):
         return self.last_output.strip(), err.getvalue()
 
     def start_batch(self, tickets="2,3"):
-        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+        self.batch_start(tickets)
         return self.last_output.strip()
 
     def test_batch_report_prompts_batch_end_once(self):
@@ -1587,7 +1608,8 @@ class NextLoops(Sim):
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed #2; #3 stuck."))
         job = self.next_for(SIG_CC, "orchestrator")
         self.assertEqual(job, 'End batch on spec #1: `ticket.py batch end --tickets 2,3 --spec 1 '
-                              '--probes "<command> green N/N"`, then steps/batch.md (Orchestrator, at the end).')
+                              '--probes "<command> green N/N"`, then review the batch PR it opens (bt-code-review in a fresh '
+                              'sub-agent) and `ticket.py merge` it.')
         self.oc("claim", "2")                           # #2 is claimed and #3 blocked: the implementer has no job
         self.assertEqual(self.next_for("implementer#2 · Claude Code · Sonnet 5.5", "implementer"), "")
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
@@ -1944,7 +1966,7 @@ class Duties(Sim):
         return self.last_output.strip()
 
     def start_batch(self, tickets="2,3"):
-        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+        self.batch_start(tickets)
 
     def test_housekeeping_due_after_a_batch_end_until_the_note(self):
         self.plan()                                     # posts the session-start Housekeeping note
@@ -1952,18 +1974,18 @@ class Duties(Sim):
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
         self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
-                         "Housekeeping due: docs/agents/steps/housekeeping.md, then "
-                         "ticket.py note 1 --keyword Housekeeping")
+                         "Housekeeping due: run `ticket.py housekeep` (it records the Housekeeping note on spec #1 itself).")
         self.housekeep()
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
 
     def test_housekeeping_due_with_no_note_and_targets_small_fixes_spec(self):
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
-        self.assertIn("ticket.py note 1 --keyword Housekeeping", self.next_for(SIG_CC, "orchestrator"))
+        self.assertIn("Housekeeping due: run `ticket.py housekeep`", self.next_for(SIG_CC, "orchestrator"))
+        self.assertIn("on spec #1", self.next_for(SIG_CC, "orchestrator"))
         self.cc("new", "--title", "Another spec", "--file", self.file(SPEC))
         project = dict(PROJECT, small_fixes_spec=2)
         self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
-        self.assertIn("ticket.py note 2 --keyword Housekeeping", self.next_with(project))
+        self.assertIn("on spec #2", self.next_with(project))
         self.cc("note", "2", "--keyword", "Housekeeping", "--file", self.file("done"))
         self.assertNotIn("Housekeeping due", self.next_with(project))
 
@@ -1988,8 +2010,8 @@ class Duties(Sim):
         pr2 = self.claim_and_pr(3)
         self.approve(pr2)
         self.cc("merge", str(pr2))
-        self.assertIn("Checkpoint due: post your Report (docs/agents/templates/report.md) "
-                      "and keep working", self.next_with(project))
+        self.assertIn("Checkpoint due: post your Report on the open spec (`ticket.py report` has the facts; "
+                      "`ticket.py note <spec> --keyword Report --file <report>`) and keep working", self.next_with(project))
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
         self.assertNotIn("Checkpoint due", self.next_with(project))
 
@@ -2143,6 +2165,7 @@ class SpecCloses(Sim):
     def test_checkpoint_counts_a_report_on_a_spec_closed_since(self):
         project = dict(PROJECT, checkpoint_after_jobs=2)
         self.ship()
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: no candidates"))   # merge posted Shipped
         self.cc("new", "--title", "Next spec", "--file", self.file(SPEC))
         n = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
         self.housekeep(n)
@@ -2435,7 +2458,7 @@ class RealRunFindings(Sim):
 
     def test_P1_batch_merge_recovers_for_the_batch_implementer(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         pr = self.claim_and_pr(2)
         self.half_land(pr)
         self.oc("merge", str(pr), "--batch")
@@ -2523,16 +2546,17 @@ class RealRunFindings(Sim):
 
     def test_P3_block_updates_the_body_so_the_touches_check_passes(self):
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
         self.cc("integration", "--spec", "1")
         self.touching("One", "planner")
         self.touching("Two", "planner")
         for n in (2, 3):
             self.cc("check", str(n), "--promote")
         with self.assertRaisesRegex(ticket.ContractError, "blocking edge"):
-            self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+            self.batch_start("2,3")
         self.cc("block", "3", "--by", "2")
         self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
-        self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.batch_start("2,3")
         self.cc("block", "3", "--by", "2")                   # again: body unchanged
         self.assertEqual(self.g.items[3]["body"].count("#2"), 1)
 
@@ -2571,7 +2595,7 @@ class RealRunFindings(Sim):
         self.plan()
         self.cc("new", "--title", "Trim titles", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
         self.cc("check", "4", "--promote")
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         target = self.last_output.strip()
         prs = {}
         for sig, n in ((self.I1, 2), (self.I2, 4)):
@@ -2864,7 +2888,7 @@ class ReviewFixes(Sim):
 
     def test_spec_head_merges_into_a_non_main_base(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         base = self.last_output.strip()
         self.claim_and_pr(2)                              # #2 is in needs-review, cut from the batch branch
         self.g.commit(SPEC_BRANCH)                        # a full-length head sha for the approval
@@ -2908,6 +2932,7 @@ class VerifyReceiptsAndCounters(Sim):
 
     def three_unblocked(self):
         self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
         self.cc("integration", "--spec", "1")
         for title in ("One", "Two", "Three"):
             self.cc("new", "--title", title, "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
@@ -2971,10 +2996,10 @@ class VerifyReceiptsAndCounters(Sim):
             self.assertEqual(ticket.identity_of(ticket.parse_signature(last["body"])), ticket.identity_of(SIG_OC))
             self.assertEqual(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")[-1], last)
         self.assertEqual(self.last_output.strip(),
-                         "Three fixes have failed since the last ladder: climb the failure ladder "
-                         "(docs/agents/steps/failure-ladder.md).")
+                         "Three fixes have failed since the last ladder: stop guessing and run bt-diagnosing-bugs "
+                         "in a fresh sub-agent (it names the ladder's steps).")
         with self.assertRaisesRegex(ticket.ContractError,
-                                    "Three fixes have failed since the last ladder: climb the failure ladder"):
+                                    "Three fixes have failed since the last ladder: stop guessing and run bt-diagnosing-bugs"):
             self.oc("tried", "2", "--file", self.file("one too many"))
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Tried")), 3)
 
@@ -3011,7 +3036,7 @@ class VerifyReceiptsAndCounters(Sim):
 
     def test_claim_refuses_at_the_batches_parallel_cap(self):
         self.three_unblocked()
-        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.batch_start("2,3,4")
         project = dict(PROJECT, max_parallel_implementers=2)
         self.run_as(self.I1, "claim", "2", project=project)
         self.run_as(self.I2, "claim", "3", project=project)
@@ -3023,7 +3048,7 @@ class VerifyReceiptsAndCounters(Sim):
 
     def test_batch_next_names_the_free_frontier_and_writes_nothing(self):
         self.three_unblocked()
-        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.batch_start("2,3,4")
         self.oc("claim", "2")
         before = len(self.g.items[2]["comments"])
         self.oc("batch", "next", "1")
@@ -3036,7 +3061,7 @@ class VerifyReceiptsAndCounters(Sim):
 
     def test_batch_end_computes_the_landed_count_into_its_note(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         pr = self.claim_and_pr(2)
         self.oc("merge", str(pr), "--batch")
         self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 99/99")
@@ -3075,7 +3100,7 @@ class VerifyReceiptsAndCounters(Sim):
 
     def test_batch_next_excludes_tickets_already_handed_off_or_landed(self):
         self.three_unblocked()
-        self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
+        self.batch_start("2,3,4")
         self.claim_and_pr(3)                                # a done handoff leaves #3 needs-review
         self.assertEqual(self.status(3), ["needs-review"])
         self.g.items[4]["labels"].discard("ready-for-agent")
@@ -3087,7 +3112,7 @@ class VerifyReceiptsAndCounters(Sim):
 
     def test_interactive_implementer_is_offered_a_batch_merge_after_a_done_handoff(self):
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         target = self.last_output.strip()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = target
@@ -3364,7 +3389,7 @@ class DecisionDoorsAndReports(Sim):
     def test_the_owner_approves_a_batch_ticket_pr_that_gets_no_review(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         target = self.last_output.strip()
         pr = self.claim_and_pr(2)                        # the done handoff names the head
         self.g.items[pr]["files"] = ["src/engine.py"]
@@ -3379,7 +3404,7 @@ class DecisionDoorsAndReports(Sim):
     def test_an_owner_comment_after_the_batch_handoff_counts(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         pr = self.claim_and_pr(2, handoff_now=False)
         self.g.items[pr]["files"] = ["src/engine.py"]
         self.g.raw_comment(pr, "Approved")               # before the handoff names the head
@@ -3569,7 +3594,7 @@ class DecisionDoorsAndReports(Sim):
     def test_owner_review_path_applies_in_a_batch(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         self.plan()
-        self.cc("batch", "start", "--tickets", "2", "--spec", "1")
+        self.batch_start("2")
         target = self.last_output.strip()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = target
