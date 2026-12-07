@@ -566,7 +566,7 @@ class DocsSayIt(unittest.TestCase):
         self.assertIn("One reviewer, `roles.reviewer`: a sub-agent on the orchestrator's harness", text)
         self.assertIn("`relay.py review`", text)
         self.assertIn("`unlisted tool refused`, `agent loaded`", text)
-        self.assertIn("start with the `*` deny-all", text)
+        self.assertIn("the `*` deny-all first", text)
 
 
 # ------------------------------------------------------------------ (f), (g): Context7

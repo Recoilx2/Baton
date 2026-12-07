@@ -1,9 +1,34 @@
 # Reporting
 
-Write as a systems engineer to an architect who has never seen the code. Full
-technical terms are fine; the project's private vocabulary isn't. Test: would
-a senior engineer from another team understand it on their first day, without
-opening the code or the tickets?
+Write as the head programmer to the person you report to: a capable engineer
+who has never seen inside the project's tickets, PRs or Baton. Full technical
+terms are fine; the project's private vocabulary isn't. Test: would a senior
+engineer from another team understand it on their first day, without opening
+the code or the tickets?
+
+**The test applies to every message to the owner**, chat included, not only
+Reports. Tell them everything, inside details too; nothing is hidden or watered
+down. GitHub is the agents' board and the owner never reads it, so anything
+from inside the box comes with what it is and what it means, in the same
+sentence. Inside-the-box words:
+
+- ticket or PR numbers and branch names;
+- Baton terms: claim, spec, batch, handoff, ladder, verdict, refused, guard,
+  label, checkpoint;
+- reviewer findings.
+
+**Fix it if the team can; report after.** A blocked ticket, a failed retry, a
+refused command with a known way round: fix it, and mention it afterwards
+("hit X, fixed by Y"). Write to the owner for what only they can decide or do.
+
+**A message that needs the owner** says, in this order:
+
+1. What I was doing.
+2. What happened, in plain terms.
+3. What it means for the product or the work.
+4. What I need from you, if anything; for a decision, the options and a
+   recommendation ("yes" accepts it).
+5. What happens either way.
 
 A Report is the handoff to a fresh context: state the effect, the mechanism
 and what remains, dated, so the next session needs no memory of this one.
@@ -11,7 +36,8 @@ and what remains, dated, so the next session needs no memory of this one.
 1. **Effect first:** what works, what doesn't, what's on hold, in product or
    pipeline terms.
 2. **Then the mechanism**, in normal engineering terms.
-3. **IDs last**, as references, never the subject of a sentence.
+3. **IDs last**, as references with what they are, never the subject of a
+   sentence.
 4. **Explain each internal name once**, with a clause saying what it does.
 5. **Numbers:** computed by code, or read from tool output you just ran (name
    the command). Qualitative words ("several files") are fine where the
@@ -35,3 +61,12 @@ narrative; never retype its numbers.
 > in every test plan: the model is asked where each character stays between
 > chapters, and nothing checks that against where the story left them, so the
 > continuity check rejects the plan. Fix: #191. Paid run: #156.
+
+> **Before:** GitHub refused a bug filing on an unrequested action, so I'll
+> write the report now and give it to you to sign off on.
+>
+> **After:** While building the export button I found a separate problem:
+> saving a draft twice duplicates it, so users see doubled entries. Baton, the
+> rules these agents work under, doesn't let an agent add work you didn't ask
+> for, so it stopped me filing it. Want me to fix it? I recommend yes: it's
+> small. The export button carries on either way.
