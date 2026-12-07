@@ -6,7 +6,7 @@
   compare <before.json> <after.json>                      print two results side by side
 
 The orchestrator's headless command comes from the repo under test: its roles.orchestrator
-picks a harness in harness_commands, and setup.py's build_command fills {model_args} and
+picks a harness in harness_commands, and tools/agents/setup's build_command fills {model_args} and
 {prompt}. The gh guard goes first on PATH and BATON_GH_LOG points at a fresh log, which
 the relay inherits; every gh call, from the agent or from ticket.py, lands in that log.
 Nothing here is part of the template; nothing reaches GitHub in the unit tests.
@@ -39,11 +39,11 @@ def project_config(repo: Path) -> dict:
     return json.loads((repo / "docs/agents/project.json").read_text())
 
 
-def load_setup(repo: Path):
+def load_harness(repo: Path):
     """Import build_command from the repo under test, so the pilot fills a command exactly
-    as setup.py's smoke test and the relay do."""
-    path = repo / "tools/agents/setup.py"
-    loader = importlib.machinery.SourceFileLoader("baton_pilot_setup", str(path))
+    as the smoke test and the relay do (tools/agents/harness.py)."""
+    path = repo / "tools/agents/harness.py"
+    loader = importlib.machinery.SourceFileLoader("baton_pilot_harness", str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
@@ -51,7 +51,7 @@ def load_setup(repo: Path):
 
 
 def orchestrator_command(repo: Path, prompt: str, prompt_file: str = "") -> list[str]:
-    """The orchestrator's headless argv: {model_args} and {prompt} filled by setup.py."""
+    """The orchestrator's headless argv: {model_args} and {prompt} filled by tools/agents/harness.py."""
     cfg = project_config(repo)
     role = (cfg.get("roles") or {}).get("orchestrator") or {}
     harness = role.get("harness")
@@ -61,7 +61,7 @@ def orchestrator_command(repo: Path, prompt: str, prompt_file: str = "") -> list
     model_args = role.get("model_args") or []
     if isinstance(model_args, str):                    # the old string form is shell words
         model_args = shlex.split(model_args)
-    return load_setup(repo).build_command(template, prompt, prompt_file, model_args)
+    return load_harness(repo).build_command(template, prompt, prompt_file, model_args)
 
 
 def parse_duration(text) -> float:

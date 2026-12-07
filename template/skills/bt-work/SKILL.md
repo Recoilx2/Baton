@@ -11,7 +11,7 @@ the `bt-` skills it names. No outside skills: Baton owns all of them.
 
 ## Session start
 
-1. **Both roles:** run `python3 tools/agents/setup.py check --quick` (hooks may
+1. **Both roles:** run `python3 tools/agents/setup check --quick` (hooks may
    not run it). Act on every WARN or FAIL; "gh guard not seen" says exactly how
    to put the guard on PATH. Its `[agents] Roles:` line names your model and
    effort: state your role, model and effort to the owner, and sign as the role

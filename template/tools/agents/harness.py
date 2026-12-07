@@ -1,0 +1,135 @@
+"""harness.py: what the relay, job, watch and ticket code read about harnesses at runtime.
+
+Headless command templates (`harness_commands` in docs/agents/project.json), the role table,
+the Extras section of project.md, the Smoke test results lines and the git common dir. The
+one-time setup program (tools/agents/setup/) imports from here too; nothing here imports it.
+Standard library only.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
+
+
+def common_dir(root: Path) -> Path:
+    """The git common dir, shared by every worktree; <root>/.work when root isn't in a git repo."""
+    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       cwd=root, text=True, capture_output=True)
+    return Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else root / ".work"
+
+
+def project_section(root: Path, key: str) -> dict:
+    """project.json's `key` when it is an object, else {}: a missing or broken file is no section."""
+    try:
+        got = json.loads((root / "docs/agents/project.json").read_text()).get(key) or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def roles_config(root: Path) -> dict:
+    return project_section(root, "roles")
+
+
+def harness_commands(root: Path) -> dict:
+    return project_section(root, "harness_commands")
+
+
+def chosen_extras(root: Path) -> dict:
+    return project_section(root, "extras")
+
+
+def newest_match(pattern: str) -> str:
+    """A binary path with a glob (`~/.vscode-server/extensions/<name>-*/bin/tool`) -> the match with the
+    highest version, comparing digit runs as numbers (2.1.330 beats 2.1.99). No glob, or no match: the
+    pattern unchanged, so the caller's "not found" names it."""
+    if not any(ch in pattern for ch in "*?["):
+        return pattern
+    key = lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p)]
+    matches = sorted(glob.glob(os.path.expanduser(pattern)), key=key)
+    return matches[-1] if matches else pattern
+
+
+def command_words(template) -> list[str]:
+    """The words of a harness_commands entry: a list, or a string split like a shell line. It must carry a
+    `{prompt}` or `{prompt_file}` placeholder (ValueError says why). The first word may be a glob."""
+    words = list(template) if isinstance(template, list) else (shlex.split(template) if isinstance(template, str) else [])
+    if not words or not all(isinstance(w, str) for w in words):
+        raise ValueError("must be a command string, or a non-empty list of strings")
+    if not any("{prompt}" in w or "{prompt_file}" in w for w in words):
+        raise ValueError("needs a {prompt} or {prompt_file} placeholder")
+    return [newest_match(words[0]), *words[1:]]
+
+
+def build_command(template, prompt: str, prompt_file: str = "", model_args: list[str] | None = None,
+                  role: str = "implementer") -> list[str]:
+    """argv from a harness_commands entry: `{prompt}`, `{prompt_file}` and `{role}` are replaced inside each
+    word, and a whole `{model_args}` word expands to the role's argv words (possibly none)."""
+    argv = []
+    for w in command_words(template):
+        if w == "{model_args}":
+            argv.extend(model_args or [])
+        else:
+            argv.append(w.replace("{prompt_file}", prompt_file).replace("{role}", role).replace("{prompt}", prompt))
+    return argv
+
+
+def section_body(text: str, heading: str) -> str:
+    """The body of `## heading` in project.md (comments dropped), or ""."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    m = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def parse_extras(text: str) -> list[dict]:
+    """The Extras section of project.md: `- <Extra> [role, role]: <line>` (a line of "none" or empty means the
+    extra has no session-start line)."""
+    out = []
+    for l in section_body(text, "Extras").splitlines():
+        e = re.match(r"^\s*[-*]\s+([A-Za-z0-9 ._-]+?)\s*\[([^\]]*)\]\s*:\s*(.*?)\s*$", l)
+        if e:
+            line = e.group(3).strip().strip('"')
+            out.append({"name": e.group(1), "roles": [r.strip() for r in e.group(2).split(",") if r.strip()],
+                        "line": "" if line.lower().startswith("none") else line})
+    return out
+
+
+def extras_lines(root: Path, role: str) -> list[str]:
+    """Session-start lines for `role`, from project.md's Extras section."""
+    f = root / "docs/agents/project.md"
+    return [e["line"] for e in parse_extras(f.read_text() if f.exists() else "")
+            if role in e["roles"] and e["line"]]
+
+
+SMOKE_LINE = r"-\s+{harness}\s+(?:({roles})\s+)?(verified|FAILED)\b"
+
+
+def smoke_lines(root: Path, harness: str) -> list[tuple[str, str, str]]:
+    """(role, state, line) for each of the harness's lines in project.md's Smoke test results. A line is
+    `- <Harness> <role> verified|FAILED ...`; an older one, `- <Harness> verified ...`, has no role of its own
+    (role ""), and its note may say `role <name>`."""
+    try:
+        body = section_body((root / "docs/agents/project.md").read_text(), "Smoke test results")
+    except OSError:
+        return []
+    out = []
+    for l in body.splitlines():
+        hit = re.match(SMOKE_LINE.format(harness=re.escape(harness), roles="|".join(ROLE_NAMES)), l.strip(), re.I)
+        if hit:
+            noted = re.search(r"\brole (" + "|".join(ROLE_NAMES) + r")\b", l)
+            out.append((hit.group(1) or (noted.group(1) if noted else ""), hit.group(2).lower(), l))
+    return out
+
+
+def smoke_verified(root: Path, harness: str, role: str = "") -> bool:
+    """Does Smoke test results hold a verified (not FAILED) line for this harness, and for `role` if given?
+    An older line, or a run with no --role, is the implementer's."""
+    return any(state == "verified" and (not role or (got or "implementer") == role)
+               for got, state, _ in smoke_lines(root, harness))

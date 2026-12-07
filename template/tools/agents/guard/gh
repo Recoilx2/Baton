@@ -16,7 +16,7 @@ branch rules.
 
 Whenever it runs (this shim, or the Claude hook), it records which route ran
 as an empty marker file in the repo's git common dir (never committed, shared
-by every worktree); `setup.py check` reads the markers to tell whether
+by every worktree); `tools/agents/setup check` reads the markers to tell whether
 the guard is really active. Writing the marker can never fail a command.
 
 This catches accidents, such as a skill's own "merge the branch" step. It

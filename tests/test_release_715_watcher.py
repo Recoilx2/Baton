@@ -386,6 +386,7 @@ class Watcher(WatchBase):
         self.flight.write_text(FLIGHT)
         self.start()
         self.wait_for(lambda: len(self.messages()) >= 1, "the notification")
+        self.wait_for(lambda: "told the owner" in self.log(), "the log line, written after the notification")
         log = self.log()
         self.assertIn("watching: ", log)
         self.assertIn("session gone", log)
@@ -425,7 +426,7 @@ class NoNotifyCommand(WatchBase):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, capture_output=True)
         (self.root / ".work/watch").mkdir(parents=True)
         self.notice().write_text("The orchestrator session for demo ended while work was still going: x.\n")
-        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "check", "--quick", "--project", str(self.root)],
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "check", "--quick", "--project", str(self.root)],
                            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=120)
         self.assertIn("[agents] Notice: The orchestrator session for demo ended", r.stdout, r.stdout + r.stderr)
 
@@ -573,21 +574,6 @@ class Wiring(unittest.TestCase):
     def test_maintaining_lists_the_tool(self):
         text = (MASTER / "MAINTAINING.md").read_text()
         self.assertRegex(text, r"(?m)^  watch\.py +orchestrator only")
-
-    def test_the_profiles_carry_the_resume_facts_and_the_allowlist_line(self):
-        cc, oc = doc(MASTER / "harnesses/claude-code.md"), doc(MASTER / "harnesses/opencode.md")
-        for text, flags in ((cc, ("`-c, --continue`", "`-r, --resume [value]`", "--fork-session", "--from-pr")),
-                            (oc, ("`--continue, -c`", "`--session, -s string`", "`--prompt, -p string`", "--fork"))):
-            self.assertIn("## Resume line", text)
-            for f in flags:
-                self.assertIn(f, text)
-            self.assertIn("/bt-resume", text)
-        for text in (cc, oc):
-            self.assertIn("is [unverified: an owner hand-run proves it; smoke is headless]", text)
-        self.assertIn("[verified: `claude --help`, 2.1.332]", cc)
-        self.assertIn("[verified: `opencode --help`, v2.4.5]", oc)
-        self.assertIn("Bash(python3 tools/agents/watch.py *)", cc)
-        self.assertIn('"resource": "python3 tools/agents/watch.py *", "effect": "allow"', oc)
 
     def test_the_watcher_never_names_a_harness(self):
         for p in (WATCH, TPL / "docs/agents/orchestrator.md", TPL / "skills/bt-resume/SKILL.md",

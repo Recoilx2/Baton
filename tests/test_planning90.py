@@ -5,6 +5,7 @@ walking a spec from unapproved to shipped (derived from GitHub only), the sessio
 `merge` posting `Shipped`, and `housekeep`."""
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import json
+import shutil
 import sys
 import textwrap
 import unittest
@@ -491,7 +492,8 @@ class SessionStart(Planning):
         self.root = self.tmp / "workspace" / "demo"
         agents = self.root / "tools" / "agents"
         agents.mkdir(parents=True)
-        (agents / "setup.py").write_text(textwrap.dedent("""
+        (agents / "setup").mkdir()
+        (agents / "setup" / "__main__.py").write_text(textwrap.dedent("""
             import sys
             print("[agents] Contract 9.0. quick check args:", " ".join(sys.argv[1:]))
             print("[agents] Roles: orchestrator Opus (effort high, alpha); implementer Sonnet (effort high, beta)")
@@ -566,21 +568,21 @@ class SessionStart(Planning):
         self.assertNotIn("[session start]", self.next_stderr("owner"))
 
     def test_without_setup_installed_the_briefing_says_so(self):
-        (self.root / "tools" / "agents" / "setup.py").unlink()
-        self.assertIn("Setup check not run: tools/agents/setup.py isn't in this project.", self.next_stderr())
+        shutil.rmtree(self.root / "tools" / "agents" / "setup")
+        self.assertIn("Setup check not run: tools/agents/setup isn't in this project.", self.next_stderr())
 
     def test_the_setup_check_is_one_repointable_path(self):
-        (self.root / "tools" / "agents" / "setup").mkdir()
-        (self.root / "tools" / "agents" / "setup" / "__main__.py").write_text('print("moved setup says hi")')
+        (self.root / "tools" / "agents" / "moved").mkdir()
+        (self.root / "tools" / "agents" / "moved" / "__main__.py").write_text('print("moved setup says hi")')
         real = session.SETUP_QUICK_CHECK
-        session.SETUP_QUICK_CHECK = ["tools/agents/setup/__main__.py", "check", "--quick"]
+        session.SETUP_QUICK_CHECK = ["tools/agents/moved", "check", "--quick"]
         try:
             self.assertIn("moved setup says hi", self.next_stderr())
         finally:
             session.SETUP_QUICK_CHECK = real
 
     def test_a_failing_check_is_shown_not_hidden(self):
-        (self.root / "tools" / "agents" / "setup.py").write_text('import sys\nprint("WARN gh guard not seen")\nsys.exit(1)')
+        (self.root / "tools" / "agents" / "setup" / "__main__.py").write_text('import sys\nprint("WARN gh guard not seen")\nsys.exit(1)')
         self.assertIn("WARN gh guard not seen", self.next_stderr())
 
 
