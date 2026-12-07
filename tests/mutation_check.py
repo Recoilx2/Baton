@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -424,12 +425,29 @@ MUTATIONS = [
 TESTS = sorted(p.stem for p in (MASTER / "tests").glob("test_*.py"))
 
 
+DURATION: dict[str, float] = {}   # seconds per test module, measured by the baseline
+
+
 def test_order(rel: str) -> list[str]:
-    """Test modules ordered by how often they name the broken file; the rest after."""
+    """Modules that name the broken file first, quickest first; then the rest, quickest first."""
     stem = Path(rel).stem
     pat = re.compile(rf"\b{re.escape(stem)}\b")
-    hits = {m: len(pat.findall((MASTER / "tests" / f"{m}.py").read_text())) for m in TESTS}
-    return sorted(TESTS, key=lambda m: -hits[m])
+    named = {m: bool(pat.search((MASTER / "tests" / f"{m}.py").read_text())) for m in TESTS}
+    return sorted(TESTS, key=lambda m: (not named[m], DURATION.get(m, 60.0)))
+
+
+def baseline(jobs: int) -> list[str]:
+    """Run every test module unchanged, timing each; returns the modules that failed."""
+    def one(m):
+        t = time.time()
+        try:
+            ok = run_tests(MASTER, m).returncode == 0
+        except subprocess.TimeoutExpired:
+            ok = False
+        DURATION[m] = time.time() - t
+        return m, ok
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return [m for m, ok in pool.map(one, TESTS) if not ok]
 
 
 def run_tests(cwd: Path, module: str | None) -> subprocess.CompletedProcess:
@@ -1537,13 +1555,9 @@ def main(argv=None) -> int:
     ap.add_argument("--skip-baseline", action="store_true", help="don't check the unmodified suite first")
     args = ap.parse_args(argv)
     if not args.skip_baseline:
-        try:
-            base = run_tests(MASTER, None)
-        except subprocess.TimeoutExpired:
-            base = None
-        if base is None or base.returncode != 0:
-            print("The unmodified suite is not green; fix it first (every break would look caught).")
-            print((base.stdout + base.stderr)[-2000:] if base else "it timed out")
+        red = baseline(max(1, args.jobs))
+        if red:
+            print("The unmodified suite is not green; fix it first (every break would look caught): " + ", ".join(red))
             return 2
     todo = [m for m in MUTATIONS if not args.only or args.only.lower() in m[0].lower()]
     bad = []
