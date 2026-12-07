@@ -56,7 +56,7 @@ class Joined(unittest.TestCase):
 
     def test_setup_proposes_notifications_for_the_watcher(self):
         text = doc(MASTER / "skills/bt-setup/SKILL.md")
-        self.assertIn("a watcher uses it to tell the owner when the orchestrator's session ends with work still going", text)
+        self.assertIn("recommend a command, so the owner hears when the orchestrator's session ends with work still going", text)
 
 
 if __name__ == "__main__":

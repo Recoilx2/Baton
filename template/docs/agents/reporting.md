@@ -38,6 +38,11 @@ Ship it?"
    recommendation ("yes" accepts it).
 5. What happens either way.
 
+**In every message:** say who found or did it (you, an implementer, the
+reviewer) and what is checked versus only seen; say where finished work is (a
+working branch, or main, which ships); never send the owner to GitHub to read
+something (a note, a thread): say what it says; end with what happens next.
+
 A Report is the handoff to a fresh context: state the effect, the mechanism
 and what remains, dated, so the next session needs no memory of this one.
 
@@ -73,8 +78,9 @@ narrative; never retype its numbers.
 > **Before:** GitHub refused a bug filing on an unrequested action, so I'll
 > write the report now and give it to you to sign off on.
 >
-> **After:** While building the export button I found a separate problem:
-> saving a draft twice duplicates it, so users see doubled entries. Baton, the
-> rules these agents work under, doesn't let an agent add work you didn't ask
-> for, so it stopped me filing it. Want me to fix it? I recommend yes: it's
-> small. The export button carries on either way.
+> **After:** While building the export button, the implementer found a separate
+> problem: saving a draft twice seems to duplicate it, so users would see
+> doubled entries (seen once, not yet reproduced). Baton, the rules these agents
+> work under, doesn't let an agent add work you didn't ask for, so it stopped the
+> filing. Want me to look into it? I recommend yes. The export button carries
+> on either way.
