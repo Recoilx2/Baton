@@ -1,6 +1,9 @@
 # Report formats (to the owner)
 
-Rules: `docs/agents/reporting.md`. Dated history, one screen, no code.
+Rules: `docs/agents/reporting.md`. The reader is the owner: a capable engineer
+who has never seen inside. Lead with the effect in plain terms; give ticket and
+PR numbers, branch names, Baton terms and findings only as references, with what
+each is. Dated history, one screen, no code.
 
 ## Report (end of a request)
 
@@ -17,24 +20,24 @@ the narrative below; keep its numbers and links.
 
 ## Stuck report
 
-**Stopped:** <what can't proceed, in product terms>
+**Stopped:** <what can't proceed, and what that means for the product>
 **Broke:** <the failure: effect, then mechanism>
-**Tried:** <each ladder step and what it showed>
-**Evidence:** <link to the logs and outputs (the Ladder note or the PR)>
-**Decision needed:** <options, trade-offs, recommendation>
+**Tried:** <each retry step, said as what was done, and what it showed>
+**Evidence:** <link to the logs and outputs, each named for what it is>
+**Decision needed:** <what I need from you: options and trade-offs, a recommendation ("yes" accepts it), and what happens either way>
 
 ## Status ("Where are we?")
 
-**Done:** <effects delivered since the last status>
-**In progress:** <what's being worked on, by which role>
-**Blocked:** <what is blocked by what, in words; IDs at the end>
-**Waiting on you:** <decisions, oldest first, with how long each has waited>
+**Done:** <effects delivered since the last status, in product terms>
+**In progress:** <what's being worked on, by which role, and what it will change>
+**Blocked:** <what is blocked by what, in words and what that costs; IDs at the end, each with what it is>
+**Waiting on you:** <each decision as a question with what it means for the product, oldest first, with how long it has waited>
 
 ## Decision request
 
-**Decision:** <one sentence>
-**Options:** <each with its trade-offs>
-**Recommendation:** <which, and why; "yes" accepts it>
+**Decision:** <one sentence, in product terms: what is being decided and why it matters>
+**Options:** <each with its trade-offs and what it means for the product>
+**Recommendation:** <which, and why; "yes" accepts it; what happens either way>
 
 ## Paid-run request
 
@@ -45,14 +48,9 @@ the narrative below; keep its numbers and links.
 
 ## Setup report (after install)
 
-**Machine:** <what `setup.py survey` found missing or off, and what was installed with the owner's OK; "all present" if nothing>
-**Installed:** <contract version, master commit, setup PR or first commit>
-**Checked:** <what `setup.py check` found; each warning with what you did about it>
-**Verify command:** <the command, and whether it passes now>
-**Notifications:** <how the owner is notified, or "none">
-**Harnesses:** <each harness, its headless command, and its smoke-test result as recorded in project.md; what failed and what you did>
-**Extras:** <each extra enabled, for which roles, and its smoke-test result; "none" if none. Say if anything was installed globally (only with the owner's OK) or the Context7 key is unset>
-**Needs you:** <the owner merges the setup PR on GitHub; with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK; `CODING_STANDARDS.md` is empty, so reviews give only advisory smells: add rules, or accept the smell baseline>
+**What you have now:** <the capabilities, in plain terms: who plans, builds and reviews (each role's harness, model and effort), how a change is proved, how you're told things, and what was proved to work>
+**What I couldn't do, and why:** <each item with what it means for the work; "nothing" if none>
+**What I need from you:** <merge the setup PR (say what's in it), then each owner-only item, each with exactly how: the command or the click; with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK; while `CODING_STANDARDS.md` is empty, reviews give only advisory smells: say they add rules or accept that>
 **Next:** Merge the setup PR first, then in the fresh session opened by the line below, type `/bt-think <your idea>`; the README's flow covers the rest.
 open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator PATH="<guard dir>:$PATH" <interactive launch line>
 

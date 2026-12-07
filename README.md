@@ -58,10 +58,11 @@ Both routes run the same procedure.
 ## What setup does
 
 The agent in that session is the **setup session**, a throwaway. It surveys
-your machine, then asks one round of questions, each with a recommended answer:
-the verify command, notifications, one session or two, which tool, model and
-effort for each role, and optional extras. It installs the contract, proves
-every coding tool you chose, and reports back.
+your machine, then sends one proposal, each line with its reason: the verify
+command, notifications, one session or two, which tool, model and effort for
+each role, and optional extras. You confirm or change it in one reply. It
+installs the contract, proves every coding tool you chose, and closes with what
+you have now, what it couldn't do and what it needs from you.
 
 You are left with `AGENTS.md`, `docs/agents/` (contract, step files, project
 settings), the `bt-` skills, a contract check on GitHub, and a report ending

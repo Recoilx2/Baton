@@ -11,7 +11,8 @@ When a ticket merges, or before a session ends:
    "retro: no candidates" with `ticket.py note <n> --keyword Retro --file <file>`.
    A candidate about Baton itself (not this project) goes to the master copy's
    issue tracker: `master_repo` in `.contract-manifest.json`; if that's null,
-   tell the owner.
+   tell the owner what the candidate is and that it needs filing on Baton's own
+   tracker.
 2. When `next` says "Checkpoint due": post your Report
    (`docs/agents/templates/report.md`) as in step 4, and keep working.
 3. `ticket.py tidy` (add `--dry-run` to preview): clears merged worktrees,
