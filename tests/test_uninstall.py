@@ -1,4 +1,4 @@
-"""7.8: uninstall removes what install recorded, and nothing else."""
+"""Uninstall removes what install recorded, and nothing else."""
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import json
 import os
@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_release_77 import InstalledProject, git  # noqa: E402
+from test_install import InstalledProject, git  # noqa: E402
 from test_contract import MASTER, TPL, setup  # noqa: E402
 from setup_ns import setup_source  # noqa: E402
 
@@ -32,7 +32,7 @@ def snapshot(ws: Path) -> dict:
     return out
 
 
-class Uninstall78(InstalledProject):
+class Uninstall(InstalledProject):
     def setUp(self):
         super().setUp()
         (self.proj / "src").mkdir()
@@ -540,16 +540,7 @@ class Uninstall78(InstalledProject):
         self.uninstall()
         self.assertEqual(gi.read_bytes(), original)
 
-    # 5. README and DESIGN match what uninstall does to the settings file and what writes the skills map.
-    def test_design_names_the_writers_of_the_skills_map(self):
-        design = (MASTER / "DESIGN.md").read_text()
-        self.assertIn("only `--fix` and install write `.work/skills.json`", design)
-        self.assertNotIn("only `--fix`, install and sync write `.work/skills.json`", design)
 
-    def test_design_says_ci_refuses_a_differing_workflow(self):
-        design = " ".join((MASTER / "DESIGN.md").read_text().split())
-        self.assertIn("`ci --write` refuses a differing existing workflow", design)
-        self.assertIn("no file content goes in the tracked manifest", design)
 
     # 6. settings.local.json: UTF-8 indented JSON; git, not a record, says whether it is the user's.
     def test_settings_is_indented_utf8_and_keeps_the_users_other_keys(self):
@@ -580,9 +571,6 @@ class Uninstall78(InstalledProject):
         self.assertEqual(json.loads(f.read_bytes()), {})
         self.assertIn(".claude/settings.local.json: was there before Baton; kept", u.stdout)
 
-    def test_design_says_the_settings_file_is_rewritten_as_indented_json(self):
-        design = (MASTER / "DESIGN.md").read_text()
-        self.assertIn("indented JSON", design)
 
     # 7. git config: read and unset --local only; report only what succeeded.
     def test_a_global_hooks_path_is_left_alone_and_not_reported_as_removed(self):

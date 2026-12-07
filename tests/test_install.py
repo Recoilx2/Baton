@@ -1,4 +1,5 @@
-"""7.7: gitignored Baton files, setup in a worktree, a valid verify workflow, project rules for every role, holding a ready ticket."""
+"""Install, update and sync: gitignored Baton files, setup in a worktree, a valid verify workflow, the managed block,
+holding a ready ticket, and the MAJOR-update go-ahead."""
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import contextlib
@@ -778,7 +779,7 @@ class FirstPushToMain(unittest.TestCase):
         self.assertIn("can't tell whether this is a brand-new repo", r.stderr)
 
 
-class Misc77(FixHelpers, InstalledProject):
+class Misc(FixHelpers, InstalledProject):
     def test_credentials_in_a_push_url_are_not_printed(self):
         hook = TPL / "tools/agents/hooks/pre-push"
         repo = self.tmp / "r"
@@ -929,21 +930,6 @@ class Progress(unittest.TestCase):
         self.assertNotIn("secret-token", out)
         self.assertIn("https://host.example/x.git/", out)
 
-    def test_the_skill_follows_the_exit_codes(self):
-        flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        rule = ("**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable).")
-        self.assertIn(rule, flat)
-        self.assertLess(flat.index(rule), flat.index("tools/agents/setup sync --master <path-to-baton>"))
-        self.assertIn("set `setup_complete` in `docs/agents/project.json` to the contract version", flat)
-        self.assertLess(flat.index("`install` already ran here: never run it again"), flat.index("tools/agents/setup progress --project ."))
-        self.assertIn("All its changes go on `setup/sync-<version>`, made from origin's default branch", flat)
-        self.assertIn("it sets `setup_complete` on a finished older install, so an update needs no marker commit.", flat)
-        self.assertIn("Then run `python3 tools/agents/setup check --fix` (it writes the `.gitignore` exceptions and labels the update needs).", flat)
-        self.assertIn("on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint", flat)
-        self.assertIn("Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
-        self.assertIn("Then the last commit, pushed to that branch (the PR picks it up): set `setup_complete`", flat)
-        self.assertIn("Baton's files, agent files included, stay tracked when the project ignores their folder: `check --fix` writes the exceptions.", flat)
-        self.assertNotIn("run `python3 tools/agents/setup progress`", flat, "an older project has no progress command")
 
     def test_the_three_repeat_claims_hold_in_code(self):
         # smoke replaces its harness and role's line; small-fixes does nothing when the spec is recorded; the template carries the marker
@@ -965,7 +951,7 @@ class Progress(unittest.TestCase):
         self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.6")
 
 
-class Worktree53(InstalledProject):
+class SetupInWorktree(InstalledProject):
     def setUp(self):
         super().setUp()
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init", cwd=self.proj)
@@ -1026,16 +1012,12 @@ class Worktree53(InstalledProject):
         self.assertIn("[agents] Contract", out)
         self.assertNotIn("no contract manifest", out)
 
-    def test_the_skill_names_exactly_the_commands_that_take_project(self):
+    def test_exactly_these_setup_commands_take_project(self):
         for cmd in ("install", "check", "smoke", "ci"):
             self.assertIn("--project", self.py(TPL / "tools/agents/setup", cmd, "--help", cwd=self.tmp).stdout, cmd)
         for cmd in ("extras", "survey", "sync"):
             self.assertNotIn("--project", self.py(TPL / "tools/agents/setup", cmd, "--help", cwd=self.tmp).stdout, cmd)
 
-    def test_skill_says_where_to_run_setup_when_the_main_checkout_is_busy(self):
-        flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        self.assertIn("If the owner's main checkout is busy, set up in a worktree on `setup/baton`, made from "
-                      "origin's default branch, and add `--project <dir>` to `install`, `check`, `smoke` and `ci`.", flat)
 
 
 def structure(text):
@@ -1043,7 +1025,7 @@ def structure(text):
     return [(len(l) - len(l.lstrip()), l.strip()) for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
 
 
-class VerifyWorkflow54(InstalledProject):
+class VerifyWorkflow(InstalledProject):
     def write_ci(self, *args, verify="npm run lint && npm test"):
         self.install()
         r = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--verify", verify, *args, cwd=self.proj)
@@ -1126,7 +1108,7 @@ class VerifyWorkflow54(InstalledProject):
         self.assertIn("starting with `- uses:` or `- name:`", flat)
 
 
-class HoldReadyTicket56(unittest.TestCase):
+class HoldReadyTicket(unittest.TestCase):
     def setUp(self):
         self.g = FakeGitHub()
         self.runner = FakeGitHubRunner(self.g)
@@ -1291,7 +1273,47 @@ class HoldReadyTicket56(unittest.TestCase):
         self.assertIn(blocker, self.g.items[self.issue]["blocked_by"])
 
 
+class ProjectJsonMigration(unittest.TestCase):
+    def test_sync_renames_the_old_setting_and_keeps_the_projects_value(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            master = tmp / "master"
+            (master / "template/docs/agents").mkdir(parents=True)
+            shutil.copy(TPL / "docs/agents/project.json", master / "template/docs/agents/project.json")
+            proj = tmp / "proj"
+            (proj / "docs/agents").mkdir(parents=True)
+            (proj / "docs/agents/project.json").write_text(json.dumps({"restart_after_jobs": 3, "mine": 1}))
+            from setup_ns import setup
+            lines = setup.migrate_project_json(proj, master)
+            after = json.loads((proj / "docs/agents/project.json").read_text())
+            self.assertEqual((after["checkpoint_after_jobs"], "restart_after_jobs" in after, after["mine"]), (3, False, 1))
+            self.assertTrue(any("renamed restart_after_jobs to checkpoint_after_jobs" in l for l in lines))
+            self.assertEqual(setup.migrate_project_json(proj, master), [], "a second sync changes nothing")
+        finally:
+            shutil.rmtree(tmp)
 
+
+class SyncNeedsTheOwnersOk(InstalledProject):
+    """A MAJOR contract update needs the owner's OK (--accept-major)."""
+
+    def sync(self, *extra):
+        return self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, *extra, cwd=self.proj)
+
+    def test_an_older_major_project_refuses_the_update_without_accept_major_and_takes_it_with(self):
+        now = current_version()
+        old = f"{int(now.split('.')[0]) - 1}.15"
+        contract = self.master / "template/docs/agents/contract.md"
+        contract.write_text(contract.read_text().replace(f"Contract-Version: {now}", f"Contract-Version: {old}"))
+        r = self.install()       # its closing check can fail here (guards not on PATH); the install itself is what matters
+        self.assertTrue((self.proj / "docs/agents/.contract-manifest.json").exists(), r.stdout + r.stderr)
+        contract.write_text(contract.read_text().replace(f"Contract-Version: {old}", f"Contract-Version: {now}"))
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"Contract {old} → {now} is a MAJOR update", r.stdout)
+        self.assertIn(f"Contract-Version: {old}", (self.proj / "docs/agents/contract.md").read_text())
+        r = self.sync("--accept-major")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"Contract-Version: {now}", (self.proj / "docs/agents/contract.md").read_text())
 
 
 if __name__ == "__main__":

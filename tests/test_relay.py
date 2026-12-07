@@ -1458,6 +1458,169 @@ class JobHelper(unittest.TestCase):
         self.assertIn("job.py tail oops -n 40", out)
 
 
+class RelayReview(RelayBase):
+    """`relay.py review`: one headless run on the reviewer's harness, the same machinery as a relay session."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code", "model": "m", "effort": "high"},
+                                  "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed harness ran")
+        self.brief = self.tmp / "brief.md"
+        self.brief.write_text("Review PR 7. Findings go to .work/reviews/7/findings.md\n")
+
+    def review(self, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = relay.main(["review", "--brief", str(self.brief), *extra],
+                            runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_it_runs_the_command_with_the_brief_the_reviewers_signature_and_the_guard(self):
+        rc, out, err = self.review()
+        self.assertEqual(rc, 0, err)
+        run = json.loads((self.out / "run-1.json").read_text())
+        self.assertEqual(run["env_sig"], "reviewer#1")
+        self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
+        self.assertIn("Review PR 7. Findings go to .work/reviews/7/findings.md", run["prompt"])
+        self.assertIn("You are reviewer#1", run["prompt"])
+        self.assertIn("reviewer#1/001.log", out)
+        self.assertIn("CHILD-STDOUT-MARKER", (self.proj / ".work/relay/reviewer#1/001.log").read_text())
+        self.assertNotIn("CHILD-STDOUT-MARKER", out, "the run's output stays in its log")
+
+    def test_the_reviewers_role_fills_the_role_placeholder(self):
+        argv_file = self.tmp / "argv.json"
+        script = self.tmp / "argv_harness.py"
+        script.write_text("import json, sys\njson.dump(sys.argv[1:], open(sys.argv[1], 'w'))\n")
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        cfg["harness_commands"]["Fake"] = [sys.executable, str(script), str(argv_file), "--agent", "{role}", "{model_args}", "{prompt}"]
+        cfg["roles"]["reviewer"]["model_args"] = ["-m", "m#high"]
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+        self.assertEqual(self.review()[0], 0)
+        got = json.loads(argv_file.read_text())
+        self.assertEqual(got[1:5], ["--agent", "reviewer", "-m", "m#high"])
+        self.assertIn("Review PR 7", got[5])
+
+    def test_each_review_is_a_fresh_run(self):
+        self.review()
+        self.review()
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 2)
+        self.assertTrue((self.proj / ".work/relay/reviewer#1/002.log").exists())
+
+    def test_a_failing_run_exits_3(self):
+        (self.out / "codes").write_text("1")
+        self.assertEqual(self.review()[0], relay.HALTED)
+
+    def test_the_orchestrators_own_harness_is_refused(self):
+        self.write_project(roles={"orchestrator": {"harness": "fake", "model": "m", "effort": "high"},
+                                  "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        rc, _, err = self.review()
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("launch it as a sub-agent", err)
+
+    def test_no_reviewer_role_a_missing_smoke_line_and_a_missing_command_are_refused(self):
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}})
+        self.assertIn("no reviewer harness", self.review()[2])
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "Other", "model": "m", "effort": "h"}})
+        self.assertIn("no command for 'Other'", self.review()[2])
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "Fake", "model": "m", "effort": "h"}})
+        self.write_project_md(smoke="- Fake verified 2026-11-16: passed x; role implementer, model m")
+        rc, _, err = self.review()
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("--role reviewer", err)
+
+    def test_a_non_dict_orchestrator_role_does_not_crash(self):
+        self.write_project(roles={"orchestrator": "Claude Code", "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        self.assertEqual(self.review()[0], 0)
+
+    def test_a_missing_brief_file_is_refused(self):
+        self.brief.unlink()
+        rc, _, err = self.review()
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("no brief file at", err)
+        self.assertFalse(list(self.out.glob("run-*.json")), "nothing ran")
+
+    def test_a_signature_of_another_role_is_refused(self):
+        self.assertIn("reviewer#<n>", self.review("--as", "implementer#1")[2])
+
+    def test_the_implementers_relay_still_needs_the_implementers_line(self):
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed x")
+        with self.assertRaises(relay.Refused):
+            relay.smoke_line_needed(self.proj, "Fake")
+
+    # the pid lock: one review (or relay) per identity, so its sequence numbers and logs are its own
+    def pid_file(self, ident="reviewer#1"):
+        return relay.Files(self.proj, ident).pid
+
+    def during_first_run(self, effect):
+        """Run `effect()` while the first review's child has just finished and the review is still inside its run."""
+        seen = []
+        self.session(lambda n: seen.append(effect()) if n == 1 else None)
+        return seen
+
+    def test_a_second_review_as_the_same_identity_is_refused_while_one_runs(self):
+        seen = self.during_first_run(lambda: self.review("--as", "reviewer#1"))
+        rc, _, err = self.review()
+        self.assertEqual(rc, 0, err)
+        nested_rc, _, nested_err = seen[0]
+        self.assertEqual(nested_rc, relay.REFUSED)
+        self.assertIn("reviewer#1 is already running", nested_err)
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 1, "the refused review never launched a child")
+        logs = sorted(p.name for p in (self.proj / ".work/relay/reviewer#1").glob("*.log"))
+        self.assertEqual(logs, ["001.log"], "only the first review wrote a log")
+
+    def test_a_review_as_another_identity_runs_beside_it(self):
+        seen = self.during_first_run(lambda: self.review("--as", "reviewer#2"))
+        rc, _, err = self.review()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen[0][0], 0, seen[0][2])
+        base = self.proj / ".work/relay"
+        self.assertTrue((base / "reviewer#1/001.log").exists())
+        self.assertTrue((base / "reviewer#2/001.log").exists(), "its own sequence space")
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 2)
+
+    def test_the_lock_is_held_for_the_run_and_gone_after(self):
+        held = self.during_first_run(lambda: self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0)
+        self.assertEqual(held, [True])
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0, "the identity is free again")
+
+    def test_the_lock_is_gone_after_a_failing_run(self):
+        (self.out / "codes").write_text("1")
+        self.assertEqual(self.review()[0], relay.HALTED)
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], relay.HALTED, "not refused as still running")
+
+    def test_the_lock_is_gone_when_the_run_raises(self):
+        with mock.patch.object(relay.Relay, "run_child", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.review()
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0)
+
+    def test_a_refused_review_leaves_the_running_ones_lock_alone(self):
+        held = self.during_first_run(lambda: (self.review()[0], self.pid_file().exists()))
+        self.assertEqual(self.review()[0], 0)
+        self.assertEqual(held, [(relay.REFUSED, True)])
+
+    def test_a_relay_start_cant_take_a_reviewers_identity(self):
+        rc, _ = self.relay("--once", sig="reviewer#1")
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("implementer", self.relay_err)
+        self.assertFalse(self.pid_file().exists())
+
+
+class RelayTestsCantHang(RelayBase):
+    def test_a_wait_for_a_file_the_child_never_writes_gives_up(self):
+        import time
+        start = time.monotonic()
+        self.assertFalse(self.wait_for(self.tmp / "never", seconds=0.3))
+        self.assertLess(time.monotonic() - start, 5)
+        (self.tmp / "there").write_text("x")
+        self.assertTrue(self.wait_for(self.tmp / "there", seconds=0.3))
+
+
 if __name__ == "__main__":
     unittest.main()
 

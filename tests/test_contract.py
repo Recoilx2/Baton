@@ -1389,7 +1389,7 @@ class Skills(unittest.TestCase):
                 text = re.sub(r"never `/tmp`|not `/tmp`|never /tmp", "", p.read_text())
                 self.assertNotRegex(text, r"(?<![\w.])/tmp\b|\$TMPDIR")
 
-    def test_paths_and_commands_exist(self):
+    def test_paths_exist(self):
         docs = list(SKILLS.rglob("*.md")) + list((TPL / "docs/agents").rglob("*.md")) + [TPL / "AGENTS.md"]
         for p in docs:
             text = p.read_text()
@@ -1399,9 +1399,6 @@ class Skills(unittest.TestCase):
                     path = TPL / "docs/agents" / ref
                 with self.subTest(file=str(p.relative_to(TPL)), ref=ref):
                     self.assertTrue(path.exists(), f"{ref} doesn't exist")
-            for cmd in re.findall(r"ticket\.py\s+([a-z][a-z-]+)", text):
-                with self.subTest(file=str(p.relative_to(TPL)), cmd=cmd):
-                    self.assertIn(cmd, COMMANDS | {"py", "approve-spec", "breakdown", "housekeep"})   # the last three arrive with the ticket.py branch
 
     def test_no_skill_tool_wording_in_template(self):
         """Other CLIs load skills differently, so references give a path instead."""
@@ -1420,9 +1417,30 @@ class Skills(unittest.TestCase):
                     self.assertIn(name, names)
 
 
+class DocLint(unittest.TestCase):
+    """AGENTS.md and the skills name only ticket.py commands and flags the parser has, and stay inside their word budgets."""
 
+    DOCS = [TPL / "AGENTS.md", *sorted(SKILLS.rglob("*.md"))]
+    GLOBAL_FLAGS = {"--as", "--dry-run", "--help"}
 
+    def test_every_named_command_and_flag_exists(self):
+        subs = ticket.build_parser()._subparsers._group_actions[0].choices
+        named = 0
+        for p in self.DOCS:
+            for cmd, rest in re.findall(r"ticket\.py\s+([a-z][a-z-]+)([^`\n]*)", p.read_text()):
+                named += 1
+                with self.subTest(file=str(p.relative_to(TPL)), cmd=cmd):
+                    self.assertIn(cmd, subs, "not a ticket.py command")
+                    for flag in re.findall(r"(?<![\w-])--[a-z][a-z-]*", rest.split("ticket.py")[0]):
+                        self.assertIn(flag, set(subs[cmd]._option_string_actions) | self.GLOBAL_FLAGS, f"ticket.py {cmd} has no {flag}")
+        self.assertTrue(named, "the docs name ticket.py commands")
 
+    def test_word_budgets(self):
+        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 350, "AGENTS.md")
+        for p in sorted(SKILLS.glob("*/SKILL.md")):
+            if p.parent.name != "bt-writing-for-agents":
+                with self.subTest(skill=p.parent.name):
+                    self.assertLessEqual(len(p.read_text().split()), 1200)
 
 
 
@@ -1439,7 +1457,7 @@ ZERO = "0" * 40
 
 
 class GenericText(unittest.TestCase):
-    """Skills and AGENTS.md are shared by every harness: no harness is named there, and AGENTS.md stays short."""
+    """Skills and AGENTS.md are shared by every harness: no harness is named there, and AGENTS.md has its markers."""
 
     def test_no_harness_is_named_in_generic_text(self):
         files = [TPL / "AGENTS.md", *sorted(SKILLS.rglob("*.md")), *sorted((TPL / "docs/agents").rglob("*.md"))]
@@ -1449,11 +1467,10 @@ class GenericText(unittest.TestCase):
             with self.subTest(file=str(p.relative_to(TPL))):
                 self.assertNotRegex(p.read_text(), r"Claude Code|OpenCode")
 
-    def test_agents_md_has_its_markers_and_stays_short(self):
+    def test_agents_md_has_its_markers(self):
         text = (TPL / "AGENTS.md").read_text()
         self.assertIn("# Agent rules", text)
         self.assertIn("ticket.py next", text)
-        self.assertLessEqual(len(text.split()), 350)
 
 
 class Hooks(unittest.TestCase):
@@ -1864,7 +1881,7 @@ class Setup(unittest.TestCase):
             execv.assert_not_called()           # not the running copy
 
     def test_sync_removes_the_old_single_file_setup(self):
-        """A project installed before 9.0 has tools/agents/setup.py: its manifest lists it, the master no longer ships
+        """A project installed before 8.0 has tools/agents/setup.py: its manifest lists it, the master no longer ships
         it, so sync removes it (when unedited) and adds the package, and keeps an edited copy as a conflict."""
         self.installed()
         old = self.proj / "tools/agents/setup.py"
