@@ -936,7 +936,7 @@ MUTATIONS += [
     ("7.3 resume skips the session start", BR, "If this session hasn't run `bt-work`'s Session start, run it, then `python3 tools/agents/watch.py start` (the orchestrator only). Then read", "Read"),
     ("7.3 resume never loops on next", BR, "and loop on `ticket.py next --role orchestrator` as it describes, stopping only where it says to.", "and stop."),
     ("7.3 resume is offered to the model", BR, "disable-model-invocation: true\n", ""),
-    ("7.3 resume isn't installed", "template/docs/agents/skills.json", '    "bt-status",\n    "bt-resume",\n', '    "bt-status",\n'),
+    ("7.3 resume isn't installed", "template/docs/agents/skills.json", '    "bt-resume",\n    "bt-architecture"\n  ],\n  "core"', '    "bt-architecture"\n  ],\n  "core"'),
     ("7.3 README drops the restart note", "README.md", "Start a fresh session whenever you like", "Never start a fresh session"),
     ("7.3 tdd drops break-it-once", TDD, "break the line it covers, confirm the test fails, then restore the line.", "run it again."),
     ("7.3 tdd drops the exact-result habit", TDD, "- **Assert the exact result.**", "- **Assert something.**"),
