@@ -335,6 +335,8 @@ MUTATIONS = [
     ("ticket allowlist never passes", S_SMOKE, 'allowed = (workdir / "ticket.marker").exists()', "allowed = False"),
     ("setup check never asks for the gh allow rule", S_CONFIGS, '    if rules is not None and opencode_effect(rules, GH_SAMPLE, "") != "allow":', "    if False:"),
     ("setup check takes an ask for the gh allow", S_CONFIGS, '    if rules is not None and opencode_effect(rules, GH_SAMPLE, "") != "allow":', '    if rules is not None and opencode_effect(rules, GH_SAMPLE, "") == "deny":'),
+    ("setup check never flags an allowed job.py run", S_CONFIGS, '    if rules is not None and opencode_effect(rules, JOB_RUN_SAMPLE, "") == "allow":', "    if False:"),
+    ("setup check judges job.py verify, not run", S_CONFIGS, '    if rules is not None and opencode_effect(rules, JOB_RUN_SAMPLE, "") == "allow":', '    if rules is not None and opencode_effect(rules, "python3 tools/agents/job.py verify", "") == "allow":'),
     ("a FAILED smoke line counts as verified", HR, '    return any(state == "verified" and ', '    return any(state in ("verified", "failed") and '),
     ("smoke line read for any harness", HR, 'SMOKE_LINE.format(harness=re.escape(harness), roles=', 'SMOKE_LINE.format(harness=r"\\S+", roles='),
     ("outside command never fails the allowlist", S_SMOKE, '("fail" if ran_outside or not probe else "ok"),', '("ok"),'),

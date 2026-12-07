@@ -7,7 +7,8 @@ here; the waiting is Python, not an agent.
 
   job.py verify [--limit 2h]                             run project.json's verify command as a job
   job.py run --name <n> [--limit 2h] -- <command ...>   start it, return at once
-  job.py wait <n> --max 9m                               block up to --max; one line
+  job.py revert-check <pr>                               run ticket.py revert-check <pr> as a job
+  job.py wait <n> --max 100s                             block up to --max; one line (inside a 2-minute tool timeout)
   job.py tail <n> -n 20                                  the last lines of the log (capped)
   job.py status                                          one line per job
 
@@ -329,6 +330,13 @@ def cmd_verify(a) -> int:
     return cmd_run(a)
 
 
+def cmd_revert_check(a) -> int:
+    """Run `ticket.py revert-check <pr>` as a job named revert-check: it outlasts a 2-minute tool timeout."""
+    ticket = Path(__file__).resolve().with_name("ticket.py")
+    a.name, a.limit, a.command = "revert-check", None, [sys.executable, str(ticket), "revert-check", str(a.pr)]
+    return cmd_run(a)
+
+
 def cmd_runner(a) -> int:
     """Internal: the detached supervisor. Runs the command, enforces the limit, records the exit."""
     root = Path(a.root)
@@ -434,13 +442,16 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("verify", help="run project.json's verify_command as a job named verify")
     s.add_argument("--limit", help="kill the job after this long (default project.json job_limit)")
     s.set_defaults(fn=cmd_verify)
+    s = sub.add_parser("revert-check", help="run ticket.py revert-check <pr> as a job named revert-check")
+    s.add_argument("pr", type=int)
+    s.set_defaults(fn=cmd_revert_check)
     s = sub.add_parser("run", help="start a command detached; returns at once")
     s.add_argument("--name", required=True)
     s.add_argument("--limit", help="kill the job after this long (90s, 30m, 2h); default project.json job_limit")
     s.add_argument("command", nargs=argparse.REMAINDER, help="-- <command ...>")
     s.set_defaults(fn=cmd_run)
     s = sub.add_parser("wait", help="block up to --max, then print one line")
-    s.add_argument("name"); s.add_argument("--max", default="9m", help="at most this long (default 9m)")
+    s.add_argument("name"); s.add_argument("--max", default="100s", help="at most this long (default 100s)")
     s.set_defaults(fn=cmd_wait)
     s = sub.add_parser("tail", help=f"the last lines of the log (at most {TAIL_CAP})")
     s.add_argument("name"); s.add_argument("-n", type=int, default=20)
