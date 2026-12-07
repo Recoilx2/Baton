@@ -40,10 +40,10 @@ Give each ticket its **blocking edges**: the other tickets that must complete be
 
 ### 4. Quiz the owner
 
-Present the proposed breakdown as a numbered list. For each ticket, show:
+Present the proposed breakdown as a numbered list, for a reader who has never seen the board. For each ticket, show:
 
 - **Title**: short descriptive name
-- **Blocked by**: which other tickets (if any) must complete first
+- **Blocked by**: which other tickets (if any), by title, must complete first
 - **What it delivers**: the end-to-end behaviour this ticket makes work
 
 Ask the owner:

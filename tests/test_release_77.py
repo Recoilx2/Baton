@@ -925,25 +925,13 @@ class Progress(unittest.TestCase):
 
     def test_the_skill_follows_the_exit_codes(self):
         flat = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        rule = ("**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** "
-                "Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and "
-                "push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the "
-                "project's may be older), manifest or not, and follow its exit "
-                "code: 0 (finished) is an update, as follows; 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open "
-                "PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7); then tell the "
-                "owner to merge that PR and stop; if one has none, check it out and resume there, carrying its PR on rather than opening "
-                "another (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; "
-                "ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a "
-                "brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), "
-                "re-asks only the step 2 answers not already recorded, and redoes "
-                "steps 4 to 7 (each is repeatable: proofs and smoke re-run, and `check --fix` and `small-fixes` do nothing twice); 2 (can't "
-                "tell) means stop and report its message, and never treat it as unfinished.")
+        rule = ("**If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup.py progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable).")
         self.assertIn(rule, flat)
         self.assertLess(flat.index(rule), flat.index("setup.py sync --master <path-to-baton>"))
         self.assertIn("set `setup_complete` in `docs/agents/project.json` to the contract version", flat)
         self.assertLess(flat.index("`install` already ran here: never run it again"), flat.index("setup.py progress --project ."))
         self.assertIn("All its changes go on `setup/sync-<version>`, made from origin's default branch", flat)
-        self.assertIn("`sync` sets `setup_complete` on a finished older install, so an update needs no marker commit.", flat)
+        self.assertIn("it sets `setup_complete` on a finished older install, so an update needs no marker commit.", flat)
         self.assertIn("Then run `python3 tools/agents/setup.py check --fix` (it writes the `.gitignore` exceptions and labels the update needs).", flat)
         self.assertIn("on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint", flat)
         self.assertIn("Open the setup PR from the pushed setup branch (`setup/small-fixes` when `setup_mode` is `new`, else `setup/baton`)", flat)
@@ -1334,13 +1322,13 @@ class FirstSetupSkill77(unittest.TestCase):
     def test_the_install_check_says_which_step_clears_each_finding(self):
         for want in ("labels and `small_fixes_spec` (step 6)", "the harness hook and guard unverified (steps 4 and 5)",
                      "\"guard not active in this session\", expected here (step 6's smoke test proves the guard; with no headless role, "
-                     "step 7's report asks the owner to confirm it; don't restart)",
+                     "step 7 asks the owner to confirm it; don't restart)",
                      "\"git push --dry-run works: skipped\" (cleared by step 6's first commit)",
                      "Fix anything else first, except a failing GitHub item (write permission, issues enabled, labels can be created, push)"):
             self.assertIn(want, self.flat)
         step3 = self.flat.split("## 3. Install", 1)[1].split("## 4.", 1)[0]
         self.assertIn("Its FAILs and WARNs that later steps clear", step3)
-        self.assertIn("those are the owner's to fix, so stop, name it and point to the README's \"Before you start\" list", step3)
+        self.assertIn("those are the owner's to fix, so stop and name it", step3)
 
     def test_the_setup_path_is_the_recorded_mode_and_its_two_commits_are_spelled_out(self):
         step6 = self.flat.split("## 6. Smoke-test", 1)[1].split("## 7.", 1)[0]
@@ -1351,19 +1339,14 @@ class FirstSetupSkill77(unittest.TestCase):
         self.assertLess(step6.index(defn), step6.index("When `setup_mode` is `new`, first commit"))
         self.assertLess(step6.index("if any push is refused for a missing `workflow` scope"), step6.index("When `setup_mode` is `new`, first commit"),
                         "the first push carries the workflow file, so the scope instruction comes before it")
-        self.assertIn("when `setup_mode` is `new` the first commit on `main` holds the install and the records from step 5 and step 6's smoke runs; the "
-                      "`setup/small-fixes` PR then holds `small_fixes_spec`, extras config and the CI workflow", step6)
-        self.assertIn("Otherwise commit to a `setup/baton` branch. Push every setup commit as soon as it is made, so origin always holds the state; step 7 opens the PR.", step6)
+        self.assertIn("first commit the install and the records from step 5 and step 6's smoke runs on `main` and push it", step6)
+        self.assertIn("when `setup_mode` is `new`, the `setup/small-fixes` PR holds `small_fixes_spec`, extras config and the CI workflow", step6)
+        self.assertIn("otherwise commit to a `setup/baton` branch. Push every setup commit as soon as it is made, so origin always holds the state; step 7 opens the PR.", step6)
         self.assertIn("then commit the workflow in the setup PR (below)", step6)
         self.assertNotIn("Brand new means", self.flat)
 
     def test_python3_must_run_in_gits_shell_and_is_installed_before_home_py_runs(self):
-        rule = ("Baton's hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses "
-                "(Git Bash on Windows; from PowerShell check with `& \"$env:ProgramFiles\\Git\\bin\\bash.exe\" -c 'python3 --version'`, or if that file is missing the `bin\\bash.exe` beside the `cmd\\git.exe` that `(Get-Command git).Source` prints; a bare `bash` may be WSL's). If it fails, ask the owner, then install Python 3 with the platform's package manager "
-                "(for example `apt install python3`, `brew install python`, `apk add python3` or `dnf install python3`). "
-                "On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install "
-                "--id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements` for the "
-                "newest Python 3. If `python3` still doesn't run, stop and tell the owner.")
+        rule = ('Baton\'s hooks, guard and permission rules call `python3`, so `python3 --version` must work in the shell git uses (Git Bash on Windows; from PowerShell: `& "$env:ProgramFiles\\Git\\bin\\bash.exe" -c \'python3 --version\'`, or the `bin\\bash.exe` beside the `cmd\\git.exe` that `(Get-Command git).Source` prints; a bare `bash` may be WSL\'s). If it fails, ask the owner, then install Python 3 with the platform\'s package manager. On Windows the Microsoft Store build provides `python3`: `winget search Python --source msstore`, then `winget install --id <ID from the search> --source msstore --accept-source-agreements --accept-package-agreements`. If `python3` still doesn\'t run, stop and tell the owner.')
         self.assertIn(rule, self.flat)
         self.assertLess(self.flat.index(rule), self.flat.index("/home.py` (Claude Code fills"))
         self.assertNotIn("py -3", self.flat)
@@ -1403,7 +1386,7 @@ class FirstSetupSkill77(unittest.TestCase):
 
     def test_the_report_asks_for_the_guard_confirmation_when_smoke_cant(self):
         step7 = self.flat.split("## 7. Report, then stop", 1)[1]
-        self.assertIn("Under **Needs you**, with no headless role to smoke-test, ask the owner to confirm that the first "
+        self.assertIn("Under **What I need from you**, with no headless role to smoke-test, ask the owner to confirm that the first "
                       "orchestrator session's `check --quick` shows the guard OK.", step7)
         report = " ".join((TPL / "docs/agents/templates/report.md").read_text().split())
         self.assertIn("with no headless role to smoke-test, confirm the first orchestrator session's `check --quick` shows the guard OK",
@@ -1415,7 +1398,7 @@ class FirstSetupSkill77(unittest.TestCase):
         self.assertNotIn("It is role-only: `AGENT_SIGNATURE=orchestrator`", step4)
 
     def test_step_7_says_to_tell_the_owner_about_newer_contracts(self):
-        self.assertIn("Tell the owner in the report that a newer contract arrives as a `setup/sync-<version>` PR", self.flat)
+        self.assertIn("Tell the owner that a newer contract arrives later as a `setup/sync-<version>` PR to merge.", self.flat)
 
     def test_smoke_proves_guard_allowlist_and_signature_for_a_headless_role_in_step_order(self):
         step4 = self.flat.split("## 4. Prove every harness in use", 1)[1].split("## 5.", 1)[0]
