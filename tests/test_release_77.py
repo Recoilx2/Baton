@@ -630,14 +630,14 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         c = ticket.Ctx.__new__(ticket.Ctx)
         c.root, c.r, c.sig = root, FakeGitHubRunner(g), SIG_CC
         c.labels, c.project = LABELS, {"main_branch": "master", "mirror": False}
-        with mock.patch.object(batch, "cmd_integration", side_effect=ticket.ContractError("heads/master: Not Found")):
+        with mock.patch.object(batch, "make_integration", side_effect=ticket.ContractError("heads/master: Not Found")):
             with self.assertRaises(ticket.ContractError):
                 batch.cmd_small_fixes(c, argparse.Namespace())
         spec = json.loads((root / "docs/agents/project.json").read_text())["small_fixes_spec"]
         self.assertIsInstance(spec, int)
         self.assertEqual(len([n for n, i in g.items.items() if i["title"] == "Small fixes"]), 1)
         c.project = {"main_branch": "master", "mirror": False, "small_fixes_spec": spec}       # the retry reads project.json
-        with mock.patch.object(batch, "cmd_integration", return_value=0) as ci:
+        with mock.patch.object(batch, "make_integration", return_value="spec/1-small-fixes") as ci:
             batch.cmd_small_fixes(c, argparse.Namespace())
         ci.assert_called_once()
         self.assertEqual(len([n for n, i in g.items.items() if i["title"] == "Small fixes"]), 1, "no second spec")
@@ -1142,7 +1142,8 @@ class HoldReadyTicket56(unittest.TestCase):
         self.runner = FakeGitHubRunner(self.g)
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
-        self.runner.run(["gh", "issue", "create", "--title", "T", "--body-file", "-"], input=SLICE)
+        self.runner.run(["gh", "issue", "create", "--title", "T", "--body-file", "-"],
+                        input=SLICE.replace("Part of: #10", "Part of: none"))
         self.issue = self.g.next - 1
         self.g.raw_label(self.issue, "ready-for-agent")
 
@@ -1258,7 +1259,7 @@ class HoldReadyTicket56(unittest.TestCase):
             rc = ticket.cmd_check(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, promote=True))
         self.assertEqual(rc, 1, "a held ticket is linted like any other")
         self.assertEqual(sorted(item["labels"]), ["needs-triage"])
-        item["body"] = SLICE
+        item["body"] = SLICE.replace("Part of: #10", "Part of: none")
         with contextlib.redirect_stdout(io.StringIO()):
             rc = ticket.cmd_check(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, promote=True))
         self.assertEqual(rc, 0)

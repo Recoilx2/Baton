@@ -202,8 +202,8 @@ class RelayLoop(RelayBase):
         for p in (first, second):
             self.assertIn("implementer#1", p)
             self.assertNotIn(" · ", p.splitlines()[0], "the prompt's identity line is bare")
-            self.assertIn("AGENTS.md and the bt-work skill", p)
-            self.assertIn(".agents/skills/bt-work/SKILL.md", p)
+            self.assertIn("Follow AGENTS.md; the skill the job names does the work", p)
+            self.assertIn(".agents/skills/<name>/SKILL.md", p)
             self.assertIn("this one job", p)
             self.assertIn("hand off", p)
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Claimed")), 1)
@@ -917,13 +917,13 @@ class RunTheBatchJob(RelayBase):
         self.cc("check", "4", "--promote")
 
     def start(self, tickets="2,4"):
-        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+        self.batch_start(tickets)
         return self.last_output.strip()
 
     def test_a_started_batch_is_one_job_with_the_target(self):
         self.three()
         target = self.start()
-        want = (f"Run the batch on spec #1 (target {target}): bt-work → bt-implement-spec (steps/batch.md).")
+        want = (f"Run the batch on spec #1 (target {target}): run bt-implement-spec (`ticket.py batch next 1` lists the frontier).")
         self.assertEqual(self.relay_job(), want)
         self.assertEqual(self.next_for(OTHER_SIG, "implementer"), want, "an interactive implementer sees it too")
 
@@ -1029,7 +1029,7 @@ class StaleClaims(Sim):
 
     def test_a_claim_is_stale_when_its_batch_ended_with_no_handoff(self):          # rule (a)
         self.three()
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         self.oc("claim", "2")
         self.assertEqual(self.stale(), "No stale claims.\n", "the batch is still running")
         self.cc("batch", "end", "--tickets", "2,4", "--spec", "1", "--probes", "pytest -q green 1/1")
@@ -1093,7 +1093,7 @@ class StaleClaims(Sim):
 
     def test_rule_c_does_not_apply_inside_a_running_batch(self):
         self.three()
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         self.oc("claim", "2")
         self.oc("claim", "4")
         self.assertEqual(self.stale("--release"), "No stale claims.\n", "a batch session works several tickets at once")
@@ -1101,7 +1101,7 @@ class StaleClaims(Sim):
 
     def test_a_halted_relay_in_a_running_batch_still_frees_its_claims(self):
         self.three()
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         self.oc("claim", "2")
         self.g.raw_comment(2, ticket.format_comment("Note", "Relay halted: x.", SIG_OC))
         self.assertIn("(b)", self.stale("--release"))
