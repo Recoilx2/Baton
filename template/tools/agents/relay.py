@@ -68,9 +68,11 @@ KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
 RETRY_SLEEPS = (30, 60, 120)  # a failing gh read gets three more tries, backing off each time
 NO_HARNESS = ("no implementer harness: set roles.implementer in docs/agents/project.json "
               "(the setup session does this), or pass --harness <name>")
+SHELL_RULE = ("Your shell allows only listed commands, each part checked on its own: one plain command per call "
+              "(no `cd`, pipes, `;`, `&&` or redirection); read files with the read, glob and grep tools.")
 INSTRUCTIONS = ("Follow AGENTS.md; the skill the job names does the work (if your tool can't load skills, read "
                 ".agents/skills/<name>/SKILL.md). Do this one job only. When it is done, or you are "
-                "stuck, hand off (`python3 tools/agents/ticket.py handoff`) and exit.")
+                "stuck, hand off (`python3 tools/agents/ticket.py handoff`) and exit. " + SHELL_RULE)
 
 
 class Refused(Exception):
@@ -591,7 +593,7 @@ def cmd_review(ctx, a) -> int:
         seq = files.next_seq()
         prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
         prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review with the bt-code-review "
-                               "skill. Post nothing to GitHub and change no files except your findings file.\n\n"
+                               "skill. Post nothing to GitHub and change no files except your findings file. " + SHELL_RULE + "\n\n"
                                + brief.read_text())
         argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
         rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)

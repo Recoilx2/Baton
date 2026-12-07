@@ -32,6 +32,8 @@ class FakeGitHub:
         self.checks: dict[int, list[dict]] = {}   # PR number → gh pr checks rows
         self.ancestors: dict[str, set[str]] = {"c0": {"c0"}}  # commit → all its ancestors, itself included
         self.commit_files: dict[str, list[str]] = {}         # commit → paths it adds or changes
+        self.branch_files: dict[str, list[str]] = {}         # branch → paths it adds or changes against main
+        self.main_files: set[str] = set()                    # paths origin/main has
         self.notifications: list[str] = []
         self.notify_env: list[str] = []             # BATON_MESSAGE passed to notify_command
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
@@ -117,7 +119,7 @@ class FakeGitHub:
                 "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
                 "files": [{"path": f, "additions": 0, "deletions": 0, "changeType": "MODIFIED"}
                           for f in p.get("files") or []],
-                "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"]}
+                "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"], "createdAt": p.get("createdAt")}
 
     def updated_at(self, item: dict) -> str:
         """What GitHub's `updated_at` would say: the latest thing that happened to the item."""
@@ -202,6 +204,8 @@ class FakeGitHubRunner(ticket.Runner):
             w["set"] = w["set"] | g.branches[base]
             w["new"] = w["head"] = hashlib.sha1(f"merge{w['branch']}{g.now}".encode()).hexdigest()[:12]
             return True
+        if args[:3] == ["git", "cat-file", "-e"] and ":" in args[3]:
+            return args[3].split(":", 1)[1] in self.gh.main_files
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             a, b = args[3], args[4]
             g = self.gh
@@ -264,6 +268,9 @@ class FakeGitHubRunner(ticket.Runner):
             if args[1] == "-C" and args[3] == "diff":
                 w = g.scratch[args[2]]
                 return "altered" if g.merge_alters_patch and args[4].endswith(w["new"] or "-") else "the diff"
+            if args[1] == "diff" and args[3].startswith("--diff-filter"):     # files a branch adds, against main
+                files = g.branch_files.get(args[4].split("...origin/")[1], [])
+                return "".join(f"{f}\n" for f in files if f.startswith(args[-1]))
             if args[1] == "diff" and args[2] == "--name-only":
                 return "\n".join(g.commit_files.get(args[4], []))
             if args[1] == "patch-id":
