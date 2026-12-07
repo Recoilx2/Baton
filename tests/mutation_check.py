@@ -1,13 +1,17 @@
-"""Mutation check: do the tests catch broken rules?
+"""Mutation check: do the tests catch broken gates?
 
-Copies the master folder to a temp directory, makes one deliberate break at a
-time in the copy, runs the full suite there, and reports every break the
-suite failed to catch. Run: python3 tests/mutation_check.py [-j N] [--only TEXT] (exit 1 if any survive;
-mutants run N at a time, default CPU count minus one).
-Nothing in the real master copy is changed.
+Checks the unmodified suite is green first, then makes one deliberate break at a
+time in a temp copy and runs the test modules most likely to catch it, stopping
+at the first failure. Results: caught (a test failed), invalid (the break doesn't
+compile), timeout, or MISSED. Only "caught" counts.
+Run: python3 tests/mutation_check.py [-j N] [--only TEXT] [--skip-baseline]
+(exit 1 if any break is missed, invalid or times out). The master copy is never changed.
+Targets are gating code only: claims, approval, merge, verify, the guard and hooks,
+setup's allowlist and safety checks.
 """
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
+import re
 import os
 import shutil
 import subprocess
@@ -28,7 +32,7 @@ R = "template/tools/agents/relay.py"
 J = "template/tools/agents/job.py"
 L = "loops.json"
 FK = "tests/fake_github.py"
-TIMEOUT = 900   # seconds per mutant; the suite takes about 5 minutes alone, longer with several mutants at once
+TIMEOUT = 600   # seconds per test module run inside one mutant
 
 MUTATIONS = [
     ("lint-event always passes", TL + "tickets.py", "input=text)\n    return 1 if problems else 0\n", "input=text)\n    return 0\n"),
@@ -417,9 +421,36 @@ MUTATIONS = [
 ]
 
 
-def run_mutant(mutation) -> tuple[str, bool]:
-    """Apply one break in its own temp copy and run the suite there; returns (line to print, caught).
-    Every mutant has its own copy and the tests use their own temp dirs, so these can run concurrently."""
+TESTS = sorted(p.stem for p in (MASTER / "tests").glob("test_*.py"))
+
+
+def test_order(rel: str) -> list[str]:
+    """Test modules ordered by how often they name the broken file; the rest after."""
+    stem = Path(rel).stem
+    pat = re.compile(rf"\b{re.escape(stem)}\b")
+    hits = {m: len(pat.findall((MASTER / "tests" / f"{m}.py").read_text())) for m in TESTS}
+    return sorted(TESTS, key=lambda m: -hits[m])
+
+
+def run_tests(cwd: Path, module: str | None) -> subprocess.CompletedProcess:
+    pattern = ["-p", f"{module}.py"] if module else []
+    return subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-f", "-s", "tests", *pattern],
+                          cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT,
+                          env={**os.environ, "BATON_MUTANT": "1"})   # MutationTargets would fail on every changed target
+
+
+def compiles(path: Path, text: str) -> bool:
+    if path.suffix != ".py" and not text.startswith("#!/usr/bin/env python"):
+        return True
+    try:
+        compile(text, str(path), "exec")
+        return True
+    except SyntaxError:
+        return False
+
+
+def run_mutant(mutation) -> tuple[str, str]:
+    """Apply one break in its own temp copy; returns (line to print, result)."""
     name, rel, old, new = mutation
     work = Path(tempfile.mkdtemp())
     try:
@@ -428,16 +459,19 @@ def run_mutant(mutation) -> tuple[str, bool]:
         f = copy / rel
         text = f.read_text()
         if text.count(old) != 1:
-            return f"SETUP  {name}: target text found {text.count(old)} times; fix the mutation", False
-        f.write_text(text.replace(old, new))
-        try:
-            r = subprocess.run([sys.executable, "-I", "-B", "-m", "unittest", "discover", "-s", "tests"],
-                               cwd=copy, capture_output=True, text=True, timeout=TIMEOUT,
-                               env={**os.environ, "BATON_MUTANT": "1"})   # MutationTargets would fail on every changed target
-            caught, how = r.returncode != 0, ""
-        except subprocess.TimeoutExpired:           # a mutant that makes the suite spin is caught too
-            caught, how = True, " (timeout)"
-        return f"{'caught' + how if caught else 'MISSED'} {name}", caught
+            return f"SETUP  {name}: target text found {text.count(old)} times; fix the mutation", "invalid"
+        mutated = text.replace(old, new)
+        if not compiles(f, mutated):
+            return f"INVALID {name}: the break doesn't compile", "invalid"
+        f.write_text(mutated)
+        for module in test_order(rel):
+            try:
+                r = run_tests(copy, module)
+            except subprocess.TimeoutExpired:
+                return f"TIMEOUT {name} (in {module})", "timeout"
+            if r.returncode != 0:
+                return f"caught {name} (by {module})", "caught"
+        return f"MISSED {name}", "missed"
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -1439,21 +1473,29 @@ def main(argv=None) -> int:
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                     help="mutants to run at once (default: CPU count minus one)")
     ap.add_argument("--only", help="run only the breaks whose name contains this text")
+    ap.add_argument("--skip-baseline", action="store_true", help="don't check the unmodified suite first")
     args = ap.parse_args(argv)
-    jobs = max(1, args.jobs)
+    if not args.skip_baseline:
+        try:
+            base = run_tests(MASTER, None)
+        except subprocess.TimeoutExpired:
+            base = None
+        if base is None or base.returncode != 0:
+            print("The unmodified suite is not green; fix it first (every break would look caught).")
+            print((base.stdout + base.stderr)[-2000:] if base else "it timed out")
+            return 2
     todo = [m for m in MUTATIONS if not args.only or args.only.lower() in m[0].lower()]
-    survivors = []
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
+    bad = []
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         # map yields in MUTATIONS order, so output and the summary are deterministic whatever finishes first
-        for (line, caught), m in zip(pool.map(run_mutant, todo), todo):
+        for (line, result), m in zip(pool.map(run_mutant, todo), todo):
             print(line, flush=True)
-            if not caught:
-                survivors.append(m[0])
-    print(f"\n{len(todo) - len(survivors)} of {len(todo)} breaks caught")
-    for name in survivors:
-        print(f"MISSED: {name}")
-    return 1 if survivors else 0
-
+            if result != "caught":
+                bad.append((result, m[0]))
+    print(f"\n{len(todo) - len(bad)} of {len(todo)} breaks caught")
+    for result, name in bad:
+        print(f"{result.upper()}: {name}")
+    return 1 if bad else 0
 
 if __name__ == "__main__":
     sys.exit(main())
