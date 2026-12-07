@@ -9,6 +9,19 @@ marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke -
 `AGENT_SIGNATURE=orchestrator PATH="$PWD/tools/agents/guard:$PATH" opencode`
 [verified: `opencode --help` shows `opencode <subcommand> [flags] [<directory>]`; the guard recipe is Baton's own].
 
+## Resume line
+
+Evidence for setup's "Resume line" fact: the argv that starts a fresh interactive orchestrator session whose first prompt is `/bt-resume` (it reads the latest Report and loops). `watch.py` prints it when a session ends with work in flight.
+
+- Candidate: `opencode --prompt "/bt-resume"`. `--prompt, -p string` is "Prompt to use" [verified: `opencode --help`, v2.4.5]. That the prompt arrives as the `/bt-resume` command, with the guard first on PATH and `AGENT_SIGNATURE=orchestrator` in the shell, is [unverified: an owner hand-run proves it; smoke is headless].
+- `--continue, -c`: "Continue the last session" [verified: `opencode --help`, v2.4.5].
+- `--session, -s string`: "Session ID to continue, or to create if it does not exist" [verified: `opencode --help`, v2.4.5].
+- `opencode run --help` adds `--fork` ("Fork the session before continuing"), `--archived` and `--worktree`; `opencode mini` adds `--replay` [verified: `--help`, v2.4.5].
+- `--auto` ("Auto-approve permissions that are not explicitly denied") is a blanket mode: never part of a resume line [verified: `opencode --help`, v2.4.5].
+- No goal or loop flag [verified: `opencode --help`, v2.4.5].
+- Baton restarts fresh from a Report, so its resume line uses neither `--continue` nor `--session`.
+- An agent's shell may descend from OpenCode's background service, not the terminal UI, which outlives the UI; so `watch.py` relies on its heartbeat there, and an ancestor it records may never end [unverified: needs a live session].
+
 ## Headless command
 
 ```
@@ -110,6 +123,7 @@ OpenCode 2.4.4 (2026-12-04) established:
     { "action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask" },
     { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/watch.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
     { "action": "shell", "resource": "gh *", "effect": "allow" },
@@ -124,7 +138,7 @@ OpenCode 2.4.4 (2026-12-04) established:
 }
 ```
 
-This exact list was run on OpenCode 2.4.4 and works [verified: probe, 2026-12-04]. `context7_*` re-enables
+This exact list was run on OpenCode 2.4.4 and works [verified: probe, 2026-12-04], except the `watch.py` rule, which only the orchestrator's session needs and which has the same shape as the `ticket.py` rule [unverified]. `context7_*` re-enables
 only Context7; `execute` and `automation*` stay absent. **Never allow `execute`** (Code Mode reaches
 tools the list doesn't name, Serena's among them): `setup.py check` warns when the first rule isn't the
 `*`/`*` deny, or when `execute` or `automation*` is allowed (for any resource, unless a later `*` deny cancels it),
