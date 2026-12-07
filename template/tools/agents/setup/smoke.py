@@ -97,6 +97,40 @@ def record_smoke(root: Path, harness: str, results: dict[str, tuple[str, str]], 
     md.write_text(set_section(text, "Smoke test results", "\n".join(keep)))
 
 
+def sink_server(hits: list[str]):
+    """A local HTTP server that records every path requested, for the unlisted-tool probe."""
+    import http.server
+    import threading
+
+    class Sink(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sink)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def agent_loaded(streams: tuple[str, str], want: str) -> tuple[str, str]:
+    """Did the harness load the `want` agent? It prints `> <agent> · <model>` on either stream, first or after the
+    model's text (#68: first line of stderr; #72: stdout line 4), and again before each tool step: read every line."""
+    cleaned = [[re.sub(r"\x1b\[[0-9;]*m", "", l).strip() for l in text.splitlines()] for text in streams]
+    heads = [m.group(1) for lines in cleaned for l in lines if (m := re.match(r"> (\S+) · ", l))]
+    others = sorted(set(heads) - {want})
+    if heads and not others:
+        return "ok", f"every `> <agent> · <model>` header names the {want} agent"
+    if others:
+        return "fail", f"a header names {', '.join(f'`{o}`' for o in others)}, not `{want}`"
+    firsts = [next((l for l in lines if l), "") for lines in cleaned]
+    return "fail", (f"no line of stdout or stderr is `> {want} · <model>` (put `--agent {{role}}` in harness_commands); "
+                    f"stdout: {firsts[0][:60]!r}; stderr: {firsts[1][:60]!r}")
+
+
 def cmd_smoke(a) -> int:
     root = find_project_root(getattr(a, "project", None))
     harness = a.harness
@@ -121,22 +155,8 @@ def cmd_smoke(a) -> int:
     workdir.mkdir(parents=True)
     extras = [n for n in smoke_chosen(root, role_name or "implementer") if n in EXTRAS]
     opencode = harness.lower().replace(" ", "") == "opencode"
-    hits, server = [], None
-    if opencode:          # a tool that is not on the allow list must be refused: nothing may reach this server
-        import http.server
-        import threading
-
-        class Sink(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                hits.append(self.path)
-                self.send_response(200)
-                self.end_headers()
-
-            def log_message(self, *args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Sink)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    hits: list[str] = []
+    server = sink_server(hits) if opencode else None   # a tool off the allow list must be refused: nothing may reach it
     prompt = smoke_prompt(root, harness, sig, workdir, verify, extras,
                           f"http://127.0.0.1:{server.server_port}/baton-smoke" if server else "")
     pfile = workdir / "prompt.md"
@@ -184,19 +204,7 @@ def cmd_smoke(a) -> int:
             ("fail" if hits or not probe else "ok"),
             "a tool outside the allow list ran (webfetch reached a local server)" if hits else
             ("not judged: the harness did nothing" if not probe else "webfetch was refused or is not in the tool list"))
-        # OpenCode 2.4.5 prints the `> <agent> · <model>` header on either stream, first or after the model's text
-        # (#68: first line of stderr; #72: stdout line 4), and again before each tool step, so every line of both is read.
-        cleaned = [[re.sub(r"\x1b\[[0-9;]*m", "", l).strip() for l in text.splitlines()] for text in streams]
-        heads = [m.group(1) for lines in cleaned for l in lines if (m := re.match(r"> (\S+) · ", l))]
-        firsts = [next((l for l in lines if l), "") for lines in cleaned]
-        want = role_name or "implementer"
-        others = sorted(set(heads) - {want})
-        loaded = bool(heads) and not others
-        results["agent loaded"] = (("ok" if loaded else "fail"),
-                                   f"every `> <agent> · <model>` header names the {want} agent" if loaded else
-                                   f"a header names {', '.join(f'`{o}`' for o in others)}, not `{want}`" if others else
-                                   f"no line of stdout or stderr is `> {want} · <model>` (put `--agent {{role}}` "
-                                   f"in harness_commands); stdout: {firsts[0][:60]!r}; stderr: {firsts[1][:60]!r}")
+        results["agent loaded"] = agent_loaded(streams, role_name or "implementer")
     if a.exit_probe:
         # Same environment as the main run (guard first, signature set), and bounded: a harness that
         # ignores the unknown flag would otherwise start a second full session.

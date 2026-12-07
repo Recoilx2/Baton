@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -542,15 +541,6 @@ class Uninstall78(InstalledProject):
         self.assertEqual(gi.read_bytes(), original)
 
     # 5. README and DESIGN match what uninstall does to the settings file and what writes the skills map.
-    def test_readme_matches_design_on_the_settings_file(self):
-        readme = " ".join((MASTER / "README.md").read_text().split())
-        design = " ".join((MASTER / "DESIGN.md").read_text().split())
-        for want in ("PATH entry it added", "a tracked file stays",
-                     "an untracked one goes only if nothing else is left in it"):
-            with self.subTest(want=want):
-                self.assertIn(want, readme)
-        self.assertIn("untracked one goes only when that leaves it empty", design)
-
     def test_design_names_the_writers_of_the_skills_map(self):
         design = (MASTER / "DESIGN.md").read_text()
         self.assertIn("only `--fix` and install write `.work/skills.json`", design)

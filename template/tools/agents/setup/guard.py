@@ -8,7 +8,7 @@ from pathlib import Path
 
 from harness import common_dir
 from .base import run
-from .gitignore import LOCAL_HEADER, LOCAL_SETTINGS, append_gitignore, baton_block
+from .gitignore import LOCAL_HEADER, LOCAL_SETTINGS, append_gitignore, baton_block, gitignore_lines
 from .report import Report
 
 HOOKS = "tools/agents/hooks"
@@ -85,7 +85,7 @@ def ensure_claude_path(root: Path, rep: Report, fix: bool, created: dict | None 
         nl = "\r\n" if f.exists() and b"\r\n" in f.read_bytes() else "\n"          # keep the file's own line endings
         f.write_bytes((json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").replace("\n", nl).encode())
         gi = root / ".gitignore"
-        if LOCAL_SETTINGS not in (gi.read_text().splitlines() if gi.exists() else []):
+        if LOCAL_SETTINGS not in gitignore_lines(gi):
             append_gitignore(gi, baton_block(LOCAL_HEADER), created)
         rep.fixed(f"{LOCAL_SETTINGS}: env.PATH starts with the gh/git guard (restart Claude Code to apply)")
 

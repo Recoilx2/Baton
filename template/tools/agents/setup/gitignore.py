@@ -55,45 +55,43 @@ def append_gitignore(gi: Path, text: str, created: dict | None = None):
         f.write(text.replace("\n", nl))
 
 
+def gitignore_lines(gi: Path) -> list[str]:
+    return gi.read_text().splitlines() if gi.exists() else []
+
+
 def ensure_folders(root: Path, rep: Report, fix: bool = True, created: dict | None = None):
-    work = root / ".work"
-    if not work.exists():
-        if fix:
-            (work / "tmp").mkdir(parents=True, exist_ok=True)
-            rep.fixed(".work/ created")
-        else:
-            rep.fail(".work/ missing")
-    else:
+    """.work/, Baton's .gitignore blocks (scratch folders, env files) and the worktree folder."""
+    work, gi = root / ".work", root / ".gitignore"
+    if work.exists():
         rep.ok(".work/ exists")
-    gi = root / ".gitignore"
-    lines = gi.read_text().splitlines() if gi.exists() else []
+    elif fix:
+        (work / "tmp").mkdir(parents=True, exist_ok=True)
+        rep.fixed(".work/ created")
+    else:
+        rep.fail(".work/ missing")
     for d, why in IGNORED_DIRS.items():
-        lines = gi.read_text().splitlines() if gi.exists() else []
-        if any(l.strip() in (d, d + "/", "/" + d, "/" + d + "/") for l in lines):
+        if any(l.strip() in (d, d + "/", "/" + d, "/" + d + "/") for l in gitignore_lines(gi)):
             rep.ok(f"{d}/ is gitignored")
         elif fix:
             append_gitignore(gi, baton_block(f"# {why}"), created)
             rep.fixed(f"{d}/ added to .gitignore")
         else:
             rep.fail(f"{d}/ not in .gitignore")
-    lines = gi.read_text().splitlines() if gi.exists() else []
-    if not any(l.strip() in (".env", "/.env", ".env*") for l in lines):
-        if fix:
-            append_gitignore(gi, baton_block(ENV_HEADER), created)
-            rep.fixed("env files added to .gitignore")
-        else:
-            rep.fail("env files (.env) not in .gitignore")
-    else:
+    if any(l.strip() in (".env", "/.env", ".env*") for l in gitignore_lines(gi)):
         rep.ok("env files are gitignored")
-    wt = worktree_folder(root)
-    if not wt.exists():
-        if fix:
-            wt.mkdir(parents=True, exist_ok=True)
-            rep.fixed(f"worktree folder created: {wt}")
-        else:
-            rep.warn(f"worktree folder missing: {wt}")
+    elif fix:
+        append_gitignore(gi, baton_block(ENV_HEADER), created)
+        rep.fixed("env files added to .gitignore")
     else:
+        rep.fail("env files (.env) not in .gitignore")
+    wt = worktree_folder(root)
+    if wt.exists():
         rep.ok(f"worktree folder: {wt}")
+    elif fix:
+        wt.mkdir(parents=True, exist_ok=True)
+        rep.fixed(f"worktree folder created: {wt}")
+    else:
+        rep.warn(f"worktree folder missing: {wt}")
 
 
 LOCAL_SETTINGS = ".claude/settings.local.json"
