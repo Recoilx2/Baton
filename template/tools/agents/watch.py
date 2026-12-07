@@ -16,7 +16,8 @@ no GitHub call. The session is gone when the heartbeat is older than project.jso
 That works with any harness. Where `start` finds a long-lived ancestor of the calling process
 (the first one that is not a shell, python or an env-style wrapper, found with
 `ps -o ppid=,comm=`; none on Windows or without `ps`), that process dying also counts, and
-sooner. Some harnesses run the agent's shell from a background service, so an ancestor can
+sooner; one started under MIN_ANCESTOR_AGE seconds before `start` is taken for a per-command
+wrapper and not watched. Some harnesses run the agent's shell from a background service, so an ancestor can
 outlive the session or be missing: the heartbeat is the authority.
 
 Every minute the watcher checks both. When the session is gone it runs `ticket.py inflight`
@@ -56,7 +57,9 @@ START_WAIT = 5.0
 NOTICE_CAP = 600
 # What the walk up the process tree passes over: shells, python and wrappers that only run something else.
 SKIP_COMM = {"sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "ash", "env", "timeout", "nohup",
-             "setsid", "sudo", "time", "xargs", "stdbuf", "nice", "script"}
+             "setsid", "sudo", "time", "xargs", "stdbuf", "nice", "script",
+             "bwrap", "firejail", "sandbox-exec", "unshare", "nsenter", "chroot", "proot"}
+MIN_ANCESTOR_AGE = 10               # seconds: a younger "ancestor" is a per-command wrapper that dies with this command
 WALK_LIMIT = 25
 FALLBACK_RESUME = "start a new orchestrator session and type /bt-resume"
 
@@ -117,6 +120,20 @@ def skipped(comm: str) -> bool:
     return name in SKIP_COMM or name.startswith(("python", "pypy"))
 
 
+def ancestor_age(start: str | None) -> float | None:
+    """Seconds a process has run, from job.process_start's value (Linux clock ticks since boot, or ps lstart);
+    None when it can't be told."""
+    if not start:
+        return None
+    try:
+        if start.isdigit():
+            uptime = float(Path("/proc/uptime").read_text().split()[0])
+            return uptime - int(start) / os.sysconf("SC_CLK_TCK")
+        return time.time() - time.mktime(time.strptime(" ".join(start.split()), "%a %b %d %H:%M:%S %Y"))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def find_ancestor(pid: int | None = None) -> dict | None:
     """The nearest ancestor of `pid` (default: this process) that is not a shell, python or a wrapper, as
     {pid, start, comm}; None when the walk finds none or the system can't say (Windows, no ps)."""
@@ -131,7 +148,10 @@ def find_ancestor(pid: int | None = None) -> dict | None:
             return None
         if not skipped(up[1]):
             start = job.process_start(cur)
-            return {"pid": cur, "start": start, "comm": up[1]} if start else None
+            age = ancestor_age(start)
+            if age is None or age < MIN_ANCESTOR_AGE:   # unknown, or a per-command wrapper: the heartbeat alone
+                return None
+            return {"pid": cur, "start": start, "comm": up[1]}
     return None
 
 

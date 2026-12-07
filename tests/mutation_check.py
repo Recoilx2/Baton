@@ -1292,6 +1292,8 @@ MUTATIONS += [
     ('7.15 watch the fallback resume line changes', W, 'FALLBACK_RESUME = "start a new orchestrator session and type /bt-resume"', 'FALLBACK_RESUME = "start a new session"'),
     ('7.15 watch the text drops what is in flight', W, "while work was still going: {line} ", "while work was still going. "),
     ('7.15 watch the repo name is the checkout folder', W, "            return common.parent.name", "            return root.name"),
+    ('7.15 watch a young ancestor is watched', W, "            if age is None or age < MIN_ANCESTOR_AGE:", "            if False:"),
+    ('7.15 watch sandbox wrappers are not skipped', W, '"bwrap", "firejail",', '"firejail",'),
     ('7.15 watch the walk stops at python', W, '    return name in SKIP_COMM or name.startswith(("python", "pypy"))', "    return name in SKIP_COMM"),
     ('7.15 watch the walk stops at a login shell', W, 'os.path.basename(comm).lstrip("-").lower()', "os.path.basename(comm).lower()"),
     ('7.15 watch the ps fallback asks for the wrong columns', W, '["ps", "-o", "ppid=,comm=", "-p"', '["ps", "-o", "pid=,comm=", "-p"'),
