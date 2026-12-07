@@ -2837,6 +2837,20 @@ class MergeSafety(Sim):
         self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
         self.assertIn("open PRs still use it as their base", self.last_output)
 
+    def test_the_spec_branch_is_kept_for_a_ticket_filed_after_the_copy_was_taken(self):
+        self.plan()
+        self.g.commit(SPEC_BRANCH)
+        for n in (2, 3):
+            self.g.items[n]["state"] = "CLOSED"
+        other = self.stale_copy()
+        self.cc("new", "--title", "Late", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.approve(ship)
+        self.run_stale(other, SIG_CC, "merge", str(ship), "--owner-go-ahead", "ship it")
+        self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
+        self.assertIn("still has open tickets", self.last_output)
+
 
 class ReviewFixes(Sim):
     """Defects found on the 5.3 release."""
