@@ -24,7 +24,7 @@ Every minute the watcher checks both. When the session is gone it runs `ticket.p
 once (its only GitHub call). Nothing in flight (a normal end): it exits quietly. Otherwise it
 tells the owner once through project.json `notify_command` (as `ticket.py` does: `{message}` or
 the last argument, and BATON_MESSAGE), writes the same text to .work/watch/notice.md (which
-`setup.py check --quick` prints at the next session start, until `start` or `stop` clears it)
+`tools/agents/setup check --quick` prints at the next session start, until `start` or `stop` clears it)
 and exits. Its log is .work/watch/watch.log; its pid and start time are in
 .work/watch/watcher.json. For tests only: BATON_WATCH_POLL (seconds between checks),
 BATON_WATCH_STALE_SECONDS (the stale threshold) and BATON_WATCH_INFLIGHT_CMD (the check's command).
@@ -218,7 +218,7 @@ def repo_name(root: Path) -> str:
         common = job.common_dir(root)
         if common.name == ".git":
             return common.parent.name
-    except (job.JobError, OSError):
+    except OSError:
         pass
     return root.name
 

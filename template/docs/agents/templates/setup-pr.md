@@ -1,7 +1,7 @@
 # Setup PR body
 
 Used for the setup PR (`setup/baton`) and for contract syncs
-(`setup/sync-<version>`). No `Closes` or Probes line: lint
+(`setup/sync-<version>`); the commands are in `tools/agents/setup/README.md`. No `Closes` or Probes line: lint
 exempts `setup/*` heads from the ticket rules, not from the `— orchestrator` last line.
 
 Install:
@@ -14,8 +14,8 @@ Installs the agent contract (baton): `AGENTS.md`, `docs/agents/`,
 
 - **Contract version:** <n.n> (master commit <hash>)
 - **Verify command:** `<command>` → <passes now | what fails>
-- **Machine:** <what `setup.py survey` found missing or off, and what was installed with the owner's OK; "all present" if nothing>
-- **Checked:** <what `setup.py check` found; each warning with what was done about it>
+- **Machine:** <what `survey` found missing or off, and what was installed with the owner's OK; "all present" if nothing>
+- **Checked:** <what `check` found; each warning with what was done about it>
 - **Notifications:** <`notify_command`, or "none">
 - **Resume command:** <`resume_command` and its `[verified: <command>]` or `[unverified]` mark, or "unset">
 - **Harnesses:** <each harness, its headless command, and its smoke-test result as recorded in `project.md`; what failed and what was done>

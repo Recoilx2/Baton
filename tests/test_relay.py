@@ -395,7 +395,7 @@ class RelayLoop(RelayBase):
                 self.write_project_md(smoke=smoke)
                 rc, out = self.relay("--once")
                 self.assertEqual((rc, out), (2, ""))
-                self.assertIn('setup.py smoke --harness "Fake"', self.relay_err)
+                self.assertIn('tools/agents/setup smoke --harness "Fake"', self.relay_err)
                 self.assertEqual(self.runs(), [])
         rc, _ = self.relay("--detach")
         self.assertEqual(rc, 2, "the detach path checks it too")
@@ -411,7 +411,7 @@ class RelayLoop(RelayBase):
             self.assertEqual(self.relay()[0], 2)
             self.assertIn("placeholder", self.relay_err)
             with self.assertRaises(ValueError):
-                relay.project_setup.build_command(cmd, "do it")
+                relay.build_command(cmd, "do it")
 
     def test_a_session_past_its_limit_is_killed_logged_and_counted_failed(self):
         self.plan()
@@ -603,10 +603,10 @@ class RelayLoop(RelayBase):
 
     def test_the_relay_and_setup_share_one_extras_parser_and_one_command_rule(self):
         src = (TPL / "tools/agents/relay.py").read_text()
-        self.assertIn("project_setup.extras_lines", src)
-        self.assertIn("project_setup.build_command", src)
+        self.assertIn("extras_lines(files.root", src)
+        self.assertIn("build_command(", src)
         self.assertNotIn("def parse_extras", src)
-        self.assertNotIn('"{prompt}" in', src, "the placeholder rule lives in setup.py")
+        self.assertNotIn('"{prompt}" in', src, "the placeholder rule lives in harness.py")
 
     def test_no_extras_section_adds_nothing(self):
         self.plan()
@@ -1113,7 +1113,7 @@ class StaleClaims(Sim):
         self.assertEqual(self.audit(), [])
         mentions = [str(p.relative_to(TPL.parent)) for p in [*template_files(), TPL.parent / "README.md"]
                     if p.is_file() and p.suffix in {".py", ".md", ".json", ""} and "stale_claim_hours" in p.read_text(errors="ignore")
-                    and p.name != "setup.py"]       # setup.py's RETIRED_KEYS names it so sync can remove it
+                    and p.name != "project.py"]       # setup/project.py's RETIRED_KEYS names it so sync can remove it
         self.assertEqual(mentions, [], "stale_claim_hours is gone from the template and README")
 
 

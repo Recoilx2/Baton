@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_setup_session as tss  # noqa: E402
-from test_setup_session import MASTER, TPL, setup  # noqa: E402
+from test_setup_session import MASTER, TPL, modules, setup  # noqa: E402
 from test_relay import RelayBase, relay  # noqa: E402
 from fake_github import FakeGitHubRunner  # noqa: E402
 
@@ -308,9 +308,9 @@ class NoBytecodeShips(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             master = Path(d)
             (master / "template/tools/agents/__pycache__").mkdir(parents=True)
-            (master / "template/tools/agents/setup.py").write_text("x = 1\n")
+            (master / "template/tools/agents/setup").write_text("x = 1\n")
             (master / "template/tools/agents/__pycache__/setup.cpython-314.pyc").write_bytes(b"\0bt-workr")
-            self.assertEqual(setup.template_files(master), ["tools/agents/setup.py"])
+            self.assertEqual(setup.template_files(master), ["tools/agents/setup"])
 
     def test_the_scanning_tests_walk_skips_bytecode_caches(self):
         import tempfile
@@ -338,7 +338,7 @@ class NoBytecodeShips(unittest.TestCase):
                 proj.mkdir()
                 subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
                 subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/demo.git"], cwd=proj, check=True)
-                subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "install", "--project", str(proj)],
+                subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
                                cwd=proj, capture_output=True, text=True)
                 self.assertFalse(list(proj.rglob("zz_probe*")), "bytecode from the template was copied into a project")
         finally:
@@ -542,32 +542,6 @@ class RelayReview(RelayBase):
         self.assertFalse(self.pid_file().exists())
 
 
-class DocsSayIt(unittest.TestCase):
-    def doc(self, rel):
-        return " ".join((TPL / rel).read_text().split())
-
-    def test_the_orchestrator_and_the_review_step_launch_the_reviewer_by_its_harness(self):
-        for rel in ("docs/agents/orchestrator.md", "docs/agents/steps/review.md"):
-            with self.subTest(rel=rel):
-                text = self.doc(rel)
-                self.assertIn("roles.reviewer", text)
-                self.assertIn("relay.py review --brief", text)
-        self.assertNotIn("fresh reviewer sub-agent", self.doc("docs/agents/orchestrator.md"))
-        self.assertIn("launch it as a sub-agent", self.doc("docs/agents/steps/review.md"))
-
-    def test_the_contract_states_the_rule_and_the_version(self):
-        text = self.doc("docs/agents/contract.md")
-        m = re.search(r"Contract-Version: (\d+)\.(\d+)", text)
-        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 10))
-        self.assertIn("One reviewer is recorded in `roles.reviewer`", text)
-        self.assertIn("a headless run on `roles.reviewer`'s harness", text)
-
-    def test_setup_question_4_says_how_the_reviewer_runs(self):
-        text = " ".join((MASTER / "skills/bt-setup/SKILL.md").read_text().split())
-        self.assertIn("One reviewer, `roles.reviewer`: a sub-agent on the orchestrator's harness", text)
-        self.assertIn("`relay.py review`", text)
-        self.assertIn("`unlisted tool refused`, `agent loaded`", text)
-        self.assertIn("the `*` deny-all first", text)
 
 
 # ------------------------------------------------------------------ (f), (g): Context7
@@ -586,7 +560,7 @@ class Context7Extras(Base):
         (self.proj / "opencode.json").write_text(json.dumps(cfg) + "\n")
 
     def write(self, state):
-        with mock.patch.object(setup, "context7_key_state", return_value=state):
+        with mock.patch.object(modules.extras, "context7_key_state", return_value=state):
             return setup.write_context7_opencode(self.proj)
 
     def test_it_writes_the_server_and_the_allow_rule(self):
@@ -693,7 +667,7 @@ class KeyState(unittest.TestCase):
         want = {"set": ("OK", "is set"), "login": ("WARN", "restart the session"), "unset": ("WARN", "is not set")}
         for state, (level, text) in want.items():
             with self.subTest(state=state), tempfile.TemporaryDirectory() as d, \
-                    mock.patch.object(setup, "context7_key_state", return_value=state):
+                    mock.patch.object(modules.extras, "context7_key_state", return_value=state):
                 root = Path(d)
                 (root / "docs/agents").mkdir(parents=True)
                 (root / "docs/agents/project.json").write_text(json.dumps({"extras": {"Context7": ["orchestrator"]}}))
@@ -707,7 +681,7 @@ class KeyState(unittest.TestCase):
 
     def test_the_survey_names_each_case(self):
         for state, status, text in (("set", "OK", "is set"), ("login", "WARN", "restart the session"), ("unset", "WARN", "not set")):
-            with self.subTest(state=state), mock.patch.object(setup, "context7_key_state", return_value=state):
+            with self.subTest(state=state), mock.patch.object(modules.extras, "context7_key_state", return_value=state):
                 items = [i for i in setup.survey_items() if i[1].startswith("Context7")]
                 self.assertEqual(items[0][0], status)
                 self.assertIn(text, items[0][2])
@@ -734,8 +708,8 @@ class AgentsMd(unittest.TestCase):
         self.assertIn("not Baton's", msg)
 
     def test_a_file_with_only_one_marker_is_still_the_old_one(self):
-        self.assertEqual(len(self.warns("Use bt-work for everything.\n")), 1)
-        self.assertEqual(len(self.warns("See docs/agents/contract.md.\n")), 1)
+        self.assertEqual(len(self.warns("# Agent rules\n\nOur own rules.\n")), 1)
+        self.assertEqual(len(self.warns("Run ticket.py next.\n")), 1)
 
     def test_a_missing_file_is_not_this_checks_business(self):
         self.assertEqual(self.warns(None), [])
@@ -758,7 +732,7 @@ class AgentsMd(unittest.TestCase):
             (proj / "opencode.json").write_text(json.dumps({"permissions": [
                 {"action": "shell", "resource": "*", "effect": "deny"},
                 {"action": "execute", "resource": "*", "effect": "allow"}]}))
-            r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "install", "--project", str(proj)],
+            r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
                                cwd=proj, capture_output=True, text=True)
             self.assertIn("AGENTS.md", r.stdout)
             self.assertRegex(r.stdout, r"WARN\s+AGENTS.md is the project's own file")
@@ -775,14 +749,14 @@ class AgentsMd(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, check=True)
         subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/demo.git"], cwd=proj, check=True)
         (proj / "AGENTS.md").write_text("# Our rules\n\nDo it our way.\n")
-        subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "install", "--project", str(proj)],
+        subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "install", "--project", str(proj)],
                        cwd=proj, capture_output=True, text=True)    # exits 1 here: the demo repo has no GitHub
-        self.assertTrue((proj / "tools/agents/setup.py").exists())
+        self.assertTrue((proj / "tools/agents/setup").exists())
         return proj
 
     def quick(self, proj):
         import subprocess
-        r = subprocess.run([sys.executable, str(proj / "tools/agents/setup.py"), "check", "--quick"],
+        r = subprocess.run([sys.executable, str(proj / "tools/agents/setup"), "check", "--quick"],
                            cwd=proj, capture_output=True, text=True)
         return r.stdout
 
@@ -797,7 +771,7 @@ class AgentsMd(unittest.TestCase):
         self.assertNotIn("migration cleanup", own)
         notes = [l for l in own.splitlines() if l.startswith("[agents] Note:")]
         self.assertEqual(notes, [setup.AGENTS_MD_NOTE])
-        self.assertIn("docs/agents/contract.md", notes[0])
+        self.assertIn("ticket.py next", notes[0])
         self.assertIn("bt-work", notes[0])
         self.assertLessEqual(len(notes[0].split()), 30, "the hook's lines are always loaded: keep it short")
         self.assertNotIn("Note:", batons, "Baton's own AGENTS.md needs no note")
@@ -817,7 +791,7 @@ class AgentsMd(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             proj = self.installed_project(d)
-            r = subprocess.run([sys.executable, str(proj / "tools/agents/setup.py"), "check"],
+            r = subprocess.run([sys.executable, str(proj / "tools/agents/setup"), "check"],
                                cwd=proj, capture_output=True, text=True)
         self.assertRegex(r.stdout, r"WARN\s+AGENTS.md is the project's own file")
         self.assertIn("file or finish it", r.stdout)

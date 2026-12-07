@@ -2,7 +2,7 @@
 
 Knowledge, not config: it enables nothing. Last researched 2026-11-21 against the installed
 `opencode v2.3.2` (`opencode --help`, `opencode run --help`, `opencode api model.list`) and opencode.ai/docs. Facts are
-marked `[verified: source]` or `[unverified]`. The smoke test (`setup.py smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with extras enabled); items below say what it proved. Re-checked 2026-11-25 against `opencode v2.4.1` in a live project (Iron Fellowship PbP): `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/hy4-flash-free#high`; the changes found are marked 2026-11-25 below. Re-checked 2026-12-03 (before 7.10's smoke checks), on `opencode v2.4.1` in the same project: `setup.py smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/deepseek-v4.1-flash#high`; and on `opencode v2.4.4` in an existing Python project: it passed 20 of 20 with extras enabled [verified: `opencode --version` and smoke tests, 2026-12-03]. Facts from those two runs are marked 2026-12-03 below; the 2026-12-04 probe on 2.4.4 (permissions, `--agent`) is newer and wins where they differ. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
+marked `[verified: source]` or `[unverified]`. The smoke test (`tools/agents/setup smoke --harness OpenCode --role implementer`) ran end to end on 2026-11-21 (23 of 23 checks, with extras enabled); items below say what it proved. Re-checked 2026-11-25 against `opencode v2.4.1` in a live project (Iron Fellowship PbP): `tools/agents/setup smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/hy4-flash-free#high`; the changes found are marked 2026-11-25 below. Re-checked 2026-12-03 (before 7.10's smoke checks), on `opencode v2.4.1` in the same project: `tools/agents/setup smoke --harness OpenCode --role implementer` passed 15 of 15 with no extras and `--model opencode-go/deepseek-v4.1-flash#high`; and on `opencode v2.4.4` in an existing Python project: it passed 20 of 20 with extras enabled [verified: `opencode --version` and smoke tests, 2026-12-03]. Facts from those two runs are marked 2026-12-03 below; the 2026-12-04 probe on 2.4.4 (permissions, `--agent`) is newer and wins where they differ. Providers can be listed with `opencode auth list` (names and state only; never `auth export`, which prints secrets) and models with `opencode models` [verified: smoke test 2026-11-21].
 
 ## Launch (interactive)
 
@@ -28,7 +28,7 @@ Evidence for setup's "Resume line" fact: the argv that starts a fresh interactiv
 opencode run --standalone --agent <role> [--model <provider/model>] "{prompt}"
 ```
 
-`opencode run --model …` alone runs the built-in build agent, so `.opencode/agents/<role>.md` never loads. `--agent <role>` loads that file, whether its `mode` is `subagent`, `primary` or `all`; the run's first output line is `> <role> · <model>` [verified: probe on OpenCode 2.4.4, 2026-12-04]. On 2.4.5 the header's stream and position vary: the first line of stderr in #68's report, and line 4 of stdout after the model's text in #72's log, repeated before each tool step [issue report #68 from Iron-Fellowship, 2026-12-05; issue report #72 from Novel-Crafter-V2, run log of 2026-12-06; not probes we ran]. `setup.py smoke` reads every line of both streams and reports `agent loaded` when there is a header and every header names the role, and the full `check` warns on a command with no `--agent`; `{role}` in `harness_commands` is replaced by the role being run (`implementer`, or `reviewer` for `relay.py review`).
+`opencode run --model …` alone runs the built-in build agent, so `.opencode/agents/<role>.md` never loads. `--agent <role>` loads that file, whether its `mode` is `subagent`, `primary` or `all`; the run's first output line is `> <role> · <model>` [verified: probe on OpenCode 2.4.4, 2026-12-04]. On 2.4.5 the header's stream and position vary: the first line of stderr in #68's report, and line 4 of stdout after the model's text in #72's log, repeated before each tool step [issue report #68 from Iron-Fellowship, 2026-12-05; issue report #72 from Novel-Crafter-V2, run log of 2026-12-06; not probes we ran]. `tools/agents/setup smoke` reads every line of both streams and reports `agent loaded` when there is a header and every header names the role, and the full `check` warns on a command with no `--agent`; `{role}` in `harness_commands` is replaced by the role being run (`implementer`, or `reviewer` for `relay.py review`).
 
 - `opencode run [flags] [message...]` runs one message and exits [verified: `opencode run --help`].
   Flags that matter: `--model provider/model#variant`, `--agent`, `--format default|json`,
@@ -49,7 +49,7 @@ opencode run --standalone --agent <role> [--model <provider/model>] "{prompt}"
 "OpenCode": ["opencode", "run", "--standalone", "--agent", "{role}", "{model_args}", "{prompt}"]
 ```
 
-Sandbox machine note [re-checked 2026-11-21]: on this machine `/usr/local/bin/opencode` and `/usr/local/bin/opencode-bin` are symlinks to the same `opencode.exe`, so the wrapper no longer injects `--server`: both accept `--standalone`, and `opencode run --standalone` exits 0 [verified: `file /usr/local/bin/opencode*`, and a trivial `run --standalone` with each]. The earlier note that the wrapper adds `--server http://127.0.0.1:4096` no longer applies here; still record `/usr/local/bin/opencode-bin` in `harness_commands` for clarity. Without `--standalone` the background service may run the shell with no guard on PATH (previously it ran as user `syscode`, not the launcher, and the probe failed with `git`: "detected dubious ownership" so `setup.py` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
+Sandbox machine note [re-checked 2026-11-21]: on this machine `/usr/local/bin/opencode` and `/usr/local/bin/opencode-bin` are symlinks to the same `opencode.exe`, so the wrapper no longer injects `--server`: both accept `--standalone`, and `opencode run --standalone` exits 0 [verified: `file /usr/local/bin/opencode*`, and a trivial `run --standalone` with each]. The earlier note that the wrapper adds `--server http://127.0.0.1:4096` no longer applies here; still record `/usr/local/bin/opencode-bin` in `harness_commands` for clarity. Without `--standalone` the background service may run the shell with no guard on PATH (previously it ran as user `syscode`, not the launcher, and the probe failed with `git`: "detected dubious ownership" so `tools/agents/setup` said "Not inside a git repo"). Check `ps` for the service user before relying on the non-standalone route; fixing it needs a global git or service change, which needs the owner's OK.
 
 ## Model and effort
 
@@ -108,7 +108,7 @@ OpenCode 2.4.4 (2026-12-04) established:
 - A denied tool is removed from the model's tool list, so the model can't call it at all.
 - A leading deny-all also wipes `/etc/opencode`'s default `external_directory` allow for `/tmp`, so
   `/tmp` and `/tmp/**` are allowed again below, and the project's worktree folder with them
-  (`<worktree folder>` is `<workspace>/.worktrees/<repo>`, where `setup.py` creates it; see Worktrees).
+  (`<worktree folder>` is `<workspace>/.worktrees/<repo>`, where `tools/agents/setup` creates it; see Worktrees).
 
 ```jsonc
 {
@@ -120,11 +120,11 @@ OpenCode 2.4.4 (2026-12-04) established:
     { "action": "glob", "resource": "*", "effect": "allow" },
     { "action": "grep", "resource": "*", "effect": "allow" },
     { "action": "skill", "resource": "*", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/setup.py *", "effect": "ask" },
+    { "action": "shell", "resource": "python3 tools/agents/setup *", "effect": "ask" },
     { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/watch.py *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
     { "action": "shell", "resource": "gh *", "effect": "allow" },
     { "action": "shell", "resource": "<verify command> *", "effect": "allow" },
@@ -140,12 +140,12 @@ OpenCode 2.4.4 (2026-12-04) established:
 
 This exact list was run on OpenCode 2.4.4 and works [verified: probe, 2026-12-04], except the `watch.py` rule, which only the orchestrator's session needs and which has the same shape as the `ticket.py` rule [unverified]. `context7_*` re-enables
 only Context7; `execute` and `automation*` stay absent. **Never allow `execute`** (Code Mode reaches
-tools the list doesn't name, Serena's among them): `setup.py check` warns when the first rule isn't the
+tools the list doesn't name, Serena's among them): `tools/agents/setup check` warns when the first rule isn't the
 `*`/`*` deny, or when `execute` or `automation*` is allowed (for any resource, unless a later `*` deny cancels it),
 or when the list doesn't allow the worktree folder and `<worktree folder>/**` as external directories (the last
 matching `external_directory` rule for the folder, or for a path inside it, isn't an allow; skipped when
 `roles.implementer.harness` names another harness) [7.11; see Worktrees]. Serena's tools (`serena_*`) need no deny rule of
-their own now; the check fails only if a later rule allows them. `setup.py smoke` proves the list refuses
+their own now; the check fails only if a later rule allows them. `tools/agents/setup smoke` proves the list refuses
 what it doesn't name (`allowlist refuses outside commands`, and `unlisted tool refused`: a `webfetch` of a local
 server, which must never be reached).
 
@@ -155,8 +155,8 @@ fix it; the guard and the git hooks don't see it, so a session could remove a wo
 
 The shell rules, in the probe's findings: with no allow for a command, a `touch` outside the allowlist was
 refused at once ("Permission denied: shell") and the run carried on, exit 0, no hang; `ticket.py` and
-`setup.py check` ran under the allow rules [verified: smoke test 2026-11-16]. The two `ask` rules sit before
-the `setup.py check *` allow, so `check` stays allowed. Setup is attended: the owner approves these in the
+`tools/agents/setup check` ran under the allow rules [verified: smoke test 2026-11-16]. The two `ask` rules sit before
+the `tools/agents/setup check *` allow, so `check` stays allowed. Setup is attended: the owner approves these in the
 session, and a headless run refuses them. An `ask` rule works; `opencode run` without `--auto` rejects an ask
 ("This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without
 this action."); `--auto` approves an ask and a deny stays denied [verified: scratch test 2026-11-23].
@@ -175,19 +175,19 @@ OpenCode's shell tool starts in the inherited `$PWD`, not the launching process'
 directory: launched with `cwd=/repo` but `PWD=/elsewhere`, its `pwd` printed `/elsewhere`; with
 `PWD=/repo` it printed `/repo` [verified: two `opencode-bin run --standalone` runs, 2026-11-21].
 Config discovery follows the real working directory (`opencode debug config`). So every launcher
-sets `PWD` to the directory it runs the session in: `relay.py` and `setup.py smoke` do.
+sets `PWD` to the directory it runs the session in: `relay.py` and `tools/agents/setup smoke` do.
 
 ## Worktrees
 
 A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is OpenCode's project directory when launched there: with the project's `opencode.json` denying `external_directory` `*` (and its `/tmp` allow removed), a `run --standalone` in the worktree read a file, wrote `.work/probe.txt` and ran `ticket.py --help` with no refusal [verified: 2026-11-25]. A project that denies external directories needs no extra rule for a session launched in a Baton worktree; the list above also allows the worktree folder, for a session launched elsewhere.
 
-`relay.py` is a session launched elsewhere: it starts every session in the main checkout (`cwd=self.ctx.root`), and the implementer creates its worktree after `claim`, so for a relay-launched session the worktree is an external directory. With only `external_directory` `*` denied (no worktree allow), a relay-launched implementer could not read, edit or run commands in its own worktree: on v2.4.1 one fell back to a worktree inside the repo and another routed every command through `job.py run -- sh -c 'cd <worktree> && …'` [verified: 2026-12-03, Iron-Fellowship #225, #226]. That is why the list above carries the worktree allow, and a project's list must keep it. On v2.4.1 the single rule `{"action": "external_directory", "resource": "<workspace>/.worktrees/<repo>/*", "effect": "allow"}` after the `*` deny let a `run --standalone` read a file inside that folder, and it was refused (`Permission denied: external_directory`) for the main checkout and for a `../..` escape out of it [verified: 2026-12-03, Iron-Fellowship PR #234]; the list's two rules (`<worktree folder>` and `<worktree folder>/**`) are the 2.4.4 form of the same allow. Since 7.11 `setup.py check` warns when a deny-first list lacks that allow (the effective `external_directory` rule for the folder, or for a path inside it, isn't `allow`; last match wins), naming the two rules with the real folder path.
+`relay.py` is a session launched elsewhere: it starts every session in the main checkout (`cwd=self.ctx.root`), and the implementer creates its worktree after `claim`, so for a relay-launched session the worktree is an external directory. With only `external_directory` `*` denied (no worktree allow), a relay-launched implementer could not read, edit or run commands in its own worktree: on v2.4.1 one fell back to a worktree inside the repo and another routed every command through `job.py run -- sh -c 'cd <worktree> && …'` [verified: 2026-12-03, Iron-Fellowship #225, #226]. That is why the list above carries the worktree allow, and a project's list must keep it. On v2.4.1 the single rule `{"action": "external_directory", "resource": "<workspace>/.worktrees/<repo>/*", "effect": "allow"}` after the `*` deny let a `run --standalone` read a file inside that folder, and it was refused (`Permission denied: external_directory`) for the main checkout and for a `../..` escape out of it [verified: 2026-12-03, Iron-Fellowship PR #234]; the list's two rules (`<worktree folder>` and `<worktree folder>/**`) are the 2.4.4 form of the same allow. Since 7.11 `tools/agents/setup check` warns when a deny-first list lacks that allow (the effective `external_directory` rule for the folder, or for a path inside it, isn't `allow`; last match wins), naming the two rules with the real folder path.
 
 ## Guard on PATH
 
 Launch with `PATH="$PWD/tools/agents/guard:$PATH"` (interactive recipe above); the relay and the smoke test
 put the guard first in the child's environment themselves. No project-config route for PATH is known
-[unverified]. `setup.py check --harness OpenCode` fails when `gh` in the shell is not the guard.
+[unverified]. `tools/agents/setup check --harness OpenCode` fails when `gh` in the shell is not the guard.
 
 ## Signature
 
@@ -228,7 +228,7 @@ Enable only in the project's `opencode.json` (or `.opencode/`). Never `opencode 
 `opencode plugin add` without the owner's explicit OK.
 
 ### Serena's shell bypasses the allowlist
-Baton doesn't offer Serena (removed as an extra in 7.14). This is only the fact behind the guard `setup.py check` runs when Serena is configured anywhere for OpenCode; the deny rule is below.
+Baton doesn't offer Serena (removed as an extra in 7.14). This is only the fact behind the guard `tools/agents/setup check` runs when Serena is configured anywhere for OpenCode; the deny rule is below.
 A machine that runs Serena through OpenCode creates an untracked `.serena/` folder in the project; Baton no longer gitignores it [verified: smoke test 2026-11-16].
 - **Allowlist bypass:** the machine's managed config starts Serena for every OpenCode session, and
   Serena's shell tool runs commands that the project's `shell` permissions never see. A 2026-11-21
@@ -239,11 +239,11 @@ A machine that runs Serena through OpenCode creates an untracked `.serena/` fold
   "deny"}` in the project's `opencode.json` `permissions` (the deny-all above already covers it). It removes Serena's tools from the session,
   called directly or through `execute`, while DeepWiki and Context7 still work [verified: hy4 sessions
   in a scratch repo 2026-11-21, with and without the rule]. Denying `execute` alone does not: Serena
-  stays callable as `serena_serena_repl`. Re-proved on v2.4.1 with the project's Serena deny in place: the model's `serena_run_shell_command` call failed "Unknown tool 'serena_run_shell_command'" and a tool search for "serena" returned 0 items [verified: a `run --standalone` probe, 2026-12-03]; since 7.10 the deny-all above covers it. `setup.py check` fails when the project allowlists the shell,
+  stays callable as `serena_serena_repl`. Re-proved on v2.4.1 with the project's Serena deny in place: the model's `serena_run_shell_command` call failed "Unknown tool 'serena_run_shell_command'" and a tool search for "serena" returned 0 items [verified: a `run --standalone` probe, 2026-12-03]; since 7.10 the deny-all above covers it. `tools/agents/setup check` fails when the project allowlists the shell,
   Serena is configured anywhere, and that deny is missing.
 - **Serena v2 `agent_interface: REPL`** (in `~/.serena/serena_config.yml`; the new default on the machine checked) exposes only `serena_repl`, which runs Python and bypasses the shell allowlist; denying `serena_serena_repl` therefore removes all of Serena [verified: setup run, 2026-12-03].
-- To get per-tool Serena tools, set the global `agent_interface: tools` (machine-wide; needs the owner's OK). With `serena_serena_repl` and `serena_execute_shell_command` denied in the project's `opencode.json` (the pre-7.10 way), a run asked to write a file through each got "Unknown tool 'serena.serena_repl'" and "Unknown tool 'serena.execute_shell_command'", no file was created, and 23 Serena tools remained (symbol search and edit, memories) [verified: setup run, 2026-12-03]. In the `ide` context `execute_shell_command` is already excluded [verified: setup run, 2026-12-03]. Under the deny-by-default list those two denies are what the deny-all already does, and the per-tool tools stay refused until each is allowed by name after it; an allow of `serena_*` would also allow the REPL, and `setup.py check` fails it [the refusals are unverified (not run on 2.4.4); the `setup.py check` outcome was verified by running `check_opencode_shell_bypass`, 2026-12-05].
-- On 2026-12-03 `setup.py check` accepted any deny rule whose action starts with `serena`, so that narrow deny passed [verified: setup.py check, 2026-12-03]; since 7.10 it reads the effective rule for `serena_serena_repl`, so a narrow `serena_execute_shell_command` deny alone no longer passes unless the deny-all or a REPL deny is in force.
+- To get per-tool Serena tools, set the global `agent_interface: tools` (machine-wide; needs the owner's OK). With `serena_serena_repl` and `serena_execute_shell_command` denied in the project's `opencode.json` (the pre-7.10 way), a run asked to write a file through each got "Unknown tool 'serena.serena_repl'" and "Unknown tool 'serena.execute_shell_command'", no file was created, and 23 Serena tools remained (symbol search and edit, memories) [verified: setup run, 2026-12-03]. In the `ide` context `execute_shell_command` is already excluded [verified: setup run, 2026-12-03]. Under the deny-by-default list those two denies are what the deny-all already does, and the per-tool tools stay refused until each is allowed by name after it; an allow of `serena_*` would also allow the REPL, and `tools/agents/setup check` fails it [the refusals are unverified (not run on 2.4.4); the `tools/agents/setup check` outcome was verified by running `check_opencode_shell_bypass`, 2026-12-05].
+- On 2026-12-03 `tools/agents/setup check` accepted any deny rule whose action starts with `serena`, so that narrow deny passed [verified: tools/agents/setup check, 2026-12-03]; since 7.10 it reads the effective rule for `serena_serena_repl`, so a narrow `serena_execute_shell_command` deny alone no longer passes unless the deny-all or a REPL deny is in force.
 - OpenCode reaches MCP tools through its code-mode `execute` tool (`tools.serena.<name>`) [verified: run logs, 2026-12-03]; the list above never allows `execute`.
 
 ### Context7
@@ -258,7 +258,7 @@ A machine that runs Serena through OpenCode creates an untracked `.serena/` fold
   key in a user-level environment outside the repo; setup checks only that it is set.
 - session-start (orchestrator): "When a spec or research note names a library or API, check the current version's docs with Context7 before writing it down (bt-to-spec, bt-research)."
 - session-start (implementer): "Before calling a library API not already used the same way in this codebase, or when an error suggests the API changed or doesn't exist, look it up in Context7."
-- project-scope: `opencode.json` `mcp.servers.context7 = {"type": "remote", "url": "https://mcp.context7.com/mcp"}`; add `headers` only once the key exists. `setup.py extras enable Context7` writes this entry (with `"headers": {"Authorization": "Bearer {env:CONTEXT7_API_KEY}"}` once the key is set, never its value) and the `context7_*` allow rule into the project's `opencode.json`, each only if it isn't there already. The key check also looks in a login shell (`bash -lc`, testing only that the variable is non-empty): "set", "set in a login shell but not in this session (restart the session)", or "not set".
+- project-scope: `opencode.json` `mcp.servers.context7 = {"type": "remote", "url": "https://mcp.context7.com/mcp"}`; add `headers` only once the key exists. `tools/agents/setup extras enable Context7` writes this entry (with `"headers": {"Authorization": "Bearer {env:CONTEXT7_API_KEY}"}` once the key is set, never its value) and the `context7_*` allow rule into the project's `opencode.json`, each only if it isn't there already. The key check also looks in a login shell (`bash -lc`, testing only that the variable is non-empty): "set", "set in a login shell but not in this session (restart the session)", or "not set".
 
 ### DeepWiki
 - what: questions about public repositories' docs; 3 tools, no key [unverified; from the design].

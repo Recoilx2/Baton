@@ -37,7 +37,7 @@ A function looks names up in its own module, so a test that patches a name patch
 1. Edit `template/`.
 2. Bump `Contract-Version` in `template/docs/agents/contract.md`:
    - **MINOR** for checks, template fixes and wording. Projects pick these
-     up on their next `setup.py sync` (landed as a `setup/sync-<version>` PR
+     up on their next `tools/agents/setup sync` (landed as a `setup/sync-<version>` PR
      the orchestrator merges after a fresh reviewer's verdict, which it may post itself), with one line in the next report.
    - **MAJOR** for roles, merging, spending or who decides what. Each
      project asks the owner before applying it.
@@ -136,7 +136,7 @@ docs/agents/
 .claude/skills/bt-*/, .agents/skills/bt-*/   our skills, one master copy installed for each harness
 tools/agents/
   ticket.py                    every GitHub action, done the contract's way
-  setup.py                     install, check, sync
+  tools/agents/setup                     install, check, sync
   job.py                       run a long command detached, wait for it in Python (capped output)
   relay.py                     starts headless implementer sessions for the jobs `next` names
   watch.py                     orchestrator only: tells the owner when the session ends with work in flight
@@ -165,7 +165,7 @@ records the upstream path and hash it came from.
   no outside skills: every instruction an agent loads is ours.
 - His originals of the merged skills can stay installed. Setup warns when
   they're there, and agents are told to use the `bt-` ones.
-- **When Matt updates a skill,** `setup.py check` warns that upstream changed
+- **When Matt updates a skill,** `tools/agents/setup check` warns that upstream changed
   (it compares `skills-lock.json` with the recorded hash). The lock file is in
   the project root, written by the skills installer; the check is skipped when
   it's absent, as it is in this master copy. Regenerate that
@@ -200,17 +200,17 @@ These were in the README's Known limits.
   - **Permissions are an allowlist, not `--auto`.** `harness_commands` names the
     tools a session may run (`ticket.py`, `git`, the verify command, the language
     tooling). The relay refuses a harness without a passing smoke test
-    (`setup.py smoke`; see Smoke test results in `project.md`). Whether an
+    (`tools/agents/setup smoke`; see Smoke test results in `project.md`). Whether an
     enterprise policy restricts the CLI flags is unverified until that test runs.
     The orchestrator is interactive only: nothing starts it.
   - **Long commands.** `job.py run` starts a command detached and `job.py wait`
     waits for it in Python (one line out, capped tails), so no agent polls.
 - **The guard works through PATH, in any harness, with no hooks.** `tools/agents/guard`
-  (a `gh` shim and a `git` shim that refuses `--no-verify`) first on PATH is the primary route; for Claude Code, `setup.py check --fix` writes it
+  (a `gh` shim and a `git` shim that refuses `--no-verify`) first on PATH is the primary route; for Claude Code, `tools/agents/setup check --fix` writes it
   to `.claude/settings.local.json` (empirically checked with the VS Code extension's
   binary; see DESIGN.md). Claude's PreToolUse hook is an optional second route and
   never runs under a managed-hooks-only policy. Both leave a marker in the git common
-  dir, and `setup.py check` reports OK only when it sees the shim on PATH or the hook
+  dir, and `tools/agents/setup check` reports OK only when it sees the shim on PATH or the hook
   having run; otherwise it warns and prints how to fix it. Nothing is assumed.
 - **One API call is best effort:** listing the issues a landed ticket blocks.
   If it fails, `merge` prints a note to remove those edges by hand.

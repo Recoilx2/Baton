@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_release_77 import InstalledProject, git  # noqa: E402
 from test_contract import MASTER, TPL, setup  # noqa: E402
+from setup_ns import setup_source  # noqa: E402
 
 
 GIT_VOLATILE = {"objects", "refs", "logs", "index", "HEAD", "ORIG_HEAD", "FETCH_HEAD", "packed-refs", "worktrees"}
@@ -43,7 +44,7 @@ class Uninstall78(InstalledProject):
         git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "i", cwd=self.proj)
 
     def uninstall(self, *args, cwd=None):
-        return self.py(self.proj / "tools/agents/setup.py", "uninstall", *args, cwd=cwd or self.proj)
+        return self.py(self.proj / "tools/agents/setup", "uninstall", *args, cwd=cwd or self.proj)
 
     def config(self):
         return git("config", "--local", "--list", cwd=self.proj).stdout
@@ -133,12 +134,12 @@ class Uninstall78(InstalledProject):
         new = self.master / "template/skills/bt-newskill/SKILL.md"
         new.parent.mkdir(parents=True)
         new.write_text("# new\n")
-        src = self.master / "template/tools/agents/setup.py"
+        src = self.master / "template/tools/agents/setup/base.py"
         src.write_text(src.read_text() + "\n# newer\n")        # sync then re-runs itself: what the first run added must already be recorded
-        sync = self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        sync = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
         self.assertEqual(sync.returncode, 0, sync.stderr)
         self.assertTrue((self.proj / ".claude/skills/bt-newskill/SKILL.md").exists())
-        ci = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        ci = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
         self.assertEqual(ci.returncode, 0, ci.stdout + ci.stderr)
         self.assertTrue((self.proj / ".github/workflows/verify.yml").exists())
         self.uninstall()
@@ -155,7 +156,7 @@ class Uninstall78(InstalledProject):
         pj = self.proj / "docs/agents/project.json"
         pj.write_text(json.dumps(dict(json.loads(pj.read_text()), small_fixes_spec=4)))
         env = dict(os.environ, PATH=f"{spy}:{os.environ['PATH']}")
-        u = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup.py"), "uninstall"], cwd=self.proj, capture_output=True,
+        u = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup"), "uninstall"], cwd=self.proj, capture_output=True,
                            text=True, env=env)
         self.assertFalse((self.tmp / "gh-called").exists(), "uninstall never calls gh")
         line = next(l for l in u.stdout.splitlines() if "Left on GitHub" in l)
@@ -165,7 +166,7 @@ class Uninstall78(InstalledProject):
 
     def test_project_picks_the_folder_from_anywhere(self):
         self.install()
-        script = self.proj / "tools/agents/setup.py"
+        script = self.proj / "tools/agents/setup"
         u = self.py(script, "uninstall", "--project", self.proj, cwd=self.tmp)
         self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
         self.assertFalse((self.proj / "docs/agents/.contract-manifest.json").exists())
@@ -178,7 +179,7 @@ class Uninstall78(InstalledProject):
         self.commit()
         before, conf = snapshot(self.ws), self.config()
         self.install()
-        fix = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        fix = self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj).stdout
         self.assertIn("managed block in .gitignore", fix)
         self.uninstall()
         self.assertEqual((self.proj / ".gitignore").read_bytes(), gitignore)
@@ -195,7 +196,7 @@ class Uninstall78(InstalledProject):
         self.install()
         for d in (self.proj / ".work", self.ws / ".worktrees"):
             shutil.rmtree(d)
-        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
         self.assertTrue((self.proj / ".work").is_dir())
         self.assertTrue((self.ws / ".worktrees/demo").is_dir())
         self.uninstall()
@@ -334,7 +335,7 @@ class Uninstall78(InstalledProject):
         other.mkdir()
         git("clone", "-q", "-b", "main", str(origin), "demo", cwd=other)
         mine = other / "demo"
-        self.py(mine / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=mine)
+        self.py(mine / "tools/agents/setup", "check", "--quick", "--fix", cwd=mine)
         self.assertEqual(git("diff", cwd=mine).stdout, "")
         self.assertEqual(git("status", "--porcelain", cwd=mine).stdout, "")
 
@@ -370,7 +371,7 @@ class Uninstall78(InstalledProject):
         wf.parent.mkdir(parents=True, exist_ok=True)
         original = "name: local draft\nenv:\n  TOKEN: FAKE-SECRET-XYZ\n"
         wf.write_text(original)
-        r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("merge or remove it first", r.stdout + r.stderr)
         self.assertEqual(wf.read_text(), original)
@@ -380,7 +381,7 @@ class Uninstall78(InstalledProject):
 
     def test_ci_write_updates_its_own_workflow_when_the_setup_step_changes(self):
         self.install()
-        script = self.proj / "tools/agents/setup.py"
+        script = self.proj / "tools/agents/setup"
         mp = self.proj / "docs/agents/.contract-manifest.json"
         rel = ".github/workflows/verify.yml"
         first = "- uses: actions/setup-python@v5"
@@ -403,7 +404,7 @@ class Uninstall78(InstalledProject):
 
     def test_the_manifest_records_only_a_sha_for_a_workflow_ci_created(self):
         self.install()
-        r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         wf = self.proj / ".github/workflows/verify.yml"
         man = (self.proj / "docs/agents/.contract-manifest.json").read_text()
@@ -417,14 +418,14 @@ class Uninstall78(InstalledProject):
         self.install()
         mp = self.proj / "docs/agents/.contract-manifest.json"
         mp.unlink()
-        r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((self.proj / ".github/workflows/verify.yml").exists())
         self.assertFalse(mp.exists(), "no manifest was created just to record a workflow")
 
     def test_ci_write_leaves_an_identical_existing_workflow_unrecorded(self):
         self.install()
-        script = self.proj / "tools/agents/setup.py"
+        script = self.proj / "tools/agents/setup"
         self.py(script, "ci", "--write", cwd=self.proj)
         mp = self.proj / "docs/agents/.contract-manifest.json"
         man = json.loads(mp.read_text())
@@ -437,7 +438,7 @@ class Uninstall78(InstalledProject):
 
     def test_uninstall_deletes_an_unchanged_workflow_ci_created(self):
         self.install()
-        r = self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         u = self.uninstall()
         self.assertFalse((self.proj / ".github/workflows/verify.yml").exists())
@@ -445,7 +446,7 @@ class Uninstall78(InstalledProject):
 
     def test_a_ci_workflow_edited_since_it_was_written_is_kept(self):
         self.install()
-        self.py(self.proj / "tools/agents/setup.py", "ci", "--write", cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
         wf = self.proj / ".github/workflows/verify.yml"
         wf.write_text(wf.read_text() + "# mine\n")
         u = self.uninstall()
@@ -495,7 +496,7 @@ class Uninstall78(InstalledProject):
         wt = self.ws / ".worktrees/demo/feature"
         git("worktree", "add", "-q", "-b", "feature", str(wt), cwd=self.proj)
         before = snapshot(self.ws)
-        u = self.py(self.proj / "tools/agents/setup.py", "uninstall", cwd=wt)
+        u = self.py(self.proj / "tools/agents/setup", "uninstall", cwd=wt)
         self.assertNotEqual(u.returncode, 0)
         msg = u.stdout + u.stderr
         self.assertIn("linked worktree", msg)
@@ -505,7 +506,7 @@ class Uninstall78(InstalledProject):
         self.assertTrue((self.proj / "docs/agents/.contract-manifest.json").exists())
         u = self.py(self.setup_py, "uninstall", "--project", wt, cwd=self.tmp)
         self.assertNotEqual(u.returncode, 0)
-        u = self.py(self.proj / "tools/agents/setup.py", "uninstall", cwd=self.proj / "src")
+        u = self.py(self.proj / "tools/agents/setup", "uninstall", cwd=self.proj / "src")
         self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
         self.assertFalse((self.proj / "docs/agents/.contract-manifest.json").exists())
 
@@ -527,14 +528,14 @@ class Uninstall78(InstalledProject):
         self.install()
         mp = self.proj / "docs/agents/.contract-manifest.json"
         self.assertNotIn("gitignore_newline", json.loads(mp.read_text())["created"])
-        fix = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        fix = self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
         self.assertIn("managed block in .gitignore written", fix.stdout)
         man = json.loads(mp.read_text())
         self.assertTrue(man["created"]["gitignore_newline"])
         self.assertEqual(man["created"]["gitignore_last_line"], "# <<< baton\n")
         gi = self.proj / ".gitignore"
         fixed_gi, fixed_man = gi.read_bytes(), mp.read_bytes()
-        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
         self.assertEqual(gi.read_bytes(), fixed_gi)
         self.assertEqual(mp.read_bytes(), fixed_man)
         self.uninstall()
@@ -604,7 +605,7 @@ class Uninstall78(InstalledProject):
         subprocess.run([sys.executable, str(self.setup_py), "install", "--project", str(self.proj),
                         "--verify", "true"], cwd=self.proj, env=env, capture_output=True, text=True)
         self.assertTrue((self.proj / "docs/agents/.contract-manifest.json").exists())
-        u = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup.py"), "uninstall"],
+        u = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup"), "uninstall"],
                            cwd=self.proj, env=env, capture_output=True, text=True)
         self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
         removed = u.stdout.split("Removed (")[1].split("Kept (")[0]
@@ -629,7 +630,7 @@ class Uninstall78(InstalledProject):
         self.commit()
         r = self.py(old, "install", "--project", self.proj, "--verify", "true", cwd=self.proj)
         self.assertTrue((self.proj / "docs/agents/.contract-manifest.json").exists(), r.stdout + r.stderr)
-        u = self.py(self.setup_py, "uninstall", cwd=self.proj)   # 7.7's setup.py has no uninstall command
+        u = self.py(self.setup_py, "uninstall", cwd=self.proj)   # 7.7's tools/agents/setup has no uninstall command
         self.assertFalse((self.proj / ".gitignore").exists())
         self.assertIn(".gitignore (install created it", u.stdout)
 
@@ -649,7 +650,7 @@ class Uninstall78(InstalledProject):
         new.write_text("# new\n")
         dst = self.proj / "docs/agents/steps/new.md"
         dst.write_bytes(new.read_bytes())          # already there, identical, before sync
-        s = self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        s = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
         self.assertEqual(s.returncode, 0, s.stderr)
         man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
         self.assertIn("docs/agents/steps/new.md", man["created"]["preexisting"])
@@ -667,7 +668,7 @@ class Uninstall78(InstalledProject):
         skill.mkdir(parents=True)
         (skill / ".DS_Store").write_text("x\n")
         self.install()
-        out = self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj).stdout
+        out = self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj).stdout
         self.assertIn("the nested .claude/.gitignore:1 `settings.json` still ignores .claude/settings.json", out)
         self.assertNotIn("it would expose", out)
 
@@ -676,16 +677,16 @@ class Uninstall78(InstalledProject):
         out = self.proj / ".work/skills.json"
         self.assertTrue(out.exists(), "install writes it")
         out.unlink()
-        plain = self.py(self.proj / "tools/agents/setup.py", "check", cwd=self.proj)
+        plain = self.py(self.proj / "tools/agents/setup", "check", cwd=self.proj)
         self.assertIn("skills resolved by path", plain.stdout)
         self.assertFalse(out.exists(), "plain check is read-only")
-        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=self.proj)
         self.assertFalse(out.exists())
-        self.py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
         self.assertTrue(out.exists())
 
     def test_setup_has_no_module_level_record_or_file_list(self):
-        src = (TPL / "tools/agents/setup.py").read_text()
+        src = setup_source()
         for gone in ("_REC", "note_file", "flush_record", "label_names"):
             self.assertNotIn(gone, src)
         self.install()

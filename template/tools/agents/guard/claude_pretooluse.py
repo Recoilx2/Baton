@@ -103,7 +103,7 @@ def main() -> int:
     if not isinstance(call, dict):
         guard.record_seen("hook")
         return 0
-    guard.record_seen("hook", call.get("cwd") or None)       # setup.py check reads this marker
+    guard.record_seen("hook", call.get("cwd") or None)       # tools/agents/setup check reads this marker
     if call.get("tool_name") != "Bash":
         return 0
     command = (call.get("tool_input") or {}).get("command", "")

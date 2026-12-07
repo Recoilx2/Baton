@@ -2,15 +2,15 @@
 
 Knowledge, not config: it enables nothing. The setup session reads it, records
 what applies in the project's `project.md` and `project.json`, and smoke-tests
-it (`setup.py smoke --harness "Claude Code"`). Last researched 2026-11-21 against
-Claude Code 2.1.326 (the VS Code extension's bundled binary resolved by `setup.py survey`);
+it (`tools/agents/setup smoke --harness "Claude Code"`). Last researched 2026-11-21 against
+Claude Code 2.1.326 (the VS Code extension's bundled binary resolved by `tools/agents/setup survey`);
 `--model`, `--effort low|medium|high|xhigh|max`, `-p/--print`, `--allowedTools` and
-`--permission-prompts` were re-checked on that binary (again on 2.1.332, 2026-11-25, and on 2.1.335, 2026-12-03: `setup.py smoke --harness "Claude Code" --role reviewer` passed 15 of 15 both times; `--effort` values low, medium, high, xhigh, max in `--help` on 2.1.335), and a headless
+`--permission-prompts` were re-checked on that binary (again on 2.1.332, 2026-11-25, and on 2.1.335, 2026-12-03: `tools/agents/setup smoke --harness "Claude Code" --role reviewer` passed 15 of 15 both times; `--effort` values low, medium, high, xhigh, max in `--help` on 2.1.335), and a headless
 `--model opus --effort high --output-format json` run reported `claude-opus-5-5`.
 Facts are marked
 `[verified: source]` or `[unverified]`.
 
-A second 2026-12-03 run on 2.1.335, in an existing Python project (the VS Code extension binary, Alpine/musl): `setup.py smoke --harness "Claude Code" --role reviewer` with model_args `--model claude-opus-5-5 --effort high` passed 17 of 17 (with an extra enabled), and the session transcript recorded `"model":"claude-opus-5-5"` [verified: smoke test, 2026-12-03]. Effort is still [unverified] there: it is not recorded in the transcript.
+A second 2026-12-03 run on 2.1.335, in an existing Python project (the VS Code extension binary, Alpine/musl): `tools/agents/setup smoke --harness "Claude Code" --role reviewer` with model_args `--model claude-opus-5-5 --effort high` passed 17 of 17 (with an extra enabled), and the session transcript recorded `"model":"claude-opus-5-5"` [verified: smoke test, 2026-12-03]. Effort is still [unverified] there: it is not recorded in the transcript.
 
 A Claude Code session in auto permission mode may refuse to launch another agent CLI (`opencode run`, `claude -p`) from its Bash tool; the setup session then hands the smoke or launch command to the owner (as the bt-setup skill says). Once the owner had run smoke once, later smoke runs from the session were allowed [verified: setup run, 2026-12-03].
 
@@ -28,7 +28,7 @@ VS Code only, no `claude` on PATH: the bundled binary is
 changes with each extension version (four versions sat side by side here on 2026-11-22),
 so write it in `harness_commands` with `*` for the version:
 `~/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude`.
-`relay.py`, `setup.py smoke` and `check` resolve it to the newest version; `check` warns
+`relay.py`, `tools/agents/setup smoke` and `check` resolve it to the newest version; `check` warns
 when a path pins one. A local (non-remote) VS Code install keeps it under
 `~/.vscode/extensions/` [unverified]. Or install the CLI.
 
@@ -66,7 +66,7 @@ claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts non
 
 ```json
 "Claude Code": ["claude", "-p", "{prompt}", "--allowedTools",
-  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/setup.py check *),Bash(git *),Bash(<verify command> *),Read,Edit,Write",
+  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/setup check *),Bash(git *),Bash(<verify command> *),Read,Edit,Write",
   "--permission-prompts", "none"]
 ```
 
@@ -86,7 +86,7 @@ it as the role's Model proof line in `project.md`.
 ## Sub-agent definitions
 
 Agent definition files for sub-agents live in `.claude/agents/<name>.md` (project) or
-`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332, and again 2026-12-03, 2.1.335 (the meta file also records `"pickedEffortModel":"claude-opus-5-5"`, a model name, not an effort value): a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores Baton's `.claude/` files, `setup.py check` fails naming the rule and `check --fix` adds narrow exceptions (from contract 7.7; Recoilx2/baton#52). Write the
+`~/.claude/agents/` (user), with YAML frontmatter `model:` and `effort:` [verified for `model:`, 2026-11-25, 2.1.332, and again 2026-12-03, 2.1.335 (the meta file also records `"pickedEffortModel":"claude-opus-5-5"`, a model name, not an effort value): a headless `-p` run asked for the project's `reviewer` sub-agent (`model: opus`, `effort: high`); `~/.claude/projects/<project>/<session>/subagents/agent-<id>.meta.json` recorded `"agentType":"reviewer"`, `"model":"claude-opus-5-5"`]; `effort:` is [unverified]: the meta file doesn't record it. That meta file is the sub-agent's Model proof. If the project's `.gitignore` ignores Baton's `.claude/` files, `tools/agents/setup check` fails naming the rule and `check --fix` adds narrow exceptions (from contract 7.7; Recoilx2/baton#52). Write the
 implementer's and reviewer's files in project scope, each with a one-line purpose pointing at
 `bt-work`; their `model_args` in `project.json` come from the headless flags above once a trial run
 proves them.
@@ -95,7 +95,7 @@ proves them.
 
 Narrow, never blanket. Syntax: `Bash(<prefix> *)`, the trailing ` *` is a prefix match;
 the space before `*` matters (`Bash(git diff *)` does not match `git diff-index`)
-[verified: headless docs]. `Bash(<verify command> *)` also matches the bare verify command with no arguments [verified: smoke test 2026-11-16]. Allow: `ticket.py`, `setup.py check` (the session-start check
+[verified: headless docs]. `Bash(<verify command> *)` also matches the bare verify command with no arguments [verified: smoke test 2026-11-16]. Allow: `ticket.py`, `tools/agents/setup check` (the session-start check
 and the smoke probe), `git`, the project's verify command, language tooling the project
 needs, plus `Read`, `Edit`, `Write`. Anything else (for example `curl`, `touch`) is denied
 under `--permission-prompts none` (`touch` refused, never prompted or hung [verified: smoke test 2026-11-16]). `Bash(git *)` includes `git push`; the git hooks
@@ -106,7 +106,7 @@ The orchestrator's interactive session also needs `Bash(python3 tools/agents/wat
 
 ## Guard on PATH
 
-`setup.py check --fix` writes `env.PATH` (guard folder first) into the gitignored
+`tools/agents/setup check --fix` writes `env.PATH` (guard folder first) into the gitignored
 `.claude/settings.local.json`; the CLI and the VS Code extension both read it
 [verified: contract 4.5, run with the extension's binary]. A headless child launched by
 the relay or smoke test also gets the guard first in its own environment. No hooks needed.
