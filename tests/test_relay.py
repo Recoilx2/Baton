@@ -587,20 +587,19 @@ class RelayLoop(RelayBase):
     def test_the_prompt_carries_the_implementer_extras_lines_setup_wrote(self):
         self.plan()
         self.write_project_md(extras=(
-            '- Serena [implementer, reviewer]: Activate the project in Serena and use it for symbol search and edits.\n'
+            '- Playwright [implementer, reviewer]: When checking a web or UI change, use the browser to explore.\n'
             '- Context7 [orchestrator]: Check docs with Context7 first.\n'
             '- Context7 [implementer]: Before calling an unfamiliar library API, look it up in Context7.\n'
             '- DeepWiki [reviewer]: Ask DeepWiki about external projects.\n'
-            '- RTK [implementer]: none (applies automatically once installed)'))
+            '- Context7 [implementer]: none (applies automatically once installed)'))
         self.session(lambda n: self.say_progress())
         self.assertEqual(self.relay("--once")[0], 0)
         prompt = self.record()["prompt"]
-        self.assertIn("- Activate the project in Serena and use it for symbol search and edits.", prompt)
+        self.assertIn("- When checking a web or UI change, use the browser to explore.", prompt)
         self.assertIn("- Before calling an unfamiliar library API, look it up in Context7.", prompt)
         self.assertNotIn("Check docs with Context7 first", prompt, "an orchestrator line")
         self.assertNotIn("DeepWiki", prompt, "a reviewer-only line")
-        self.assertNotIn("RTK", prompt)
-        self.assertNotIn("none (", prompt, "RTK has no session-start line")
+        self.assertNotIn("none (", prompt, "a line with no text is not a session-start line")
 
     def test_the_relay_and_setup_share_one_extras_parser_and_one_command_rule(self):
         src = (TPL / "tools/agents/relay.py").read_text()

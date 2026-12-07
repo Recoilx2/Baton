@@ -69,7 +69,7 @@ Ask everything at once, each question with a recommended answer:
    review (`relay.py review`; needs a `harness_commands` entry and a passing
    reviewer smoke, step 6). Say which. The owner can change roles, models and
    effort later in `docs/agents/project.json`; say so.
-5. **Extras:** which of RTK, Serena, Context7, DeepWiki and Playwright, for which
+5. **Extras:** which of Context7, DeepWiki and Playwright, for which
    roles? Recommend none unless they ask. For an existing project (`setup_mode`
    existing), ask whether agents must run or test with any other tool, engine,
    testing setup or service, so setup adds it to the allowlist and verify
