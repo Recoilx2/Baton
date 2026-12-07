@@ -15,8 +15,9 @@ import hashlib
 import json
 import re
 import sqlite3
-import subprocess
 from pathlib import Path
+
+from harness import common_dir   # one rule for the git common dir
 
 SCHEMA = "1"             # bump to force a rebuild when the table layout changes
 INTERVAL = "&per_page=100"
@@ -34,18 +35,9 @@ class MirrorError(Exception):
     """The copy could not be refreshed; the caller may fall back to GitHub."""
 
 
-def common_dir(root: Path) -> Path:
-    """The git common dir, shared by every worktree (as job.py computes it)."""
-    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                       cwd=root, text=True, capture_output=True)
-    if r.returncode != 0 or not r.stdout.strip():
-        return root / ".work" / "baton"      # not a git repo (tests, offline reads)
-    return Path(r.stdout.strip()) / "baton"
-
-
 def mirror_path(root: Path) -> Path:
     """The one database file on this machine for this git repo."""
-    d = common_dir(root)
+    d = common_dir(root) / "baton"
     d.mkdir(parents=True, exist_ok=True)
     return d / "mirror.sqlite3"
 

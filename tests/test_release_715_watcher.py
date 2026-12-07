@@ -425,7 +425,7 @@ class NoNotifyCommand(WatchBase):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, capture_output=True)
         (self.root / ".work/watch").mkdir(parents=True)
         self.notice().write_text("The orchestrator session for demo ended while work was still going: x.\n")
-        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "check", "--quick", "--project", str(self.root)],
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "check", "--quick", "--project", str(self.root)],
                            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=120)
         self.assertIn("[agents] Notice: The orchestrator session for demo ended", r.stdout, r.stdout + r.stderr)
 

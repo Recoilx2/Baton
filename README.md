@@ -26,7 +26,7 @@ questions that are yours.
 - If your copy of Baton is a private repo, `gh` (or `GITHUB_TOKEN`) can read it.
 
 Creating the repo, signing in and choosing GitHub settings are your job;
-`setup.py check` verifies the `gh` login, the `origin` remote, write permission,
+`tools/agents/setup check` verifies the `gh` login, the `origin` remote, write permission,
 Issues, label creation and `git push --dry-run`; it doesn't check `user.name`,
 `user.email` or the `workflow` scope.
 
@@ -65,12 +65,12 @@ installs the contract, proves every coding tool you chose, and closes with what
 you have now, what it couldn't do and what it needs from you.
 
 You are left with `AGENTS.md`, `docs/agents/` (contract, step files, project
-settings), the `bt-` skills, a contract check on GitHub, and a report ending
-with a launch line. The report ends with "open a fresh session as
-orchestrator: <launch line>"; the orchestrator is the agent you talk to from
-then on, for example `AGENT_SIGNATURE=orchestrator claude`. In an existing repo
+settings), the `bt-` skills, a contract check on GitHub, and a report that ends
+with your next step: start a new session and run `/bt-think`. In an existing repo
 nothing already there is overwritten: it shows what would change and the install
-arrives as a PR you merge. A brand-new repo gets it as its first commit.
+arrives as a PR you merge. A brand-new repo gets it as its first commit. The
+program behind it, with its checks and commands, is described in
+[template/tools/agents/setup/README.md](template/tools/agents/setup/README.md).
 
 ## The loop
 
@@ -169,20 +169,10 @@ change to who decides what (a MAJOR contract update) asks you first.
 
 ## Removing Baton
 
-Run `python3 tools/agents/setup.py uninstall` in the project's main checkout
-(in a linked worktree it tells you to use the main checkout on a branch, because
-git config such as `core.hooksPath` is shared with it). It removes what install
-put there and keeps your files (`project.json`, `project.md`,
-`CODING_STANDARDS.md`, anything git tracks under `.work/`, a `.work/` you had
-before Baton, and any Baton file you changed); in
-`.claude/settings.local.json` it takes out only the PATH entry it added, leaving
-the rest as indented JSON: a tracked file stays, and an untracked one goes only
-if nothing else is left in it. It prints what it removed, what it kept and why, and
-one fixed sentence about what's left on GitHub (issues, labels from
-`docs/agents/labels.json`, the Small fixes spec and its branch), which it never
-touches. Read its **WARNING** first: files Baton's `.gitignore` lines had been
-hiding (a `.env`, say) become visible to git, and you must not commit secrets.
-It commits nothing: commit the result on a branch and open a PR.
+Run `python3 tools/agents/setup uninstall` in the project's main checkout. It
+commits nothing: commit the result on a branch and open a PR. What it removes,
+what it keeps and why, and what stays on GitHub are in
+[the setup README](template/tools/agents/setup/README.md).
 
 ## Learn more
 
@@ -202,13 +192,13 @@ It commits nothing: commit the result on a branch and open a PR.
   piloted). For any other tool, setup reads its docs and proves it with the
   same smoke test before using it; what it finds goes in `project.md`.
 - **The guard** (a wrapper that stops agents bypassing `ticket.py`) works
-  through PATH, with no hooks. For Claude Code, `setup.py check --fix` writes
+  through PATH, with no hooks. For Claude Code, `tools/agents/setup check --fix` writes
   it to `.claude/settings.local.json`; the session check warns when it isn't
   active.
 - **Your approvals are typed text.** On one shared GitHub account nothing can
   check that you said them, so they rest on trust.
 - **Global rule files can contradict the contract.** If one does,
-  `setup.py check` warns and prints the line to add; editing it is your call.
+  `tools/agents/setup check` warns and prints the line to add; editing it is your call.
 - **The guard catches accidents, not deliberate bypass.** Private repos
   without GitHub Pro have no branch protection.
 - **Notifications** need a `notify_command` set up per project.

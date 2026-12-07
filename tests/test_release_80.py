@@ -62,7 +62,7 @@ class Release(unittest.TestCase):
 
 class SyncNeedsTheOwnersOk(InstalledProject):
     def sync(self, *extra):
-        return self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, *extra, cwd=self.proj)
+        return self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, *extra, cwd=self.proj)
 
     def test_a_7_15_project_refuses_8_0_without_accept_major_and_takes_it_with(self):
         contract = self.master / "template/docs/agents/contract.md"

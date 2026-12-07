@@ -3,7 +3,7 @@
 One file per harness: knowledge about how Baton runs in it, not configuration. A profile enables
 nothing; the setup session reads it and records what applies in the project's `project.json` and
 `project.md`. Mark every fact `[verified: source]` or `[unverified]`; a smoke test
-(`setup.py smoke --harness <name>`) turns unverified into verified.
+(`tools/agents/setup smoke --harness <name>`) turns unverified into verified.
 
 Each profile has these sections: Launch (interactive), Resume line, Headless command, Model and effort,
 Sub-agent definitions, Permission allowlist, Guard on PATH, Signature, Exit codes, Logs,
@@ -20,7 +20,7 @@ session-start and project-scope. `tests/` checks the headings and fields.
    extras it supports and which need hooks. Read its help and official docs; mark anything you
    couldn't check.
 2. **Smoke-test.** Put a `harness_commands[<Harness>]` entry in the project's `project.json` and run
-   `python3 tools/agents/setup.py smoke --harness "<Harness>"`. Fix what fails; record what the harness
+   `python3 tools/agents/setup smoke --harness "<Harness>"`. Fix what fails; record what the harness
    needed.
 3. **Write the profile** here as `harnesses/<name>.md`, in the same sections, with the verified
    results marked.

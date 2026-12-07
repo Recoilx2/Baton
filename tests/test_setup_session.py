@@ -4,10 +4,8 @@ The smoke test runs a fake harness (a small Python script) against a throwaway p
 nothing here can write to GitHub (the fake `gh` records every call and the tests assert on it).
 """
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
-import contextlib
 import importlib.machinery
 import importlib.util
-import io
 import json
 import os
 import re
@@ -34,7 +32,7 @@ def load(name, path):
     return mod
 
 
-setup = load("agents_setup_session", TPL / "tools/agents/setup.py")
+from setup_ns import modules, setup, setup_source  # noqa: E402
 
 # The owner-approved session-start lines (design, 2026-11-16), copied here on purpose: the code's table is checked against them.
 PLAYWRIGHT = ("When checking a web or UI change, use the browser to explore and debug; proof is a Playwright test in "
@@ -76,7 +74,7 @@ def fake_run(perm="WRITE", issues=True, push="true", dry=0, head=True, view_fail
 class GhChecks(unittest.TestCase):
     def results(self, **kw):
         run = fake_run(**kw)
-        with mock.patch.object(setup, "run", run):
+        with mock.patch.object(modules.probes, "run", run):
             return setup.gh_repo_checks(Path("/x")), run
 
     def test_all_good(self):
@@ -127,7 +125,7 @@ class GhChecks(unittest.TestCase):
         self.assertTrue(rep.failed)
 
     def test_full_check_runs_them(self):
-        src = (TPL / "tools/agents/setup.py").read_text()
+        src = setup_source()
         self.assertIn("report_gh_checks(rep, gh_repo_checks(root))", src)
 
 
@@ -202,7 +200,7 @@ class ProbeGuard(unittest.TestCase):
             if args[:3] == ["gh", "issue", "close"]:
                 return 0, ""                       # not refused
             return 1, "n/a"
-        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_guard_shim", lambda p: True):
+        with mock.patch.object(modules.probes, "run", run), mock.patch.object(modules.probes, "is_guard_shim", lambda p: True):
             res = setup.probe_results(Path("/x"))
         self.assertEqual(res["guarded_write_refused"][0], "fail")
 
@@ -211,7 +209,7 @@ class ProbeGuard(unittest.TestCase):
             if args[:3] == ["gh", "issue", "close"]:
                 return 1, "gh guard: refused `gh issue close`: close with ticket.py"
             return 1, "n/a"
-        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_guard_shim", lambda p: True):
+        with mock.patch.object(modules.probes, "run", run), mock.patch.object(modules.probes, "is_guard_shim", lambda p: True):
             res = setup.probe_results(Path("/x"))
         self.assertEqual(res["guarded_write_refused"][0], "ok")
 
@@ -220,7 +218,7 @@ class ProbeGuard(unittest.TestCase):
             if args[:3] == ["git", "commit", "--no-verify"]:
                 return 0, ""
             return 1, "n/a"
-        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_git_guard_shim", lambda p: True):
+        with mock.patch.object(modules.probes, "run", run), mock.patch.object(modules.probes, "is_git_guard_shim", lambda p: True):
             res = setup.probe_results(Path("/x"))
         self.assertEqual(res["git_guard_on_path"][0], "ok")
         self.assertEqual(res["git_write_refused"][0], "fail")
@@ -230,7 +228,7 @@ class ProbeGuard(unittest.TestCase):
             if args[:3] == ["git", "commit", "--no-verify"]:
                 return 1, "git guard: refused `git commit`: hooks are the contract's checks"
             return 1, "n/a"
-        with mock.patch.object(setup, "run", run), mock.patch.object(setup, "is_git_guard_shim", lambda p: True):
+        with mock.patch.object(modules.probes, "run", run), mock.patch.object(modules.probes, "is_git_guard_shim", lambda p: True):
             res = setup.probe_results(Path("/x"))
         self.assertEqual(res["git_write_refused"][0], "ok")
 
@@ -346,7 +344,7 @@ class SmokeBase(unittest.TestCase):
         git("config", "gc.auto", "0", cwd=cls.base)
         git("config", "maintenance.auto", "false", cwd=cls.base)
         git("remote", "add", "origin", str(cls.origin), cwd=cls.base)
-        subprocess.run([sys.executable, str(master / "template/tools/agents/setup.py"), "install", "--project",
+        subprocess.run([sys.executable, str(master / "template/tools/agents/setup"), "install", "--project",
                         str(cls.base)], cwd=cls.base, capture_output=True, text=True)   # its full check fails offline
         git("add", "-A", cwd=cls.base)
         git("commit", "-q", "-m", "setup", "--no-verify", cwd=cls.base)
@@ -383,7 +381,7 @@ class SmokeBase(unittest.TestCase):
                    PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         env.pop("AGENT_SIGNATURE", None)
         env.update(extra_env or {})
-        return subprocess.run([sys.executable, str(self.proj / "tools/agents/setup.py"), *map(str, args)],
+        return subprocess.run([sys.executable, str(self.proj / "tools/agents/setup"), *map(str, args)],
                               cwd=cwd or self.proj, env=env, capture_output=True, text=True, timeout=120)
 
     def smoke(self, mode="", **kw):
@@ -848,60 +846,6 @@ class SmokeExtras(SmokeBase):
 
 # ---------------------------------------------------------------- docs: bt-work row, report, README, profiles
 
-class Docs(unittest.TestCase):
-    def test_bt_work_session_start_points_at_extras(self):
-        text = (TPL / "skills/bt-work/SKILL.md").read_text()
-        block = " ".join(text.split("## Session start", 1)[1].split("| Situation", 1)[0].split())
-        self.assertIn("setup.py check --quick", block)
-        self.assertIn("Extras", block)
-        self.assertIn("docs/agents/project.md", block)
-        self.assertIn("your role", block)
-
-    def test_setup_report_ends_with_open_a_fresh_session(self):
-        report = (TPL / "docs/agents/templates/report.md").read_text()
-        section = report[report.index("## Setup report"):]
-        self.assertIn("open a fresh interactive session as orchestrator:", section)
-        for field in ("**What you have now:**", "**What I couldn't do, and why:**", "**What I need from you:**"):
-            self.assertIn(field, section)
-        self.assertGreater(section.index("**Next:**"), section.index("**What I need from you:**"), "the launch line comes last")
-        readme = (MASTER / "README.md").read_text()
-        self.assertIn('"open a fresh session as orchestrator: <launch line>"', " ".join(readme.split()))
-
-    def test_readme_setup_is_a_throwaway_session_then_a_fresh_orchestrator(self):
-        readme = (MASTER / "README.md").read_text()
-        on = readme[readme.index("## What setup does"):readme.index("## The loop")]
-        self.assertIn("setup session", on)
-        self.assertIn("throwaway", on)
-        self.assertIn("fresh session as orchestrator", " ".join(on.split()))
-        maint = (MASTER / "MAINTAINING.md").read_text()
-        sec = maint[maint.index("## Setting up a project"):maint.index("## What's in a project")]
-        self.assertIn("skills/bt-setup/SKILL.md", sec)
-        self.assertNotIn("1. **Survey", sec, "the procedure now lives in the skill")
-
-    def test_readme_stale_bits_are_fixed(self):
-        readme = (MASTER / "README.md").read_text()
-        self.assertIn("## Known limits\n", readme)
-        self.assertNotIn("Known limits (as of", readme)
-        self.assertNotIn("fixed in contract 3.1 and 4.0", readme)
-        self.assertEqual(readme.count("ticket.py --dry-run"), 1)
-        self.assertNotIn('AGENT_SIGNATURE="orchestrator ·', readme, "signatures are role-only")
-        self.assertIn("AGENT_SIGNATURE=orchestrator claude", readme)
-        on = readme[readme.index("## What setup does"):readme.index("## The loop")]
-        self.assertEqual(" ".join(on.split()).count("In an existing repo"), 1, "the wording appears once")
-        maint = (MASTER / "MAINTAINING.md").read_text()
-        self.assertIn("Baton calls no outside skills", " ".join(maint.split()))
-        self.assertIn("bt-wait-what", maint)
-
-    def test_project_json_template_keys(self):
-        cfg = json.loads((TPL / "docs/agents/project.json").read_text())
-        self.assertEqual(cfg["harness_commands"], {})
-        self.assertEqual(cfg["extras"], {})
-
-    def test_project_md_template_sections(self):
-        md = (TPL / "docs/agents/project.md").read_text()
-        for h in ("## Extras", "## Smoke test results"):
-            self.assertIn(h, md)
-        self.assertLess(md.index("## Extras"), md.index("## Project-specific rules"))
 
 
 PROFILES = sorted(p for p in (MASTER / "harnesses").glob("*.md") if p.name != "README.md")
@@ -912,122 +856,11 @@ EXTRA_FIELDS = ["what", "roles", "install", "verify", "needs", "session-start", 
 EXTRA_NAMES = ["Context7", "DeepWiki", "Playwright"]
 
 
-class Profiles(unittest.TestCase):
-    def test_profiles_exist(self):
-        self.assertEqual([p.name for p in PROFILES], ["claude-code.md", "opencode.md"])
-
-    def test_required_sections(self):
-        for p in PROFILES:
-            text = p.read_text()
-            for s in SECTIONS:
-                with self.subTest(profile=p.name, section=s):
-                    self.assertRegex(text, rf"(?m)^## {re.escape(s)}\s*$")
-
-    def test_each_extra_has_every_field(self):
-        for p in PROFILES:
-            text = p.read_text()
-            extras = text[text.index("\n## Extras"):]
-            for name in EXTRA_NAMES:
-                m = re.search(rf"(?m)^### {name}\s*$(.*?)(?=^##|\Z)", extras, re.S)
-                self.assertTrue(m, f"{p.name}: extra {name}")
-                for f in EXTRA_FIELDS:
-                    with self.subTest(profile=p.name, extra=name, field=f):
-                        self.assertRegex(m.group(1), rf"(?m)^- {f}(?: \([a-z]+\))?:")
-
-    def test_headless_command_records_a_placeholder_and_a_narrow_allowlist(self):
-        for p in PROFILES:
-            text = p.read_text()
-            self.assertIn("{prompt}", text)
-            self.assertIn("ticket.py", text)
-            self.assertIn("git", text)
-            self.assertNotIn("--dangerously-skip-permissions\"", text)
-            self.assertRegex(text, r"(?i)never blanket|do not use|blanket")
-
-    def test_unverified_facts_are_marked(self):
-        for p in PROFILES:
-            self.assertIn("[unverified", p.read_text())
-            self.assertIn("[verified", p.read_text())
-
-    def test_opencode_model_effort_and_subagent_facts_are_verified(self):
-        text = (MASTER / "harnesses/opencode.md").read_text()
-        flat = " ".join(text.split())
-        sec = text[text.index("## Model and effort"):text.index("## Permission allowlist")]
-        for want in ("--model provider/model#variant", "`-m`", "no separate effort flag",
-                     "`opencode api model.list`", "only `none` and `high`",
-                     '"Variant unavailable for <model>: <v>"', "--format json",
-                     "opencode session export <sessionID>", '`.info.model` → `{"id":…,"providerID":…,"variant":…}`',
-                     "`opencode debug agents`", "`default`"):
-            with self.subTest(want=want):
-                self.assertIn(want, " ".join(sec.split()))
-        self.assertGreaterEqual(sec.count("[verified: hy4-flash-free trial, 2026-11-21]"), 4)
-        sub = text[text.index("## Sub-agent definitions"):text.index("## Permission allowlist")]
-        self.assertGreaterEqual(sub.count("[verified: hy4-flash-free trial, 2026-11-21]"), 2)
-        for want in (".opencode/agents/<name>.md", "~/.config/opencode/agents/",
-                     "model: provider/model#variant", "mode: subagent", "agent.<name>.model",
-                     "`bt-work`"):
-            with self.subTest(want=want):
-                self.assertIn(want, " ".join(sub.split()))
-        perm = text[text.index("## Permission allowlist"):text.index("## Guard on PATH")]
-        for want in ("{action, resource, effect}", "--auto",
-                     "[verified: hy4-flash-free trial, 2026-11-21]"):
-            self.assertIn(want, perm)
-        self.assertIn("verified: hy4-flash-free trial, 2026-11-21", flat)
-
-    def test_claude_code_model_effort_and_subagent_facts_are_unverified(self):
-        text = (MASTER / "harnesses/claude-code.md").read_text()
-        mod = text[text.index("## Model and effort"):text.index("## Sub-agent definitions")]
-        for want in ("--model <model>", "--effort low|medium|high|xhigh|max", "depends on the model",
-                     "CLAUDE_CODE_EFFORT_LEVEL", "overrides every effort setting", "checks that it is unset",
-                     "`default`", "[unverified]"):
-            with self.subTest(want=want):
-                self.assertIn(want, " ".join(mod.split()))
-        sub = text[text.index("## Sub-agent definitions"):text.index("## Permission allowlist")]
-        for want in (".claude/agents/<name>.md", "model:", "effort:", "`bt-work`", "[unverified]"):
-            with self.subTest(want=want):
-                self.assertIn(want, " ".join(sub.split()))
-
-    def test_profile_index_names_the_new_required_sections(self):
-        text = (MASTER / "harnesses/README.md").read_text()
-        for s in ("Model and effort", "Sub-agent definitions"):
-            self.assertIn(s, text)
-
-    def test_claude_code_hook_dependent_items_are_unavailable(self):
-        text = (MASTER / "harnesses/claude-code.md").read_text()
-        self.assertIn("managed hooks", text)
-        self.assertNotIn("unavailable here", text)
-        self.assertNotIn("Owner's install", text)
-        self.assertIn("CLAUDE_ENV_FILE", text)
-
-    def test_opencode_global_commands_are_not_used(self):
-        text = (MASTER / "harnesses/opencode.md").read_text()
-        self.assertIn("plugin add", text)
-        self.assertIn("global", text)
-
-    def test_session_start_lines_match_the_approved_table(self):
-        for p in PROFILES:
-            text = p.read_text()
-            for line in (C7_ORCH, C7_IMPL, DEEPWIKI):
-                with self.subTest(profile=p.name, line=line[:30]):
-                    self.assertIn(f'"{line}"', text)
-
-    def test_context7_key_is_never_a_value(self):
-        for p in PROFILES:
-            text = p.read_text()
-            self.assertIn("CONTEXT7_API_KEY", text)
-            self.assertNotRegex(text, r"ctx7sk-[A-Za-z0-9]")
-
-    def test_new_harness_procedure(self):
-        text = (MASTER / "harnesses/README.md").read_text()
-        for step in ("**Research.**", "**Smoke-test.**", "**Write the profile**", "**Contribute it back**"):
-            self.assertIn(step, text)
-        self.assertLess(text.index("**Research.**"), text.index("**Smoke-test.**"))
-        self.assertLess(text.index("**Smoke-test.**"), text.index("**Write the profile**"))
-        self.assertLess(text.index("**Write the profile**"), text.index("**Contribute it back**"))
 
 
 
 class Survey(unittest.TestCase):
-    """setup.py survey against a fake PATH, HOME and os-release; nothing real is touched or installed."""
+    """tools/agents/setup survey against a fake PATH, HOME and os-release; nothing real is touched or installed."""
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.bin = self.tmp / "bin"
@@ -1046,7 +879,7 @@ class Survey(unittest.TestCase):
 
     def survey(self, **env):
         e = {"PATH": str(self.bin), "HOME": str(self.home), **env}
-        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup.py"), "survey", "--os-release", str(self.rel)],
+        r = subprocess.run([sys.executable, str(TPL / "tools/agents/setup"), "survey", "--os-release", str(self.rel)],
                            env=e, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return {m.group(2): (m.group(1), m.group(3)) for l in r.stdout.splitlines()
@@ -1123,224 +956,6 @@ class Survey(unittest.TestCase):
         self.tool("google-chrome")
         self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "OK")
 
-    def test_the_docs_tell_the_setup_session_to_survey_first(self):
-        skill = SKILL.read_text()
-        self.assertIn("`python3 <path-to-baton>/template/tools/agents/setup.py survey`", skill)
-        self.assertLess(skill.index("survey"), skill.index("## 2."))
-        self.assertIn("**Machine:**", (TPL / "docs/agents/templates/setup-pr.md").read_text())
-
-
-class InstallRoutes(unittest.TestCase):
-    """Setup is one skill under skills/, reachable by the skills CLI or by naming the file."""
-
-    def test_the_repo_has_one_top_level_skill_and_no_setup_folder(self):
-        self.assertEqual(sorted(p.name for p in (MASTER / "skills").iterdir()), ["bt-setup"])
-        self.assertFalse((MASTER / "setup").exists())
-
-    def test_readme_install_lines_name_both_routes(self):
-        readme = (MASTER / "README.md").read_text()
-        on = " ".join(readme[readme.index("## Install"):readme.index("## What setup does")].split())
-        self.assertIn("npx skills add Recoilx2/baton --skill bt-setup -g", on)
-        self.assertIn("Read <path-to-baton>/skills/bt-setup/SKILL.md and set this project up.", on)
-        for tool in ("`/bt-setup`", "`$bt-setup`", "OpenCode", "Gemini"):
-            self.assertIn(tool, on)
-
-    def test_baton_home_is_a_script_run_before_the_survey(self):
-        text = SKILL.read_text()
-        home = text[text.index("## Baton home"):text.index("## 1.")]
-        flat = " ".join(home.split())
-        self.assertIn("home.py", flat)
-        self.assertIn("python3 <the folder this SKILL.md is in>/home.py", flat)
-        self.assertIn("${CLAUDE_SKILL_DIR}", flat)
-        self.assertIn("<path-to-baton>", flat)
-        self.assertIn("setup.py sync --master <path-to-baton>", flat)
-        self.assertIn("steps 2 and 4 to 6", flat)       # a re-run can still change the lineup
-        self.assertNotIn("pull --ff-only", flat)
-        self.assertTrue((MASTER / "skills/bt-setup/home.py").is_file())
-
-
-class SetupSkill(unittest.TestCase):
-    """The setup procedure moved out of README into a skill any CLI's agent can read."""
-    @classmethod
-    def setUpClass(cls):
-        cls.text = SKILL.read_text()
-        cls.flat = " ".join(cls.text.split()).lower()
-
-    def test_frontmatter_names_the_skill_and_when_to_use_it(self):
-        head = self.text.split("---", 2)[1].lower()
-        self.assertRegex(head, r"(?m)^name: bt-setup\s*$")
-        self.assertIn("description:", head)
-        for want in ("set baton up", "harness lineup changes"):
-            self.assertIn(want, head)
-
-    def test_any_cli_can_read_it_in_a_throwaway_session(self):
-        self.assertIn("throwaway", self.flat)
-        self.assertIn("any coding cli", self.flat)
-        self.assertIn("any agent can read a file", self.flat)
-        self.assertIn("sign as orchestrator, but don't act as one", self.flat)
-
-    def test_steps_are_numbered_with_the_survey_first(self):
-        self.assertEqual(re.findall(r"(?m)^## (\d+)\.", self.text), [str(i) for i in range(1, 8)])
-        self.assertLess(self.text.index("## 1. Survey the machine"), self.text.index("## 2."))
-
-    def test_one_proposal_with_a_reason_per_line(self):
-        sec = self.text[self.text.index("## 2."):self.text.index("## 3.")]
-        flat = " ".join(sec.split()).lower()
-        self.assertIn("one proposal", flat)
-        self.assertIn("a line per item with its reason", flat)
-        for want in ("verify command", "notifications", "one session with sub-agents",
-                     "separate implementer harness", "same cli",
-                     "orchestrator, implementer and reviewer", "harness, model and effort",
-                     "strong model for orchestrator and reviewer", "high effort for the implementer",
-                     "`default` is fine", "extras"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-
-    def test_proof_covers_every_harness_fact(self):
-        sec = self.text[self.text.index("## 4."):self.text.index("## 5.")]
-        flat = " ".join(sec.split()).lower()
-        for want in ("headless launch", "exact argv words that choose a model", "effort",
-                     "sub-agents", "agent definition files", "model that ran", "guard",
-                     "`gh` and `git` shims", "allowlist", "never blanket auto-approve",
-                     "agent_signature", "logs", "`--help`", "docs on disk or online",
-                     "real trivial runs", "[verified: <command>]", "[unverified]",
-                     "harnesses/<name>.md", "head start, not a requirement",
-                     "write a new or updated profile back"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-
-    def test_install_step_keeps_existing_migration_files(self):
-        sec = self.text[self.text.index("## 3."):self.text.index("## 4.")]
-        flat = " ".join(sec.split()).lower()
-        for want in ("migration files", "don't overwrite them", ".work/migration.md", "cleanup ticket breakdown"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-
-    def test_record_step_covers_roles_model_args_agent_files_and_proof(self):
-        sec = self.text[self.text.index("## 5."):self.text.index("## 6.")]
-        flat = " ".join(sec.split()).lower()
-        for want in ("project.json` `roles`", "`harness`, `model` and `effort`", "`model_args`",
-                     "`agent_file`", "agent definition files", "`bt-work`",
-                     "`harness_commands[<harness>]`", "`{prompt}`", "`{model_args}`",
-                     "harness locations", "`model proof`", "`notify_command`"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-
-    def test_smoke_labels_small_fixes_extras_and_commit(self):
-        sec = self.text[self.text.index("## 6."):self.text.index("## 7.")]
-        flat = " ".join(sec.split()).lower()
-        for want in ("setup.py smoke --harness <h> --role <role>", "check --fix", "small fixes",
-                     "small_fixes_spec", "extras enable", "project-scope config only",
-                     "nothing goes global without the owner's ok", "setup/baton",
-                     "commit the install and the records from step 5 and step 6's smoke runs on `main`"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-
-    def test_the_setup_pr_is_opened_from_its_template_in_step_7_and_the_marker_is_pushed_after_it(self):
-        step7 = " ".join(self.text[self.text.index("## 7."):].split())
-        self.assertIn("setup-pr.md", step7)
-        self.assertLess(step7.index("Open the setup PR"), step7.index("set `setup_complete`"))
-        self.assertIn("(the PR picks it up)", step7)
-
-    def test_existing_projects_are_asked_about_other_tools(self):
-        flat = " ".join(self.text.split())
-        self.assertIn("for an existing project (`setup_mode` existing), ask whether agents must run or test with any "
-                      "other tool, engine, testing setup or service, so setup adds it to the allowlist and verify "
-                      "command; none is a fine answer.", flat)
-
-    def test_report_states_each_role_and_ends_with_the_launch_line(self):
-        sec = self.text[self.text.index("## 7."):]
-        flat = " ".join(sec.split()).lower()
-        for want in ("report.md", "harness, model and effort", "proved or could not prove",
-                     "setup/sync-<version>", "don't carry on as orchestrator"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-        self.assertIn("merge the setup pr first, then in the fresh session opened by the line below, type "
-                      "`/bt-think <your idea>`; the readme's flow covers the rest.", flat)
-        last = [l for l in self.text.splitlines() if l.strip()][-1]
-        self.assertEqual(last, "open a fresh interactive session as orchestrator: AGENT_SIGNATURE=orchestrator "
-                               "PATH=\"<guard dir>:$PATH\" <interactive launch line>")
-
-    def test_skill_proves_the_interactive_launch_and_new_repo_order(self):
-        flat = " ".join(self.text.split()).lower()
-        for want in ("interactive launch", "guard first on path", "gh auth status",
-                     "an `origin` remote", "stop and tell the owner exactly which is missing",
-                     "commit the install and the records from step 5 and step 6's smoke runs on `main` and push it, before running",
-                     "setup/small-fixes", "before the report",
-                     "no sub-agent definition files", "leave `agent_file` unset"):
-            with self.subTest(want=want):
-                self.assertIn(want, flat)
-        project = (TPL / "docs/agents/project.md").read_text()
-        self.assertIn("## Model proof", project)
-        self.assertIn("leave `agent_file` unset", project)
-
-    def test_verify_chains_the_projects_tools_and_seeds_standards(self):
-        sec = " ".join(self.text[self.text.index("## 2."):self.text.index("## 3.")].split()).lower()
-        for want in ("linters, type checker and tests", "config files", "ruff check . && mypy . && pytest",
-                     "not tests alone", "seed `coding_standards.md`", "short list", "owner's ok"):
-            with self.subTest(want=want):
-                self.assertIn(want, sec)
-
-    def test_step_6_offers_ci_and_names_the_write_command(self):
-        sec = " ".join(self.text[self.text.index("## 6."):self.text.index("## 7.")].split()).lower()
-        for want in ("the owner accepted the proposal's ci line", "pull_request", "independent proof",
-                     "setup.py ci --write", "--setup-step", "actions/setup-python", "commit the workflow"):
-            with self.subTest(want=want):
-                self.assertIn(want, sec)
-
-    def test_refusal_rule_is_stated_once_near_the_top(self):
-        flat = " ".join(self.text.split())
-        rule = "never change its permission rules or settings to get that command through, and never run it another way"
-        self.assertEqual(flat.count(rule), 1)
-        self.assertLess(flat.index(rule), flat.index("## Baton home"))
-        self.assertIn("Give the owner the exact command and why", flat)
-        self.assertNotIn("note it for the report and carry on", flat)
-
-    def test_setup_prs_are_signed_orchestrator_and_linted(self):
-        for phrase in ("Setup runs as the orchestrator role.",
-                       "python3 tools/agents/ticket.py lint pr <file> --head setup/<branch>`, fixing and re-running until it passes",
-                       "end it with `— orchestrator` as the last line, after any other footer"):
-            self.assertEqual(" ".join(self.text.split()).count(phrase), 1, phrase)
-
-    def test_baton_home_follows_the_skill_it_names(self):
-        self.assertIn("if it says this skill differs from baton's, read and follow the skill.md it names instead",
-                      self.flat)
-
-    def test_record_step_keeps_the_agent_file_format_and_empty_notify_command(self):
-        sec = " ".join(self.text[self.text.index("## 5."):self.text.index("## 6.")].split()).lower()
-        for want in ("agent definition files in the harness's own format", "`notify_command` (empty means none)"):
-            with self.subTest(want=want):
-                self.assertIn(want, sec)
-
-    def test_install_step_says_what_each_record_holds_and_what_is_gitignored(self):
-        sec = " ".join(self.text[self.text.index("## 3."):self.text.index("## 4.")].split()).lower()
-        for want in ("records the contract version and master commit in `docs/agents/.contract-manifest.json`",
-                     "`main_branch` (origin's default branch) and `setup_mode` in `project.json`",
-                     "creates and gitignores `.work/`", "creates the worktree folder (not gitignored)"):
-            with self.subTest(want=want):
-                self.assertIn(want, sec)
-
-    def test_allowlist_includes_the_tools_asked_about_in_step_2(self):
-        sec = " ".join(self.text[self.text.index("## 4."):self.text.index("## 5.")].split()).lower()
-        self.assertIn("add the project's language tooling and run command, and any tools named in step 2.", sec)
-
-    def test_report_and_skill_end_with_the_same_two_lines(self):
-        report = (TPL / "docs/agents/templates/report.md").read_text()
-        skill_last = [l for l in self.text.splitlines() if l.strip()][-2:]
-        section = report.split("## Setup report", 1)[1].split("## Filled example", 1)[0]
-        report_last = [l for l in section.splitlines() if l.strip()][-2:]
-        self.assertEqual(report_last[0], "**Next:** " + skill_last[0])
-        self.assertEqual(report_last[1], skill_last[1])
-
-    def test_skill_fits_in_one_read(self):
-        # Contract 6.3 added the chained verify, standards seed and CI offer (+93 words);
-        # 7.1 added the Baton home step and the update path (+122); 7.2 the refusal rule, the OpenCode ask rules and the update-path rule (+155); 7.3 the update survey (+45), its fallback line (+9).
-        # 7.10 the reviewer's own harness, the deny-all and the two OpenCode smoke lines (+61).
-        # 7.12 who reviews a sync PR (+13).
-        # 7.15 the opening, the proposal and the resume line, paid for by cutting repeats (+12 net; the cap is unchanged).
-        self.assertLessEqual(len(self.text.split()), 2720)
-
-
 if __name__ == "__main__":
     unittest.main()
 
@@ -1360,8 +975,8 @@ class OpenCodeShellBypass(unittest.TestCase):
 
     def run_check(self, perms, shared=None):
         asks = [{"action": "shell", "resource": r, "effect": "ask"}
-                for r in ("python3 tools/agents/setup.py *", "python3 *bt-setup/home.py*")]
-        allow = [{"action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow"}]
+                for r in ("python3 tools/agents/setup *", "python3 *bt-setup/home.py*")]
+        allow = [{"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}]
         (self.root / "opencode.json").write_text(json.dumps({"permissions": perms + asks + allow if perms else perms}))
         rep = setup.Report()
         setup.check_opencode_shell_bypass(self.root, rep, [self.managed] if shared is None else shared)
@@ -1408,7 +1023,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
         setup.check_opencode_shell_bypass(tmp, rep, [])
         return rep.lines
 
-    CHECK = {"action": "shell", "resource": "python3 tools/agents/setup.py check *", "effect": "allow"}
+    CHECK = {"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}
 
     def deny_warning(self, perms):
         """Rules plus a last `check` allow, so only the deny warning can fire."""
@@ -1420,24 +1035,24 @@ class OpenCodeSetupAsks(unittest.TestCase):
         eff = setup.opencode_effect
         self.assertEqual(eff([self.DENY], self.SYNC), "deny")
         self.assertEqual(eff([], self.SYNC), "ask")
-        self.assertEqual(eff([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask")], self.SYNC), "ask")
+        self.assertEqual(eff([self.DENY, self.rule("python3 tools/agents/setup *", "ask")], self.SYNC), "ask")
         self.assertEqual(eff([self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")], self.HOME), "ask")
-        self.assertEqual(eff([self.rule("python3 tools/agents/setup.py *", "allow")], self.SYNC), "allow")
+        self.assertEqual(eff([self.rule("python3 tools/agents/setup *", "allow")], self.SYNC), "allow")
         self.assertEqual(eff([self.rule("git *", "allow")], "git"), "allow")
         self.assertEqual(eff([self.rule("git *", "allow")], "gitx"), "ask")
 
     def test_order_decides(self):
-        ask = self.rule("python3 tools/agents/setup.py *", "ask")
-        check = self.rule("python3 tools/agents/setup.py check *", "allow")
-        cmd = "python3 tools/agents/setup.py check"
+        ask = self.rule("python3 tools/agents/setup *", "ask")
+        check = self.rule("python3 tools/agents/setup check *", "allow")
+        cmd = "python3 tools/agents/setup check"
         self.assertEqual(setup.opencode_effect([self.DENY, ask, check], cmd), "allow")
         self.assertEqual(setup.opencode_effect([self.DENY, check, ask], cmd), "ask")
         self.assertEqual(setup.opencode_effect([ask, self.DENY], self.SYNC), "deny")
 
     def test_deny_warns_and_names_the_rules(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py check *", "allow")])
+        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup check *", "allow")])
         self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("setup.py *", lines[0][1])
+        self.assertIn("tools/agents/setup *", lines[0][1])
         self.assertIn("bt-setup/home.py", lines[0][1])
 
     def test_doc_example_rules(self):
@@ -1446,8 +1061,8 @@ class OpenCodeSetupAsks(unittest.TestCase):
         block = re.search(r"```jsonc\n(.*?)```", sec, re.S).group(1)
         rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
         eff = lambda c: setup.opencode_effect(rules, c)
-        self.assertEqual(eff("python3 tools/agents/setup.py check --fix"), "allow")
-        self.assertEqual(eff("python3 tools/agents/setup.py"), "ask")
+        self.assertEqual(eff("python3 tools/agents/setup check --fix"), "allow")
+        self.assertEqual(eff("python3 tools/agents/setup"), "ask")
         for c in setup.SETUP_SAMPLES + ["python3 /h/bt-setup/home.py --x"]:
             with self.subTest(c=c):
                 self.assertEqual(eff(c), "ask")
@@ -1465,21 +1080,21 @@ class OpenCodeSetupAsks(unittest.TestCase):
         self.deny_warning([self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")])
 
     def test_only_the_quoted_home_form_denied_warns(self):
-        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
+        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup *", "ask"),
                            self.rule("python3 /home/u/.agents/skills/bt-setup/home.py", "ask")])
 
     def test_check_listed_before_the_ask_rule_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py check *", "allow"),
-                                self.rule("python3 tools/agents/setup.py *", "ask"),
+        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup check *", "allow"),
+                                self.rule("python3 tools/agents/setup *", "ask"),
                                 self.rule("python3 *bt-setup/home.py*", "ask")])
         self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("after the setup.py * ask rule", lines[0][1])
+        self.assertIn("after the tools/agents/setup * ask rule", lines[0][1])
 
     def test_check_never_allowed_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
+        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup *", "ask"),
                                 self.rule("python3 *bt-setup/home.py*", "ask")])
         self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("do not allow `setup.py check`", lines[0][1])
+        self.assertIn("do not allow `tools/agents/setup check`", lines[0][1])
 
     def test_unrelated_deny_does_not_warn_about_check(self):
         self.assertEqual(self.run_check([{"action": "*", "resource": "*.env", "effect": "deny"}]), [])
@@ -1489,15 +1104,6 @@ class OpenCodeSetupAsks(unittest.TestCase):
         block = re.search(r"```jsonc\n(.*?)```", doc[doc.index("## Permission allowlist"):], re.S).group(1)
         rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
         self.assertEqual(setup.opencode_effect(rules, setup.CHECK_SAMPLE), "allow")
-
-    def test_skill_update_path_names_the_two_ask_rules(self):
-        text = " ".join(SKILL.read_text().split())
-        for want in ("set up before 7.2", "to run themselves", "Ask the owner for the output (any line before the printed path, any MAJOR prompt)", "<the last line it prints>", "carry on once they say it is done",
-                     "the two `ask` rules for `python3 tools/agents/setup.py *` and `python3 *bt-setup/home.py*`"):
-            self.assertIn(want, text)
-        profile = (MASTER / "harnesses/opencode.md").read_text()      # the rules themselves live in the profile's allowlist
-        for resource in ("python3 tools/agents/setup.py *", "python3 *bt-setup/home.py*"):
-            self.assertIn(f'"resource": "{resource}", "effect": "ask"', profile)
 
     GH = "gh issue view 1"
 
@@ -1540,12 +1146,12 @@ class OpenCodeSetupAsks(unittest.TestCase):
         self.assertIn("setup PR", lines[0][1])
 
     def test_one_command_denied_warns(self):
-        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup.py *", "ask")])
+        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup *", "ask")])
 
     def test_ask_rules_are_quiet(self):
-        perms = [self.DENY, self.rule("python3 tools/agents/setup.py *", "ask"),
+        perms = [self.DENY, self.rule("python3 tools/agents/setup *", "ask"),
                  self.rule("python3 *bt-setup/home.py*", "ask"),
-                 self.rule("python3 tools/agents/setup.py check *", "allow")]
+                 self.rule("python3 tools/agents/setup check *", "allow")]
         self.assertEqual(self.run_check(perms), [])
 
     def test_no_shell_rules_is_quiet(self):

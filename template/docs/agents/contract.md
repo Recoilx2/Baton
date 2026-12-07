@@ -40,7 +40,7 @@ signature always happen together, the same way in every harness.
 - Which harness, model and effort plays each role lives in `project.json`'s
   `roles` table: `harness`, free-text `model` and `effort` (`default` means the
   harness default), and optional `model_args` (the argv words proved by setup)
-  and `agent_file`. `setup.py check --quick` prints one Roles line, so every
+  and `agent_file`. `tools/agents/setup check --quick` prints one Roles line, so every
   session tells the owner which models are in use. The code reads that table;
   models never appear in signatures. One reviewer is recorded in
   `roles.reviewer` and can be changed later, like the implementer: on the
@@ -289,11 +289,11 @@ Template: `docs/agents/templates/pr.md`. `Closes #<n>`, `Part of #<p>`, a
 - The gh guard allows reads and the raw writes listed under Identity, and
   refuses every other gh write, naming the `ticket.py` command to use. The route that works in every harness, with no
   hooks, is `tools/agents/guard` first on the harness's PATH (recorded in
-  `project.md`; for Claude Code, `setup.py check --fix` sets it in
+  `project.md`; for Claude Code, `tools/agents/setup check --fix` sets it in
   `.claude/settings.local.json`). Claude Code's PreToolUse hook
   (`.claude/settings.json`, gh and git) is optional: managed-hooks-only
   policies never run it. Either route leaves a marker in the git common dir,
-  and `setup.py check` warns when the guard has not been seen.
+  and `tools/agents/setup check` warns when the guard has not been seen.
 - `.github/workflows/agents-contract.yml` checks every issue and PR on open
   and edit, comments when one breaks the contract, and reopens a slice, bug
   or cleanup closed without its commit on `main`.

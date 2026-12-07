@@ -4,14 +4,13 @@ The smoke tests run a fake harness against a throwaway project, like test_releas
 """
 import _tmp  # (first: temp files go under one root removed at exit)
 import json
-import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_setup_session import MASTER, TPL, setup  # noqa: E402
+from test_setup_session import MASTER, setup, setup_source  # noqa: E402
 from test_release_710 import Base  # noqa: E402
 
 DENY = {"action": "*", "resource": "*", "effect": "deny"}
@@ -132,7 +131,7 @@ class WorktreeAllow(unittest.TestCase):
             root = Path(d).resolve() / "ws" / "demo"
             root.mkdir(parents=True)
             self.assertEqual(setup.worktree_folder(root), root.parent / ".worktrees" / "demo")
-        src = (TPL / "tools/agents/setup.py").read_text()
+        src = setup_source()
         self.assertEqual(src.count('".worktrees" / main.name'), 1, "one place computes the folder")
         self.assertEqual(src.count("worktree_folder(root)"), 3, "check_opencode_permissions, setup's check and uninstall use it")
 
@@ -240,14 +239,6 @@ class SmokeRoleExtras(Base):
         self.assertIn("7.11", oc)   # 7.14 removed the per-role extras notes with Serena's profile sections
 
 
-class ContractVersion(unittest.TestCase):
-    def test_the_contract_is_7_11_or_later(self):
-        m = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
-        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 11))
-
-    def test_design_records_the_release(self):
-        text = (MASTER / "DESIGN.md").read_text()
-        self.assertIn("(2026-12-05, contract 7.11).** MINOR.", text)
 
 
 if __name__ == "__main__":

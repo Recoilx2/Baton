@@ -1,7 +1,7 @@
-"""Tests for ticket.py, the gh guard and setup.py. Run: python3 -m unittest -v
+"""Tests for ticket.py, the gh guard and tools/agents/setup. Run: python3 -m unittest -v
 
 ticket.py commands run against a fake gh (FakeRunner), so nothing reaches
-GitHub. setup.py runs against throwaway git repos in a temp directory.
+GitHub. tools/agents/setup runs against throwaway git repos in a temp directory.
 """
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
@@ -44,9 +44,9 @@ def load(name, path):
 ticket = load("ticket", TPL / "tools/agents/ticket.py")
 mirror = sys.modules.get("mirror") or load("mirror", TPL / "tools/agents/mirror.py")
 guard = load("gh_guard", TPL / "tools/agents/guard/gh")
-setup = load("agents_setup", TPL / "tools/agents/setup.py")
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
+from setup_ns import modules, setup  # noqa: E402,F401  (the setup package as one namespace)
 LABELS = json.loads((TPL / "docs/agents/labels.json").read_text())
 SIG_CC = "orchestrator · Claude Code · Opus 5.5"
 SIG_OC = "implementer · OpenCode · Muse Contributor 1.3"
@@ -980,7 +980,7 @@ class Fixes(unittest.TestCase):
 
 class SessionStart(unittest.TestCase):
     """Hooks may be blocked by policy, so the check is an explicit first step in harness-agnostic files."""
-    CMD = "python3 tools/agents/setup.py check --quick"
+    CMD = "python3 tools/agents/setup check --quick"
 
     def test_every_session_starts_with_the_quick_check_without_hooks(self):
         for p in (TPL / "AGENTS.md", TPL / "docs/agents/orchestrator.md"):
@@ -1163,7 +1163,7 @@ class LlmCentricDocs(unittest.TestCase):
                 "For a new project (`setup_mode` new in `docs/agents/project.json`), once the stack is chosen, have "
                 "the owner name any tools, engines, testing setups or services agents will need, and record them in "
                 "the verify command (`verify_command` in `docs/agents/project.json`); the allowlist change goes "
-                "through setup (`python3 tools/agents/setup.py` in a setup PR), since only setup edits "
+                "through setup (`python3 tools/agents/setup` in a setup PR), since only setup edits "
                 "permission files.",
             ],
             "docs/agents/steps/housekeeping.md": [
@@ -2157,7 +2157,7 @@ class Setup(unittest.TestCase):
         git("remote", "add", "origin", "https://github.com/o/demo.git", cwd=self.proj)
         self.master = self.tmp / "baton"
         shutil.copytree(MASTER / "template", self.master / "template")
-        self.setup_py = self.master / "template/tools/agents/setup.py"
+        self.setup_py = self.master / "template/tools/agents/setup"
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -2183,13 +2183,13 @@ class Setup(unittest.TestCase):
         man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
         self.assertEqual(man["contract_version"], cur)
 
-        q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", "--harness", "Claude Code", cwd=self.proj)
-        self.assertIn("Your role (orchestrator or implementer)", q.stdout)
+        q = self.run_py(self.proj / "tools/agents/setup", "check", "--quick", "--harness", "Claude Code", cwd=self.proj)
+        self.assertIn("ticket.py next", q.stdout)
         self.assertIn(f"[agents] Contract {cur}", q.stdout)
 
         # A secret file inside the repo is reported by path, never by contents.
         (self.proj / ".env").write_text("KEY=super-secret-value\n")
-        q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        q = self.run_py(self.proj / "tools/agents/setup", "check", "--quick", cwd=self.proj)
         self.assertIn("secret files inside the repo", q.stdout)
         self.assertNotIn("super-secret-value", q.stdout)
 
@@ -2201,7 +2201,7 @@ class Setup(unittest.TestCase):
         (self.master / "template/docs/agents/steps/review.md").write_text("# Review (v1.1)\n")
         mp = self.proj / "docs/agents/.contract-manifest.json"
         mp.write_text(json.dumps(dict(json.loads(mp.read_text()), master_repo="stale/repo")))
-        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         self.assertIn(f"Contract {cur} → {nxt}", s.stdout)
         self.assertEqual((self.proj / "docs/agents/steps/after.md").read_text(), "# After (v1.1)\n")
         self.assertEqual((self.proj / "docs/agents/steps/review.md").read_text(), "hand edit\n")
@@ -2210,13 +2210,13 @@ class Setup(unittest.TestCase):
 
         # A file retired from the master copy is removed from the project.
         (self.master / "template/docs/agents/steps/paid-run.md").unlink()
-        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         self.assertFalse((self.proj / "docs/agents/steps/paid-run.md").exists())
         self.assertIn("removed  docs/agents/steps/paid-run.md", s.stdout)
 
         # MAJOR needs the owner's approval.
         contract.write_text(contract.read_text().replace(f"Contract-Version: {nxt}", f"Contract-Version: {big}"))
-        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         self.assertIn("MAJOR update", s.stdout)
         self.assertEqual(s.returncode, 1)
 
@@ -2225,19 +2225,21 @@ class Setup(unittest.TestCase):
 
     def installed(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        return self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        return self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
 
-    def test_sync_re_execs_when_setup_py_changed_and_not_otherwise(self):
+    def test_sync_re_execs_when_setup_changed_and_not_otherwise(self):
         self.installed()
-        mine = self.proj / "tools/agents/setup.py"
-        argv = ["setup.py", "sync", "--accept-major"]
-        with mock.patch.object(setup, "__file__", str(mine)), mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(setup.os, "execv") as execv, \
-                mock.patch.object(setup, "find_project_root", return_value=self.proj):
+        mine = self.proj / "tools/agents/setup"
+        changed = self.master / "template/tools/agents/setup/base.py"
+        argv = ["tools/agents/setup", "sync", "--accept-major"]
+        lifecycle = modules.lifecycle
+        with mock.patch.object(lifecycle, "__file__", str(mine / "lifecycle.py")), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(lifecycle.os, "execv") as execv, \
+                mock.patch.object(lifecycle, "find_project_root", return_value=self.proj):
             with contextlib.redirect_stdout(io.StringIO()):
                 setup.cmd_sync(argparse.Namespace(master=str(self.master), accept_major=True))
             execv.assert_not_called()           # nothing differs
-            self.setup_py.write_text(self.setup_py.read_text() + "\n# newer\n")
+            changed.write_text(changed.read_text() + "\n# newer\n")
             out = io.StringIO()
             execv.side_effect = SystemExit          # a real exec never returns
             with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
@@ -2245,17 +2247,34 @@ class Setup(unittest.TestCase):
             execv.side_effect = None
             execv.assert_called_once_with(sys.executable, [sys.executable, str(mine), "sync", "--accept-major"])
             self.assertIn("1 updated", out.getvalue())
-            self.assertIn("  updated  tools/agents/setup.py", out.getvalue(), "file lines printed before the exec")
+            self.assertIn("  updated  tools/agents/setup/base.py", out.getvalue(), "file lines printed before the exec")
             self.assertIn("re-running sync with the new copy", out.getvalue())
-            self.assertEqual(mine.read_text(), self.setup_py.read_text())
+            self.assertEqual((mine / "base.py").read_text(), changed.read_text())
             man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
-            self.assertEqual(man["files"]["tools/agents/setup.py"], setup.sha(mine), "manifest written before re-exec")
+            self.assertEqual(man["files"]["tools/agents/setup/base.py"], setup.sha(mine / "base.py"), "manifest written before re-exec")
             execv.reset_mock()
-            self.setup_py.write_text(self.setup_py.read_text() + "\n# newer again\n")
-            with mock.patch.object(setup, "__file__", str(self.tmp / "elsewhere.py")), \
+            changed.write_text(changed.read_text() + "\n# newer again\n")
+            with mock.patch.object(lifecycle, "__file__", str(self.tmp / "elsewhere/lifecycle.py")), \
                     contextlib.redirect_stdout(io.StringIO()):
                 setup.cmd_sync(argparse.Namespace(master=str(self.master), accept_major=True))
-            execv.assert_not_called()           # not the running script
+            execv.assert_not_called()           # not the running copy
+
+    def test_sync_removes_the_old_single_file_setup(self):
+        """A project installed before 9.0 has tools/agents/setup.py: its manifest lists it, the master no longer ships
+        it, so sync removes it (when unedited) and adds the package, and keeps an edited copy as a conflict."""
+        self.installed()
+        old = self.proj / "tools/agents/setup.py"
+        old.write_text("print('old setup')\n")
+        mpath = self.proj / "docs/agents/.contract-manifest.json"
+        man = json.loads(mpath.read_text())
+        man["files"]["tools/agents/setup.py"] = setup.sha(old)
+        mpath.write_text(json.dumps(man))
+        shutil.rmtree(self.proj / "tools/agents/setup")
+        s = self.run_py(self.setup_py, "sync", "--master", self.master, cwd=self.proj)
+        self.assertFalse(old.exists())
+        self.assertIn("removed  tools/agents/setup.py", s.stdout)
+        self.assertTrue((self.proj / "tools/agents/setup/__main__.py").exists())
+        self.assertNotIn("tools/agents/setup.py", json.loads(mpath.read_text())["files"])
 
     def test_sync_adds_missing_template_keys_and_prints_each(self):
         self.installed()
@@ -2264,7 +2283,7 @@ class Setup(unittest.TestCase):
         for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
-        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
         for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
             self.assertEqual(after[k], tpl[k])
@@ -2275,7 +2294,7 @@ class Setup(unittest.TestCase):
         cfg = json.loads(self.project_json().read_text())
         cfg.update(stale_claim_hours=24, my_own_setting={"a": 1})
         self.project_json().write_text(json.dumps(cfg))
-        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
         self.assertNotIn("stale_claim_hours", after)
         self.assertEqual(after["my_own_setting"], {"a": 1})
@@ -2288,7 +2307,7 @@ class Setup(unittest.TestCase):
         cfg.update(job_limit="9h", review_rounds=7, extras={"Playwright": ["implementer"]}, main_branch="trunk")
         del cfg["notify_command"]
         self.project_json().write_text(json.dumps(cfg))
-        self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
         self.assertEqual((after["job_limit"], after["review_rounds"], after["extras"], after["main_branch"]),
                          ("9h", 7, {"Playwright": ["implementer"]}, "trunk"))
@@ -2300,10 +2319,10 @@ class Setup(unittest.TestCase):
         cfg["stale_claim_hours"] = 24
         del cfg["extras"]
         self.project_json().write_text(json.dumps(cfg))
-        self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         once = self.project_json().read_text()
         ig = (self.proj / ".gitignore").read_text()
-        s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         self.assertEqual(self.project_json().read_text(), once)
         self.assertEqual((self.proj / ".gitignore").read_text(), ig)
         self.assertNotIn("project.json:", s.stdout)
@@ -2314,7 +2333,7 @@ class Setup(unittest.TestCase):
         cfg["setup_complete"] = "7.7"            # the marker a finished setup carries; sync marks a project that lacks it
         compact = json.dumps(cfg, separators=(",", ":"))
         self.project_json().write_text(compact)
-        self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+        self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         self.assertEqual(self.project_json().read_text(), compact)
 
     def test_tool_cache_folders_are_gitignored_by_install_check_fix_and_sync(self):
@@ -2326,13 +2345,13 @@ class Setup(unittest.TestCase):
             rep = setup.Report()
             setup.ensure_folders(self.proj, rep, fix=False)
             self.assertIn(("FAIL", f"{d} not in .gitignore"), rep.lines)
-            self.run_py(self.proj / "tools/agents/setup.py", "check", "--fix", cwd=self.proj)
+            self.run_py(self.proj / "tools/agents/setup", "check", "--fix", cwd=self.proj)
             self.assertEqual(gi.read_text().splitlines().count(d), 1)
             gi.write_text(gi.read_text().replace(d + "\n", ""))
-            s = self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+            s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
             self.assertEqual(gi.read_text().splitlines().count(d), 1)
             self.assertIn(f"{d} added to .gitignore", s.stdout)
-            self.run_py(self.proj / "tools/agents/setup.py", "sync", cwd=self.proj)
+            self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
             self.assertEqual(gi.read_text().splitlines().count(d), 1)
 
     def config(self, key):
@@ -2371,13 +2390,13 @@ class Setup(unittest.TestCase):
     def test_quick_check_enables_hooks_on_a_fresh_clone(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         git("config", "--unset", "core.hooksPath", cwd=self.proj)
-        q = self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", cwd=self.proj)
+        q = self.run_py(self.proj / "tools/agents/setup", "check", "--quick", cwd=self.proj)
         self.assertIn("[agents] Fixed: git hooks enabled", q.stdout)
         self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks")
 
     def quick_check(self):
         env = dict(os.environ, HOME=str(self.tmp / "home"))
-        r = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup.py"), "check", "--quick"],
+        r = subprocess.run([sys.executable, str(self.proj / "tools/agents/setup"), "check", "--quick"],
                            cwd=self.proj, capture_output=True, text=True, env=env)
         return r.stdout
 
@@ -2516,7 +2535,7 @@ class Setup(unittest.TestCase):
         self.assertIn("git guard not seen", lines[1][1])
         for _, msg in lines:
             self.assertIn("blocked by policy", msg)
-            self.assertIn("setup.py check --fix", msg)
+            self.assertIn("tools/agents/setup check --fix", msg)
             self.assertIn(f'PATH="{(self.proj / "tools/agents/guard").resolve()}:$PATH" claude', msg)
 
     def test_check_guard_says_restart_when_the_setting_is_written_but_not_loaded(self):
@@ -2574,7 +2593,7 @@ class Setup(unittest.TestCase):
         local = json.loads(cfg_path.read_text())
         local["optional"] = ["helper"]
         cfg_path.write_text(json.dumps(local))
-        self.run_py(self.proj / "tools/agents/setup.py", "check", "--quick", "--fix", cwd=self.proj)
+        self.run_py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
         resolved = json.loads((self.proj / ".work/skills.json").read_text())
         self.assertTrue(resolved["helper"].startswith(str(skills)))
 
