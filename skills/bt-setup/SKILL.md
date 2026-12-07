@@ -44,13 +44,13 @@ remote exists. If either fails, stop and tell the owner exactly which is missing
 
 ## 2. Send one proposal
 
-After the survey, send **one proposal**: a line per item with its reason, inferred from the survey. The owner confirms or changes it in one reply. Only what the survey can't know is asked, in the same message.
+After the survey, send **one proposal**: a line per item with its reason, inferred from the survey. The owner confirms or changes it in one reply; say what setup then does. Only what the survey can't know is asked, in the same message.
 
 1. **Verify command:** chain the linters, type checker and tests in the config files, for example `ruff check . && mypy . && pytest`, not tests alone. With the owner's OK, seed `CODING_STANDARDS.md` from those tools' configured rules as a short list; rules they don't enforce stay in `project.md`.
 2. **Sessions:** one session with sub-agents, or a separate implementer harness (it may be the same CLI). Recommend one session unless parallel roles are wanted.
 3. **Roles:** orchestrator, implementer and reviewer, each with harness, model and effort, from the harnesses installed. Recommend a strong model for orchestrator and reviewer, and a capable coding model at high effort for the implementer. Put the reviewer on a different model from the implementer, a different family where available. `default` is fine where effort is unknown. One reviewer, `roles.reviewer`: a sub-agent on the orchestrator's harness, else one headless run there per review (`relay.py review`; needs a `harness_commands` entry and a passing reviewer smoke, step 6). Say which, and that roles, models and effort can change later in `docs/agents/project.json`.
 4. **CI:** recommend it if there is none (step 6).
-5. **Notifications:** recommend a command: a watcher uses it to tell the owner when the orchestrator's session ends with work still going.
+5. **Notifications:** recommend a command, so the owner hears when the orchestrator's session ends with work still going.
 6. **Extras:** Context7, DeepWiki or Playwright, for which roles? Recommend none.
 7. **Other tools:** for an existing project (`setup_mode` existing), ask whether agents must run or test with any other tool, engine, testing setup or service, so setup adds it to the allowlist and verify command; none is a fine answer.
 
