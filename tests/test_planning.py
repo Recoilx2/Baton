@@ -184,6 +184,12 @@ class BreakdownVerdict(Planning):
         with self.assertRaisesRegex(ticket.ContractError, "doesn't cover #4"):
             self.cc("batch", "start", "--tickets", "2,3,4", "--spec", "1")
 
+    def test_the_default_ticket_list_is_read_from_github_not_a_stale_copy(self):
+        other = self.stale_copy()                       # taken before ticket 4 was filed
+        self.cc("new", "--title", "Late", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.run_stale(other, SIG_CC, "breakdown", "1", "approve", "--file", self.file("approve: fine"))
+        self.assertIn("Tickets: #2, #3, #4", self.notes("Breakdown review")[0]["body"])
+
     def test_a_later_changes_verdict_withdraws_the_approval(self):
         self.verdict("approve")
         self.verdict("changes")

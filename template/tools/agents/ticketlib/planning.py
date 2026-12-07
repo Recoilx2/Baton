@@ -151,9 +151,8 @@ def cmd_breakdown(ctx, a):
                             f"`ticket.py breakdown {a.number} approve|changes --file <f> --owner \"<their words>\"`")
     if a.owner is not None and not a.owner.strip():
         raise ContractError("--owner needs their actual words")
-    issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
-                              ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
-                               "number,title,body,labels,comments,state"])
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                         "number,title,body,labels,comments,state"]) or []          # live: the verdict is a gate
     mine = sorted((i for i in issues if parent_of(i["body"]) == a.number and "spec" not in label_names(i["labels"])
                    and not is_wayfinder(i["labels"]) and ticket_type(i["body"]) not in UNCLAIMABLE),
                   key=lambda i: i["number"])

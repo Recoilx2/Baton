@@ -42,9 +42,8 @@ def cmd_claim(ctx, a):
     batch = active_batch(issue["comments"], ctx.orch)
     if batch:
         cap = int(ctx.project.get("max_parallel_implementers", 3))
-        listed = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
-                                  ["gh", "issue", "list", "--state", "open", "--limit", "300",
-                                   "--json", "number,body,labels,comments,state"])
+        listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                             "--json", "number,body,labels,comments,state"]) or []     # live: the cap is a refusal
         active = batch_active(ctx, batch, listed)
         if active >= cap:
             raise ContractError(f"Batch #{parent_of(issue['body'])} is at its parallel cap ({active}/{cap}). "

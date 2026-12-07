@@ -40,11 +40,10 @@ def delete_remote_head(ctx, head: str):
 def spec_branch_in_use(ctx, branch: str, spec: int | None) -> str:
     """Why a just-merged spec branch is still needed, or '' if it can go. An
     open PR may still target it, and open children are still cut from it."""
-    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
-                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"])
+    prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "baseRefName"]) or []   # live
     if any(p.get("baseRefName") == branch for p in prs):
         return "open PRs still use it as their base"
-    if open_tickets_under(ctx, branch, spec):
+    if open_tickets_under(ctx, branch, spec, fresh=True):
         return f"spec #{spec} still has open tickets" if spec else "open tickets still use it"
     return ""
 
