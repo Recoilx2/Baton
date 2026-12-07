@@ -88,14 +88,27 @@ class Reporting(unittest.TestCase):
             with self.subTest(want=want):
                 self.assertIn(want, self.text)
 
+    def test_every_message_rules_from_the_blind_test(self):
+        """The first blind test's two losses: an agent claimed an implementer's find and called an unreproduced bug
+        small; a progress note let "done" read as shipped and gave no next step; another sent the owner to GitHub."""
+        for want in ("**In every message:** say who found or did it (you, an implementer, the reviewer) "
+                     "and what is checked versus only seen;",
+                     "say where finished work is (a working branch, or main, which ships);",
+                     "never send the owner to GitHub to read something (a note, a thread): say what it says;",
+                     "end with what happens next."):
+            with self.subTest(want=want):
+                self.assertIn(want, self.text)
+        self.assertNotIn("I found a separate problem", self.text)
+        self.assertNotIn("it's small", self.text)
+
     def test_two_before_and_after_pairs(self):
         self.assertEqual(self.text.count("> **Before:**"), 2)
         self.assertIn("> **Before:** #191 blocks #156", self.text)
         pair = section(self.text, "> **Before:** GitHub refused a bug filing").replace("> ", "")
         self.assertIn("so I'll write the report now and give it to you to sign off on.", pair)
-        for want in ("I found a separate problem", "so users see doubled entries",
+        for want in ("the implementer found a separate problem", "so users would see doubled entries (seen once, not yet reproduced)",
                      "Baton, the rules these agents work under, doesn't let an agent add work you didn't ask for",
-                     "Want me to fix it? I recommend yes", "The export button carries on either way."):
+                     "Want me to look into it? I recommend yes.", "The export button carries on either way."):
             with self.subTest(want=want):
                 self.assertIn(want, pair)
 
@@ -199,7 +212,7 @@ class SetupSkill715(unittest.TestCase):
         self.assertNotIn("Ask the owner one round of questions", self.flat)
         sec = flat_part(self.text, "## 2. Send one proposal", "## 3. Install")
         self.assertIn("After the survey, send **one proposal**: a line per item with its reason, inferred from the survey. "
-                      "The owner confirms or changes it in one reply. Only what the survey can't know is "
+                      "The owner confirms or changes it in one reply; say what setup then does. Only what the survey can't know is "
                       "asked, in the same message.", sec)
         for want in ("**Verify command:** chain the linters, type checker and tests in the config files",
                      "seed `CODING_STANDARDS.md` from those tools' configured rules as a short list",
@@ -207,7 +220,7 @@ class SetupSkill715(unittest.TestCase):
                      "**Roles:** orchestrator, implementer and reviewer, each with harness, model and effort, from the harnesses installed",
                      "Put the reviewer on a different model from the implementer, a different family where available",
                      "One reviewer, `roles.reviewer`", "**CI:** recommend it if there is none",
-                     "**Notifications:** recommend a command: a watcher uses it to tell the owner when the orchestrator's "
+                     "**Notifications:** recommend a command, so the owner hears when the orchestrator's "
                      "session ends with work still going.",
                      "**Extras:** Context7, DeepWiki or Playwright, for which roles? Recommend none.",
                      "**Other tools:** for an existing project (`setup_mode` existing), ask whether agents must run or test"):
