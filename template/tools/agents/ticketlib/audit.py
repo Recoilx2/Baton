@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 
 from .model import (
@@ -179,14 +180,29 @@ def summarise(violations: list[tuple[str, str]]) -> dict[str, int]:
     return counts
 
 
+def installed_at(ctx) -> str | None:
+    """When Baton was installed (the manifest's `installed`); None without a manifest or the field."""
+    try:
+        return json.loads((ctx.root / "docs/agents/.contract-manifest.json").read_text()).get("installed")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def cmd_audit(ctx, a):
     issues = ctx.mirror_or_gh(lambda m: m.issues("all", limit=a.limit),
                               ["gh", "issue", "list", "--state", "all", "--limit", str(a.limit), "--json",
                                "number,title,body,labels,comments,state,stateReason,createdAt"])
     prs = ctx.mirror_or_gh(lambda m: m.prs("all", limit=a.limit),
                            ["gh", "pr", "list", "--state", "all", "--limit", str(a.limit), "--json",
-                            "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt"])
+                            "number,body,comments,state,baseRefName,headRefName,headRefOid,mergedAt,createdAt"])
     by_number = {i["number"]: i for i in issues}
+    installed, before = installed_at(ctx), 0
+    if installed:                   # closed work from before install can't be fixed and would hide new violations
+        def old(x):
+            return x.get("state", "OPEN").upper() != "OPEN" and bool(x.get("createdAt")) \
+                and to_time(x["createdAt"]) < to_time(installed)
+        before = sum(map(old, issues)) + sum(map(old, prs))
+        issues, prs = [i for i in issues if not old(i)], [p for p in prs if not old(p)]
     at = now()
     found = []
     for i in issues:
@@ -204,6 +220,8 @@ def cmd_audit(ctx, a):
         print(f"  {count:4}  {check}")
     for check, detail in found:
         print(f"    - [{check}] {detail}")
+    if before:
+        print(f"  {before} closed issues/PRs from before install ({installed[:10]}) not audited")
     if not a.timeline:
         print("  (label-without-comment not checked; add --timeline)")
     print("  (stale claims: see `ticket.py stale`, which also reads branch commits)")

@@ -40,7 +40,7 @@ Interactive and headless OpenCode can be different installs (another user, its o
 
 ## Sub-agent definitions
 
-`.opencode/agents/<name>.md` (project) or `~/.config/opencode/agents/` (user), frontmatter `model: provider/model#variant` and `mode: subagent`, or `agent.<name>.model` in `opencode.json`. `opencode debug agents` shows the resolved model [v: trial v2.3.2]. Baton writes project-scope implementer and reviewer files, each with a one-line purpose pointing at `bt-work`.
+`.opencode/agents/<name>.md` (project) or `~/.config/opencode/agents/` (user), frontmatter `model: provider/model#variant` and `mode: subagent`, or `agent.<name>.model` in `opencode.json`. `opencode debug agents` shows the resolved model [v: trial v2.3.2]. Baton writes project-scope implementer and reviewer files, each with a one-line purpose pointing at `bt-work` and the shell rule that the allowlist checks each part of a compound command, so one plain command per call.
 
 ## Permission allowlist
 
