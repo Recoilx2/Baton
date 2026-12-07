@@ -4,7 +4,7 @@ description: "Run a retrospective on a coding session and file each improvement 
 ---
 <!-- Derived from mattpocock/skills skills/engineering/retro/SKILL.md; now a Baton fork. -->
 
-The owner has asked for a **retrospective**: suggest improvements to the coding agent's **environment** to improve future runs. Run it in a fresh sub-agent, not on every ticket merge (the orchestrator does so when `next` says "Retro due", after a spec ships). Use `bt-writing-for-agents` for the writing style.
+The owner has asked for a **retrospective**: suggest improvements to the coding agent's **environment** to improve future runs. Run it in a fresh sub-agent, not on every ticket merge (the orchestrator runs it when `next` says "Retro due", after a spec ships). Use `bt-writing-for-agents` for the writing style.
 
 ## Steps
 
@@ -19,7 +19,7 @@ The owner has asked for a **retrospective**: suggest improvements to the coding 
 - **No-ops**: instructions that don't change behaviour. **Tool economy**: expensive calls or token-hungry tooling. **Information access**: information the agent couldn't reach (dev server logs, read-only access to third-party services).
 - **Recurring struggle**: agents struggled repeatedly in one area of the code. Note it, so the orchestrator can propose `bt-improve-codebase-architecture` aimed there.
 
-3. **File each candidate as its own ticket**, most severe first, named for the incident that prompted it. Draft in `.work/`, lint, and file with `python3 tools/agents/ticket.py new --from <n>`. **MINOR** proposals (checks, wording, a pointer) are `Type: cleanup`; **MAJOR** ones, which change roles, merging, spending or who decides what, are `Type: decision`. The ticket is the proposal; never adopt a rule yourself. Nothing found: `ticket.py note <n> --keyword Retro --file <file>` saying "retro: no candidates". A candidate about Baton itself rather than this project goes to the master copy's tracker (`master_repo` in `.contract-manifest.json`); if that is null, tell the owner what it is and that it needs filing there. If `tools/agents/ticket.py` doesn't exist, present the candidates to the owner instead of filing.
+3. **File each candidate as its own ticket**, most severe first, named for the incident that prompted it. Draft in `.work/`, lint, and file with `python3 tools/agents/ticket.py new --from <n>`. **MINOR** proposals (checks, wording, a pointer) are `Type: cleanup`; **MAJOR** ones, which change roles, merging, spending or who decides what, are `Type: decision`. The ticket is the proposal; never adopt a rule yourself. Nothing found: `ticket.py note <n> --keyword Retro --file <file>` saying "retro: no candidates". A candidate about Baton itself rather than this project goes to the master copy's tracker (`master_repo` in `.contract-manifest.json`, in docs/agents/); if that is null, tell the owner what it is and that it needs filing there. If `tools/agents/ticket.py` doesn't exist, present the candidates to the owner instead of filing.
 
 ## Reference
 

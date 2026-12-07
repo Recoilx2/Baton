@@ -11,8 +11,8 @@ The tickets are a **task graph** with blocking edges, so there is always a **fro
 ## Steps
 
 1. Read the spec and tickets to see the graph. Optionally have an exploration sub-agent save notes in `.work/` for the implementers to read, so they skip the exploring.
-2. Start a fresh **implementer sub-agent** for each frontier ticket, in the background, each in its own worktree on its own branch, based on the batch branch. Each runs `bt-implement`. Only you dispatch sub-agents; resume one only to finish its own ticket.
-3. Brief by **context pointers**, not copies: the spec, the ticket (paste its body), notes, earlier commits. Each returns 200 words or fewer: the ticket, PR, head commit, verify on one line, proof of each acceptance criterion, and Concerns or "none".
+2. Start a fresh **implementer sub-agent** for each frontier ticket, in the background, each in its own worktree on its own branch, based on the batch branch. Each runs `bt-implement`. Resume one only to finish its own ticket.
+3. Brief by **context pointers**, not copies: the spec, the ticket (paste its body), notes, earlier commits. Each returns the ticket, PR, head commit, verify on one line, proof of each acceptance criterion, and Concerns or "none".
 4. When an implementer's verify has passed on its PR head, it merges its own PR (never another's): `ticket.py merge <pr> --batch`. It refuses on a conflict, a changed diff or a failing verify: `git fetch`, `git merge origin/<batch>`, resolve, verify again, push, update the PR body's `Probes:` line, run `merge` again. If it stops after GitHub merged the PR, run it again; it finishes the bookkeeping.
 5. A merge may change the frontier: start more implementers. A stuck ticket stops only its dependants; carry on with the rest. A dependant of a ticket still in review may show as ready with "(blocked by #n)"; don't start it until the blocker lands.
 6. When every ticket is merged or stuck, post the batch report: `ticket.py note <spec> --keyword "Batch report" --file <report>`: what landed, what is stuck, the batch branch, and every ticket's handoff **Decisions** entry with what it costs if wrong. Merged tickets already have their `done` handoff and stuck ones their `stuck` one; hand off only tickets still in progress. The orchestrator reviews the batch.
@@ -21,3 +21,5 @@ The tickets are a **task graph** with blocking edges, so there is always a **fro
 ## No sub-agents
 
 Build the frontier tickets one at a time in your own context, each through its own PR, then check the frontier again. A relay session gets one `Build #n` at a time, a fresh session each; never carry several tickets in one context.
+
+Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.

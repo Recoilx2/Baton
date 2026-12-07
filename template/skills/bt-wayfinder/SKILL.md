@@ -35,7 +35,7 @@ Open tickets aren't listed; they are the open sub-issues.
 
 ## Tickets
 
-Each is a sub-issue of the map, filed `ticket.py new --parent <map> --label wayfinder:<type> --blocked-by <n>,<n>`, blockers first, so every blocking edge names a real issue (`ticket.py block <n> --by <m>` adds an edge onto an existing one). The body is `## Question` and the decision or investigation to resolve, sized by observable limits (at most 8 acceptance criteria, one seam, one verify command). No template, no `Type:` line, and no status label such as `ready-for-agent`: the `wayfinder:*` labels are their only labels, and they are exempt from the status count.
+Each is a sub-issue of the map, filed `ticket.py new --parent <map> --label wayfinder:<type> --blocked-by <n>,<n>`, blockers first, so every blocking edge names a real issue (`ticket.py block <n> --by <m>` adds an edge onto an existing one). The body is `## Question` and the decision or investigation to resolve No template, no `Type:` line, and no status label such as `ready-for-agent`: the `wayfinder:*` labels are their only labels, and they are exempt from the status count.
 
 **Claim first** with `ticket.py claim <n>`, before any work: a signed "Claimed" comment, never an assignee. Blocking uses GitHub's native dependencies. The **frontier** is the open children with no open blocker and no active claim; first in map order wins.
 
@@ -73,7 +73,9 @@ Invoked with a map; a ticket is optional, and without one you pick the next deci
 1. Load the map, not every ticket body.
 2. Take the named ticket, or the first on the frontier, and **claim it**.
 3. Resolve it as its `wayfinder:<type>` label says (read the label; the body never states the type). Fetch any related or closed ticket on demand (`gh issue view <n>`) and use the skills the Notes name. In doubt, grill.
-4. **Record it.** Comment the signed answer, then `ticket.py close <n> --reason completed --answer <comment URL>` (add `--findings <link>` for research), append a one-line pointer to Decisions so far, and delete a closed ticket's `research/*` branch.
+4. **Record it.** Post the signed answer (`ticket.py note <n> --keyword Resolution --file <answer>`), then `ticket.py close <n> --reason completed --answer <comment URL>` (add `--findings <link>` for research), append a one-line pointer to Decisions so far, and delete a closed ticket's `research/*` branch.
 5. File newly surfaced tickets (blockers first) and graduate fog the answer made specifiable, deleting it from Not yet specified. Rule out of scope any ticket the answer shows is past the destination. Where the decision invalidates other tickets, update them or close them as not-planned with the reason.
 
 Other sessions may edit the tracker concurrently.
+
+Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.

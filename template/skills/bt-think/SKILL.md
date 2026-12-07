@@ -1,12 +1,12 @@
 ---
 name: bt-think
-description: "Owner command: think through an idea, every open question in one round."
+description: "Owner command: think through an idea, grilled in rounds."
 disable-model-invocation: true
 argument-hint: "<topic>"
 ---
 <!-- Baton's own owner command, 2026-12-07. -->
 
-Treat the owner's text after the command ($ARGUMENTS) as the idea. Run `bt-grill-with-docs` on it: every open question in one round, numbered, each with a recommended answer that "yes" accepts. It records glossary terms and ADRs as decisions land.
+Treat the owner's text after the command ($ARGUMENTS) as the idea. Run `bt-grill-with-docs` on it: in rounds, the whole frontier each time, numbered, each question with a recommended answer that "yes" accepts. It records glossary terms and ADRs as decisions land.
 
 - Needs facts: `bt-research`. Needs a feel for a design: `bt-prototype`.
 - More than one spec's worth of decisions, or more slices than the ticket limits allow in one spec: `bt-wayfinder` to map it, resolve its decisions, then `bt-to-spec` from the map.

@@ -1,6 +1,6 @@
 ---
 name: bt-to-tickets
-description: Break a spec, plan or the current conversation into tracer-bullet tickets with blocking edges, shaped for an unattended batch run, checked by a fresh reviewer, then filed. Use right after bt-to-spec, when the owner says "plan it" or "break this into tickets", or when `ticket.py next` says to break a spec down.
+description: Break a spec, plan or the current conversation into tracer-bullet tickets with blocking edges, shaped for an unattended batch run, filed, then checked by a fresh reviewer. Use right after bt-to-spec, when the owner says "plan it" or "break this into tickets", or when `ticket.py next` says to break a spec down.
 ---
 <!-- Derived from mattpocock/skills skills/engineering/to-tickets/SKILL.md; now a Baton fork. -->
 
@@ -15,7 +15,7 @@ Explore the codebase if you haven't. Write titles in the project's glossary term
 Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI, tests): vertical, never one layer. Each is demoable or verifiable alone.
 
 - Smaller is better while each slice stays complete and verifiable: LLM implementers do best on small tickets. Split along the feature, never across layers. Tickets touching the same files serialize, so splitting buys parallelism only across different files.
-- Size by the lint limits (at most 8 acceptance criteria and 10 Touches entries), one seam and one verify command, not by a context window.
+- `ticket.py lint` enforces size; also one seam and one verify command, not a context window.
 - Write any "nothing else changed" criterion as `git diff <base>...HEAD` (three dots), so files a base merge brought in don't count.
 - Avoid file paths and code snippets: they go stale. **Touches** names modules or shared files. A prototype snippet that encodes a decision prose can't (a state machine, schema, type shape) may go in, trimmed, noted as from a prototype.
 
@@ -23,17 +23,21 @@ A **wide refactor** (one mechanical change whose blast radius fans across the co
 
 ## 2. Shape it for a batch run
 
-- Every owner decision is already settled in the grill and the spec; no ticket holds an open owner question. A one-way decision that surfaces now is a decision ticket that parks only the tickets it affects.
+- Every owner decision is already settled in the grill and the spec; no ticket holds an open owner question. A one-way decision that surfaces now is a decision ticket: block the affected tickets on it (`ticket.py block <n> --by <decision>`) and tell the owner now.
 - Every ticket runs unattended: a verify command, no human, no paid calls.
 - Blocking edges are correct, including between tickets touching the same files (exports, schemas, migrations, the ADR folder). A stuck ticket then blocks only its dependants.
 
 Draft each ticket in `.work/` on the template for its type (`docs/agents/templates/`) and lint it: `python3 tools/agents/ticket.py lint ticket <file>`. Without `tools/agents/ticket.py`, write the tickets as `.scratch/<feature>/NN-slug.md`, each with its `Blocked by:` line, and stop there.
 
-## 3. Walkthrough (once), then a fresh review
+## 3. Walkthrough (once), then file
 
 Show the breakdown as a numbered list for a reader who has never seen the board: title, what it blocks on, the behaviour it delivers. While the owner is still in the conversation, ask once: "Want to go through how I'm splitting this, or should I break it down and start?" If they do, take their questions on granularity, edges, merging or splitting, and iterate. If they say go, don't answer, or the plan didn't come from a live conversation, skip it and never wait afterwards: it is never a gate.
 
-Then a fresh sub-agent, never you, reviews the breakdown. Brief it with the spec body, the drafted tickets and a scratch path for findings under `.work/reviews/`, and ask it to check:
+Then file one issue per ticket, blockers first: `ticket.py new --title ... --file <file> --parent <spec> --blocked-by N,M`. It fills in the spec's Children list, the only edit a parent gets; don't close it or change anything else.
+
+## 4. Fresh review
+
+`breakdown approve` needs filed tickets, so a fresh sub-agent, never you, now reviews them. Brief it with the spec body, the filed tickets and a scratch path for findings under `.work/reviews/`, and ask it to check:
 
 - scope: every ticket is in the spec and the spec is covered;
 - order: each blocking edge genuinely gates;
@@ -43,8 +47,6 @@ Then a fresh sub-agent, never you, reviews the breakdown. Brief it with the spec
 - too coarse is the main failure: when in doubt, split along the feature; flag a thin ticket only when it can't be verified alone;
 - every place the breakdown interprets something the spec leaves open, listed one line each.
 
-It replies in 200 words or fewer: `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Fix what it found and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door parks only the tickets it affects.
+It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Fix what it found (edit the filed tickets) and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
 
-## 4. File the tickets
-
-File one issue per ticket, blockers first: `ticket.py new --title ... --file <file> --parent <spec> --blocked-by N,M`. It fills in the spec's Children list, the only edit a parent gets; don't close it or change anything else. Leave the batch start to `next`, then tell the owner how you split it (`bt-plan`).
+Leave the batch start to `next`, then tell the owner how you split it (`bt-plan`).

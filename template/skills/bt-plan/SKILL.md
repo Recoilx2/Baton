@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 Treat the owner's text after the command ($ARGUMENTS) as the request.
 
-1. `bt-to-spec`. The owner approves the spec; that approval is the go-ahead for the breakdown and the whole batch. Record it with their words: `python3 tools/agents/ticket.py approve-spec <n> --owner "<their words>"`.
+1. `bt-to-spec`, which ends with the owner's approval.
 2. `bt-to-tickets`: offer the walkthrough once, then a fresh reviewer checks the breakdown and you record its verdict.
 3. Tell the owner, in one message, how you split it and that you are starting. Never ask them to approve the breakdown or the batch.
 4. Run `ticket.py next --role orchestrator`; it names the batch to start.
