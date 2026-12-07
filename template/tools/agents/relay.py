@@ -3,8 +3,8 @@
 
 Two-harness mode: the owner talks to the orchestrator, and nothing else starts
 the implementer's session. This does, as plain stdlib Python. The method is the
-loop (bt-work, bt-implement-spec: success goes to review, failure goes up the
-failure ladder, then a stuck handoff); the relay adds no judgement.
+loop (bt-implement, bt-implement-spec: success goes to review, failure goes to
+bt-diagnosing-bugs, then a stuck handoff); the relay adds no judgement.
 
   relay.py start --as implementer#1 [--detach] [--once] [--max-jobs N] [--limit 8h]
   relay.py stop [--as <identity> | --all]     the current session finishes, then the relay exits
