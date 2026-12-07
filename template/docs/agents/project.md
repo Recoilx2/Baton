@@ -32,17 +32,10 @@ per harness; `tools/agents/setup smoke` proves it.
 
 ## Harness locations
 
-<!-- Filled in by the orchestrator at setup, one `- <Harness>: ...` line each
-(`- OpenCode: not used` if so; setup check stops warning once it's there):
-where the harness keeps its rules, hooks and session logs, and how the gh
-guard is put first on its PATH. Claude Code (CLI and VS Code extension), with
-no hooks needed: `python3 tools/agents/setup check --fix` sets `env.PATH`
-in `.claude/settings.local.json` (machine-local, gitignored; verified to put
-the shim first for the Bash tool); alternatively launch the CLI as
-`PATH="$PWD/tools/agents/guard:$PATH" claude`. `CLAUDE_ENV_FILE` is for
-hooks only, so it fails under a managed-hooks-only policy.
-AGENT_SIGNATURE is per session and sub-agent: record how this harness sets it
-for a sub-agent, which exports it in every shell command. -->
+<!-- Filled in at setup, one `- <Harness>: ...` line each (`- OpenCode: not used` if so; setup check
+stops warning once it's there): where the harness keeps its rules, hooks and session logs, how the gh
+guard is put first on its PATH, and how AGENT_SIGNATURE reaches a sub-agent's shell. The facts come
+from the harness's profile in the Baton repo's `harnesses/`. -->
 
 ## Model proof
 
