@@ -30,6 +30,11 @@ def git(*args, cwd, check=True):
     return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
 
 
+
+def current_version() -> str:
+    """The master contract's version, so these tests don't need a bump every release."""
+    return re.search(r"Contract-Version: (\S+)", (MASTER / "template/docs/agents/contract.md").read_text()).group(1)
+
 class InstalledProject(unittest.TestCase):
     """A throwaway project and a copy of the master's template to install from."""
 
@@ -657,7 +662,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
     def downgrade_to_76(self):
         """Make the installed project look like a finished 7.6 one."""
         c = self.proj / "docs/agents/contract.md"
-        c.write_text(c.read_text().replace("Contract-Version: 7.15", "Contract-Version: 7.6"))
+        c.write_text(c.read_text().replace(f"Contract-Version: {current_version()}", "Contract-Version: 7.6"))
         mp = self.proj / "docs/agents/.contract-manifest.json"
         man = json.loads(mp.read_text())
         man["contract_version"] = "7.6"
@@ -676,8 +681,8 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         self.downgrade_to_76()
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.project_json()["setup_complete"], "7.15")
-        self.assertEqual(r.stdout.count('project.json: setup_complete = "7.14"'), 1)
+        self.assertEqual(self.project_json()["setup_complete"], current_version())
+        self.assertEqual(r.stdout.count(f'project.json: setup_complete = "{current_version()}"'), 1)
 
     def test_the_marker_survives_sync_re_running_itself_with_its_new_copy(self):
         self.install()
@@ -687,7 +692,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("re-running sync with the new copy", r.stdout)
-        self.assertEqual(self.project_json()["setup_complete"], "7.15")
+        self.assertEqual(self.project_json()["setup_complete"], current_version())
 
     def test_sync_never_marks_an_install_still_being_set_up(self):
         self.install()                                  # killed after install, before the setup PR: the marker is null
@@ -952,8 +957,8 @@ class Progress(unittest.TestCase):
         (tmp / "docs/agents").mkdir(parents=True)
         (tmp / "docs/agents/project.json").write_text(json.dumps({"verify_command": "x"}))
         lines = setup.mark_finished(tmp, MASTER)
-        self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.14")
-        self.assertEqual(lines, ['  project.json: setup_complete = "7.14"'])
+        self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], current_version())
+        self.assertEqual(lines, [f'  project.json: setup_complete = "{current_version()}"'])
         (tmp / "docs/agents/project.json").write_text(json.dumps({"setup_complete": "7.6"}))
         self.assertEqual(setup.mark_finished(tmp, MASTER), [])
         self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.6")
