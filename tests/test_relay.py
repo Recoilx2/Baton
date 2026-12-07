@@ -1215,6 +1215,18 @@ class JobHelper(unittest.TestCase):
         self.assertEqual(st["cmd"], [sys.executable, str(TPL / "tools/agents/ticket.py"), "revert-check", "261"])
         self.assertNotIn("verify", st, "a revert-check job earns no verify receipt")
 
+    def test_revert_check_without_a_pr_passes_base_and_head_and_refuses_other_mixes(self):
+        self.commit()
+        rc, out = self.job("revert-check", "--base", "origin/main", "--head", "HEAD")
+        self.assertEqual(rc, 0, out + self.err)
+        st = job.read_json(job.job_paths(self.root, "revert-check")[0])
+        self.assertEqual(st["cmd"], [sys.executable, str(TPL / "tools/agents/ticket.py"), "revert-check",
+                                     "--base", "origin/main", "--head", "HEAD"])
+        self.job("wait", "revert-check", "--max", "30")
+        for argv in (("revert-check",), ("revert-check", "--base", "x"), ("revert-check", "7", "--base", "x", "--head", "y")):
+            self.assertEqual(self.job(*argv)[0], 2, argv)
+            self.assertIn("give a PR number", self.err)
+
     def test_verify_runs_the_project_command_through_a_shell(self):
         self.verify_project("echo one && echo 41 passed")
         sha = self.commit()
