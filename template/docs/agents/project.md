@@ -14,6 +14,9 @@ per harness; `setup.py smoke` proves it.
   `restart_after_jobs`, which is still read): after this many merges and review
   verdicts on open specs since the orchestrator's last `Report` note, `next`
   says "Checkpoint due": post a Report and keep working.
+- `resume_command`: the line that starts a fresh orchestrator session resumed
+  with `/bt-resume`, proved by setup; `watch.py` gives it to the owner. Empty:
+  it says to start an orchestrator session and type `/bt-resume`.
 - `watch_stale_minutes` (default 30, never below 10): `watch.py` treats the
   orchestrator's session as ended when `ticket.py next` hasn't stamped
   `.work/watch/heartbeat` for this long (`next --wait` stamps it at least every
