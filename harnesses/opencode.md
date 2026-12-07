@@ -63,6 +63,11 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
     { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/watch.py *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/job.py verify *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/job.py wait *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/job.py tail *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/job.py status *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/job.py revert-check *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
     { "action": "shell", "resource": "gh *", "effect": "allow" },
@@ -77,7 +82,7 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
 }
 ```
 
-This exact list ran on v2.4.4 [v: probe, 2026-12-04]; the `watch.py` rule (orchestrator only) is [?]. **Never allow `execute`**: Code Mode reaches tools the list doesn't name. `tools/agents/setup check` warns when the first rule isn't the `*`/`*` deny, when `execute` or `automation*` is allowed (unless a later `*` deny cancels it), when the worktree folder and `<worktree folder>/**` aren't allowed as external directories (skipped when `roles.implementer.harness` names another harness), when `gh` reads aren't allowed, and when the setup rules are wrong. `smoke` proves the list refuses what it doesn't name (`allowlist refuses outside commands`; `unlisted tool refused`: a `webfetch` of a local server that must never be reached).
+This exact list ran on v2.4.4 [v: probe, 2026-12-04]; the `watch.py` rule (orchestrator only) is [?]. **Never allow `execute`**: Code Mode reaches tools the list doesn't name. `tools/agents/setup check` warns when the first rule isn't the `*`/`*` deny, when `execute` or `automation*` is allowed (unless a later `*` deny cancels it), when the worktree folder and `<worktree folder>/**` aren't allowed as external directories (skipped when `roles.implementer.harness` names another harness), when `gh` reads aren't allowed, when `job.py run` is (allow only its `verify`, `wait`, `tail`, `status` and `revert-check`: `run` runs any command), and when the setup rules are wrong. `smoke` proves the list refuses what it doesn't name (`allowlist refuses outside commands`; `unlisted tool refused`: a `webfetch` of a local server that must never be reached).
 
 - Known limitation: OpenCode's built-in `opencode_worktree_remove` stays callable under the deny-all and no rule blocks it; the guard and hooks don't see it [v: probe v2.4.4]. Baton doesn't try to fix it.
 - A command with no allow is refused at once ("Permission denied: shell") and the run carries on, exit 0 [v: smoke v2.3.2].

@@ -15,7 +15,8 @@ from .base import (
     find_project_root, main_checkout, run, sha, vstr,
 )
 from .configs import (
-    check_opencode_gh_reads, check_opencode_permissions, check_opencode_shell_bypass, opencode_recorded,
+    check_opencode_gh_reads, check_opencode_job_run, check_opencode_permissions, check_opencode_shell_bypass,
+    opencode_recorded,
 )
 from .extras import check_extras
 from .gitignore import ENV_OK, ensure_folders
@@ -212,6 +213,7 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
         rep.warn("OpenCode session-start hook and guard PATH: unverified; look them up and record in docs/agents/project.md")
     check_opencode_shell_bypass(root, rep)
     check_opencode_gh_reads(root, rep)
+    check_opencode_job_run(root, rep)
     check_opencode_permissions(root, rep)
 
     if not a.quick:
