@@ -242,8 +242,8 @@ class SmokeRoleExtras(Base):
 
 class ContractVersion(unittest.TestCase):
     def test_the_contract_is_7_11_or_later(self):
-        m = re.search(r"Contract-Version: 7\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
-        self.assertTrue(m and int(m.group(1)) >= 11)
+        m = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
+        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 11))
 
     def test_design_records_the_release(self):
         text = (MASTER / "DESIGN.md").read_text()

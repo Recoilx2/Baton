@@ -75,7 +75,7 @@ arrives as a PR you merge. A brand-new repo gets it as its first commit.
 ## The loop
 
 ```
-idea → /bt-think → /bt-plan → you approve → /bt-build → review → /bt-ship → you say go → done
+idea → /bt-think → /bt-plan → you approve the spec → /bt-build → review → /bt-ship → you say go → done
 ```
 
 You talk to the orchestrator. It plans and reviews; implementers (sub-agents or
@@ -88,10 +88,11 @@ words.
 - You: answer, or say "yes" to take the recommendations.
 
 **2. Plan.** `/bt-plan`
-- Agents: write a spec and tickets, lint them and propose them. For a plan with
-  a one-way decision they also propose a batch run: tickets onto one branch,
-  nothing needs you until the end.
-- You decide: approve the spec or plan. Nothing is built before that.
+- Agents: write a spec for you to approve, then tickets. A fresh reviewer checks
+  the breakdown, and you are told, not asked, how it was split. They run it as
+  a batch: tickets onto one branch, nothing needs you until the end.
+- You decide: approve the spec. Nothing is built before that; you can still
+  say stop afterwards.
 
 **3. Build.** `/bt-build [ticket]`
 - Agents: the implementer claims a ticket, works in its own worktree, writes
@@ -147,7 +148,7 @@ go-ahead.
 
 ## What only you decide
 
-- Approving a spec or plan.
+- Approving a spec. The breakdown and the batch are the agents' call.
 - Anything that can't be undone: data, public interfaces, new dependencies,
   security.
 - Anything that spends money (a paid run).

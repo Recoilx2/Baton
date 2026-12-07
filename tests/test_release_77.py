@@ -657,7 +657,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
     def downgrade_to_76(self):
         """Make the installed project look like a finished 7.6 one."""
         c = self.proj / "docs/agents/contract.md"
-        c.write_text(c.read_text().replace("Contract-Version: 7.15", "Contract-Version: 7.6"))
+        c.write_text(re.sub(r"Contract-Version: \d+\.\d+", "Contract-Version: 7.6", c.read_text()))
         mp = self.proj / "docs/agents/.contract-manifest.json"
         man = json.loads(mp.read_text())
         man["contract_version"] = "7.6"
@@ -669,15 +669,15 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
 
     def sync(self):
-        return self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, cwd=self.proj)
+        return self.py(self.proj / "tools/agents/setup.py", "sync", "--master", self.master, "--accept-major", cwd=self.proj)
 
     def test_sync_marks_a_finished_older_install_complete_and_says_so(self):
         self.install()
         self.downgrade_to_76()
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.project_json()["setup_complete"], "7.15")
-        self.assertEqual(r.stdout.count('project.json: setup_complete = "7.14"'), 1)
+        self.assertEqual(self.project_json()["setup_complete"], "8.0")
+        self.assertEqual(r.stdout.count('project.json: setup_complete = "8.0"'), 1)
 
     def test_the_marker_survives_sync_re_running_itself_with_its_new_copy(self):
         self.install()
@@ -687,7 +687,7 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         r = self.sync()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("re-running sync with the new copy", r.stdout)
-        self.assertEqual(self.project_json()["setup_complete"], "7.15")
+        self.assertEqual(self.project_json()["setup_complete"], "8.0")
 
     def test_sync_never_marks_an_install_still_being_set_up(self):
         self.install()                                  # killed after install, before the setup PR: the marker is null
@@ -952,8 +952,8 @@ class Progress(unittest.TestCase):
         (tmp / "docs/agents").mkdir(parents=True)
         (tmp / "docs/agents/project.json").write_text(json.dumps({"verify_command": "x"}))
         lines = setup.mark_finished(tmp, MASTER)
-        self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.14")
-        self.assertEqual(lines, ['  project.json: setup_complete = "7.14"'])
+        self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "8.0")
+        self.assertEqual(lines, ['  project.json: setup_complete = "8.0"'])
         (tmp / "docs/agents/project.json").write_text(json.dumps({"setup_complete": "7.6"}))
         self.assertEqual(setup.mark_finished(tmp, MASTER), [])
         self.assertEqual(json.loads((tmp / "docs/agents/project.json").read_text())["setup_complete"], "7.6")

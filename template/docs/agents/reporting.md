@@ -21,6 +21,14 @@ sentence. Inside-the-box words:
 refused command with a known way round: fix it, and mention it afterwards
 ("hit X, fixed by Y"). Write to the owner for what only they can decide or do.
 
+**Told, not asked.** The spec's approval is the go-ahead for the breakdown
+and the batch. Once a fresh reviewer approves the breakdown, send one short
+message: "I've split this into 7 pieces: <each by what it delivers>. Starting
+now; nothing needs you until it's ready to ship." Add each two-way choice you
+made, a line each ("say if any of these is wrong"). They can still say stop.
+Shipping stays theirs: "X is ready. Here's what it does and how it was proved.
+Ship it?"
+
 **A message that needs the owner** says, in this order:
 
 1. What I was doing.

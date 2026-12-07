@@ -1,6 +1,6 @@
 ---
 name: bt-implement-spec
-description: "Run an owner-approved batch: implement a spec's named tickets onto the batch branch, frontier first, one implementer sub-agent and PR per ticket, each merging its own PR on a green verify receipt. Use only when a batch has started (docs/agents/steps/batch.md) or the owner says to run implement-spec. A single ticket uses steps/build.md."
+description: "Run a batch: implement a spec's named tickets onto the batch branch, frontier first, one implementer sub-agent and PR per ticket, each merging its own PR on a green verify receipt. Use only when a batch has started (docs/agents/steps/batch.md) or the owner says to run implement-spec. A single ticket uses steps/build.md."
 ---
 <!-- Derived from mattpocock/skills skills/engineering/implement-spec/SKILL.md (computedHash c3474ef32086), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: dropped the merger subagent because ticket.py merge --batch lets the implementer merge its own PR; frontier and slots come from batch next, returns are capped at 200 words, and there is a no-sub-agents fallback. 2026-11-22: plumbing moved to steps/batch.md. -->
 

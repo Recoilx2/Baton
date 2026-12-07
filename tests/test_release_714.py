@@ -306,8 +306,8 @@ class WordingAndDocs(unittest.TestCase):
         self.assertIn("*Kept: the shell-bypass guard.*", text)
 
     def test_the_contract_is_7_14_or_later(self):
-        m = re.search(r"Contract-Version: 7\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
-        self.assertTrue(m and int(m.group(1)) >= 14)
+        m = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
+        self.assertTrue(m and (int(m.group(1)), int(m.group(2))) >= (7, 14))
 
 
 class BypassGuardStays(tss.OpenCodeShellBypass):

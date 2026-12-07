@@ -1,13 +1,14 @@
 # Batch run
 
-The owner approved a batch proposal, so they can leave until the end.
+The owner's spec approval is the go-ahead and a fresh reviewer approved the breakdown
+(`planning.md`), so the owner can leave until the end.
 
 **Orchestrator:** `ticket.py batch start --tickets N,M,… --spec <spec>`. It
 creates the batch branch (`batch/<spec>-<time>`) from the spec's integration
 branch, records it on each ticket, and prints it. In two-harness mode, start
 the implementer's session for it: `python3 tools/agents/relay.py start
 --detach --as implementer#1` (one relay per batch; one
-line comes back, and the owner's approval of the batch is the go-ahead). Never
+line comes back). Never
 read its logs: the owner is told if it halts (below), and a session over its
 `--limit` (default 8h) is killed and counts as failed. Then keep following
 `orchestrator.md` step 4: wait while implementers run. When the implementer's
@@ -75,5 +76,5 @@ step 2); tell the owner what stopped and what it means (a stuck report,
 `templates/report.md`), and follow `steps/decisions.md`. Housekeeping releases
 the halted relay's claims (`ticket.py stale --release`, rule b).
 
-The owner hears from a batch three times: the proposal, a stuck ticket
-(dependants only), and the end report.
+The owner hears from a batch three times: the start message (told, not asked),
+a stuck ticket (dependants only), and the end report.

@@ -104,7 +104,8 @@ class OrchestratorAndFormats(unittest.TestCase):
     def test_the_interruption_list_and_table_keep_their_items(self):
         text = flat(AGENTS / "orchestrator.md")
         sec = section(text, "## When the owner is interrupted", "## Working with the owner")
-        for item in ("approving a ticket breakdown or batch proposal;", "owner decisions (below);", "merges into `main`;",
+        self.assertNotIn("approving a ticket breakdown or batch proposal", sec)      # 8.0: the owner is told, not asked
+        for item in ("owner decisions (below);", "merges into `main`;",
                      "paid runs;", "stuck tickets.", "Everything else appears in reports afterwards."):
             with self.subTest(item=item):
                 self.assertIn(item, sec)
@@ -150,7 +151,7 @@ class OrchestratorAndFormats(unittest.TestCase):
                                         "product terms."),
                            ("batch.md", "List every handoff's **Decisions** entry, each with what it is and what it costs if wrong"),
                            ("batch.md", "tell the owner what stopped and what it means (a stuck report, `templates/report.md`)"),
-                           ("planning.md", "each ticket by what it delivers (its number only as a reference)"),
+                           ("planning.md", "tell the owner (`reporting.md`, Told, not asked), walkthrough or not."),
                            ("bugs.md", "Tell the owner, in plain words (`reporting.md`)"),
                            ("after.md", "tell the owner what the candidate is")):
             with self.subTest(step=name, want=want):
@@ -197,8 +198,8 @@ class SetupSkill715(unittest.TestCase):
     def test_step_2_is_one_proposal_built_from_the_survey(self):
         self.assertNotIn("Ask the owner one round of questions", self.flat)
         sec = flat_part(self.text, "## 2. Send one proposal", "## 3. Install")
-        self.assertIn("After the survey, send **one proposal**: a line per item with its reason, inferred from the survey "
-                      "where it can. The owner confirms or changes it in one reply. Only what the survey can't know is "
+        self.assertIn("After the survey, send **one proposal**: a line per item with its reason, inferred from the survey. "
+                      "The owner confirms or changes it in one reply. Only what the survey can't know is "
                       "asked, in the same message.", sec)
         for want in ("**Verify command:** chain the linters, type checker and tests in the config files",
                      "seed `CODING_STANDARDS.md` from those tools' configured rules as a short list",
