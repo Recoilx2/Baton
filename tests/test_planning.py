@@ -276,6 +276,14 @@ class BatchStart(Planning):
         self.assertEqual(self.status(2), [])
         self.assertEqual(self.g.notifications, [])
 
+    def test_two_unblocked_tickets_on_the_same_files_stop_the_batch(self):
+        for n in (2, 3):                                # the verdict was given while #3 waited on #2
+            self.g.items[n]["body"] = self.g.items[n]["body"].replace("## Verify", "## Touches\nplanner\n\n## Verify")
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("Blocked by: #2", "Blocked by: none")
+        with self.assertRaisesRegex(ticket.ContractError, "#2 and #3 are both unblocked and both touch planner"):
+            self.cc("batch", "start", "--tickets", "2,3", "--spec", "1")
+        self.assertNotIn(SPEC_BRANCH, self.g.branches)
+
     def test_only_a_new_or_ready_ticket_starts_in_a_batch(self):
         self.g.raw_label(3, "needs-info")
         with self.assertRaisesRegex(ticket.ContractError, "#3 is 'needs-info'"):
