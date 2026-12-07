@@ -34,6 +34,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness import common_dir   # noqa: E402,F401  (one rule for the git common dir)
 from ticketlib.github import read_config   # noqa: E402
 from ticketlib.model import ContractError, parse_duration   # noqa: E402,F401  (one parser, shared with ticket.py)
 from ticketlib.verify import passing_receipt, read_receipt, receipts_dir, write_receipt as store_receipt  # noqa: E402,F401
@@ -76,14 +77,6 @@ def project_root(start: Path | None = None) -> Path:
     if r.returncode == 0 and r.stdout.strip():
         return Path(r.stdout.strip())
     raise JobError("not inside a set-up project or a git repo")
-
-
-def common_dir(root: Path) -> Path:
-    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                       cwd=root, text=True, capture_output=True)
-    if r.returncode != 0 or not r.stdout.strip():
-        raise JobError("no git common dir here; run inside the project's git repo")
-    return Path(r.stdout.strip())
 
 
 def worktree_key(root: Path) -> str:

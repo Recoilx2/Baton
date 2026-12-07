@@ -15,6 +15,8 @@ from .model import (
     ticket_type,
 )
 from .approval import owner_gate, valid_approval
+from .planning import planning_pending, spec_stage
+from .session import halted_relays, live_relays, two_harness
 
 
 def owner_answered(comments: list[dict]) -> bool:
@@ -102,10 +104,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         s = status_of(i.get("labels"), ctx.labels)
         return s[0] if len(s) == 1 else ""
 
+    prs = load_prs(ctx)
     if role == "owner":
         waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
-        return "\n".join(waiting) or None
-    prs = load_prs(ctx)
+        return "\n".join(waiting + planning_owner_lines(ctx, issues, prs)) or None
 
     def ready_for_review(p):
         refs = closing_refs(p["body"])
@@ -124,7 +126,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             held = [i for i in r["members"] if st(i) == "in-progress" and active_claim(i["comments"])]
             if r["open"] and (relay or not held):       # interactive: only while nobody is running it
                 batch_job = (f"Run the batch on spec #{r['spec']} (target {r['target']}): "
-                             f"bt-work → bt-implement-spec (steps/batch.md).")
+                             f"run bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier).")
                 break
         if batch_job and relay:                         # a relay session does it all, so this comes first
             return batch_job
@@ -133,7 +135,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                 continue
             c = active_claim(i["comments"]) if st(i) == "in-progress" else None
             if c and identity_of(parse_signature(c["body"])) == me:
-                return f"Resume #{i['number']} ({i['title']}): you hold its claim. bt-work → steps/build.md."
+                return f"Resume #{i['number']} ({i['title']}): you hold its claim. Run bt-implement."
         def mine(p):                                    # merge your own ticket's PR, never another implementer's
             refs = closing_refs(p["body"])
             held = [live_claims(by_n.get(r, {}).get("comments")) for r in refs]
@@ -142,7 +144,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         for p in prs:                                   # batch run: the implementer merges into batch/*
             if p["baseRefName"].startswith("batch/") and ready_for_review(p) and mine(p) \
                     and all(handed_off_done(by_n.get(r, {})) for r in closing_refs(p["body"])):
-                return f"Merge PR #{p['number']} into {p['baseRefName']}: steps/batch.md step 3."
+                return f"Merge PR #{p['number']} into {p['baseRefName']}: `ticket.py merge {p['number']} --batch` (bt-implement-spec)."
         if batch_job:                                   # interactive: after your own resume and merge
             return batch_job
         for i in issues:
@@ -151,7 +153,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             if st(i) != "ready-for-agent" or is_wayfinder(i["labels"]) or ticket_type(i["body"]) in UNCLAIMABLE:
                 continue
             if not ctx.open_blockers(i):
-                return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then steps/build.md."
+                return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then run bt-implement."
         return None
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
@@ -177,28 +179,94 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                 info["owner"] = sorted(set(info["owner"] + [f"PR #{p['number']}"]))
             continue                                 # only the owner can approve it; do the next job
         if valid_approval(p, author_may_approve=is_aggregate(p["headRefName"])):
-            return f"Merge PR #{p['number']}: `ticket.py merge {p['number']}` (steps/review.md)."
-        return f"Review PR #{p['number']} ({p['title']}): steps/review.md."
+            return f"Merge PR #{p['number']}: `ticket.py merge {p['number']}` (bt-code-review approved it)."
+        return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh sub-agent, then "
+                f"`ticket.py review {p['number']} start` and `approved --head <sha> --file <review>` or `changes --file <findings>`.")
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
-            return (f"Decide #{i['number']} ({i['title']}): steps/decisions.md, then "
-                    f"`ticket.py decide {i['number']} --file <choice, evidence, undo>`.")
+            return (f"Decide #{i['number']} ({i['title']}): it is a two-way door, so choose the recommended option and "
+                    f"`ticket.py decide {i['number']} --file <Choice, Evidence and Undo lines>`; tell the owner after.")
     for i in issues:
         if st(i) in OWNER_STATES and owner_answered(i["comments"]):
-            return f"#{i['number']} has an unsigned reply, likely the owner's: steps/decisions.md."
+            return (f"#{i['number']} has an unsigned reply, likely the owner's: record it with `ticket.py note {i['number']} "
+                    f"--keyword Decided --file <their words>`, then act on it (`ticket.py set {i['number']} ready-for-agent "
+                    f"--note <why> --owner \"<their words>\"`, or `ticket.py close`).")
     for i in issues:
         names = label_names(i["labels"])
         if is_held(names, i["comments"]):
             continue                                 # held on purpose: neither triaged nor promoted
         if "needs-triage" in names:
-            return f"Triage #{i['number']} ({i['title']}): steps/bugs.md."
+            return f"Triage #{i['number']} ({i['title']}): run bt-triage."
         if not st(i) and "spec" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
-                and not lint_ticket(i["body"], ctx.project.get("ticket_limits")):
+                and not lint_ticket(i["body"], ctx.project.get("ticket_limits")) \
+                and not planning_pending(ctx, i, issues, prs):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
     survey = survey_due(ctx)
     if survey:
         return survey
-    return retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs)
+    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info)
+    return chore or planning_job(ctx, issues, prs, info) or relay_job(ctx) \
+        or batch_dispatch_job(ctx, issues, by_n)
+
+
+def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None) -> str | None:
+    """The first open spec with planning or shipping work for the orchestrator. A spec that waits on the owner
+    (approval, a stuck breakdown, "ship it") is noted in `info` and the next spec is tried."""
+    for spec in (i for i in issues if "spec" in label_names(i["labels"])):
+        s = spec_stage(ctx, spec, issues, prs)
+        if s["job"]:
+            return s["job"]
+        if s["owner"] and info is not None:
+            info["owner"] = sorted(set(info["owner"] + [s["owner"]]))
+        if s["ship"] and info is not None:
+            info.setdefault("ship", []).append(s["ship"])
+    return None
+
+
+def planning_owner_lines(ctx, issues: list[dict], prs: list[dict]) -> list[str]:
+    """What only the owner can move in the planning flow, for `next --role owner`."""
+    out = []
+    for spec in (i for i in issues if "spec" in label_names(i["labels"])):
+        s = spec_stage(ctx, spec, issues, prs)
+        n, title = spec["number"], spec["title"]
+        if s["stage"] == "approval":
+            out.append(f"spec #{n} waits on your approval: {title}")
+        elif s["stage"] == "stuck":
+            out.append(f"spec #{n}'s breakdown wasn't approved after two rounds; it waits on your ruling: {title}")
+        elif s["stage"] == "ready":
+            out.append(f"spec #{n} is ready: PR #{s['ship']['pr']} waits on your go-ahead to ship: {title}")
+    return out
+
+
+def relay_job(ctx) -> str | None:
+    """Two harnesses: the implementer's session starts only when the orchestrator starts a relay for it."""
+    if not two_harness(ctx) or live_relays(ctx):
+        return None
+    if not next_job(ctx, "implementer", relay=True):
+        return None
+    halted = halted_relays(ctx)
+    if halted:
+        who, why = halted[0]
+        return (f"Relay {who} halted: {why}. Diagnose before restarting: dispatch a fresh sub-agent with bt-diagnosing-bugs "
+                f"to read `relay.py log --as {who} --tail 100` and name the cause; fix what the team can, tell the owner "
+                f"what stopped, then restart with `python3 tools/agents/relay.py start --detach --as {who}`.")
+    return ("Start the implementer relay: `python3 tools/agents/relay.py start --detach --as implementer#1` "
+            "(`relay.py status` shows whether one is running); never read its logs.")
+
+
+def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
+    """One harness: no relay will run an active batch, so the orchestrator gives it to an `implementer#1` sub-agent.
+    Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart."""
+    if two_harness(ctx):
+        return None
+    for r in batch_runs(ctx, issues, by_n):
+        held = any((status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress" and active_claim(i["comments"])
+                   for i in r["members"])
+        if r["open"] and not held:
+            return (f"Dispatch the batch on spec #{r['spec']} (target {r['target']}): a fresh sub-agent as `implementer#1` "
+                    f"runs bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier). It claims within minutes: "
+                    f"dispatch once, then wait on `next`.")
+    return None
 
 
 def agent_closed_specs(ctx) -> list[dict]:
@@ -226,21 +294,28 @@ def shipped_closed_specs(ctx, issues: list[dict], rows: list[dict]) -> list[dict
     return sorted(out, key=lambda i: i["number"])
 
 
-def housekeeping_due(ctx, issues: list[dict]) -> str | None:
-    """A Shipped note or an ended batch with no later Housekeeping note on the
-    Small fixes spec (or the open spec) leaves stale claims to clear. With no
-    note at all, housekeeping is due once there is a spec to record it on."""
+def housekeeping_target(ctx, issues: list[dict]) -> dict | None:
+    """The spec that carries the Housekeeping note: the Small fixes spec, else the first open spec."""
     specs = [i for i in issues if "spec" in label_names(i["labels"])]
     if not specs:
         return None
     want = ctx.project.get("small_fixes_spec")
-    target = next((i for i in specs if i["number"] == want), specs[0])
+    return next((i for i in specs if i["number"] == want), specs[0])
+
+
+def housekeeping_due(ctx, issues: list[dict]) -> str | None:
+    """A Shipped note or an ended batch with no later Housekeeping note on the
+    Small fixes spec (or the open spec) leaves stale claims to clear. With no
+    note at all, housekeeping is due once there is a spec to record it on."""
+    target = housekeeping_target(ctx, issues)
+    if not target:
+        return None
     notes = keyword_comments(target["comments"], KW_HOUSEKEEPING, by=ctx.orch)
     activity = [c["createdAt"] for i in issues for c in i["comments"]
                 if first_line(c["body"]) in (KW_SHIPPED, KW_BATCH_END)]
     if not notes or (activity and max(n["createdAt"] for n in notes) <= max(activity)):
-        return (f"Housekeeping due: docs/agents/steps/housekeeping.md, then "
-                f"ticket.py note {target['number']} --keyword Housekeeping")
+        return (f"Housekeeping due: run `ticket.py housekeep` (it records the Housekeeping note on spec "
+                f"#{target['number']} itself).")
     return None
 
 
@@ -260,7 +335,7 @@ def retro_due(ctx, issues: list[dict]) -> str | None:
     return None
 
 
-def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> str | None:
+def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info: dict | None = None) -> str | None:
     """After this many merges and review verdicts on open specs since the
     orchestrator's last Report note, post a Report and keep working. Counted from
     GitHub activity, not from a model's guess at how full its context is.
@@ -290,8 +365,11 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = ()) -> st
         for kw in (KW_APPROVED, KW_CHANGES):
             events += [c["createdAt"] for c in keyword_comments(p.get("comments"), kw, by=ctx.orch)
                        if c["createdAt"] > since]
+    if info is not None:
+        info["unreported"] = len(events)            # `idle_note` says "Report due" before the orchestrator stops
     if len(events) >= every:
-        return "Checkpoint due: post your Report (docs/agents/templates/report.md) and keep working"
+        return ("Checkpoint due: post your Report on the open spec (`ticket.py report` has the facts; "
+                "`ticket.py note <spec> --keyword Report --file <report>`) and keep working")
     return None
 
 
@@ -331,7 +409,8 @@ def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
         m = re.search(r"^Tickets:\s*(.+)$", listed[-1]["body"], re.M)
         nums = ",".join(re.findall(r"\d+", m.group(1))) if m else ",".join(str(i["number"]) for i in members)
         return (f"End batch on spec #{spec}: `ticket.py batch end --tickets {nums} --spec {spec} "
-                f"--probes \"<command> green N/N\"`, then steps/batch.md (Orchestrator, at the end).")
+                f"--probes \"<command> green N/N\"`, then review the batch PR it opens (bt-code-review in a fresh "
+                f"sub-agent) and `ticket.py merge` it.")
     return None
 
 
@@ -392,14 +471,19 @@ def inflight_line(ctx) -> tuple[str, bool]:
 
 def idle_note(info: dict) -> str:
     """The sentence after "Nothing for the orchestrator": keep going, or stop."""
+    ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
+                   f'it does and how it was proved. Ship it?" and merge with `ticket.py merge {s["pr"]} --owner-go-ahead '
+                   f'"<their words>"` once they say yes.' for s in info.get("ship", []))
+    due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
+           if info.get("unreported") else "")
     if info["flight"]:
-        return (f" Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
+        return (f"{ship} Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
                 f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can."
                 + (f" Only the owner can unblock what is left: {', '.join(info['owner'])}."
                    if info["owner"] else ""))
     if info["owner"]:
-        return f" Only the owner can unblock what is left: {', '.join(info['owner'])}. Report and stop."
-    return " Nothing is left."
+        return f"{ship} Only the owner can unblock what is left: {', '.join(info['owner'])}.{due} Report and stop."
+    return f" Nothing is left.{due}"
 
 
 def survey_due(ctx) -> str | None:
@@ -420,7 +504,9 @@ def survey_due(ctx) -> str | None:
     merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
     if len(merged) >= every:
         return (f"Architecture survey due: {len(merged)} ticket PRs merged since the last Survey note "
-                f"(every {every}). Propose it to the owner: steps/architecture.md.")
+                f"(every {every}). Propose it to the owner: bt-improve-codebase-architecture "
+                f"on the areas the last specs touched, delivered as a report, not an interruption; post its `Survey` note "
+                f"(`ticket.py note <spec> --keyword Survey --file <report>`) to reset the count.")
     return None
 
 

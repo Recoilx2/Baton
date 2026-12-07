@@ -3,8 +3,8 @@
 
 Two-harness mode: the owner talks to the orchestrator, and nothing else starts
 the implementer's session. This does, as plain stdlib Python. The method is the
-loop (bt-work, bt-implement-spec: success goes to review, failure goes up the
-failure ladder, then a stuck handoff); the relay adds no judgement.
+loop (bt-implement, bt-implement-spec: success goes to review, failure goes to
+bt-diagnosing-bugs, then a stuck handoff); the relay adds no judgement.
 
   relay.py start --as implementer#1 [--detach] [--once] [--max-jobs N] [--limit 8h]
   relay.py stop [--as <identity> | --all]     the current session finishes, then the relay exits
@@ -33,7 +33,7 @@ failed. A halt is recorded as a signed Note on the ticket (stale-claim rule b).
 The first SIGINT lets the session finish; the second is forwarded to the child.
 A SIGTERM ends the session's whole process group (SIGTERM, then SIGKILL) and stops.
 The relay never releases claims.
-Preflight (exit 2) needs a passing `setup.py smoke` for the harness (project.md, Smoke
+Preflight (exit 2) needs a passing `tools/agents/setup smoke` for the harness (project.md, Smoke
 test results). A session that outlasts --limit (default 8h) is killed (SIGTERM, then
 SIGKILL), logged, and counts as failed; the usual progress check follows.
 """
@@ -56,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
-import setup as project_setup   # noqa: E402  (one parser for Extras, one rule for command templates)
+from harness import build_command, command_words, extras_lines, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
 import ticket   # noqa: E402
 from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
 
@@ -68,8 +68,8 @@ KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
 RETRY_SLEEPS = (30, 60, 120)  # a failing gh read gets three more tries, backing off each time
 NO_HARNESS = ("no implementer harness: set roles.implementer in docs/agents/project.json "
               "(the setup session does this), or pass --harness <name>")
-INSTRUCTIONS = ("Follow AGENTS.md and the bt-work skill (if your tool can't load skills, read "
-                ".agents/skills/bt-work/SKILL.md). Do this one job only. When it is done, or you are "
+INSTRUCTIONS = ("Follow AGENTS.md; the skill the job names does the work (if your tool can't load skills, read "
+                ".agents/skills/<name>/SKILL.md). Do this one job only. When it is done, or you are "
                 "stuck, hand off (`python3 tools/agents/ticket.py handoff`) and exit.")
 
 
@@ -244,7 +244,7 @@ def command_template(ctx, harness: str, model_args: list[str] | None = None) -> 
     if not key or not cmds[key]:
         raise Refused(f"project.json harness_commands has no command for '{harness}'")
     try:
-        words = project_setup.command_words(cmds[key])
+        words = command_words(cmds[key])
     except ValueError as e:
         raise Refused(f"harness_commands['{key}'] {e}")
     if model_args and not any(w == "{model_args}" for w in words):
@@ -254,15 +254,15 @@ def command_template(ctx, harness: str, model_args: list[str] | None = None) -> 
 
 
 def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):
-    if not project_setup.smoke_verified(root, harness, role):
-        raise Refused(f'no passing smoke test for {harness}: run `python3 tools/agents/setup.py smoke --harness "{harness}" '
+    if not smoke_verified(root, harness, role):
+        raise Refused(f'no passing smoke test for {harness}: run `python3 tools/agents/setup smoke --harness "{harness}" '
                       f'--role {role}` first')
 
 
 def write_prompt(files: Files, sig: str, job_text: str, seq: str) -> Path:
     lines = [f"You are {sig}. `AGENT_SIGNATURE` is already set to it; sign as it.", "",
              f"Do this one job: {job_text}", "", INSTRUCTIONS]
-    extras = project_setup.extras_lines(files.root, "implementer")
+    extras = extras_lines(files.root, "implementer")
     if extras:
         lines += ["", "Session-start instructions for this project (docs/agents/project.md, Extras):"]
         lines += [f"- {x}" for x in extras]
@@ -460,7 +460,7 @@ class Relay:
                     f"effort {hard.get('effort', '?')}")
             else:
                 model_args = model_args_of(self.role)
-            argv = project_setup.build_command(command_template(ctx, self.role.get("harness", ""), model_args),
+            argv = build_command(command_template(ctx, self.role.get("harness", ""), model_args),
                                                prompt_file.read_text(), str(prompt_file), model_args)
             files.update(state="running", job=job.clip(job_text, 80), seq=seq, started=time.time(), log=files.rel(log))
             say(f"session {seq}: {job.clip(job_text, 100)}")
@@ -517,7 +517,7 @@ def preflight(ctx, sig: str | None, harness: str | None = None) -> tuple[str, Fi
     if not shutil.which(argv[0], path=path):
         raise Refused(f"'{argv[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
     if not (ctx.root / "tools" / "agents" / "guard").is_dir():
-        raise Refused("tools/agents/guard is missing; run `python3 tools/agents/setup.py check --fix`")
+        raise Refused("tools/agents/guard is missing; run `python3 tools/agents/setup check --fix`")
     files = Files(ctx.root, ticket.identity_of(sig))
     if files.holder():
         raise Refused(f"{files.ident} is already running (pid {files.holder()})")
@@ -590,10 +590,10 @@ def cmd_review(ctx, a) -> int:
     try:
         seq = files.next_seq()
         prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
-        prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review as `docs/agents/steps/review.md` "
-                               "says (bt-code-review). Post nothing to GitHub and change no files except your findings file.\n\n"
+        prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review with the bt-code-review "
+                               "skill. Post nothing to GitHub and change no files except your findings file.\n\n"
                                + brief.read_text())
-        argv = project_setup.build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
+        argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
         rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
         rc = rl.run_child(argv, log)
     finally:

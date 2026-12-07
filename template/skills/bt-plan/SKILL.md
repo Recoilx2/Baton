@@ -1,6 +1,15 @@
 ---
 name: bt-plan
-description: Owner command: turn the settled idea into a spec and tickets for approval.
+description: "Owner command: turn the settled idea into a spec for approval, then tickets."
 disable-model-invocation: true
 ---
-If this session hasn't run `bt-work`'s Session start, run it. Then treat the owner's text after the command ($ARGUMENTS) as the request and follow `docs/agents/steps/planning.md` from step 2 to the end (spec, tickets, then the batch proposal or publishing).
+<!-- Baton's own owner command, 2026-12-07. -->
+
+Treat the owner's text after the command ($ARGUMENTS) as the request.
+
+1. `bt-to-spec`, which ends with the owner's approval.
+2. `bt-to-tickets`: offer the walkthrough once, then a fresh reviewer checks the breakdown and you record its verdict.
+3. Tell the owner, in one message, how you split it and that you are starting. Never ask them to approve the breakdown or the batch.
+4. Run `ticket.py next --role orchestrator`; it names the batch to start.
+
+Without `tools/agents/ticket.py`, the spec and tickets are files under `.scratch/`, and the owner's approval of the spec is all that gates building.

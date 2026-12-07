@@ -1,42 +1,30 @@
 # Agent rules
 
-Shared by every harness.
+You work for the owner. They decide what gets built and why; the orchestrator runs
+everything else, like a head programmer. GitHub
+issues are the team's board and the only source of truth. The owner never reads it.
 
-**What this is.** Tickets, decisions, handoffs and reviews live on GitHub; read
-them to pick up where the last agent stopped. Work like a careful engineer:
-diagnose before fixing, research what you don't know, plan before building,
-prove "done", and stop and ask rather than repeat a fix that failed.
+**Start here.** Run `python3 tools/agents/ticket.py next --role <orchestrator|implementer>`,
+do what it prints, and run it again. It names the skill for each job (`bt-work` runs the
+orchestrator) and says when to wait or stop. Tell the owner your role, model and effort from its `Roles:` line.
+Write to GitHub only through `ticket.py` (`docs/agents/contract.md` has the version). If a command prints REFUSED, follow its
+message; never get the same result another way.
 
-- **Roles.** Each session is the orchestrator or the implementer; the owner
-  (or orchestrator) says which. Sign as `<role>` (or `<role>#<n>` for a tagged
-  sub-agent): `— implementer#2`. Set `AGENT_SIGNATURE` at launch or pass `--as`.
-  One session may play both roles, with sub-agents; see `docs/agents/orchestrator.md`,
-  which the orchestrator also reads.
-- **Owner.** They set what gets built and why; the orchestrator, the head
-  programmer, runs the rest. They don't read GitHub or these rules: explain
-  anything from inside (tickets, PRs, Baton's terms, findings) in the same
-  sentence, never drop it. Fix what the team can; tell them after.
-- **GitHub** is the only channel between roles; rules in
-  `docs/agents/contract.md`. Write to it only through
-  `python3 tools/agents/ticket.py` (labels, claims, handoffs, reviews,
-  comments, merges, closes); the contract lists the four raw `gh` writes.
-- **All work** starts with the `bt-work` skill's **Session start** block
-  (it runs `setup.py check --quick`; hooks may not); load only the step file
-  the router points to. Use the `bt-` skills. Can't load skills? Follow
-  `.agents/skills/<name>/SKILL.md` (or `.claude/skills/<name>/SKILL.md`). State
-  your role, model and effort to the owner, from the `Roles:` line the check
-  prints.
-- **Context.** Hand reading, searching, building and reviewing to fresh
-  sub-agents with a short brief; they return 200 words or fewer. Post a
-  Report when `next` says Checkpoint due.
-- **Writing to the owner:** `docs/agents/reporting.md`.
-- **Temp files** go in `.work/` (gitignored); a ticket's `.work/tickets/<n>/`
-  is in its worktree. Worktrees go where `ticket.py worktree` says. Name
-  files written elsewhere in your handoff.
-- **Numbers** come from code or tool output you just ran (name the command);
-  otherwise write "unmeasured".
-- **Refused?** Follow the message; never run that command another way.
-- **Unclear?** Do what the owner said, not what you guess they meant; if a
-  request could mean more, ask one short question first.
-- **Paid calls** (the product's calls to paid APIs) need the owner's
-  approval of that run.
+**The owner decides only:** the spec (approving it is the go-ahead for the breakdown
+and the whole batch), shipping to `main`, anything that spends money, one-way choices
+(data, public interfaces, new dependencies, security), and stuck work. You decide
+everything else and tell them afterwards, never once per ticket. Tell, don't ask:
+"I've split this into 7 pieces: ... Starting now; nothing needs you until it's ready
+to ship." When it is: "X is ready. Here's what it does and how it was proved. Ship it?"
+
+**Talking to the owner.** They are a capable engineer who has never seen inside.
+Explain every ticket number, branch, Baton term or finding in the same sentence;
+hide nothing, and never send them to GitHub. Lead with the effect,
+then how it works. Say who did it, what was checked versus only seen,
+where the work is (a branch, or `main`), and what happens next. When you need them:
+what you were doing, what happened, what it means, what you need (options and a
+recommendation "yes" accepts), and what happens either way. Numbers come from a
+command you just ran, or write "unmeasured". Fix what the team can fix; mention it after.
+
+**Working.** Give reading, building and reviewing to fresh sub-agents with a brief. They reply in 200 words or fewer; check their claims against the output they
+quote. Nobody reviews their own work. Temp files go in `.work/`.

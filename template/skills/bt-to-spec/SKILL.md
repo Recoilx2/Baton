@@ -1,71 +1,17 @@
 ---
 name: bt-to-spec
-description: "Turn the current conversation (a finished grill or resolved wayfinder map) into a spec filed on the tracker: synthesis, no interview. Use when the owner says \"plan it\" or \"write the spec\", or when steps/planning.md reaches its spec step. Follow with bt-to-tickets in the same session."
+description: "Turn the current conversation (a finished grill or resolved wayfinder map) into a spec filed on the tracker: synthesis, no interview. Use when the owner says \"plan it\" or \"write the spec\". Follow with bt-to-tickets in the same session."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/to-spec/SKILL.md (computedHash eb934b5eda95), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: user stories are one per distinct behaviour, no duplicates, and Children is filled by bt-to-tickets, because every implementer reads the spec so length costs every ticket. -->
+<!-- Derived from mattpocock/skills skills/engineering/to-spec/SKILL.md; now a Baton fork. -->
 
-This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the owner; just synthesize what you already know.
+Take the current conversation and your understanding of the codebase and produce a spec. Do NOT interview the owner; synthesize what you know.
 
 ## Process
 
-1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
+1. Explore the repo if you haven't. Use the glossary's vocabulary throughout and respect the ADRs in the area. Where the conversation conflicts with an ADR, push back and say which ADR before writing it down.
 
-2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
+2. Sketch the seams at which the feature will be tested. Prefer existing seams, use the highest seam possible, and propose new ones at the highest point you can. Fewer is better; the ideal is one. Check them with the owner in one question in the `bt-grilling` format, with your recommended seams, and write their answer into Testing Decisions.
 
-   Before filing, check with the owner that these seams match their expectations: one question in the `bt-grilling` format, with your recommended seams. Write their answer into Testing Decisions.
+3. Write the spec on `docs/agents/templates/spec.md`, keeping its header lines and sections and following its comments. File it: `python3 tools/agents/ticket.py new --title … --file <spec file>`. If `tools/agents/ticket.py` doesn't exist, do the equivalent with local files under `.scratch/<feature>/` and plain git.
 
-3. Write the spec on `docs/agents/templates/spec.md` (keep its header lines and sections), following the guidance below, and file it (`steps/planning.md`).
-
-<spec-guidance>
-
-## Problem Statement
-
-The problem that the owner is facing, from the owner's perspective.
-
-## Solution
-
-The solution to the problem, from the owner's perspective.
-
-## User Stories
-
-Write **one user story per distinct behaviour; no duplicates**. Every implementer reads the spec, so length costs every ticket: merge repeats into the sharper story and leave behaviours that belong to another spec out. Each user story should be in the format of:
-
-1. As an <actor>, I want a <feature>, so that <benefit>
-
-<user-story-example>
-1. As a mobile bank customer, I want to see balance on my accounts, so that I can make better informed decisions about my spending
-</user-story-example>
-
-## Implementation Decisions
-
-A list of implementation decisions that were made, linking the ADRs that record them. This can include:
-
-- The modules that will be built/modified
-- The interfaces of those modules that will be modified
-- Technical clarifications from the developer
-- Architectural decisions
-- Schema changes
-- API contracts
-- Specific interactions
-
-Do NOT include specific file paths or code snippets. They may end up being outdated very quickly.
-
-Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it within the relevant decision and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
-
-## Testing Decisions
-
-The agreed seams: where behaviour is tested. Include:
-
-- A description of what makes a good test (only test external behavior, not implementation details)
-- Which modules will be tested
-- Prior art for the tests (i.e. similar types of tests in the codebase)
-
-## Out of scope
-
-A description of the things that are out of scope for this spec.
-
-## Further Notes
-
-Any further notes about the feature.
-
-</spec-guidance>
+4. Ask the owner to approve the spec; their yes is the go-ahead for the breakdown and the whole batch. Record it with their words: `python3 tools/agents/ticket.py approve-spec <n> --owner "<their words>"`.

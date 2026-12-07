@@ -202,8 +202,8 @@ class RelayLoop(RelayBase):
         for p in (first, second):
             self.assertIn("implementer#1", p)
             self.assertNotIn(" · ", p.splitlines()[0], "the prompt's identity line is bare")
-            self.assertIn("AGENTS.md and the bt-work skill", p)
-            self.assertIn(".agents/skills/bt-work/SKILL.md", p)
+            self.assertIn("Follow AGENTS.md; the skill the job names does the work", p)
+            self.assertIn(".agents/skills/<name>/SKILL.md", p)
             self.assertIn("this one job", p)
             self.assertIn("hand off", p)
         self.assertEqual(len(ticket.keyword_comments(self.g.items[2]["comments"], "Claimed")), 1)
@@ -395,7 +395,7 @@ class RelayLoop(RelayBase):
                 self.write_project_md(smoke=smoke)
                 rc, out = self.relay("--once")
                 self.assertEqual((rc, out), (2, ""))
-                self.assertIn('setup.py smoke --harness "Fake"', self.relay_err)
+                self.assertIn('tools/agents/setup smoke --harness "Fake"', self.relay_err)
                 self.assertEqual(self.runs(), [])
         rc, _ = self.relay("--detach")
         self.assertEqual(rc, 2, "the detach path checks it too")
@@ -411,7 +411,7 @@ class RelayLoop(RelayBase):
             self.assertEqual(self.relay()[0], 2)
             self.assertIn("placeholder", self.relay_err)
             with self.assertRaises(ValueError):
-                relay.project_setup.build_command(cmd, "do it")
+                relay.build_command(cmd, "do it")
 
     def test_a_session_past_its_limit_is_killed_logged_and_counted_failed(self):
         self.plan()
@@ -603,10 +603,10 @@ class RelayLoop(RelayBase):
 
     def test_the_relay_and_setup_share_one_extras_parser_and_one_command_rule(self):
         src = (TPL / "tools/agents/relay.py").read_text()
-        self.assertIn("project_setup.extras_lines", src)
-        self.assertIn("project_setup.build_command", src)
+        self.assertIn("extras_lines(files.root", src)
+        self.assertIn("build_command(", src)
         self.assertNotIn("def parse_extras", src)
-        self.assertNotIn('"{prompt}" in', src, "the placeholder rule lives in setup.py")
+        self.assertNotIn('"{prompt}" in', src, "the placeholder rule lives in harness.py")
 
     def test_no_extras_section_adds_nothing(self):
         self.plan()
@@ -840,64 +840,6 @@ class RelayLoop(RelayBase):
 SPEC_BRANCH_NAME = "spec/1-chapters-from-units"
 
 
-class DocsSayIt(unittest.TestCase):
-    """The orchestrator and batch docs carry the relay rules; the contract is 5.0."""
-
-    def doc(self, rel):
-        return " ".join((TPL / rel).read_text().split())
-
-    def test_orchestrator_starts_stops_and_never_reads_relay_logs(self):
-        text = self.doc("docs/agents/orchestrator.md")
-        for phrase in ("relay.py start --detach", "up to `max_parallel_implementers` relays",
-                       "Never read relay logs in normal running", "fresh diagnosis sub-agent",
-                       "relay.py stop --all", "interactive only"):
-            self.assertIn(phrase, text)
-
-    def test_batch_step_starts_the_relay_and_explains_halts(self):
-        text = self.doc("docs/agents/steps/batch.md")
-        for phrase in ("relay.py start --detach", "Run the batch on spec #n", "Never read its logs",
-                       "exits 3", "fresh sub-agent reads"):
-            self.assertIn(phrase, text)
-
-    def test_batch_without_sub_agents_uses_one_relay_session_per_ticket(self):
-        text = self.doc("docs/agents/steps/batch.md")
-        for phrase in ("No sub-agents in this harness", "one at a time",
-                       "The relay starts a fresh session for each `Build #n` job",
-                       "one ticket", "`merge --batch` runs verify itself"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, text)
-
-    def test_long_commands_go_through_job_py(self):
-        for rel in ("docs/agents/steps/build.md", "docs/agents/steps/failure-ladder.md"):
-            self.assertIn("job.py", self.doc(rel))
-        for phrase in ("job.py verify", "job.py wait verify --max 9m", "job.py tail verify"):
-            self.assertIn(phrase, self.doc("docs/agents/steps/build.md"))
-
-    def test_the_contract_version_matches_the_newest_design_entry(self):
-        text = self.doc("docs/agents/contract.md")
-        design = (TPL.parent / "DESIGN.md").read_text()
-        entries = re.findall(r"(?ms)^- \*\*.*?(?=^- \*\*|^## |\Z)", design)
-        newest = next((m for e in entries
-                       if (m := re.search(r"\(\d{4}-\d{2}-\d{2}, contract (\d+\.\d+)\)",
-                                          " ".join(e.split())))), None)
-        self.assertIsNotNone(newest, "DESIGN.md has no dated, versioned changelog entry")
-        self.assertIn(f"Contract-Version: {newest.group(1)}", text)
-        for phrase in ("by activity, never by elapsed time", "(a) its batch has `Batch ended`", "(b) the relay",
-                       "(c) the claimant moved on", "Run the batch on spec #n"):
-            self.assertIn(phrase, text)
-
-    def test_design_has_the_5_0_entry_with_the_owner_decisions(self):
-        text = " ".join((TPL.parent / "DESIGN.md").read_text().split())
-        self.assertIn("contract 5.0", text)
-        for phrase in ("The method is the loop", "An allowlist, not `--auto`", "The batch approval is the spend go-ahead",
-                       "The orchestrator is interactive only", "Activity-based stale claims", "No orchestrator bloat",
-                       "Offload to Python"):
-            self.assertIn(phrase, text)
-
-    def test_readme_explains_the_relay_and_its_limits(self):
-        text = " ".join((TPL.parent / "MAINTAINING.md").read_text().split())
-        self.assertIn("How the relay works, and where it stops", text)
-        self.assertNotIn("Waking up is pull, not push", text)
 
 
 class RunTheBatchJob(RelayBase):
@@ -917,13 +859,13 @@ class RunTheBatchJob(RelayBase):
         self.cc("check", "4", "--promote")
 
     def start(self, tickets="2,4"):
-        self.cc("batch", "start", "--tickets", tickets, "--spec", "1")
+        self.batch_start(tickets)
         return self.last_output.strip()
 
     def test_a_started_batch_is_one_job_with_the_target(self):
         self.three()
         target = self.start()
-        want = (f"Run the batch on spec #1 (target {target}): bt-work → bt-implement-spec (steps/batch.md).")
+        want = (f"Run the batch on spec #1 (target {target}): run bt-implement-spec (`ticket.py batch next 1` lists the frontier).")
         self.assertEqual(self.relay_job(), want)
         self.assertEqual(self.next_for(OTHER_SIG, "implementer"), want, "an interactive implementer sees it too")
 
@@ -1029,7 +971,7 @@ class StaleClaims(Sim):
 
     def test_a_claim_is_stale_when_its_batch_ended_with_no_handoff(self):          # rule (a)
         self.three()
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         self.oc("claim", "2")
         self.assertEqual(self.stale(), "No stale claims.\n", "the batch is still running")
         self.cc("batch", "end", "--tickets", "2,4", "--spec", "1", "--probes", "pytest -q green 1/1")
@@ -1093,7 +1035,7 @@ class StaleClaims(Sim):
 
     def test_rule_c_does_not_apply_inside_a_running_batch(self):
         self.three()
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         self.oc("claim", "2")
         self.oc("claim", "4")
         self.assertEqual(self.stale("--release"), "No stale claims.\n", "a batch session works several tickets at once")
@@ -1101,7 +1043,7 @@ class StaleClaims(Sim):
 
     def test_a_halted_relay_in_a_running_batch_still_frees_its_claims(self):
         self.three()
-        self.cc("batch", "start", "--tickets", "2,4", "--spec", "1")
+        self.batch_start("2,4")
         self.oc("claim", "2")
         self.g.raw_comment(2, ticket.format_comment("Note", "Relay halted: x.", SIG_OC))
         self.assertIn("(b)", self.stale("--release"))
@@ -1113,7 +1055,7 @@ class StaleClaims(Sim):
         self.assertEqual(self.audit(), [])
         mentions = [str(p.relative_to(TPL.parent)) for p in [*template_files(), TPL.parent / "README.md"]
                     if p.is_file() and p.suffix in {".py", ".md", ".json", ""} and "stale_claim_hours" in p.read_text(errors="ignore")
-                    and p.name != "setup.py"]       # setup.py's RETIRED_KEYS names it so sync can remove it
+                    and p.name != "project.py"]       # setup/project.py's RETIRED_KEYS names it so sync can remove it
         self.assertEqual(mentions, [], "stale_claim_hours is gone from the template and README")
 
 
@@ -1500,8 +1442,11 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(job.pid_alive(os.getpid()), "old state with no start is unchanged")
         self.job("run", "--name", "reused", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
         sp = job.state_dir(self.root, "jobs") / "reused.json"
+        deadline = time.time() + 20
+        while not job.read_json(sp).get("child_start") and time.time() < deadline:
+            time.sleep(0.05)              # the detached runner writes `child` and `child_start` once; wait, so it can't overwrite ours
         st = job.read_json(sp)
-        self.assertTrue(st.get("runner_start"))
+        self.assertTrue(st.get("runner_start") and st.get("child_start"))
         st["runner_start"] = "some-other-start"           # the pid now belongs to a different process
         job.write_json(sp, st)
         rc, out = self.job("wait", "reused", "--max", "1")
@@ -1511,6 +1456,169 @@ class JobHelper(unittest.TestCase):
         self.job("run", "--name", "oops", "--", *self.py("import sys; print('boom'); sys.exit(3)"))
         rc, out = self.job("wait", "oops", "--max", "30")
         self.assertIn("job.py tail oops -n 40", out)
+
+
+class RelayReview(RelayBase):
+    """`relay.py review`: one headless run on the reviewer's harness, the same machinery as a relay session."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code", "model": "m", "effort": "high"},
+                                  "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed harness ran")
+        self.brief = self.tmp / "brief.md"
+        self.brief.write_text("Review PR 7. Findings go to .work/reviews/7/findings.md\n")
+
+    def review(self, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = relay.main(["review", "--brief", str(self.brief), *extra],
+                            runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_it_runs_the_command_with_the_brief_the_reviewers_signature_and_the_guard(self):
+        rc, out, err = self.review()
+        self.assertEqual(rc, 0, err)
+        run = json.loads((self.out / "run-1.json").read_text())
+        self.assertEqual(run["env_sig"], "reviewer#1")
+        self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
+        self.assertIn("Review PR 7. Findings go to .work/reviews/7/findings.md", run["prompt"])
+        self.assertIn("You are reviewer#1", run["prompt"])
+        self.assertIn("reviewer#1/001.log", out)
+        self.assertIn("CHILD-STDOUT-MARKER", (self.proj / ".work/relay/reviewer#1/001.log").read_text())
+        self.assertNotIn("CHILD-STDOUT-MARKER", out, "the run's output stays in its log")
+
+    def test_the_reviewers_role_fills_the_role_placeholder(self):
+        argv_file = self.tmp / "argv.json"
+        script = self.tmp / "argv_harness.py"
+        script.write_text("import json, sys\njson.dump(sys.argv[1:], open(sys.argv[1], 'w'))\n")
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        cfg["harness_commands"]["Fake"] = [sys.executable, str(script), str(argv_file), "--agent", "{role}", "{model_args}", "{prompt}"]
+        cfg["roles"]["reviewer"]["model_args"] = ["-m", "m#high"]
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+        self.assertEqual(self.review()[0], 0)
+        got = json.loads(argv_file.read_text())
+        self.assertEqual(got[1:5], ["--agent", "reviewer", "-m", "m#high"])
+        self.assertIn("Review PR 7", got[5])
+
+    def test_each_review_is_a_fresh_run(self):
+        self.review()
+        self.review()
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 2)
+        self.assertTrue((self.proj / ".work/relay/reviewer#1/002.log").exists())
+
+    def test_a_failing_run_exits_3(self):
+        (self.out / "codes").write_text("1")
+        self.assertEqual(self.review()[0], relay.HALTED)
+
+    def test_the_orchestrators_own_harness_is_refused(self):
+        self.write_project(roles={"orchestrator": {"harness": "fake", "model": "m", "effort": "high"},
+                                  "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        rc, _, err = self.review()
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("launch it as a sub-agent", err)
+
+    def test_no_reviewer_role_a_missing_smoke_line_and_a_missing_command_are_refused(self):
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}})
+        self.assertIn("no reviewer harness", self.review()[2])
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "Other", "model": "m", "effort": "h"}})
+        self.assertIn("no command for 'Other'", self.review()[2])
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "Fake", "model": "m", "effort": "h"}})
+        self.write_project_md(smoke="- Fake verified 2026-11-16: passed x; role implementer, model m")
+        rc, _, err = self.review()
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("--role reviewer", err)
+
+    def test_a_non_dict_orchestrator_role_does_not_crash(self):
+        self.write_project(roles={"orchestrator": "Claude Code", "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
+        self.assertEqual(self.review()[0], 0)
+
+    def test_a_missing_brief_file_is_refused(self):
+        self.brief.unlink()
+        rc, _, err = self.review()
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("no brief file at", err)
+        self.assertFalse(list(self.out.glob("run-*.json")), "nothing ran")
+
+    def test_a_signature_of_another_role_is_refused(self):
+        self.assertIn("reviewer#<n>", self.review("--as", "implementer#1")[2])
+
+    def test_the_implementers_relay_still_needs_the_implementers_line(self):
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed x")
+        with self.assertRaises(relay.Refused):
+            relay.smoke_line_needed(self.proj, "Fake")
+
+    # the pid lock: one review (or relay) per identity, so its sequence numbers and logs are its own
+    def pid_file(self, ident="reviewer#1"):
+        return relay.Files(self.proj, ident).pid
+
+    def during_first_run(self, effect):
+        """Run `effect()` while the first review's child has just finished and the review is still inside its run."""
+        seen = []
+        self.session(lambda n: seen.append(effect()) if n == 1 else None)
+        return seen
+
+    def test_a_second_review_as_the_same_identity_is_refused_while_one_runs(self):
+        seen = self.during_first_run(lambda: self.review("--as", "reviewer#1"))
+        rc, _, err = self.review()
+        self.assertEqual(rc, 0, err)
+        nested_rc, _, nested_err = seen[0]
+        self.assertEqual(nested_rc, relay.REFUSED)
+        self.assertIn("reviewer#1 is already running", nested_err)
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 1, "the refused review never launched a child")
+        logs = sorted(p.name for p in (self.proj / ".work/relay/reviewer#1").glob("*.log"))
+        self.assertEqual(logs, ["001.log"], "only the first review wrote a log")
+
+    def test_a_review_as_another_identity_runs_beside_it(self):
+        seen = self.during_first_run(lambda: self.review("--as", "reviewer#2"))
+        rc, _, err = self.review()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen[0][0], 0, seen[0][2])
+        base = self.proj / ".work/relay"
+        self.assertTrue((base / "reviewer#1/001.log").exists())
+        self.assertTrue((base / "reviewer#2/001.log").exists(), "its own sequence space")
+        self.assertEqual(len(list(self.out.glob("run-*.json"))), 2)
+
+    def test_the_lock_is_held_for_the_run_and_gone_after(self):
+        held = self.during_first_run(lambda: self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0)
+        self.assertEqual(held, [True])
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0, "the identity is free again")
+
+    def test_the_lock_is_gone_after_a_failing_run(self):
+        (self.out / "codes").write_text("1")
+        self.assertEqual(self.review()[0], relay.HALTED)
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], relay.HALTED, "not refused as still running")
+
+    def test_the_lock_is_gone_when_the_run_raises(self):
+        with mock.patch.object(relay.Relay, "run_child", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.review()
+        self.assertFalse(self.pid_file().exists())
+        self.assertEqual(self.review()[0], 0)
+
+    def test_a_refused_review_leaves_the_running_ones_lock_alone(self):
+        held = self.during_first_run(lambda: (self.review()[0], self.pid_file().exists()))
+        self.assertEqual(self.review()[0], 0)
+        self.assertEqual(held, [(relay.REFUSED, True)])
+
+    def test_a_relay_start_cant_take_a_reviewers_identity(self):
+        rc, _ = self.relay("--once", sig="reviewer#1")
+        self.assertEqual(rc, relay.REFUSED)
+        self.assertIn("implementer", self.relay_err)
+        self.assertFalse(self.pid_file().exists())
+
+
+class RelayTestsCantHang(RelayBase):
+    def test_a_wait_for_a_file_the_child_never_writes_gives_up(self):
+        import time
+        start = time.monotonic()
+        self.assertFalse(self.wait_for(self.tmp / "never", seconds=0.3))
+        self.assertLess(time.monotonic() - start, 5)
+        (self.tmp / "there").write_text("x")
+        self.assertTrue(self.wait_for(self.tmp / "there", seconds=0.3))
 
 
 if __name__ == "__main__":

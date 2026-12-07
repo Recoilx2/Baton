@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/agents/setup.py\" check --quick --harness \"Claude Code\""
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/agents/setup\" check --quick --harness \"Claude Code\""
           }
         ]
       }

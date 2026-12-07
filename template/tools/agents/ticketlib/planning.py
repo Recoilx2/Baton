@@ -1,0 +1,280 @@
+"""Planning, in code: the owner's spec approval, the breakdown reviewer's verdict, and the stage a spec
+is at, read only from GitHub (notes on the spec, its tickets, branches and PRs), so a restarted session
+resumes at the right step. `next` names the job for each stage; `batch start`, `integration` and
+`check --promote` refuse a spec that has not passed its stage."""
+from __future__ import annotations
+
+import re
+
+from .model import (
+    ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
+    active_batch, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
+    status_of, strip_comments, ticket_type, touch_clashes,
+)
+from .approval import valid_approval
+
+BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
+OWNER_WORDS = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)
+
+
+def is_standing(ctx, number: int) -> bool:
+    """The Small fixes spec is a queue reused across ships: no approval, no breakdown review."""
+    return ctx.project.get("small_fixes_spec") == number
+
+
+def spec_approval(comments: list[dict]) -> dict | None:
+    """The latest `Spec approved` note: the owner's go-ahead for the breakdown and the whole batch."""
+    notes = keyword_comments(comments, KW_SPEC_APPROVED, by="orchestrator")
+    return notes[-1] if notes else None
+
+
+def require_spec_approved(ctx, spec: dict, what: str):
+    if is_standing(ctx, spec["number"]) or spec_approval(spec["comments"]):
+        return
+    n = spec["number"]
+    raise ContractError(f"Spec #{n} has no recorded approval, and the owner's approval of the spec is the go-ahead for {what}. "
+                        f"Once they approve it, record their words: `ticket.py approve-spec {n} --owner \"<their words>\"`")
+
+
+def breakdown_notes(comments: list[dict]) -> list[dict]:
+    return keyword_comments(comments, KW_BREAKDOWN, by="orchestrator")
+
+
+def verdict_of(note: dict) -> str:
+    m = re.search(r"^Verdict:\s*(approve|changes)\b", note["body"], re.M | re.I)
+    return m.group(1).lower() if m else ""
+
+
+def tickets_of(note: dict) -> set[int]:
+    m = re.search(r"^Tickets:\s*(.+)$", note["body"], re.M)
+    return {int(n) for n in re.findall(r"#(\d+)", m.group(1))} if m else set()
+
+
+def rounds_used(comments: list[dict]) -> int:
+    """Reviewer rounds spent in the current cycle: notes since the last approve or owner ruling."""
+    used = 0
+    for note in breakdown_notes(comments):
+        used = 0 if verdict_of(note) == "approve" or OWNER_WORDS.search(note["body"]) else used + 1
+    return used
+
+
+def breakdown_state(comments: list[dict]) -> tuple[str, int, dict | None]:
+    """(state, rounds used, latest note): state is none, approve, changes, or stuck (two rounds of changes)."""
+    notes = breakdown_notes(comments)
+    used = rounds_used(comments)
+    if not notes:
+        return "none", used, None
+    last = notes[-1]
+    if verdict_of(last) == "approve":
+        return "approve", used, last
+    return ("stuck" if used >= BREAKDOWN_ROUNDS else "changes"), used, last
+
+
+def require_breakdown_approved(ctx, spec: dict, nums: list[int]):
+    """`batch start` needs the latest breakdown verdict to be approve, covering every ticket it starts."""
+    if is_standing(ctx, spec["number"]):
+        return
+    n = spec["number"]
+    state, used, last = breakdown_state(spec["comments"])
+    if state != "approve":
+        why = {"none": "no fresh reviewer has checked its breakdown",
+               "changes": f"the reviewer asked for changes (round {used} of {BREAKDOWN_ROUNDS})",
+               "stuck": f"the reviewer asked for changes in {used} rounds, so the owner decides"}[state]
+        raise ContractError(f"Spec #{n}'s breakdown isn't approved: {why}. A fresh reviewer checks the tickets, then "
+                            f"`ticket.py breakdown {n} approve|changes --file <verdict>`")
+    missing = sorted(set(nums) - tickets_of(last))
+    if missing:
+        raise ContractError(f"The approved breakdown of spec #{n} doesn't cover {', '.join(f'#{m}' for m in missing)}: "
+                            f"have a fresh reviewer check them, then `ticket.py breakdown {n} approve|changes --file <verdict>`")
+
+
+def breakdown_problems(issues: list[dict], limits: dict | None) -> list[str]:
+    """What stops tickets from starting together: a template miss, or two unblocked tickets on the same files."""
+    out = []
+    for i in issues:
+        out += [f"#{i['number']}: {p}" for p in lint_ticket(i["body"], limits)]
+    for a, b, shared in touch_clashes({i["number"]: i["body"] for i in issues}):
+        out.append(f"#{a} and #{b} are both unblocked and both touch {', '.join(sorted(shared))}; "
+                   "add a blocking edge (`ticket.py block`) so one waits for the other")
+        break
+    return out
+
+
+# `approve-spec` and `breakdown` ----------------------------------------------------------------------
+
+def cmd_approve_spec(ctx, a):
+    """Record the owner's approval of a spec. It is the go-ahead for the breakdown and the whole batch."""
+    from .nextjob import answer_on_ticket, owner_answer_ok          # nextjob imports this module
+    ctx.need_role("orchestrator", "record the owner's approval of a spec")
+    spec = ctx.issue(a.number)
+    if "spec" not in label_names(spec["labels"]):
+        raise ContractError(f"#{a.number} isn't a spec")
+    if spec["state"] != "OPEN":
+        raise ContractError(f"Spec #{a.number} is closed")
+    if is_standing(ctx, a.number):
+        raise ContractError(f"#{a.number} is the standing Small fixes spec: a queue, never approved")
+    if bool(a.owner) == bool(a.answer):
+        raise ContractError("Give the owner's approval exactly one way: --owner \"<their words>\", "
+                            "or --answer <URL of their unsigned comment on the spec>")
+    if a.owner is not None and not a.owner.strip():
+        raise ContractError("--owner needs their actual words")
+    if a.answer and not (answer_on_ticket(a.answer, spec["comments"]) and owner_answer_ok(a.answer, spec["comments"])):
+        raise ContractError(f"--answer must link the owner's own (unsigned) comment on #{a.number}")
+    existing = spec_approval(spec["comments"])
+    if existing:
+        print(f"Spec #{a.number} is already approved ({existing['createdAt']}); nothing to do.")
+        return 0
+    line = f'Owner: "{a.owner.strip()}"' if a.owner else f"Answer: {a.answer}"
+    ctx.comment("issue", a.number, KW_SPEC_APPROVED,
+                f"{line}\n\nThe breakdown and the batch may now go ahead; the owner is told, not asked.")
+    print(f"Recorded the owner's approval of spec #{a.number}. Next: `ticket.py next --role orchestrator`.")
+    return 0
+
+
+def cmd_breakdown(ctx, a):
+    """Record a fresh breakdown reviewer's verdict on the spec's open tickets. Two rounds, then the owner decides."""
+    ctx.need_role("orchestrator", "record a breakdown verdict")
+    from .github import read_file
+    spec = ctx.issue(a.number)
+    if "spec" not in label_names(spec["labels"]) or spec["state"] != "OPEN":
+        raise ContractError(f"#{a.number} isn't an open spec")
+    if is_standing(ctx, a.number):
+        raise ContractError(f"#{a.number} is the standing Small fixes spec: its tickets have no breakdown review")
+    require_spec_approved(ctx, spec, "the breakdown")
+    body = read_file(a.file)
+    if not body.strip():
+        raise ContractError("A verdict needs --file with the reviewer's findings (and the interpretations it listed)")
+    used = rounds_used(spec["comments"])
+    if used >= BREAKDOWN_ROUNDS and not a.owner:
+        raise ContractError(f"Spec #{a.number}'s breakdown has had {used} rounds of changes; there is no third round. "
+                            "The owner decides: tell them what the reviewer keeps finding, then record their ruling with "
+                            f"`ticket.py breakdown {a.number} approve|changes --file <f> --owner \"<their words>\"`")
+    if a.owner is not None and not a.owner.strip():
+        raise ContractError("--owner needs their actual words")
+    issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
+                         "number,title,body,labels,comments,state"]) or []          # live: the verdict is a gate
+    mine = sorted((i for i in issues if parent_of(i["body"]) == a.number and "spec" not in label_names(i["labels"])
+                   and not is_wayfinder(i["labels"]) and ticket_type(i["body"]) not in UNCLAIMABLE),
+                  key=lambda i: i["number"])
+    if a.tickets:
+        want = {int(x) for x in a.tickets.split(",") if x.strip()}
+        if want - {i["number"] for i in mine}:
+            raise ContractError(f"--tickets names {', '.join(f'#{n}' for n in sorted(want - {i['number'] for i in mine}))}, "
+                                f"which aren't open tickets under spec #{a.number}")
+        mine = [i for i in mine if i["number"] in want]
+    if a.verdict == "approve":
+        if not mine:
+            raise ContractError(f"Spec #{a.number} has no open tickets to approve; file them with bt-to-tickets first")
+        problems = breakdown_problems(mine, ctx.project.get("ticket_limits"))
+        if problems:
+            raise ContractError("Can't approve this breakdown yet: " + "; ".join(problems))
+    rnd = 1 if a.owner and used >= BREAKDOWN_ROUNDS else used + 1
+    listing = ", ".join(f"#{i['number']}" for i in mine)
+    head = f"Round: {rnd}\nVerdict: {a.verdict}\nTickets: {listing}"
+    if a.owner:
+        head += f'\nOwner: "{a.owner.strip()}"'
+    ctx.comment("issue", a.number, KW_BREAKDOWN, f"{head}\n\n{body.strip()}")
+    print(f"Breakdown of spec #{a.number}, round {rnd}: {a.verdict} ({listing or 'no tickets'}).")
+    if a.verdict == "changes" and not a.owner and used + 1 >= BREAKDOWN_ROUNDS:
+        ctx.notify(f"{ctx.repo()} spec #{a.number} ({spec.get('title', '')}): the breakdown reviewer still asked for "
+                   f"changes after {BREAKDOWN_ROUNDS} rounds; it waits on you")
+        print(f"Two rounds of changes: nothing is published. Tell the owner what the reviewer keeps finding and what "
+              f"you recommend; their ruling goes in with `ticket.py breakdown {a.number} approve|changes --file <f> --owner \"<words>\"`.")
+    elif a.verdict == "changes":
+        print("Fix the tickets, then a fresh reviewer checks them again (round "
+              f"{rnd + 1} of {BREAKDOWN_ROUNDS}).")
+    else:
+        print(f"Next: `ticket.py batch start --tickets {','.join(str(i['number']) for i in mine)} --spec {a.number}`.")
+    return 0
+
+
+# the stage of each spec, for `next` --------------------------------------------------------------------
+
+def spec_children(spec: dict, issues: list[dict]) -> list[dict]:
+    """Open tickets under the spec that an implementer builds (not decisions or wayfinder tickets)."""
+    return sorted((i for i in issues if parent_of(i["body"]) == spec["number"] and "spec" not in label_names(i["labels"])
+                   and not is_wayfinder(i["labels"]) and ticket_type(i["body"]) not in UNCLAIMABLE),
+                  key=lambda i: i["number"])
+
+
+def ship_pr_of(ctx, spec: dict, prs: list[dict]) -> dict | None:
+    n, integ = spec["number"], integration_branch(spec["comments"])
+    for p in prs:
+        head = p.get("headRefName") or ""
+        if p.get("baseRefName") == ctx.main and (head.startswith(f"spec/{n}-") or head == integ) \
+                and re.search(rf"^\s*Part of\s+#{n}\b", strip_comments(p.get("body") or ""), re.M | re.I):
+            return p
+    return None
+
+
+def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
+    """Where an open spec is: {stage, job, owner, ship}. `job` is what the orchestrator does now (None when it
+    waits on someone else); `owner` is a short label when only the owner can move it."""
+    n, title, comments = spec["number"], spec.get("title", ""), spec["comments"]
+    done = {"stage": "", "job": None, "owner": None, "ship": None}
+    if is_standing(ctx, n) or keyword_comments(comments, KW_SHIPPED):
+        return {**done, "stage": "shipped" if keyword_comments(comments, KW_SHIPPED) else "standing"}
+    if not spec_approval(comments):
+        return {**done, "stage": "approval", "owner": f"spec #{n} (approval)"}
+    kids = spec_children(spec, issues)
+    if not kids:
+        return {**done, "stage": "breakdown", "job":
+                f"Break down spec #{n} ({title}): run bt-to-tickets and file each ticket with `ticket.py new --parent {n}`; "
+                f"then a fresh sub-agent reviews the breakdown and you record its verdict with "
+                f"`ticket.py breakdown {n} approve|changes --file <verdict>`."}
+    nums = [i["number"] for i in kids]
+    progressed = any(keyword_comments(i["comments"], KW_BATCH, by=ctx.orch) or status_of(i["labels"], ctx.labels)
+                     for i in kids)                         # published: a ticket with a status is on the board
+    if not progressed:
+        state, used, last = breakdown_state(comments)
+        listing = ", ".join(f"#{x}" for x in nums)
+        if state == "stuck":
+            return {**done, "stage": "stuck", "owner": f"spec #{n} (breakdown)"}
+        if state == "changes":
+            return {**done, "stage": "revise", "job":
+                    f"Revise the breakdown of spec #{n}: the reviewer asked for changes (round {used} of {BREAKDOWN_ROUNDS}; "
+                    f"its findings are in the latest Breakdown review note on the spec). Fix the tickets with bt-to-tickets, "
+                    f"then a fresh sub-agent reviews them again and `ticket.py breakdown {n} approve|changes --file <verdict>`."}
+        if state == "none" or set(nums) - tickets_of(last):
+            return {**done, "stage": "review", "job":
+                    f"Review the breakdown of spec #{n} ({title}): a fresh sub-agent checks {listing} with the breakdown "
+                    f"reviewer brief in bt-to-tickets, then `ticket.py breakdown {n} approve|changes --file <verdict>`."}
+        return {**done, "stage": "batch", "job":
+                f"Start the batch on spec #{n} ({title}): `ticket.py batch start --tickets {','.join(map(str, nums))} --spec {n}`. "
+                "It makes the integration branch, makes the tickets ready and notifies the owner; then tell them the split "
+                "in one message (bt-plan), not a question."}
+    if any(active_batch(i["comments"], ctx.orch) for i in kids):
+        return {**done, "stage": "building"}
+    if any(status_of(i["labels"], ctx.labels) != ["landed-on-integration"] for i in kids):
+        return {**done, "stage": "building"}
+    integ = integration_branch(comments)
+    if any(p.get("baseRefName") == integ for p in prs):             # a batch PR into the branch is still open
+        return {**done, "stage": "building"}
+    ship = ship_pr_of(ctx, spec, prs)
+    if not ship:
+        return {**done, "stage": "ship", "job":
+                f"Ship spec #{n} ({title}): every ticket has landed on {integ}. Run bt-ship: bring {ctx.main} in, a fresh "
+                f"final review of the whole branch, the demo and its PR to {ctx.main} (`Part of #{n}`)."}
+    if not valid_approval(ship, author_may_approve=True):
+        return {**done, "stage": "ship-review", "job":
+                f"Review ship PR #{ship['number']} of spec #{n}: bt-ship's final review (bt-code-review in a fresh sub-agent "
+                f"over the whole branch), then `ticket.py review {ship['number']} start` and "
+                f"`ticket.py review {ship['number']} approved --head <sha> --file <review>`."}
+    if not keyword_comments(comments, KW_CLEANUP):
+        return {**done, "stage": "cleanup", "job":
+                f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "
+                f"`ticket.py note {n} --keyword Cleanup --file <the tickets filed, or 'none found'>`; merge refuses without it."}
+    return {**done, "stage": "ready", "owner": f"spec #{n} (ship PR #{ship['number']})",
+            "ship": {"spec": n, "pr": ship["number"], "title": title}}
+
+
+def planning_pending(ctx, ticket: dict, issues: list[dict], prs: list[dict]) -> bool:
+    """Is this ticket one of a spec still being planned? Its tickets become ready when `batch start` starts them
+    (after the owner approved the spec and a fresh reviewer approved the breakdown), never one by one."""
+    parent = parent_of(ticket["body"])
+    if ticket_type(ticket["body"]) in UNCLAIMABLE:          # a decision waits on the owner whatever stage the spec is at
+        return False
+    spec = next((i for i in issues if i["number"] == parent and "spec" in label_names(i["labels"])), None)
+    if not spec:
+        return False
+    return spec_stage(ctx, spec, issues, prs)["stage"] in ("approval", "breakdown", "review", "revise", "stuck", "batch")

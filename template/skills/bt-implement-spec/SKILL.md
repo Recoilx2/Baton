@@ -1,37 +1,25 @@
 ---
 name: bt-implement-spec
-description: "Run an owner-approved batch: implement a spec's named tickets onto the batch branch, frontier first, one implementer sub-agent and PR per ticket, each merging its own PR on a green verify receipt. Use only when a batch has started (docs/agents/steps/batch.md) or the owner says to run implement-spec. A single ticket uses steps/build.md."
+description: "Run a batch: implement a spec's tickets onto the batch branch, frontier first, one fresh implementer and one PR per ticket, each merging its own PR on a green verify. Use when `ticket.py next` says to run a batch, or the owner says to run implement-spec. A single ticket is bt-implement."
 ---
-<!-- Derived from mattpocock/skills skills/engineering/implement-spec/SKILL.md (computedHash c3474ef32086), merged with the baton override card, 2026-11-13. Regenerate when upstream changes. 2026-11-21: dropped the merger subagent because ticket.py merge --batch lets the implementer merge its own PR; frontier and slots come from batch next, returns are capped at 200 words, and there is a no-sub-agents fallback. 2026-11-22: plumbing moved to steps/batch.md. -->
+<!-- Derived from mattpocock/skills skills/engineering/implement-spec/SKILL.md; now a Baton fork. -->
 
-You have a spec and its tickets, started as a batch run. Procedure and commands are in `docs/agents/steps/batch.md`; this skill is the method.
+The goal: every ticket in the batch merged into the batch branch through its own PR.
 
-The goal is every ticket in the run merged into the batch branch through its own PR.
-
-The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
-
-Start every subagent with a fresh context window. Only you dispatch subagents. Start a fresh implementer for each ticket `batch next` prints; resume one only to finish its own ticket.
-
-Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
-
-**Implementer subagents** should be run in the background where possible for maximum concurrency. Each returns at most 200 words: the ticket, the PR, the head commit, verify on one line, proof of each acceptance criterion, and **Concerns** (or "none").
+The tickets are a **task graph** with blocking edges, so there is always a **frontier** of tickets ready to grab. `python3 tools/agents/ticket.py batch next <spec>` lists it and the free slots; start only what it lists. `claim` enforces the parallel cap, so don't estimate it yourself.
 
 ## Steps
 
-1. Read the spec and tickets to understand the task graph.
+1. Read the spec and tickets to see the graph. Optionally have an exploration sub-agent save notes in `.work/` for the implementers to read, so they skip the exploring.
+2. Start a fresh **implementer sub-agent** for each frontier ticket, in the background, each in its own worktree on its own branch, based on the batch branch. Each runs `bt-implement`. Resume one only to finish its own ticket.
+3. Brief by **context pointers**, not copies: the spec, the ticket (paste its body), notes, earlier commits. Each returns the ticket, PR, head commit, verify on one line, proof of each acceptance criterion, and Concerns or "none".
+4. When an implementer's verify has passed on its PR head, it merges its own PR (never another's): `ticket.py merge <pr> --batch`. It refuses on a conflict, a changed diff or a failing verify: `git fetch`, `git merge origin/<batch>`, resolve, verify again, push, update the PR body's `Probes:` line, run `merge` again. If it stops after GitHub merged the PR, run it again; it finishes the bookkeeping.
+5. A merge may change the frontier: start more implementers. A stuck ticket stops only its dependants; carry on with the rest. A dependant of a ticket still in review may show as ready with "(blocked by #n)"; don't start it until the blocker lands.
+6. When every ticket is merged or stuck, post the batch report: `ticket.py note <spec> --keyword "Batch report" --file <report>`: what landed, what is stuck, the batch branch, and every ticket's handoff **Decisions** entry with what it costs if wrong. Merged tickets already have their `done` handoff and stuck ones their `stuck` one; hand off only tickets still in progress. The orchestrator reviews the batch.
+7. Remove the worktrees of merged tickets; keep stuck tickets' and name them in their handoffs.
 
-2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. It saves its markdown notes in `.work/`, where all future subagents can read them. This lets **implementer subagents** focus on implementation rather than exploration.
+## No sub-agents
 
-3. The batch branch already exists (`batch.md`). Use it as it is.
+Build the frontier tickets one at a time in your own context, each through its own PR, then check the frontier again. A relay session gets one `Build #n` at a time, a fresh session each; never carry several tickets in one context.
 
-4. Use a fresh **implementer subagent** for each frontier ticket, each in its own worktree on its own branch. Each implementer subagent builds its ticket by `docs/agents/steps/build.md`, based on the batch branch.
-
-5. Once an implementer completes, it merges its own PR (`batch.md` step 3). If this changes the **frontier**, kick off more implementers. This allows for maximum concurrency.
-
-6. Once every ticket is merged or stuck, post the batch report (`batch.md`). Review of the whole batch belongs to the orchestrator.
-
-7. Clean up the worktrees of merged tickets. Keep stuck tickets' worktrees and name them in their handoffs.
-
-## No sub-agents available
-
-Build the frontier tickets one at a time in your own context, each through its own PR; then check the frontier again.
+Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.

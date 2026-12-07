@@ -282,6 +282,10 @@ class FakeGitHubRunner(ticket.Runner):
                 return "".join(f"{sha}\trefs/heads/{b}\n" for b, s in g.branches.items() for sha in list(s)[:1])
             if args[1] == "log":
                 return ""
+            if args[1:] == ["rev-parse", "--show-toplevel"]:
+                return "/nonexistent/demo\n"             # `tidy` asks which checkout it runs in
+            if args[1:3] == ["rev-parse", "--verify"]:
+                raise ticket.ContractError("fatal: Needed a single revision")   # no such commit: `tidy` drops its receipt
             if args[1] == "rev-list" and args[2] == "--count":
                 base, head = (x.removeprefix("origin/") for x in args[3].split(".."))
                 ahead = g.branches.get(head, set()) - g.branches.get(base, set())
@@ -413,7 +417,7 @@ class FakeGitHubRunner(ticket.Runner):
             if p["state"] != "OPEN":
                 raise AssertionError(f"gh pr merge on a {p['state']} PR")
             if "--delete-branch" in rest:               # gh would delete the local branch too, which a worktree can block
-                raise AssertionError("gh pr merge --delete-branch: local branches are left to steps/after.md")
+                raise AssertionError("gh pr merge --delete-branch: local branches are left to ticket.py tidy")
             match = _opt(rest, "--match-head-commit")
             if match is not None and match != g.heads.get(p["headRefName"]):
                 raise ticket.ContractError("gh pr merge: head branch was modified")

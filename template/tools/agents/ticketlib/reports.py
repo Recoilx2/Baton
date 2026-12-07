@@ -19,6 +19,7 @@ from .model import (
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
 from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job
+from .session import session_identity, session_start, stamp_session
 
 
 HEARTBEAT_EVERY = 300       # the longest the orchestrator's heartbeat goes unrefreshed while `next --wait` runs (seconds)
@@ -67,11 +68,15 @@ def cmd_inflight(ctx, a):
 
 
 def cmd_next(ctx, a):
-    """Print the job that is this role's turn; print nothing if none. Read-only.
+    """Print the job that is this role's turn; print nothing if none. Read-only, apart from the session
+    marker and, on the first call of a session, what `session_start` runs (setup's check, the watcher).
     With --wait, poll until one appears or the time is up. A poll is one cheap
     call; the full check runs again only when something in the repo changed."""
     deadline = now() + dt.timedelta(seconds=parse_duration(a.wait, "--wait")) if a.wait else None
     seen, checked, info = None, False, {}
+    if a.role != "owner":                   # the first call of a session: check setup, start the watcher, brief the agent
+        for line in session_start(ctx, a.role):
+            print(line, file=sys.stderr)
     while True:
         if a.role == "orchestrator":
             beat(ctx.root)                  # every run and every --wait poll: watch.py reads it
@@ -94,6 +99,8 @@ def cmd_next(ctx, a):
             print(f"Nothing for the orchestrator.{note}", file=sys.stderr)
             return 0
         nap(ctx.root, a.role, max(1.0, a.every))
+        if a.role != "owner":
+            stamp_session(ctx.root, session_identity(ctx, a.role))
 
 
 def cmd_status(ctx, a):
@@ -265,6 +272,26 @@ def report_decided(ctx, since: str, spec: int | None, repo: str):
         print("- none")
 
 
+def report_handoff_decisions(ctx, since: str, spec: int | None, repo: str):
+    """The calls implementers made within their authority (a handoff's Decisions entry), for the owner."""
+    print("\n## Implementer decisions")
+    listed = full_listed_issues(ctx, ctx.mirror_or_gh(
+        lambda m: m.issues("all", limit=300),
+        ["gh", "issue", "list", "--state", "all", "--limit", "300", "--json", "number,body,comments"]), ctx.using_copy())
+    rows = []
+    for i in listed:
+        if spec and parent_of(i["body"]) != spec:
+            continue
+        for c in keyword_comments(i["comments"], KW_HANDOFF):
+            text = handoff_fields(c["body"]).get("Decisions", "")
+            if c["createdAt"] > since and text and text.lower().rstrip(".") != "none":
+                rows.append((c["createdAt"], f"- #{i['number']}: {text} — {repo}/issues/{i['number']}"))
+    for _, line in sorted(rows):
+        print(line)
+    if not rows:
+        print("- none")
+
+
 def cmd_report(ctx, a):
     """The factual part of a report from GitHub; the agent adds only the narrative."""
     ctx.need_role("orchestrator", "report")
@@ -272,6 +299,7 @@ def cmd_report(ctx, a):
     report_merged(ctx, since, spec, repo)
     report_waiting(ctx, report_open(ctx, spec))
     report_decided(ctx, since, spec, repo)
+    report_handoff_decisions(ctx, since, spec, repo)
     return 0
 
 

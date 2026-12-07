@@ -1,6 +1,18 @@
 ---
 name: bt-ship
-description: Owner command: ship the work to main.
+description: "Owner command: ship the work to main. Final review of the whole branch, a demo, a pull request, and the owner's go-ahead."
 disable-model-invocation: true
 ---
-If this session hasn't run `bt-work`'s Session start, run it. Then treat the owner's text after the command ($ARGUMENTS) as the request and follow `docs/agents/steps/ship.md`.
+<!-- Baton's own owner command, 2026-12-07. -->
+
+Ship a spec's integration branch into `main`. Every ticket has already landed on it.
+
+1. **Bring `main` in** with `git merge origin/main`, never a rebase, so landed commits stay findable. Run verify; the final review should see the merged result.
+2. **Final review** in a fresh sub-agent on the most capable model available: `bt-code-review` over the whole branch against the spec, for problems that only appear when tickets interact. Feed it every Minor and advisory finding carried forward from the ticket reviews. Its Fit section covers reuse, drift and code the spec superseded.
+3. **File what it found** as `cleanup` tickets, one per theme, `Part of` the Small fixes spec (`small_fixes_spec` in `docs/agents/project.json`) so they ship later; with none, this spec stays their parent. An Important finding that changes behaviour is a bug ticket for the owner to rule on, not a cleanup. Only Critical findings block shipping. Close the review out: `python3 tools/agents/ticket.py note <spec> --keyword Cleanup --file <the tickets, or "none found">`.
+4. **Demo**: run the real product end to end and report the effect. Add **How it works**: the modules and seams that changed, named in the project's glossary terms, in a few lines, ending "Want me to walk you through the code?"
+5. **Open the PR to `main`** with `bt-pr`: `Part of #<spec>` only (never `Closes` a spec) and Merge Danger filled in: can it be undone, how far does it reach. Then `ticket.py review <pr> start` and `approved --head <sha> --file <review>`, the commit you read.
+6. **Ask** the owner to ship it, in `AGENTS.md`'s wording. On a yes, `ticket.py merge <pr> --owner-go-ahead "<their words>"`.
+7. **Propose an architecture survey** of the areas the spec touched (`bt-improve-codebase-architecture`), as its report, not an interruption. Post the `Survey` note when you deliver it (`ticket.py note <spec> --keyword Survey --file <report>`).
+
+**A merged change turns out bad:** a revert PR, never a force-push, with the owner's go-ahead. File a bug carrying the original PR's Merge Danger notes (`bt-fix`).
