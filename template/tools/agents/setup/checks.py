@@ -42,6 +42,16 @@ def check_small_fixes(root: Path, rep: Report):
                  "to file the standing Small fixes spec and its branch, then commit project.json")
 
 
+def role_problems(rep: Report, label: str, role: dict):
+    """model and effort are required; model_args, when present, is a list of strings."""
+    for field in ("model", "effort"):
+        if not role.get(field):
+            rep.warn(f"{label} needs {field}")
+    args = role.get("model_args")
+    if args is not None and (not isinstance(args, list) or not all(isinstance(x, str) for x in args)):
+        rep.warn(f"{label}.model_args must be a list of strings")
+
+
 def check_roles(root: Path, rep: Report):
     """Warn about an unusable role table: it is the owner's record of which models run Baton."""
     roles, cmds = roles_config(root), harness_commands(root)
@@ -52,23 +62,13 @@ def check_roles(root: Path, rep: Report):
         if not isinstance(role, dict):
             rep.warn(f"roles.{name} must be an object with model and effort")
             continue
-        for field in ("model", "effort"):
-            if not role.get(field):
-                rep.warn(f"roles.{name} needs {field} (set it in docs/agents/project.json)")
-        args = role.get("model_args")
-        if args is not None and (not isinstance(args, list) or not all(isinstance(x, str) for x in args)):
-            rep.warn(f"roles.{name}.model_args must be a list of strings")
-        if name == "implementer" and role.get("hard") is not None:
-            hard = role["hard"]
-            if not isinstance(hard, dict):
-                rep.warn("roles.implementer.hard must be an object with model and effort")
+        role_problems(rep, f"roles.{name}", role)
+        hard = role.get("hard") if name == "implementer" else None
+        if hard is not None:
+            if isinstance(hard, dict):
+                role_problems(rep, "roles.implementer.hard", hard)
             else:
-                for field in ("model", "effort"):
-                    if not hard.get(field):
-                        rep.warn(f"roles.implementer.hard needs {field}")
-                hargs = hard.get("model_args")
-                if hargs is not None and (not isinstance(hargs, list) or not all(isinstance(x, str) for x in hargs)):
-                    rep.warn("roles.implementer.hard.model_args must be a list of strings")
+                rep.warn("roles.implementer.hard must be an object with model and effort")
         agent_file = role.get("agent_file")
         if agent_file and not (root / agent_file).exists():
             rep.warn(f"roles.{name}.agent_file '{agent_file}' doesn't exist")

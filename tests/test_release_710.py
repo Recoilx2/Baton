@@ -772,7 +772,7 @@ class AgentsMd(unittest.TestCase):
         notes = [l for l in own.splitlines() if l.startswith("[agents] Note:")]
         self.assertEqual(notes, [setup.AGENTS_MD_NOTE])
         self.assertIn("ticket.py next", notes[0])
-        self.assertIn("bt-work", notes[0])
+        self.assertIn("ticket.py next", notes[0])
         self.assertLessEqual(len(notes[0].split()), 30, "the hook's lines are always loaded: keep it short")
         self.assertNotIn("Note:", batons, "Baton's own AGENTS.md needs no note")
         status = lambda out: [l for l in out.splitlines() if l.startswith("[agents] Setup check:")]

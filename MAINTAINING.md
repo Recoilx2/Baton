@@ -9,7 +9,7 @@ the suite when it goes stale:
 
 | Layer | Loaded when | Words |
 |---|---|---|
-| AGENTS.md + CLAUDE.md, plus two lines from the hook (a third note while AGENTS.md is the project's own) | Always | 373 |
+| AGENTS.md + CLAUDE.md, plus two lines from the hook (a third note while AGENTS.md is the project's own) | Always | 378 |
 | `bt-work` (the router skill) | Starting any work | 607 |
 | One step file | At that step | 201–1,166 each (12 files) |
 | One `bt-` skill | When that step uses it | 38 (bt-architecture) to 2,104 (bt-wayfinder) |
@@ -136,7 +136,8 @@ docs/agents/
 .claude/skills/bt-*/, .agents/skills/bt-*/   our skills, one master copy installed for each harness
 tools/agents/
   ticket.py                    every GitHub action, done the contract's way
-  tools/agents/setup                     install, check, sync
+  setup/                       the one-time setup program (install, check, sync; see its README.md)
+  harness.py                   what relay, job, watch and ticket read at runtime: command templates, roles, extras
   job.py                       run a long command detached, wait for it in Python (capped output)
   relay.py                     starts headless implementer sessions for the jobs `next` names
   watch.py                     orchestrator only: tells the owner when the session ends with work in flight

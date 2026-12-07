@@ -1,7 +1,6 @@
 # Agent rules
 
-Shared by every harness. Start by running `python3 tools/agents/ticket.py next --role <orchestrator|implementer>`
-and do what it prints.
+Shared by every harness. Start with `python3 tools/agents/ticket.py next`.
 
 **What this is.** Tickets, decisions, handoffs and reviews live on GitHub; read
 them to pick up where the last agent stopped. Work like a careful engineer:

@@ -960,6 +960,40 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RuntimeIndependence(unittest.TestCase):
+    """Setup runs once; nothing at runtime loads it. What the runtime needs lives in tools/agents/harness.py."""
+
+    def test_nothing_outside_the_setup_folder_imports_setup(self):
+        agents = TPL / "tools/agents"
+        for p in sorted(agents.rglob("*")):
+            if not p.is_file() or "setup" in p.relative_to(agents).parts[:1] or "__pycache__" in p.parts:
+                continue
+            if p.suffix == ".py" or p.read_text(errors="ignore").startswith("#!"):
+                with self.subTest(file=str(p.relative_to(agents))):
+                    self.assertIsNone(re.search(r"^\s*(import setup\b|from setup\b)", p.read_text(errors="ignore"), re.M))
+
+    def test_harness_py_imports_nothing_of_ours(self):
+        text = (TPL / "tools/agents/harness.py").read_text()
+        self.assertIsNone(re.search(r"^\s*(import|from) (setup|ticket|ticketlib|job|relay)\b", text, re.M))
+
+    def test_common_dir_is_the_git_common_dir_or_dot_work(self):
+        import harness
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        self.assertEqual(harness.common_dir(tmp).resolve(), (tmp / ".git").resolve())
+        plain = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, plain, True)
+        self.assertEqual(harness.common_dir(plain), plain / ".work")
+
+    def test_job_and_mirror_share_it(self):
+        import job
+        import mirror
+        import harness
+        self.assertIs(job.common_dir, harness.common_dir)
+        self.assertIs(mirror.common_dir, harness.common_dir)
+
+
 class OpenCodeShellBypass(unittest.TestCase):
     """Serena's shell runs commands the shell allowlist never sees (6.4 single-session pilot: 64 of them)."""
 

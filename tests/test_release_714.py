@@ -41,7 +41,7 @@ class ExtrasTable(unittest.TestCase):
             if p.is_file() and p.suffix in (".py", ".md", ".json"):
                 text = p.read_text()
                 self.assertNotIn("RTK", text.replace('REMOVED_EXTRAS = {"RTK": "7.14", "Serena": "7.14"}', ""), p)
-                if p.name not in ("extras.py", "configs.py"):   # setup/extras.py names the removal, setup/configs.py the guard
+                if p.name not in ("extras.py", "configs.py", "gitignore.py"):   # setup names the removal, the guard and the retired ignore block
                     self.assertNotIn("Serena", text, p)
 
     def test_the_project_md_extras_comment_no_longer_names_rtk(self):

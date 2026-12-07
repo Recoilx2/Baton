@@ -58,9 +58,9 @@ you edited is kept and reported as a conflict), migrates `project.json` keys, an
 the project-owned files: `project.json`, `project.md` and `CODING_STANDARDS.md`. When setup's own
 folder changed, it re-runs itself so the new steps apply.
 
-A project installed before 9.0 has `tools/agents/setup.py`. The manifest lists it, the new master
-doesn't ship it, so the first sync removes it and adds this folder. OpenCode allowlists that name
-`setup.py` need the new path; `check` warns and prints the rule to add.
+A project installed before 9.0 has the old single-file setup program. The manifest lists it, the new
+master doesn't ship it, so the first sync removes it and adds this folder. OpenCode allowlists that name
+the old file need the new path; `check` warns and prints the rule to add.
 
 ## Uninstall
 
