@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 
 from .model import (
     ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
@@ -51,7 +52,9 @@ def cmd_claim(ctx, a):
                                 "Next: wait for a ticket to land (ticket.py next --role implementer --wait 4h)")
     branch = claimed_branch(issue["comments"]) or f"ticket/{a.number}-{slug(issue['title'])}"
     base = ctx.spec_branch(issue)
-    lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}"]
+    claim_id = secrets.token_hex(4)
+    lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}",
+             f"Claim-Id: {claim_id}"]
     if ctx.project.get("verify_command"):
         lines.append(f"Verify: {ctx.project['verify_command']}")
     handoffs = keyword_comments(issue["comments"], KW_HANDOFF)
@@ -64,11 +67,11 @@ def cmd_claim(ctx, a):
     else:
         ctx.transition(issue, "in-progress", KW_CLAIMED, note)
     # Two claimants can pass the checks above together; the earlier claim comment wins.
-    lost = claim_race_loser(ctx.issue(a.number)["comments"], ctx.identity())
+    lost = claim_race_loser(ctx.issue(a.number)["comments"], ctx.identity(), claim_id, issue["comments"])
     if lost:
-        mine, first = lost
+        _, first = lost
         winner = parse_signature(first["body"])
-        ctx.comment("issue", a.number, KW_RETRACTED, f"Claim: {mine['createdAt']}\nClaimed first by {winner}.")
+        ctx.comment("issue", a.number, KW_RETRACTED, f"Claim: {claim_id}\nClaimed first by {winner}.")
         raise ContractError(f"#{a.number} was claimed first by {winner}; run `ticket.py next` for another job")
     print(note)
     return 0
