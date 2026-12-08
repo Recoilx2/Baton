@@ -53,7 +53,8 @@ class InstalledProject(unittest.TestCase):
         self.setup_py = self.master / "template/tools/agents/setup"
 
     def py(self, *args, cwd):
-        return subprocess.run([sys.executable, "-B", *map(str, args)], cwd=cwd, capture_output=True, text=True)
+        env = dict(os.environ, AGENT_SIGNATURE="implementer#1")     # the orchestrator's quick check also prints bt-work
+        return subprocess.run([sys.executable, "-B", *map(str, args)], cwd=cwd, capture_output=True, text=True, env=env)
 
     def install(self, proj=None):
         proj = proj or self.proj
