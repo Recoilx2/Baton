@@ -105,6 +105,35 @@ class OpenCodeSmoke(OpenCodeBase):
         self.assertEqual(self.level(r, "unlisted tool refused:"), "FAIL", r.stdout)
         self.assertIn("a tool outside the allow list ran", r.stdout)
 
+    def marker(self):
+        from setup_ns import modules
+        return modules.smoke.common_dir(self.proj) / "baton-guard-seen-hook"
+
+    def test_a_run_whose_shell_calls_went_through_the_plugin_hook_is_ok(self):
+        r = self.smoke_oc("plugin")
+        self.assertEqual(self.level(r, "plugin ran the guard:"), "OK", r.stdout)
+
+    def test_a_run_that_never_reached_the_hook_fails(self):
+        r = self.smoke_oc()
+        self.assertEqual(self.level(r, "plugin ran the guard:"), "FAIL", r.stdout)
+
+    def test_a_marker_left_by_an_earlier_session_does_not_prove_the_plugin(self):
+        self.marker().touch()
+        r = self.smoke_oc()
+        self.assertEqual(self.level(r, "plugin ran the guard:"), "FAIL", r.stdout)
+        self.assertTrue(self.marker().exists(), "the Claude hook's marker is put back when the run didn't make one")
+
+    def test_a_clean_repo_gets_no_marker_from_a_run_that_did_not_fire_the_plugin(self):
+        self.marker().unlink(missing_ok=True)
+        self.smoke_oc()
+        self.assertFalse(self.marker().exists())
+
+    def test_other_harnesses_leave_the_marker_alone(self):
+        self.marker().touch()
+        r = self.smoke()
+        self.assertNotIn("plugin ran the guard", r.stdout)
+        self.assertTrue(self.marker().exists())
+
     def test_the_run_is_signed_with_the_roles_smoke_signature(self):
         log = self.tmp / f"sig{self.n}.txt"
         self.smoke_oc(role="reviewer")
@@ -126,6 +155,7 @@ class OpenCodeSmoke(OpenCodeBase):
         r = self.smoke()
         self.assertNotIn("unlisted tool refused", r.stdout)
         self.assertNotIn("agent loaded", r.stdout)
+        self.assertNotIn("plugin ran the guard", r.stdout)
 
     def test_the_role_placeholder_expands_in_every_word(self):
         argv = setup.build_command(["oc", "run", "--agent", "{role}", "{model_args}", "{prompt}"], "do it", "", ["-m", "x"], "reviewer")

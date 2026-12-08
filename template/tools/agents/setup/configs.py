@@ -20,6 +20,27 @@ def opencode_recorded(root: Path) -> bool:
     return bool(m and re.search(r"^\s*(?:[-*]\s*)?OpenCode\s*:\s*\S", m.group(1), re.M | re.I))
 
 
+PLUGIN = ".opencode/plugins/baton.js"
+
+
+def opencode_folder_in_use(root: Path) -> bool:
+    """Does .opencode/ hold anything but Baton's plugin? Sync puts that file in every project, so it says nothing."""
+    folder = root / ".opencode"
+    return folder.is_dir() and any(p.is_file() and p.relative_to(root).as_posix() != PLUGIN for p in folder.rglob("*"))
+
+
+def check_opencode_plugin(root: Path, rep: Report):
+    """The OpenCode counterpart of the Claude Code session-start hook line: the plugin that runs the guard and `check --quick`."""
+    if not opencode_used(root):
+        return
+    f = root / PLUGIN
+    if f.is_file() and "tools/agents" in f.read_text(errors="replace"):
+        rep.ok(f"OpenCode plugin present ({PLUGIN})")
+    else:
+        rep.warn(f"OpenCode plugin missing ({PLUGIN}): without it OpenCode gets no session-start check and no "
+                 "guard hook; run `tools/agents/setup sync`")
+
+
 def opencode_glob(pattern: str, text: str) -> bool:
     """OpenCode's `*`: any characters, `/` included; a pattern ending in ` *` also matches the bare command."""
     rx = lambda s: "".join(".*" if c == "*" else re.escape(c) for c in s)
