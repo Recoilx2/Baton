@@ -1306,7 +1306,7 @@ class ReviewFindingsFixed(Sim):
 
     def test_roles_not_harnesses(self):
         self.plan()
-        with self.assertRaisesRegex(ticket.ContractError, "role: orchestrator or implementer"):
+        with self.assertRaisesRegex(ticket.ContractError, "role: orchestrator, implementer or reviewer"):
             self.run_as("OpenCode · Muse", "claim", "2")             # an old-style signature has no role
         same_model = "reviewer · OpenCode · Muse Contributor 1.3"  # the implementer's own model, as the reviewer
         pr = self.claim_and_pr(2)
