@@ -17,7 +17,7 @@ paths, never secret values.
 - `check`: verifies the project (below). `--quick` is the short session-start form,
   `--fix` applies the mechanical fixes, `--project <dir>` names the project.
 - `smoke --harness <name> [--role <role>]`: runs a harness headless on a trivial job and checks
-  the guard, signature, allowlist, logs and extras. The result goes in `project.md`; the relay
+  the guard, signature, allowlist, logs and extras (for OpenCode, also that its plugin ran the guard). The result goes in `project.md`; the relay
   refuses a harness with no passing line.
 - `progress`: read-only. Exit 0 when setup is finished on origin's default branch, 3 when not
   (it names the next step), 2 when git can't tell.
@@ -38,7 +38,8 @@ paths, never secret values.
   Small fixes spec and the contract workflow.
 - Skills resolved by path, and `AGENTS.md` (a project's own file is noted, not changed).
 - Harnesses: each headless command's binary resolves, the role table is usable, OpenCode's
-  permission rules (including that `job.py run` isn't allowed), extras and the Context7 key variable (never its value).
+  permission rules (including that `job.py run` isn't allowed), the OpenCode plugin file
+  `.opencode/plugins/baton.js` for a project that uses OpenCode, extras and the Context7 key variable (never its value).
 - The gh and git guards: first on PATH, or proved by the session hook.
 - Secrets: `.env` files inside the repo.
 
