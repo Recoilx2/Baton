@@ -69,7 +69,7 @@ Restarts are free: start a fresh session whenever you like, run the launch line 
 **2. Install the setup skill** in your project folder:
 
 ```bash
-npx skills add Recoilx2/baton --skill bt-setup
+npx skills add Recoilx2/Baton --skill bt-setup
 ```
 
 **3. Run setup.** `/bt-setup` in Claude Code, `$bt-setup` in Codex, or in other tools ask it to run the bt-setup skill. Setup surveys your machine, sends one proposal with a reason on each line, proves every tool you chose and opens a PR.
