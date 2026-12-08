@@ -39,7 +39,7 @@ FAKE_HARNESS = r'''
 import json, os, sys, time
 prompt_file, outdir = sys.argv[1], sys.argv[2]
 n = len([f for f in os.listdir(outdir) if f.startswith("run-")]) + 1
-json.dump({"env_sig": os.environ.get("AGENT_SIGNATURE"), "path": os.environ.get("PATH"),
+json.dump({"env_sig": os.environ.get("AGENT_SIGNATURE"), "env_harness": os.environ.get("BATON_HARNESS"), "path": os.environ.get("PATH"),
            "gh_log": os.environ.get("BATON_GH_LOG"),
            "prompt": open(prompt_file).read(), "cwd": os.getcwd()}, open(os.path.join(outdir, f"run-{n}.json"), "w"))
 print("CHILD-STDOUT-MARKER"); print("CHILD-STDERR-MARKER", file=sys.stderr)
@@ -1511,6 +1511,7 @@ class RelayReview(RelayBase):
         self.assertEqual(rc, 0, err)
         run = json.loads((self.out / "run-1.json").read_text())
         self.assertEqual(run["env_sig"], "reviewer#1")
+        self.assertEqual(run["env_harness"], "Fake", "ticket.py review checks this against roles.reviewer's harness")
         self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
         self.assertIn("Review PR 7. Findings go to .work/reviews/7/findings.md", run["prompt"])
         self.assertIn("You are reviewer#1", run["prompt"])

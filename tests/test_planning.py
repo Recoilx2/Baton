@@ -351,7 +351,7 @@ class NextWalksASpec(Planning):
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         job = self.job()
         self.assertTrue(job.startswith(f"Review ship PR #{ship} of spec #1"), job)
-        self.assertIn(f"`ticket.py review {ship} approved --head <sha> --file <review>`", job)
+        self.assertIn(f"`approved --head <sha> --file <review>`", job)
 
         self.approve(ship)
         job = self.job()

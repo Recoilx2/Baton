@@ -178,10 +178,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             if info is not None:
                 info["owner"] = sorted(set(info["owner"] + [f"PR #{p['number']}"]))
             continue                                 # only the owner can approve it; do the next job
-        if valid_approval(p, author_may_approve=is_aggregate(p["headRefName"])):
+        if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n]):
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
-        return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh sub-agent, then "
-                f"`ticket.py review {p['number']} start` and `approved --head <sha> --file <review>` or `changes --file <findings>`.")
+        return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh reviewer#<n> (sub-agent or "
+                f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`.")
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
             return (f"Decide #{i['number']} ({i['title']}): it is a two-way door, so choose the recommended option and "
@@ -363,7 +363,7 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info:
         if (p.get("mergedAt") or "") > since and not (p.get("baseRefName") or "").startswith("batch/"):
             events.append(p["mergedAt"])            # the orchestrator's merge
         for kw in (KW_APPROVED, KW_CHANGES):
-            events += [c["createdAt"] for c in keyword_comments(p.get("comments"), kw, by=ctx.orch)
+            events += [c["createdAt"] for by in (ctx.orch, "reviewer") for c in keyword_comments(p.get("comments"), kw, by=by)
                        if c["createdAt"] > since]
     if info is not None:
         info["unreported"] = len(events)            # `idle_note` says "Report due" before the orchestrator stops

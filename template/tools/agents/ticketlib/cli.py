@@ -7,7 +7,7 @@ shells out to `gh` and `git`. Run `ticket.py -h` for the commands.
 Signature: pass --as "<role>" or set AGENT_SIGNATURE (role may carry an
 instance tag, implementer#2, for parallel sub-agents). Old long signatures
 ("<role> · <harness> · <model>") still parse; writing uses the role alone.
-Role: orchestrator or implementer. Roles aren't tied to harnesses: which
+Role: orchestrator, implementer or reviewer. Roles aren't tied to harnesses: which
 harness and model plays a role is recorded in project.json's `roles` table.
 Every command checks everything first and writes only when all checks pass.
 """
