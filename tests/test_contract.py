@@ -121,6 +121,21 @@ class Lint(unittest.TestCase):
         self.assertEqual(ticket.lint_pr(PR), [])
         self.assertEqual(ticket.lint_handoff(HANDOFF), [])
 
+    def test_closing_refs_find_what_github_would_close(self):
+        body = "fixes: #5\nResolved #6 and close owner/repo#7\nCloses https://github.com/o/r/issues/9\n"
+        self.assertEqual(ticket.closing_refs(body), [5, 6, 7, 9])
+        self.assertEqual(ticket.closing_refs("prefixes #8, fixes, and Closes #5 and fixed #5"), [5])
+        self.assertEqual(ticket.closing_refs("<!-- Closes #4 -->"), [])
+
+    def test_prose_closing_keywords_are_refused(self):
+        spec = "Part of #246\n" + PR.split("\n", 2)[2].replace("## Summary\nCut chapters from units.",
+               "## Summary\nFollow-ups filed under Small fixes #264.")
+        problems = ticket.lint_pr(spec, "spec/246-x", base="main")
+        self.assertTrue(any("'fixes #264'" in p for p in problems), problems)
+        self.assertEqual(ticket.lint_pr(spec, "spec/246-x", base="spec/9-y"), [])
+        problems = ticket.lint_pr(PR.replace("## Summary\n", "## Summary\nfixed #13. "), "ticket/12-x")
+        self.assertEqual([p for p in problems if "#13" in p and "'fixed #13'" in p], problems)
+
     def test_handoff_concerns_is_optional(self):
         self.assertNotIn("Concerns", ticket.HANDOFF_FIELDS)
         self.assertEqual(ticket.lint_handoff(HANDOFF.replace("**Questions:**", "**Concerns:** Retry path untested.\n**Questions:**")), [])

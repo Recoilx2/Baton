@@ -6,7 +6,7 @@ description: "Write and open a pull request body from docs/agents/templates/pr.m
 
 Write the PR body on `docs/agents/templates/pr.md`, the only format: keep its header lines, sections and signature. Skip preambles and keep prose brief; use the domain language of `GLOSSARY.md`.
 
-**Closes or Part of.** A ticket PR into its spec's branch says `Closes #<ticket>`. A PR from a `spec/*` or `batch/*` branch, which closes no ticket, says `Part of #<spec>`; the final PR to `main` closes the spec. Without `tools/agents/ticket.py` the header lines are optional.
+**Closes or Part of.** A ticket PR into its spec's branch says `Closes #<ticket>`. A PR from a `spec/*` or `batch/*` branch, which closes no ticket, says `Part of #<spec>`. Without `tools/agents/ticket.py` the header lines are optional.
 
 **Probes.** The command you ran and its result, on one line; it becomes the merge commit's body. After the base is merged in, re-run it and update the line.
 
