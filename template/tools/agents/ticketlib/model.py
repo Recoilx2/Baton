@@ -546,8 +546,10 @@ def live_claims(comments: list[dict]) -> list[dict]:
     """Claimed comments, oldest first, minus those their own claimant retracted."""
     gone = {(identity_of(parse_signature(c["body"])), field(c["body"], "Claim"))
             for c in keyword_comments(comments, KW_RETRACTED)}
+    # A retraction names the claim's Claim-Id, or (older comments) its createdAt.
     return [c for c in keyword_comments(comments, KW_CLAIMED)
-            if (identity_of(parse_signature(c["body"])), c["createdAt"]) not in gone]
+            if not {(identity_of(parse_signature(c["body"])), c["createdAt"]),
+                    (identity_of(parse_signature(c["body"])), field(c["body"], "Claim-Id"))} & gone]
 
 
 def claim_window(comments: list[dict]) -> list[dict]:
@@ -560,17 +562,23 @@ def claim_window(comments: list[dict]) -> list[dict]:
     return [c for c in live_claims(comments) if not ends or c["createdAt"] > max(ends)]
 
 
-def claim_race_loser(comments: list[dict], me: str) -> tuple[dict, dict] | None:
-    """(my claim, the earlier claim by someone else) when two claimants raced:
-    both claims sit after the last release, handoff or status change, and
-    theirs came first. None when mine is first or there is no claim of mine."""
+def claim_race_loser(comments: list[dict], me: str, claim_id: str,
+                     before: list[dict] = ()) -> tuple[dict, dict] | None:
+    """(my claim, the earlier claim) when two claimants raced: both claims sit
+    after the last release, handoff or status change, and theirs came first.
+    My claim is the one carrying `claim_id`, so two harnesses signing the same
+    identity still tell themselves apart. `before` is the issue's comments as
+    read before I posted: a claim of my own identity already there (a stale
+    one) is not a rival. None when mine is first or is not in the window."""
     window = claim_window(comments)
-    mine = [c for c in window if identity_of(parse_signature(c["body"])) == me]
+    mine = next((c for c in window if field(c["body"], "Claim-Id") == claim_id), None)
     if not mine:
         return None
-    for c in window[:window.index(mine[-1])]:
-        if identity_of(parse_signature(c["body"])) != me:
-            return mine[-1], c
+    known = {(c["createdAt"], c["body"]) for c in before}
+    for c in window[:window.index(mine)]:
+        if identity_of(parse_signature(c["body"])) == me and (c["createdAt"], c["body"]) in known:
+            continue
+        return mine, c
     return None
 
 
