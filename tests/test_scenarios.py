@@ -1858,6 +1858,22 @@ class NextLoops(Sim):
         self.assertIn("Only the owner can unblock what is left: #2", err)
         self.assertNotIn("in flight", err)
 
+    def test_in_flight_work_and_an_owner_item_hold_the_owner_item_for_the_report(self):
+        self.plan()
+        self.cc("new", "--title", "Loose slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+        self.oc("claim", "2")
+        self.oc("claim", "4")
+        self.oc("set", "4", "needs-info", "--note", "Which API do we stub?")
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertEqual(out, "")
+        self.assertIn("in flight (#2 in-progress)", err)
+        self.assertIn("--wait", err)
+        self.assertIn("#4", err)
+        self.assertIn("Report", err)
+        self.assertIn("Still working; nothing needs you yet.", err)
+        self.assertNotIn("Only the owner can unblock", err)
+
     def test_needs_review_with_no_reviewable_pr_yet_is_in_flight(self):
         self.plan()
         self.oc("claim", "2")
