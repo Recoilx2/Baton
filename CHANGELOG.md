@@ -2,6 +2,21 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.5: claim races between same-signature harnesses (2026-12-08, contract 8.5).**
+  MINOR. Two harnesses signing the same identity could both win a
+  near-simultaneous claim: each took the other's claim for its own and neither
+  backed off. And a loser's retraction, matched by identity and the claim's
+  second-resolution time, could cancel the winner's claim posted in the same
+  second.
+  - *`ticket.py claim`* puts a random `Claim-Id` in the Claimed note. The race
+    check finds its own claim by that id, not by signature, and loses to any
+    earlier live claim, whoever signed it, except a claim of its own identity
+    that was already on the issue before it posted (a stale one, as after a
+    manual relabel).
+  - *The retraction* names the `Claim-Id`, and a claim is dropped only by that
+    id. Old comments work as before: claims without an id, and retractions that
+    name the claim's time.
+
 - **Baton 8.4: the orchestrator talks to the owner in specs (2026-12-08, contract 8.4).**
   MINOR. In a pilot run the orchestrator sent the owner 29 messages while
   breaking down one spec: step-by-step narration, bare ticket numbers and a
