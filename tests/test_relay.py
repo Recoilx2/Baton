@@ -1227,6 +1227,15 @@ class JobHelper(unittest.TestCase):
             self.assertEqual(self.job(*argv)[0], 2, argv)
             self.assertIn("give a PR number", self.err)
 
+    def test_merge_starts_ticket_py_merge_as_a_job_with_merges_own_arguments(self):
+        self.commit()
+        rc, out = self.job("merge", "5", "--owner-go-ahead", "ok")
+        self.assertEqual(rc, 0, out + self.err)
+        self.assertIn("started merge", out)
+        st = job.read_json(job.job_paths(self.root, "merge")[0])
+        self.assertEqual(st["cmd"], [sys.executable, str(TPL / "tools/agents/ticket.py"), "merge", "5", "--owner-go-ahead", "ok"])
+        self.assertNotIn("verify", st, "a merge job earns no verify receipt")
+
     def test_verify_runs_the_project_command_through_a_shell(self):
         self.verify_project("echo one && echo 41 passed")
         sha = self.commit()
