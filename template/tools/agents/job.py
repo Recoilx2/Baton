@@ -8,6 +8,7 @@ here; the waiting is Python, not an agent.
   job.py verify [--limit 2h]                             run project.json's verify command as a job
   job.py run --name <n> [--limit 2h] -- <command ...>   start it, return at once
   job.py revert-check <pr> | --base <ref> --head <ref>   run ticket.py revert-check as a job
+  job.py merge <pr> [--batch] [--owner-go-ahead w]       run ticket.py merge as a job
   job.py wait <n> --max 100s                             block up to --max; one line (inside a 2-minute tool timeout)
   job.py tail <n> -n 20                                  the last lines of the log (capped)
   job.py status                                          one line per job
@@ -340,6 +341,13 @@ def cmd_revert_check(a) -> int:
     return cmd_run(a)
 
 
+def cmd_merge(a) -> int:
+    """Run `ticket.py merge <pr> ...` as a job named merge: it outlasts a 2-minute tool timeout. Only merge's own arguments pass."""
+    ticket = Path(__file__).resolve().with_name("ticket.py")
+    a.name, a.limit, a.command = "merge", None, [sys.executable, str(ticket), "merge", str(a.pr), *a.args]
+    return cmd_run(a)
+
+
 def cmd_runner(a) -> int:
     """Internal: the detached supervisor. Runs the command, enforces the limit, records the exit."""
     root = Path(a.root)
@@ -449,6 +457,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("pr", type=int, nargs="?")
     s.add_argument("--base"); s.add_argument("--head")
     s.set_defaults(fn=cmd_revert_check)
+    s = sub.add_parser("merge", help="run ticket.py merge <pr> [args] as a job named merge")
+    s.add_argument("pr", type=int); s.add_argument("args", nargs=argparse.REMAINDER)
+    s.set_defaults(fn=cmd_merge)
     s = sub.add_parser("run", help="start a command detached; returns at once")
     s.add_argument("--name", required=True)
     s.add_argument("--limit", help="kill the job after this long (90s, 30m, 2h); default project.json job_limit")

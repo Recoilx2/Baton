@@ -248,7 +248,19 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
                  + ", ".join(found))
     else:
         rep.ok("no .env files inside the repo")
-    return finish(rep, a, root)
+    code = finish(rep, a, root)
+    if a.quick:
+        print_orchestrator_rules(root)
+    return code
+
+
+def print_orchestrator_rules(root: Path):
+    """The orchestrator's session gets bt-work's rules in context (a relay's implementer#n or reviewer#n does not)."""
+    sig, skill = os.environ.get("AGENT_SIGNATURE", "").strip(), root / SKILL_DESTS[0] / "skills/bt-work/SKILL.md"
+    if (sig and not sig.startswith("orchestrator")) or not skill.is_file():
+        return
+    body = re.sub(r"\A---\n.*?\n---\n|<!--.*?-->", "", skill.read_text(), flags=re.S).strip()
+    print("\nOrchestrator rules (bt-work), reloaded at session start:\n" + body)
 
 
 CONFLICT_PATTERNS = [
