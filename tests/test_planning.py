@@ -302,7 +302,7 @@ class NextWalksASpec(Planning):
         self.housekeep()
         out, err = self.err_of()
         self.assertEqual(out, "")
-        self.assertIn("Only the owner can unblock what is left: spec #1 (approval)", err)
+        self.assertIn("Only the owner can unblock what is left: spec #1 Chapters from units (approval)", err)
         self.run_as(SIG_CC, "next", "--role", "owner")
         self.assertEqual(self.last_output.strip(), "spec #1 waits on your approval: Chapters from units")
 
@@ -363,6 +363,7 @@ class NextWalksASpec(Planning):
         self.assertEqual(out, "")
         self.assertIn(f'Spec #1 is ready to ship (PR #{ship}): tell the owner "Chapters from units is ready.', err)
         self.assertIn("Ship it?", err)
+        self.assertIn("try it themselves", err)
         self.assertIn(f"`job.py merge {ship} --owner-go-ahead", err)
         self.run_as(SIG_CC, "next", "--role", "owner")
         self.assertEqual(self.last_output.strip(),
@@ -422,7 +423,7 @@ class NextWalksASpec(Planning):
         self.verdict("changes")
         out, err = self.err_of()
         self.assertEqual(out, "")
-        self.assertIn("spec #1 (breakdown)", err)
+        self.assertIn("spec #1 Chapters from units (breakdown)", err)
         self.run_as(SIG_CC, "next", "--role", "owner")
         self.assertIn("breakdown wasn't approved after two rounds", self.last_output)
 

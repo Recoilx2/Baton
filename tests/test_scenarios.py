@@ -386,6 +386,51 @@ class MainLoop(Sim):
         self.assert_clean()
 
 
+    def test_batch_start_cue_names_the_spec_and_its_pieces(self):
+        self.plan()
+        err = StringIO()
+        with redirect_stderr(err):
+            self.batch_start("2,3")
+        cue = [l for l in err.getvalue().splitlines() if l.startswith("Tell the owner")]
+        self.assertEqual(len(cue), 1, err.getvalue())
+        self.assertIn("Chapters from units", cue[0])
+        self.assertIn("Cut chapters (#2)", cue[0])
+
+    def test_merging_a_batch_pr_with_more_of_the_spec_left_says_what_to_tell_the_owner(self):
+        self.plan()
+        self.batch_start("2")
+        pr = self.claim_and_pr(2)
+        self.oc("merge", str(pr), "--batch")
+        self.assertNotIn("Tell the owner", self.last_output, "a ticket PR in a batch carries no cue")
+        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 1/1")
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.approve(bpr)
+        self.cc("merge", str(bpr))
+        self.assertIn("Tell the owner", self.last_output)
+        self.assertIn("Chapters from units", self.last_output)
+        self.assertIn("Delete phase-size rules", self.last_output)      # what is next
+        self.assertIn("Decisions", self.last_output)
+
+    def test_merging_the_last_batch_pr_gives_no_cue_because_ship_says_it_is_ready(self):
+        self.plan()
+        self.batch_start("2,3")
+        for n in (2, 3):
+            self.oc("merge", str(self.claim_and_pr(n)), "--batch")
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.approve(bpr)
+        self.cc("merge", str(bpr))
+        self.assertNotIn("Tell the owner", self.last_output)
+
+    def test_report_puts_titles_beside_open_and_waiting_tickets(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.oc("set", "2", "needs-info", "--note", "Which API do we stub?")
+        self.cc("report")
+        self.assertIn("#2 Cut chapters", self.last_output.split("## Waiting on you")[0])
+        self.assertIn("#2 Cut chapters (stuck, needs-info)", self.last_output)
+
+
 class RealRunner(unittest.TestCase):
     """The fake runner hid this: the real Runner built env with a keyword, so an env_extra naming
     TICKET_CONTRACT_CALL raised TypeError (6.8 pilot: `paid-run` crashed before running)."""
@@ -1851,11 +1896,11 @@ class NextLoops(Sim):
         self.oc("claim", "2")
         out, err = self.next_err(SIG_CC, "orchestrator")
         self.assertEqual(out, "")
-        self.assertIn("still in flight (#2 in-progress)", err)
+        self.assertIn("still in flight: #2 Cut chapters (in progress)", err)
         self.assertIn("--wait", err)
         self.oc("set", "2", "needs-info", "--note", "Which API do we stub?")
         out, err = self.next_err(SIG_CC, "orchestrator")
-        self.assertIn("Only the owner can unblock what is left: #2", err)
+        self.assertIn("Only the owner can unblock what is left: #2 Cut chapters", err)
         self.assertNotIn("in flight", err)
 
     def test_in_flight_work_and_an_owner_item_hold_the_owner_item_for_the_report(self):
@@ -1867,9 +1912,9 @@ class NextLoops(Sim):
         self.oc("set", "4", "needs-info", "--note", "Which API do we stub?")
         out, err = self.next_err(SIG_CC, "orchestrator")
         self.assertEqual(out, "")
-        self.assertIn("in flight (#2 in-progress)", err)
+        self.assertIn("in flight: #2 Cut chapters (in progress)", err)
         self.assertIn("--wait", err)
-        self.assertIn("#4", err)
+        self.assertIn("#4 Loose slice", err)
         self.assertIn("Report", err)
         self.assertIn("Still working; nothing needs you yet.", err)
         self.assertNotIn("Only the owner can unblock", err)
@@ -1881,13 +1926,13 @@ class NextLoops(Sim):
         self.g.items[2]["labels"] |= {"needs-review"}
         out, err = self.next_err(SIG_CC, "orchestrator")
         self.assertEqual(out, "")
-        self.assertIn("still in flight (#2 needs-review)", err)
+        self.assertIn("still in flight: #2 Cut chapters (in review)", err)
 
     def test_pr_into_main_waits_on_the_owner_not_in_flight(self):
         self.plan()
         self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         _, err = self.next_err(SIG_CC, "orchestrator")
-        self.assertIn("Only the owner can unblock what is left: PR #4 (into main)", err)
+        self.assertIn("Only the owner can unblock what is left: PR #4 spec/1: chapters (into main)", err)
 
     def test_orchestrator_wait_stops_when_nothing_is_in_flight(self):
         sleeps, real = [], ticket.time.sleep
@@ -3475,7 +3520,7 @@ Other stages.
         self.assertIn("No red proof: test and fix share one commit",
                       self.g.items[n]["comments"][-1]["body"])
         self.cc("report")
-        self.assertIn(f"#{n} handed off without red proof: test and fix share one commit",
+        self.assertIn(f"#{n} Chapters regress (handed off without red proof): test and fix share one commit",
                       self.last_output)
         self.assertIn("## Waiting on you", self.last_output)
 
