@@ -22,7 +22,7 @@ from io import StringIO
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_contract import LABELS, PR, SIG_CC, SIG_OC, SLICE, TPL, mirror, ticket  # noqa: E402
+from test_contract import LABELS, PR, SIG_CC, SIG_OC, SIG_RV, SLICE, TPL, mirror, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
 reports = sys.modules["ticketlib.reports"]   # cmd_next looks next_job and latest_update up here
@@ -158,6 +158,7 @@ class Sim(unittest.TestCase):
 
     def cc(self, *a): return self.run_as(SIG_CC, *a)
     def oc(self, *a): return self.run_as(SIG_OC, *a)
+    def rv(self, *a): return self.run_as(SIG_RV, *a)
 
     def stale_copy(self):
         """A second worktree whose tracker copy is taken now: later writes never reach it."""
@@ -270,10 +271,16 @@ class Sim(unittest.TestCase):
     def head_of(self, pr: int) -> str:
         return self.g.pr_view(pr)["headRefOid"]
 
-    def approve(self, pr: int, sig=SIG_CC):
+    def approve(self, pr: int, sig=SIG_RV):
         self.run_as(sig, "review", str(pr), "start")
         self.run_as(sig, "review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Ran it on my own inputs.\nRevert check: new tests red on the base source."))
+
+
+    def approve_with_owner_words(self, pr: int):
+        """The orchestrator's own verdict: it records the owner's words (no start, no reviewer)."""
+        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--owner", "the owner said ship",
+                "--file", self.file("Ran it.\nRevert check: n/a (no tests changed)."))
 
 
 class MainLoop(Sim):
@@ -286,8 +293,8 @@ class MainLoop(Sim):
         # Ticket 2: one round of changes, then approved and merged.
         pr = self.claim_and_pr(2)
         self.assertIn(f"Base: {SPEC_BRANCH}", self.g.items[2]["comments"][-2]["body"])
-        self.cc("review", str(pr), "start")
-        self.cc("review", str(pr), "changes", "--file", self.file("- Breaks ADR 0009 (spec line 4)."))
+        self.rv("review", str(pr), "start")
+        self.rv("review", str(pr), "changes", "--file", self.file("- Breaks ADR 0009 (spec line 4)."))
         self.assertEqual(self.status(2), ["ready-for-agent"])
         self.oc("claim", "2")                                    # receiving the review: claim again
         self.assertIn("Resume from the last handoff", self.last_output)
@@ -303,8 +310,8 @@ class MainLoop(Sim):
         # Ticket 3: hits the review limit, the owner decides, it resumes.
         pr3 = self.claim_and_pr(3)
         for rnd in (1, 2):
-            self.cc("review", str(pr3), "start")
-            self.cc("review", str(pr3), "changes", "--file", self.file(f"- Round {rnd} finding (rule 2)."))
+            self.rv("review", str(pr3), "start")
+            self.rv("review", str(pr3), "changes", "--file", self.file(f"- Round {rnd} finding (rule 2)."))
             if rnd == 1:
                 self.oc("claim", "3"); self.g.commit(self.branch_of(3))
                 self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
@@ -316,9 +323,9 @@ class MainLoop(Sim):
         self.oc("claim", "3")
         self.g.merge_in(self.branch_of(3), SPEC_BRANCH)          # bring the base in, never rebase
         self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
-        self.cc("review", str(pr3), "start")
+        self.rv("review", str(pr3), "start")
         self.assertIn("Round 1.", self.g.items[pr3]["comments"][-1]["body"], "rounds restart after the owner decides")
-        self.cc("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
         self.cc("merge", str(pr3))
         self.assertEqual(self.status(3), ["landed-on-integration"])
 
@@ -814,23 +821,23 @@ class SetupPRs(Sim):
 
     def test_the_other_role_may_still_review_it(self):
         pr = self.open_setup()
-        self.approve(pr, sig=SIG_OC)
+        self.approve(pr)
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assert_clean()
 
-    def test_an_implementer_cannot_review_its_own_setup_pr(self):
+    def test_an_implementer_cannot_review_a_setup_pr(self):
         self.g.commit("setup/profile")
         pr = self.g.open_pr("Profile", "Fix.\n\n— " + (ticket.identity_of(SIG_OC) or SIG_OC), "setup/profile", "main")
-        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
+        with self.assertRaisesRegex(ticket.ContractError, "records its own verdict"):
             self.approve(pr, sig=SIG_OC)
-        self.approve(pr)                                         # the orchestrator may review the implementer's
+        self.approve(pr)                                         # a reviewer may
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assert_clean()
 
     def test_a_base_merge_keeps_the_orchestrators_own_verdict(self):
         pr = self.open_setup()
-        self.approve(pr)
+        self.approve_with_owner_words(pr)
         self.g.commit("main")                                    # main moved on
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertIn("Base merged by ticket.py", self.last_output)
@@ -838,7 +845,7 @@ class SetupPRs(Sim):
 
     def test_a_minor_sync_needs_no_go_ahead_but_a_major_one_does(self):
         pr = self.open_setup()
-        self.approve(pr, sig=SIG_OC)
+        self.approve(pr)
         self.g.contract_versions.update({"main": "9.8", "setup/sync-9.9": "10.0"})
         with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
             self.cc("merge", str(pr))                            # MAJOR: the owner decides
@@ -853,7 +860,7 @@ class SetupPRs(Sim):
     def resume_sync(self, before: str, after: str, go_ahead=None):
         """A sync PR merged on GitHub; the bookkeeping stopped. Both branch tips now show the new version."""
         pr = self.open_setup()
-        self.approve(pr, sig=SIG_OC)
+        self.approve(pr)
         self.g.contract_versions.update({"main": before, "setup/sync-9.9": after})
         with mock.patch("ticketlib.merge.main_into_open_branches"):
             self.cc("merge", str(pr), "--owner-go-ahead", go_ahead or "ok")
@@ -875,7 +882,7 @@ class SetupPRs(Sim):
 
     def test_merging_a_setup_pr_merges_main_into_the_open_branches(self):
         pr = self.open_setup()
-        self.approve(pr, sig=SIG_OC)
+        self.approve(pr)
         with mock.patch("ticketlib.merge.main_into_open_branches") as called:
             self.cc("merge", str(pr), "--owner-go-ahead", "land it")
         called.assert_called_once()
@@ -883,14 +890,14 @@ class SetupPRs(Sim):
     def test_only_sync_branches_skip_the_go_ahead(self):
         self.g.commit("setup/profile")
         pr = self.g.open_pr("Profile fix", "Fix.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/profile", "main")
-        self.approve(pr, sig=SIG_OC)
+        self.approve(pr)
         self.g.contract_versions.update({"main": "9.8", "setup/profile": "9.9"})
         with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
             self.cc("merge", str(pr))
 
     def test_setup_pr_merges_into_main_only(self):
         pr = self.open_setup(base=SPEC_BRANCH)
-        self.approve(pr, sig=SIG_OC)
+        self.approve(pr)
         with self.assertRaisesRegex(ticket.ContractError, "merges into main only"):
             self.cc("merge", str(pr))
 
@@ -908,7 +915,7 @@ class AuditFindingsFixed(Sim):
         self.plan()
         pr = self.claim_and_pr(2)
         self.approve(pr)
-        self.cc("review", str(pr), "changes", "--file", self.file("- Late finding (rule 1)."))
+        self.rv("review", str(pr), "changes", "--file", self.file("- Late finding (rule 1)."))
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
             self.cc("merge", str(pr))
 
@@ -1018,8 +1025,8 @@ class AuditFindingsFixed(Sim):
             self.oc("note", "2", "--keyword", "Decided", "--file", self.file("I decided."))
         with self.assertRaisesRegex(ticket.ContractError, "batch/\\* branch only"):
             self.oc("merge", str(pr), "--batch")
-        self.cc("review", str(pr), "start")
-        self.cc("review", str(pr), "changes", "--file", self.file("- x (rule 1)."))
+        self.rv("review", str(pr), "start")
+        self.rv("review", str(pr), "changes", "--file", self.file("- x (rule 1)."))
         self.oc("claim", "2")
         with self.assertRaisesRegex(ticket.ContractError, "only the claimant hands off"):
             self.cc("handoff", "2", "--file", self.file(self.done(pr)))
@@ -1050,8 +1057,8 @@ class AuditFindingsFixed(Sim):
         self.plan()
         pr = self.claim_and_pr(2)
         for _ in range(2):
-            self.cc("review", str(pr), "start")
-            self.cc("review", str(pr), "changes", "--file", self.file("- y (rule 1)."))
+            self.rv("review", str(pr), "start")
+            self.rv("review", str(pr), "changes", "--file", self.file("- y (rule 1)."))
             if self.status(2) == ["ready-for-agent"]:
                 self.oc("claim", "2"); self.g.commit(self.branch_of(2))
                 self.oc("handoff", "2", "--file", self.file(self.done(pr)))
@@ -1196,7 +1203,8 @@ class AuditFindingsFixed(Sim):
         self.cc("claim", "2")
         pr = self.g.open_pr("t", pr_body(2, 1, SIG_CC), self.branch_of(2), "main")
         with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
-            self.cc("review", str(pr), "start")
+            self.cc("review", str(pr), "start", "--owner", "the owner said go")      # the opener, whatever the owner's words
+        self.rv("review", str(pr), "start")
 
 
 class ReviewFindingsFixed(Sim):
@@ -1247,7 +1255,7 @@ class ReviewFindingsFixed(Sim):
         self.plan()
         pr = self.claim_and_pr(2)
         self.g.commit(SPEC_BRANCH)                                # another ticket landed
-        self.cc("review", str(pr), "start")                       # merge brings the base in itself
+        self.rv("review", str(pr), "start")                       # merge brings the base in itself
 
     def test_merge_checks_base_ci_and_head(self):
         self.plan()
@@ -1298,9 +1306,9 @@ class ReviewFindingsFixed(Sim):
 
     def test_roles_not_harnesses(self):
         self.plan()
-        with self.assertRaisesRegex(ticket.ContractError, "role: orchestrator or implementer"):
+        with self.assertRaisesRegex(ticket.ContractError, "role: orchestrator, implementer or reviewer"):
             self.run_as("OpenCode · Muse", "claim", "2")             # an old-style signature has no role
-        same_model = "orchestrator · OpenCode · Muse Contributor 1.3"  # one model playing both roles
+        same_model = "reviewer · OpenCode · Muse Contributor 1.3"  # the implementer's own model, as the reviewer
         pr = self.claim_and_pr(2)
         self.run_as(same_model, "review", str(pr), "start")
         self.run_as(same_model, "review", str(pr), "approved", "--head", self.head_of(pr),
@@ -1310,7 +1318,7 @@ class ReviewFindingsFixed(Sim):
                          "review independence is by role, not by model")
         self.assertNotIn(" · ", ticket.parse_signature(approved["body"]),
                          "ticket.py writes the role alone, not the long form it was given")
-        self.run_as(same_model, "merge", str(pr))
+        self.run_as(same_model.replace("reviewer", "orchestrator"), "merge", str(pr))
         self.assertEqual(self.status(2), ["landed-on-integration"])
 
     def test_next_hands_each_role_its_turn(self):
@@ -1408,7 +1416,7 @@ class ParallelImplementers(Sim):
         pr = self.build(self.I2, 4)
         with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
             self.run_as(self.I1, "review", str(pr), "start")
-        self.run_as(SIG_CC, "review", str(pr), "start")                     # the orchestrator may
+        self.run_as(SIG_RV, "review", str(pr), "start")                     # the orchestrator may
 
     def test_tagged_pr_cannot_be_approved_by_the_same_role(self):
         self.two_ready()
@@ -1418,7 +1426,7 @@ class ParallelImplementers(Sim):
         approval = ticket.valid_approval(self.g.pr_view(pr), author_may_approve=False)
         self.assertIsNotNone(approval)
         self.assertIsNone(ticket.valid_approval(
-            dict(self.g.pr_view(pr), body=pr_body(2, 1, SIG_CC)), author_may_approve=False))
+            dict(self.g.pr_view(pr), body=pr_body(2, 1, SIG_RV)), author_may_approve=False))
 
     def test_bad_tags_are_refused(self):
         self.two_ready()
@@ -1449,6 +1457,69 @@ class ParallelImplementers(Sim):
         self.cc("merge", str(pr))
         self.assertIn("Build #3", self.next_for(SIG_OC, "implementer"))
         self.assert_clean()
+
+
+class VerdictRecorders(Sim):
+    """#89: only a reviewer#<n> records a verdict, from its relay when it runs on another harness.
+    #90: a ticket PR's opener is its claimant, not whoever signed the editable body."""
+    I2 = "implementer#2 · Claude Code · Sonnet 5.5"
+    FINDINGS = "Ran it.\nRevert check: new tests red on the base source."
+
+    def ticket_pr(self, body_sig=SIG_OC, head=None):
+        self.plan()
+        self.run_as(self.I2, "claim", "2")
+        branch = head or self.branch_of(2)
+        self.g.commit(branch, SPEC_BRANCH)
+        return self.g.open_pr(f"{branch}: change", pr_body(2, 1, body_sig), branch, SPEC_BRANCH)
+
+    def approved(self, who, pr):
+        return who("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(self.FINDINGS))
+
+    def test_the_orchestrator_cannot_record_a_verdict_but_a_reviewer_can(self):
+        pr = self.ticket_pr()
+        with self.assertRaisesRegex(ticket.ContractError, "reviewer#<n>"):
+            self.cc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
+        with self.assertRaisesRegex(ticket.ContractError, "reviewer#<n>"):
+            self.approved(self.cc, pr)
+        self.assertFalse(ticket.keyword_comments(self.g.items[pr]["comments"], "Approved"))
+        self.approved(self.rv, pr)
+        approval = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]
+        self.assertEqual(ticket.role_of(ticket.parse_signature(approval["body"])), "reviewer")
+
+    def test_a_reviewer_on_another_harness_must_come_from_its_relay(self):
+        pr = self.ticket_pr()
+        self.project = dict(PROJECT, roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "OpenCode"}})
+        for env in ({}, {"BATON_HARNESS": "Claude Code"}):
+            with mock.patch.dict(os.environ, env), self.assertRaisesRegex(ticket.ContractError, "relay.py review"):
+                self.rv("review", str(pr), "start")
+        with mock.patch.dict(os.environ, {"BATON_HARNESS": "OpenCode"}):
+            self.rv("review", str(pr), "start")
+            self.approved(self.rv, pr)
+        self.assertTrue(ticket.keyword_comments(self.g.items[pr]["comments"], "Approved"))
+
+    def test_a_reviewer_on_the_orchestrators_harness_needs_no_relay(self):
+        pr = self.ticket_pr()
+        self.project = dict(PROJECT, roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "claude code"}})
+        with mock.patch.dict(os.environ):
+            os.environ.pop("BATON_HARNESS", None)
+            self.rv("review", str(pr), "start")
+
+    def test_a_ticket_prs_opener_is_its_claimant_whatever_its_body_says(self):
+        pr = self.ticket_pr(body_sig=SIG_CC)                         # the body is signed — orchestrator
+        with self.assertRaisesRegex(ticket.ContractError, "opened by implementer; a different role reviews"):
+            self.run_as(self.I2, "review", str(pr), "start")
+        self.rv("review", str(pr), "start")
+        self.g.items[pr]["body"] = pr_body(2, 1, SIG_RV)             # re-signed as another role: the opener is the same
+        with self.assertRaisesRegex(ticket.ContractError, "opened by implementer; a different role reviews"):
+            self.run_as(self.I2, "review", str(pr), "start")
+        self.approved(self.rv, pr)
+
+    def test_a_pr_with_no_claim_to_read_is_judged_by_its_body(self):
+        pr = self.ticket_pr(head="fix/by-hand")                      # not a ticket/* head: the body's signature decides
+        with self.assertRaisesRegex(ticket.ContractError, "opened by implementer; a different role reviews"):
+            self.oc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
 
 
 class RulesHold(Sim):
@@ -2058,10 +2129,10 @@ class Duties(Sim):
         self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=2)))
         self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=0)))
 
-    def test_checkpoint_counts_only_orchestrator_verdicts_and_zero_turns_it_off(self):
+    def test_checkpoint_counts_only_orchestrator_and_reviewer_verdicts_and_zero_turns_it_off(self):
         self.plan()
         pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
-        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
+        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_RV))
         self.assertIn("Checkpoint due", self.next_with(dict(PROJECT, checkpoint_after_jobs=1)))
         other = self.g.open_pr("another", pr_body(None, 1, SIG_OC), "ticket/x", "main")
         self.g.raw_comment(other, ticket.format_comment(ticket.KW_APPROVED, "Head: bbbbbbb", SIG_OC))
@@ -2729,14 +2800,14 @@ class TestRunFindings(Sim):
         self.assertRegex(self.last_output.strip(), r"^Posted Cleanup note on #1: https://github\.com/\S+#issuecomment-\d+$")
         self.cc("set", "2", "ready-for-agent", "--note", "Answered", "--owner", "use the seam")
         pr = self.claim_and_pr(2)
-        self.cc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
         self.assertIn(f"Started review of PR #{pr}", self.last_output)
-        self.cc("review", str(pr), "changes", "--file", self.file("- Breaks ADR 0009 (spec line 4)."))
+        self.rv("review", str(pr), "changes", "--file", self.file("- Breaks ADR 0009 (spec line 4)."))
         self.assertIn(f"Requested changes on PR #{pr} (round 1)", self.last_output)
         self.oc("claim", "2")
         self.oc("handoff", "2", "--file", self.file(self.done(pr)))
-        self.cc("review", str(pr), "start")
-        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr), "start")
+        self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
         self.assertIn(f"Approved PR #{pr} at ", self.last_output)
 
     def test_merge_note_labels_the_probes_line_as_copied(self):
@@ -2823,18 +2894,18 @@ class MergeSafety(Sim):
         self.plan()
         pr = self.claim_and_pr(2)
         head = self.head_of(pr)
-        self.cc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
         for given in (None, head[:6]):
             args = ["review", str(pr), "approved", "--file", self.file("Ran it.\nRevert check: new tests red on the base source.")]
             if given:
                 args += ["--head", given]
             with self.subTest(given=given):
                 with self.assertRaisesRegex(ticket.ContractError, "needs --head"):
-                    self.cc(*args)
+                    self.rv(*args)
         with self.assertRaisesRegex(ticket.ContractError,
                                     f"PR #{pr} head moved to {head[:7]} since {'0' * 7}; review the new commit"):
-            self.cc("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
-        self.cc("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+            self.rv("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
         approved = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]
         self.assertIn(f"Head: {head}", approved["body"])
         self.assert_clean()
@@ -3625,7 +3696,6 @@ class DecisionDoorsAndReports(Sim):
         self.approve(pr)
         with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
             self.cc("merge", str(pr))
-        self.run_as(SIG_CC, "review", str(pr), "start")
         self.run_as(SIG_CC, "review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Ran it on my own inputs.\nRevert check: new tests red on the base source."),
                     "--owner", "the owner said ship the engine change")
@@ -3638,22 +3708,22 @@ class DecisionDoorsAndReports(Sim):
         # Pilots: a reviewer approved tests that passed without the fix, and a "reproduction" that mocked the fault.
         self.plan()
         pr = self.claim_and_pr(2)
-        self.cc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
         with self.assertRaisesRegex(ticket.ContractError, "Revert check:"):
-            self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Looks good."))
-        self.cc("review", str(pr), "approved", "--head", self.head_of(pr),
+            self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Looks good."))
+        self.rv("review", str(pr), "approved", "--head", self.head_of(pr),
                 "--file", self.file("- Revert check: `git checkout origin/spec/1 -- src/` then tests → 2 failed (red)."))
         self.assertTrue(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
 
     def test_an_approval_refuses_a_revert_check_that_proved_nothing(self):
         self.plan()
         pr = self.claim_and_pr(2)
-        self.cc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
         for line in ("Revert check: FAILED: verify passes with the change reverted",
                      "Revert check: n/a (verify fails on the head: exit 2)",
                      "Revert check: n/a (verify can't run with the change reverted: exit 127)"):
             with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
-                self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+                self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
         for line in ("- **Revert check:** FAILED: verify passes with the change reverted",
                      "Revert check: `FAILED: verify passes with the change reverted`",
                      "1. _Revert check:_ n/a (verify can’t run with the change reverted: exit 127)",
@@ -3664,19 +3734,19 @@ class DecisionDoorsAndReports(Sim):
                      "Revert check: python3 -m unittest → passes",
                      "Revert check: FAILED (verify exited 0)"):
             with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
-                self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+                self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
         self.assertFalse(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
         for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
                      "- **Revert check:** `ticket.py revert-check 12` → 3 failed; the untouched tests still green",
                      "Revert check: n/a (docs only; the other suites are still green)",
                      "Revert check: verify fails with the change reverted (exit 1)"):
-            self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+            self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
 
     def test_only_the_orchestrator_may_record_the_owners_words(self):
         self.plan()
         self.g.commit(SPEC_BRANCH)
         pr = self.g.open_pr("orchestrator PR", pr_body(2, 1, SIG_CC), SPEC_BRANCH, "main")
-        self.oc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator may record"):
             self.oc("review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Reviewed it.\nRevert check: n/a (no tests changed)."), "--owner", "the owner said ship")

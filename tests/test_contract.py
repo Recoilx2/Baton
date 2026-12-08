@@ -50,6 +50,7 @@ from setup_ns import modules, setup  # noqa: E402,F401  (the setup package as on
 LABELS = json.loads((TPL / "docs/agents/labels.json").read_text())
 SIG_CC = "orchestrator · Claude Code · Opus 5.5"
 SIG_OC = "implementer · OpenCode · Muse Contributor 1.3"
+SIG_RV = "reviewer#1 · Fake Reviewer · Model 1"
 
 SLICE = """Type: slice
 Part of: #10
@@ -361,7 +362,8 @@ class Comments(unittest.TestCase):
     def test_only_a_role_starts_a_signature(self):
         # An em-dash line in prose is not a signature; the last real one is.
         self.assertEqual(ticket.parse_signature("Report\n\n— implementer#2\n— note: done"), "implementer#2")
-        self.assertIsNone(ticket.parse_signature("— reviewer"))
+        self.assertIsNone(ticket.parse_signature("— reviewer is great"))
+        self.assertIsNone(ticket.parse_signature("— tester"))
         self.assertIsNone(ticket.parse_signature("— orchestrator is great"))
 
     def test_worktree_path(self):

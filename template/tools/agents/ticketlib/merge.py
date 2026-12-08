@@ -291,8 +291,8 @@ def cmd_merge(ctx, a):
                                 f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
-        author_may = orchestrator_may_post_own_verdict(head, pr_author_role(pr))
-        if not valid_approval(pr, author_may_approve=author_may):
+        author_may = orchestrator_may_post_own_verdict(head, pr_author_role(pr, issues))
+        if not valid_approval(pr, author_may_approve=author_may, issues=issues):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
                                 + ("" if author_may else ", from a different role than the author"))
@@ -345,7 +345,7 @@ def cmd_merge(ctx, a):
                 pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
                 pr["headRefOid"] = new                  # GitHub can lag a moment behind the push
                 if (not is_aggregate(head) and not a.batch
-                        and not valid_approval(pr, orchestrator_may_post_own_verdict(head, pr_author_role(pr)))):
+                        and not valid_approval(pr, orchestrator_may_post_own_verdict(head, pr_author_role(pr, issues)), issues)):
                     raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
                 base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
                                "verify green.")
