@@ -363,7 +363,7 @@ class NextWalksASpec(Planning):
         self.assertEqual(out, "")
         self.assertIn(f'Spec #1 is ready to ship (PR #{ship}): tell the owner "Chapters from units is ready.', err)
         self.assertIn("Ship it?", err)
-        self.assertIn(f"`ticket.py merge {ship} --owner-go-ahead", err)
+        self.assertIn(f"`job.py merge {ship} --owner-go-ahead", err)
         self.run_as(SIG_CC, "next", "--role", "owner")
         self.assertEqual(self.last_output.strip(),
                          f"spec #1 is ready: PR #{ship} waits on your go-ahead to ship: Chapters from units")

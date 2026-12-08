@@ -1648,7 +1648,7 @@ class NextLoops(Sim):
         job = self.next_for(SIG_CC, "orchestrator")
         self.assertEqual(job, 'End batch on spec #1: `ticket.py batch end --tickets 2,3 --spec 1 '
                               '--probes "<command> green N/N"`, then review the batch PR it opens (bt-code-review in a fresh '
-                              'sub-agent) and `ticket.py merge` it.')
+                              'sub-agent) and `job.py merge` it.')
         self.oc("claim", "2")                           # #2 is claimed and #3 blocked: the implementer has no job
         self.assertEqual(self.next_for("implementer#2 · Claude Code · Sonnet 5.5", "implementer"), "")
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
