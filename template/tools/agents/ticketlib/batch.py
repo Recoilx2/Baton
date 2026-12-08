@@ -176,6 +176,10 @@ def cmd_batch(ctx, a):
                    "nothing needs you until it is ready to ship")
         cap = ctx.project.get("max_parallel_implementers", 3)
         print(target)
+        pieces = "; ".join(f"{' '.join(i['title'].split())[:60]} (#{i['number']})" for i in issues)
+        print(f"Tell the owner: spec '{spec.get('title', '')}' splits into {len(nums)} "
+              f"{'piece' if len(nums) == 1 else 'pieces'} by what they do: {pieces}. Building starts now; "
+              "nothing needs them until it is ready.", file=sys.stderr)
         print(f"Run at most {cap} implementers at once (max_parallel_implementers).", file=sys.stderr)
         return 0
     if not integ:

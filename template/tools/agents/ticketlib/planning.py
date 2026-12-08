@@ -215,7 +215,7 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
     if is_standing(ctx, n) or keyword_comments(comments, KW_SHIPPED):
         return {**done, "stage": "shipped" if keyword_comments(comments, KW_SHIPPED) else "standing"}
     if not spec_approval(comments):
-        return {**done, "stage": "approval", "owner": f"spec #{n} (approval)"}
+        return {**done, "stage": "approval", "owner": f"spec #{n} {title[:60]} (approval)"}
     kids = spec_children(spec, issues)
     if not kids:
         return {**done, "stage": "breakdown", "job":
@@ -229,7 +229,7 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
         state, used, last = breakdown_state(comments)
         listing = ", ".join(f"#{x}" for x in nums)
         if state == "stuck":
-            return {**done, "stage": "stuck", "owner": f"spec #{n} (breakdown)"}
+            return {**done, "stage": "stuck", "owner": f"spec #{n} {title[:60]} (breakdown)"}
         if state == "changes":
             return {**done, "stage": "revise", "job":
                     f"Revise the breakdown of spec #{n}: the reviewer asked for changes (round {used} of {BREAKDOWN_ROUNDS}; "
@@ -241,8 +241,7 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
                     f"reviewer brief in bt-to-tickets, then `ticket.py breakdown {n} approve|changes --file <verdict>`."}
         return {**done, "stage": "batch", "job":
                 f"Start the batch on spec #{n} ({title}): `ticket.py batch start --tickets {','.join(map(str, nums))} --spec {n}`. "
-                "It makes the integration branch, makes the tickets ready and notifies the owner; then tell them the split "
-                "in one message (bt-plan), not a question."}
+                "It makes the integration branch, makes the tickets ready and notifies the owner, then prints what to tell them."}
     if any(active_batch(i["comments"], ctx.orch) for i in kids):
         return {**done, "stage": "building"}
     if any(status_of(i["labels"], ctx.labels) != ["landed-on-integration"] for i in kids):
@@ -264,7 +263,7 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
         return {**done, "stage": "cleanup", "job":
                 f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "
                 f"`ticket.py note {n} --keyword Cleanup --file <the tickets filed, or 'none found'>`; merge refuses without it."}
-    return {**done, "stage": "ready", "owner": f"spec #{n} (ship PR #{ship['number']})",
+    return {**done, "stage": "ready", "owner": f"spec #{n} {title[:60]} (ship PR #{ship['number']})",
             "ship": {"spec": n, "pr": ship["number"], "title": title}}
 
 
