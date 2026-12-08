@@ -469,6 +469,9 @@ def inflight_line(ctx) -> tuple[str, bool]:
             + "; ".join(items) + ".", True)
 
 
+WAIT_MESSAGE = "Still working; nothing needs you yet."
+
+
 def idle_note(info: dict) -> str:
     """The sentence after "Nothing for the orchestrator": keep going, or stop."""
     ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
@@ -478,8 +481,9 @@ def idle_note(info: dict) -> str:
            if info.get("unreported") else "")
     if info["flight"]:
         return (f"{ship} Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
-                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can."
-                + (f" Only the owner can unblock what is left: {', '.join(info['owner'])}."
+                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can. "
+                f'If you must end your turn to wait, your whole message to the owner is exactly "{WAIT_MESSAGE}"'
+                + (f" The owner is also holding up {', '.join(info['owner'])}: keep that for the Report, don't ask now."
                    if info["owner"] else ""))
     if info["owner"]:
         return f"{ship} Only the owner can unblock what is left: {', '.join(info['owner'])}.{due} Report and stop."

@@ -2,6 +2,19 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.4: the orchestrator's waiting message (2026-12-08, contract 8.4).** MINOR.
+  In a pilot run the orchestrator ended its turn while sub-agents worked, each
+  time with a status line full of ticket numbers, and asked the owner a question
+  mid-work instead of saving it for the Report. Ending the turn is how most
+  harnesses wait for a background sub-agent, so it can't be stopped; what it
+  says can be told.
+  - *`ticket.py next` says what to say.* With work in flight it now says that, if
+    the orchestrator must end its turn to wait, its whole message is "Still
+    working; nothing needs you yet." When the owner also has items waiting, it
+    says to keep them for the Report, not ask now.
+  - *`bt-work` loses its duplicate line* about not ending the turn; `next` prints
+    it when it matters.
+
 - **Baton 8.3: reviewers record their own verdicts (2026-12-08, contract 8.3).**
   MINOR (the owner's call). From the Iron-Fellowship retro of spec #246.
   - *A reviewer records its own verdict (#89).* `ticket.py review` takes

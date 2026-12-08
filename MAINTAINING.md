@@ -9,9 +9,9 @@ Word counts (`wc -w`) of the current files:
 | Layer | Loaded when | Words |
 |---|---|---|
 | `AGENTS.md` + `CLAUDE.md`, plus the session-start lines `ticket.py next` prints once | Always | 347 |
-| `bt-work` (the orchestrator skill) | Starting any work | 700 |
+| `bt-work` (the orchestrator skill) | Starting any work | 737 |
 | One `bt-` skill (its whole folder) | When that step uses it | 40 (bt-architecture) to 2,205 (bt-writing-for-agents, a maintainer's guide) |
-| `DESIGN.md`, `CHANGELOG.md` | Never | 3,150 and 16,127 |
+| `DESIGN.md`, `CHANGELOG.md` | Never | 3,150 and 16,851 |
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't read them; the code refuses the wrong move and says what to do instead. Skills stay lean and self-contained: each is sized like Matt's (his `grilling` is 333 words), and the structural lint in the tests holds each to its target plus 15%.
 
