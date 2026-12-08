@@ -49,4 +49,4 @@ Then file one issue per ticket, blockers first: `ticket.py new --title ... --fil
 
 It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Fix what it found (edit the filed tickets) and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
 
-Leave the batch start to `next`, then tell the owner how you split it (`bt-plan`).
+Leave the batch start to `next`; it prints what to tell the owner.

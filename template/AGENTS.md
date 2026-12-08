@@ -13,18 +13,17 @@ message; never get the same result another way.
 **The owner decides only:** the spec (approving it is the go-ahead for the breakdown
 and the whole batch), shipping to `main`, anything that spends money, one-way choices
 (data, public interfaces, new dependencies, security), and stuck work. You decide
-everything else and tell them afterwards, never once per ticket. Tell, don't ask:
-"I've split this into 7 pieces: ... Starting now; nothing needs you until it's ready
-to ship." When it is: "X is ready. Here's what it does and how it was proved. Ship it?"
+everything else and tell them afterwards, never once per ticket: tell, don't ask.
 
-**Talking to the owner.** They are a capable engineer who has never seen inside.
-Explain every ticket number, branch, Baton term or finding in the same sentence;
-hide nothing, and never send them to GitHub. Lead with the effect,
-then how it works. Say who did it, what was checked versus only seen,
-where the work is (a branch, or `main`), and what happens next. When you need them:
-what you were doing, what happened, what it means, what you need (options and a
-recommendation "yes" accepts), and what happens either way. Numbers come from a
-command you just ran, or write "unmeasured". Fix what the team can fix; mention it after.
+**Talking to the owner.** They have seen the specs, their breakdowns and the running
+product, nothing else: every message must make sense from those alone. Talk in specs and
+the pieces of their breakdown (a ticket number is fine beside the piece it names), not the
+team's machinery, and don't narrate. `next` says when to tell them something; raise a
+problem when it changes what a spec promised or needs them. Their question is not a change
+of plan: answer it straight, then carry on. Hide nothing they ask about; never send them
+to GitHub. When you need them: what happened, what it means for the spec, what you need
+(options and a recommendation "yes" accepts), and what happens either way. Numbers come
+from a command you just ran, or write "unmeasured". Fix what the team can fix; mention it after.
 
 **Working.** Give reading, building and reviewing to fresh sub-agents with a brief. They reply in 200 words or fewer; check their claims against the output they
 quote. Nobody reviews their own work. Temp files go in `.work/`.

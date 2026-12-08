@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from harness import build_command, chosen_extras, harness_commands, roles_config, smoke_lines
-from .base import find_project_root
+from .base import common_dir, find_project_root
 from .configs import mcp_servers_in
 from .extras import EXTRAS, REMOVED_EXTRAS, removed_extra_note
 from .guard import GUARD_DIR
@@ -165,6 +165,12 @@ def cmd_smoke(a) -> int:
                PATH=os.pathsep.join([str(root / GUARD_DIR)] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]))
     log = workdir / "run.log"
     results: dict[str, tuple[str, str]] = {}
+    # Only the plugin's hook runs claude_pretooluse.py in OpenCode (the PATH shim writes its own marker), so
+    # that script's marker, cleared first and put back if the run doesn't make it, proves the plugin fired.
+    marker = common_dir(root) / "baton-guard-seen-hook"
+    had_marker = marker.exists()
+    if opencode:
+        marker.unlink(missing_ok=True)
     try:
         r = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=a.timeout)
         code, out = r.returncode, (r.stdout or "") + (r.stderr or "")
@@ -201,6 +207,14 @@ def cmd_smoke(a) -> int:
             "a tool outside the allow list ran (webfetch reached a local server)" if hits else
             ("not judged: the harness did nothing" if not probe else "webfetch was refused or is not in the tool list"))
         results["agent loaded"] = agent_loaded(streams, role_name or "implementer")
+        fired = marker.exists()
+        if had_marker and not fired:
+            marker.touch()
+        results["plugin ran the guard"] = (
+            ("ok" if fired else "fail"),
+            "the plugin's hook ran the guard script before a shell call" if fired else
+            ("not judged: the harness did nothing" if not probe else
+             "no shell call went through the plugin's hook (is .opencode/plugins/baton.js there? `setup sync` installs it)"))
     if a.exit_probe:
         # Same environment as the main run (guard first, signature set), and bounded: a harness that
         # ignores the unknown flag would otherwise start a second full session.

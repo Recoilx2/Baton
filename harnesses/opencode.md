@@ -106,6 +106,16 @@ A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project direc
 - Exit codes aren't documented: smoke measured 0 for a clean run (even with a refused shell call) and 1 for an invalid flag [v: smoke v2.3.2].
 - `--print-logs` sends logs to stderr; `opencode debug paths` says where data, config and logs are [v: `--help`]. Baton relies on the launcher's own capture (`.work/smoke/<harness>/run.log`, `.work/relay/<id>/<seq>.log`).
 
+## Plugin: guard hook and session-start check
+
+`.opencode/plugins/baton.js` (template file, delivered by `setup install` and `sync`) gives OpenCode the two hooks `.claude/settings.json` gives Claude Code. It calls Baton's own Python, and does nothing where `tools/agents/` is missing.
+- Project plugins load from `.opencode/plugins/*.js|ts`, found from a subfolder too; a bare `import { Plugin } from "@opencode/plugin"` needs no install; the export is `export default Plugin.define({ id, async setup(ctx) {} })`. v1 plain-function plugins don't run in v2 [v: probe runs v2.4.5, 2026-12-08; v1 shape from opencode.ai/v2/build/plugins/migrate-v1, not run].
+- Guard: `ctx.tool.hook("execute.before", cb)`; the bash tool is `shell`, input `{command}`. Throwing blocks the call before it runs and the model receives the message; the plugin hands `claude_pretooluse.py` Claude-shaped JSON and throws its stderr on exit 2 [v: BLOCKME probe and `gh pr merge 1` refused through the real script, v2.4.5].
+- Session start: there is no such hook. `ctx.session.hook("context", cb)` runs before every model request and `event.system` is rebuilt each time, so the plugin appends `{ type: "text", text }` every time (a bare string is ignored) and runs `setup check --quick --harness OpenCode` once per `event.sessionID` [v: codeword probe, v2.4.5]. Sub-agent sessions get it too.
+- Project directory: `ctx.location.project.directory` is the git root; `ctx.location.directory` is the launch folder and `process.cwd()` is not the project [v: probe from a subfolder, v2.4.5]. `node:child_process` `spawnSync("python3", ...)` returns status, stdout and stderr [v: probe].
+- It loads and fires in `opencode run --standalone`, in `opencode run` through the background service, and in sub-agent sessions (a `general` sub-agent's `BLOCKME` was refused) [v: probe runs, v2.4.5]. Only the `shell` tool is seen: `opencode_worktree_remove` and MCP tools are not (see the known limitation above) [?].
+- `check` warns when a project that uses OpenCode lacks the file. `smoke` line `plugin ran the guard`: the hook script writes `baton-guard-seen-hook` in the git common dir, the PATH shim writes `baton-guard-seen-path`, so that marker, cleared before the run, shows the plugin fired [v: smoke run v2.4.5, 2026-12-08; with the plugin file removed the line failed].
+
 ## Project-scope config
 
 - Config: `opencode.json(c)` in the project or `.opencode/`; global `~/.config/opencode/`; managed `/etc/opencode` outranks both. Rules: `AGENTS.md` [?]; skills in `.agents/skills/`. `opencode debug config` lists every source a run loads: check it before assuming a global plugin or rules file conflicts with Baton, and don't remove one without the owner's OK. A global config can hold API keys in plain text: never print it.
