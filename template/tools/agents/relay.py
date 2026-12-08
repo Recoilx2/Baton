@@ -24,7 +24,7 @@ batch branch, since the session started.
 
 `review` is for a reviewer on another harness than the orchestrator's (roles.reviewer): the same
 command, guard, environment and log as an implementer session, one fresh run per review; its findings
-go where the brief says, and the orchestrator reads them. Exit 0 when the run exits 0, 3 otherwise.
+go where the brief says, and it records its own verdict with `ticket.py review`. Exit 0 when the run exits 0, 3 otherwise.
 
 Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refused
 (bad config, or this identity is already running: a pid lock); 3 halted for the
@@ -227,14 +227,18 @@ def detach_argv(ctx, a, sig: str, harness: str, max_jobs: int | None) -> list[st
     return argv
 
 
-def child_env(root: Path, sig: str, base: dict | None = None) -> dict:
-    """AGENT_SIGNATURE, and the gh guard first on PATH: the hook-free guard, enforced here.
+def child_env(root: Path, sig: str, base: dict | None = None, harness: str | None = None) -> dict:
+    """AGENT_SIGNATURE, the gh guard first on PATH (the hook-free guard, enforced here), and for a review run
+    BATON_HARNESS: how `ticket.py review` knows the verdict came from a relay-launched reviewer.
     BATON_GH_LOG is deliberately kept so a pilot's sessions write to the same gh call log."""
     env = dict(base if base is not None else os.environ)
     guard = str(root / "tools" / "agents" / "guard")
     rest = [d for d in env.get("PATH", "").split(os.pathsep) if d and d != guard]
     env["PATH"] = os.pathsep.join([guard] + rest)
     env["AGENT_SIGNATURE"] = sig
+    env.pop("BATON_HARNESS", None)
+    if harness:
+        env["BATON_HARNESS"] = harness
     env["PWD"] = str(root)          # OpenCode's shell tool starts in $PWD, not the process's working dir
     env.pop("BATON_SMOKE_MARK", None)                       # only the smoke test sets it
     return env
@@ -385,9 +389,9 @@ class Relay:
         return None, None
 
     # one session --------------------------------------------------------
-    def run_child(self, argv: list[str], log: Path) -> int:
+    def run_child(self, argv: list[str], log: Path, harness: str | None = None) -> int:
         with open(log, "ab") as out:
-            self.child = subprocess.Popen(argv, cwd=self.ctx.root, env=child_env(self.ctx.root, self.sig),
+            self.child = subprocess.Popen(argv, cwd=self.ctx.root, env=child_env(self.ctx.root, self.sig, harness=harness),
                                           stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                           start_new_session=True)
         deadline = time.time() + self.limit
@@ -593,11 +597,12 @@ def cmd_review(ctx, a) -> int:
         seq = files.next_seq()
         prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
         prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review with the bt-code-review "
-                               "skill. Post nothing to GitHub and change no files except your findings file. " + SHELL_RULE + "\n\n"
+                               "skill. Record your verdict yourself: `ticket.py review <pr> start`, then `approved --head <sha> --file <findings>` "
+                               "or `changes --file <findings>`; change no files except your findings file. " + SHELL_RULE + "\n\n"
                                + brief.read_text())
         argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
         rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
-        rc = rl.run_child(argv, log)
+        rc = rl.run_child(argv, log, harness)
     finally:
         files.unlock()
     say(f"review run {seq} on {harness}: exit {rc}; log {files.rel(log)}")

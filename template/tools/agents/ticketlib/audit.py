@@ -133,7 +133,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
             out.append(("pr-closes-spec", f"PR #{n} says 'Closes' a spec (#{r})"))
     if merged:
         # Judge the merge by the rule that applied when it happened (cmd_merge).
-        author = pr_author_role(pr)
+        author = pr_author_role(pr, [issues_by_number[r] for r in closing_refs(pr.get("body", "")) if r in issues_by_number])
         author_may = orchestrator_may_post_own_verdict(head, author)
         approvals = [c for c in keyword_comments(pr.get("comments"), KW_APPROVED)
                      if c["createdAt"] <= pr["mergedAt"]]
