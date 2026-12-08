@@ -15,8 +15,8 @@ from .base import (
     find_project_root, main_checkout, run, sha, vstr,
 )
 from .configs import (
-    check_opencode_gh_reads, check_opencode_job_run, check_opencode_permissions, check_opencode_shell_bypass,
-    opencode_recorded,
+    check_opencode_gh_reads, check_opencode_job_run, check_opencode_permissions, check_opencode_plugin,
+    check_opencode_shell_bypass, opencode_folder_in_use, opencode_recorded,
 )
 from .extras import check_extras
 from .gitignore import ENV_OK, ensure_folders
@@ -200,7 +200,8 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     check_tracked(root, rep, man, a.fix)
 
     oc = [p for p in (root / "opencode.json", root / ".opencode", Path.home() / ".config/opencode",
-                      root.parent / ".config/opencode", root.parent / ".opencode") if p.exists()]
+                      root.parent / ".config/opencode", root.parent / ".opencode") if p.exists()
+          and (p != root / ".opencode" or opencode_folder_in_use(root))]
     recorded = opencode_recorded(root)
     if recorded:
         rep.ok("OpenCode recorded in docs/agents/project.md (Harness locations)")
@@ -215,6 +216,7 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     check_opencode_gh_reads(root, rep)
     check_opencode_job_run(root, rep)
     check_opencode_permissions(root, rep)
+    check_opencode_plugin(root, rep)
 
     if not a.quick:
         check_harness_commands(root, rep)

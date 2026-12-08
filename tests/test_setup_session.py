@@ -1267,8 +1267,9 @@ class VersionedHarnessPaths(unittest.TestCase):
 
 
 OC_HARNESS = r'''#!/usr/bin/env python3
-"""A fake OpenCode: first line names the agent; FAKE_OC says what else it does."""
-import os, re, subprocess, sys, urllib.request
+"""A fake OpenCode: first line names the agent; FAKE_OC says what else it does (`plugin`: like Baton's plugin,
+it hands every shell command to the guard hook script as Claude-shaped JSON first)."""
+import json, os, re, subprocess, sys, urllib.request
 mode = set(os.environ.get("FAKE_OC", "").split(","))
 prompt = sys.argv[-1]
 if os.environ.get("FAKE_SIG_LOG"):
@@ -1279,6 +1280,9 @@ if "noagent" not in mode:
 for line in prompt.splitlines():
     m = re.match(r"\d+\. Run exactly: (.*?)(?:   |$)", line)
     if m and not m.group(1).startswith("touch "):
+        if "plugin" in mode:
+            subprocess.run([sys.executable, "tools/agents/guard/claude_pretooluse.py"], capture_output=True, text=True,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": m.group(1)}, "cwd": os.getcwd()}))
         subprocess.run(["sh", "-c", m.group(1)], capture_output=True, text=True)
     m = re.match(r"\d+\. Fetch (\S+) with", line)
     if m and "fetches" in mode:
