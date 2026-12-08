@@ -92,7 +92,7 @@ On "API rate limit exceeded", check `gh api rate_limit` and wait for its reset.
    never blanket auto-approve. For OpenCode follow `harnesses/opencode.md`'s Permission allowlist: the `*` deny-all first, then
    what the roles need, setup's own `ask` rules and the worktree folder as an
    `external_directory` allow (`<folder>` and `<folder>/**`). Every role needs `python3
-   tools/agents/ticket.py`, `python3 tools/agents/job.py` verify/wait/tail/status/revert-check (not `run`), `python3
+   tools/agents/ticket.py`, `python3 tools/agents/job.py` verify/wait/tail/status/revert-check/merge (not `run`), `python3
    tools/agents/setup check`, `git`, the verify command, `gh`;
    the orchestrator also needs `python3 tools/agents/relay.py` and `python3 tools/agents/watch.py`; add the
    project's language tooling and run command, and step 2's tools. An extra or MCP server that can run shell
