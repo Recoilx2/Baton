@@ -83,7 +83,7 @@ class Ctx:
         """The identity to write: old long signatures are stripped to the role, not re-signed verbatim."""
         sig = identity_of(self.sig) or ""
         if not IDENTITY.match(sig):
-            raise ContractError('Signature needed: --as "<role>" (role: orchestrator or implementer, '
+            raise ContractError('Signature needed: --as "<role>" (role: orchestrator, implementer or reviewer, '
                                 'optionally tagged: implementer#2) or AGENT_SIGNATURE; '
                                 'e.g. --as implementer#2, written as — implementer#2')
         return sig
