@@ -301,13 +301,13 @@ class Comments(unittest.TestCase):
     def test_the_earlier_claim_holds_without_a_retraction(self):
         first = "implementer#1 · OpenCode · Muse Contributor 1.3"
         second = "implementer#2 · OpenCode · Muse Contributor 1.3"
-        cs = [comment("Claimed\n\nBranch: ticket/2-first", first, "2026-11-13T10:00:00Z"),
-              comment("Claimed\n\nBranch: ticket/2-second", second, "2026-11-13T10:01:00Z")]
+        cs = [comment("Claimed\n\nBranch: ticket/2-first\nClaim-Id: aaaa1111", first, "2026-11-13T10:00:00Z"),
+              comment("Claimed\n\nBranch: ticket/2-second\nClaim-Id: bbbb2222", second, "2026-11-13T10:01:00Z")]
         holder = ticket.active_claim(cs)
         self.assertEqual(ticket.identity_of(ticket.parse_signature(holder["body"])), "implementer#1")
         self.assertEqual(ticket.claim_window(cs), cs)
-        self.assertEqual(ticket.claim_race_loser(cs, "implementer#2")[1], cs[0])
-        self.assertIsNone(ticket.claim_race_loser(cs, "implementer#1"),
+        self.assertEqual(ticket.claim_race_loser(cs, "implementer#2", "bbbb2222")[1], cs[0])
+        self.assertIsNone(ticket.claim_race_loser(cs, "implementer#1", "aaaa1111"),
                           "the first claimant won; a later claim never makes it the loser")
         self.assertEqual(ticket.claimed_branch(cs), "ticket/2-first")
         cs.append(comment("Claim released", first, "2026-11-13T11:00:00Z"))
@@ -325,12 +325,43 @@ class Comments(unittest.TestCase):
         self.assertIsNone(ticket.active_claim([claimed, retracted]),
                           "a retracted claim must leave the ticket claimable")
 
+    def test_two_claims_signed_the_same_are_told_apart_by_claim_id(self):
+        sig = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        cs = [comment("Claimed\n\nBranch: ticket/2-x\nClaim-Id: aaaa1111", sig, "2026-11-13T10:00:00Z"),
+              comment("Claimed\n\nBranch: ticket/2-x\nClaim-Id: bbbb2222", sig, "2026-11-13T10:00:00Z")]
+        self.assertEqual(ticket.claim_race_loser(cs, "implementer#1", "bbbb2222")[1], cs[0])
+        self.assertIsNone(ticket.claim_race_loser(cs, "implementer#1", "aaaa1111"))
+
+    def test_an_own_claim_already_on_the_issue_before_posting_is_not_a_rival(self):
+        sig = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        stale = comment("Claimed\n\nClaim-Id: aaaa1111", sig, "2026-11-13T10:00:00Z")
+        mine = comment("Claimed\n\nClaim-Id: bbbb2222", sig, "2026-11-13T11:00:00Z")
+        self.assertIsNone(ticket.claim_race_loser([stale, mine], "implementer#1", "bbbb2222", [stale]))
+        self.assertEqual(ticket.claim_race_loser([stale, mine], "implementer#1", "bbbb2222", [])[1], stale)
+
+    def test_a_same_second_retraction_by_the_same_identity_keeps_the_winners_claim(self):
+        sig = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        at = "2026-11-13T10:00:00Z"
+        winner = comment("Claimed\n\nClaim-Id: aaaa1111", sig, at)
+        loser = comment("Claimed\n\nClaim-Id: bbbb2222", sig, at)
+        retracted = comment("Claim retracted\n\nClaim: bbbb2222\nClaimed first by implementer#1", sig, at)
+        cs = [winner, loser, retracted]
+        self.assertEqual(ticket.live_claims(cs), [winner])
+        self.assertEqual(ticket.active_claim(cs), winner)
+
+    def test_an_old_style_retraction_still_retracts_a_claim_with_no_claim_id(self):
+        sig = "implementer#1 · OpenCode · Muse Contributor 1.3"
+        at = "2026-11-13T10:00:00Z"
+        claimed = comment("Claimed\n\nBranch: ticket/2-x", sig, at)
+        retracted = comment(f"Claim retracted\n\nClaim: {at}\nClaimed first by another", sig, "2026-11-13T10:02:00Z")
+        self.assertEqual(ticket.live_claims([claimed, retracted]), [])
+
     def test_a_later_status_comment_ends_the_claim_window(self):
         sig = "orchestrator · Claude Code · Opus 5.5"
         cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),
               comment("Status\n\nBack to ready.", sig, "2026-11-13T10:05:00Z")]
         self.assertIsNone(ticket.active_claim(cs))
-        self.assertIsNone(ticket.claim_race_loser(cs, "implementer"))
+        self.assertIsNone(ticket.claim_race_loser(cs, "implementer", "cccc3333"))
 
     def test_a_claimants_own_needs_info_status_keeps_its_claim(self):
         cs = [comment("Claimed", SIG_OC, "2026-11-13T10:00:00Z"),

@@ -2713,6 +2713,40 @@ class RealRunFindings(Sim):
         self.assertNotIn("Resume", self.next_for(self.I2, "implementer"))
         self.assert_clean()
 
+    def test_P2_double_claim_by_the_same_identity_still_has_one_winner(self):
+        self.plan()
+        stale = self.g.issue_view(2)                         # what the second harness read before the first claimed
+        self.run_as(self.I1, "claim", "2")
+        real, seen = ticket.Ctx.issue, []
+        def stale_first(ctx, n):
+            if not seen:
+                seen.append(n)
+                return stale
+            return real(ctx, n)
+        ticket.Ctx.issue = stale_first
+        try:
+            with self.assertRaisesRegex(ticket.ContractError, "was claimed first by implementer#1"):
+                self.run_as(self.I1, "claim", "2")           # a second harness signing the same identity
+        finally:
+            ticket.Ctx.issue = real
+        comments = self.g.items[2]["comments"]
+        claims = ticket.keyword_comments(comments, ticket.KW_CLAIMED)
+        self.assertEqual(len(claims), 2)
+        self.assertEqual(ticket.live_claims(comments), claims[:1], "the loser's claim is retracted, the winner's stands")
+        self.assertEqual(ticket.active_claim(comments), claims[0])
+
+    def test_a_stale_claim_of_my_own_does_not_make_me_lose_to_myself(self):
+        self.plan()
+        self.run_as(self.I1, "claim", "2")
+        self.g.tick()
+        self.g.items[2]["labels"] -= {"in-progress"}
+        self.g.items[2]["labels"] |= {"ready-for-agent"}  # relabelled on GitHub, no Status comment
+        self.g.items[2]["comments"][:] = [c for c in self.g.items[2]["comments"]
+                                          if not c["body"].startswith("Status")]
+        self.run_as(self.I1, "claim", "2")
+        comments = self.g.items[2]["comments"]
+        self.assertEqual(ticket.keyword_comments(comments, ticket.KW_RETRACTED), [])
+
     def test_two_unretracted_claims_let_the_first_claimant_hand_off(self):
         self.plan()
         self.run_as(self.I1, "claim", "2")
