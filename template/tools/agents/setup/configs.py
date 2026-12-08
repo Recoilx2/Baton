@@ -79,7 +79,7 @@ def check_opencode_job_run(root: Path, rep: Report):
     if rules is not None and opencode_effect(rules, JOB_RUN_SAMPLE, "") == "allow":
         rep.warn(f"{PERMS} allow `job.py run`, which runs any command and so bypasses the allowlist: replace the "
                  "`python3 tools/agents/job.py *` rule with one rule each for `job.py verify *`, `wait *`, `tail *`, "
-                 f"`status *` and `revert-check *`, {PR_NOTE}")
+                 f"`status *`, `revert-check *` and `merge *`, {PR_NOTE}")
 
 
 def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):

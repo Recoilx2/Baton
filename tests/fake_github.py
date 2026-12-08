@@ -115,7 +115,7 @@ class FakeGitHub:
     def pr_view(self, n: int) -> dict:
         p = self.items[n]
         return {"number": n, "title": p["title"], "body": p["body"], "state": p["state"],
-                "headRefName": p["headRefName"], "headRefOid": self.heads.get(p["headRefName"]),
+                "headRefName": p["headRefName"], "headRefOid": p.get("mergedHead") or self.heads.get(p["headRefName"]),
                 "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
                 "files": [{"path": f, "additions": 0, "deletions": 0, "changeType": "MODIFIED"}
                           for f in p.get("files") or []],
@@ -260,6 +260,10 @@ class FakeGitHubRunner(ticket.Runner):
                     g.scratch[args[-2]] = {"branch": b, "head": head, "set": set(g.branches.get(b, {b})), "new": None}
                 return ""
             if args[1] == "-C" and args[3:5] == ["merge", "--abort"]:
+                return ""
+            if args[1] == "-C" and args[3:5] == ["merge", "--no-edit"]:     # main into a branch, no PR: same as ok()
+                if not self.ok(args):
+                    raise ticket.ContractError("CONFLICT (content): Automatic merge failed")
                 return ""
             if args[1] == "-C" and args[3] == "merge-base":
                 return "mergebase0"
@@ -433,7 +437,7 @@ class FakeGitHubRunner(ticket.Runner):
             g.branches[p["baseRefName"]] |= g.branches[p["headRefName"]] | {sha}
             g.heads[p["baseRefName"]] = sha
             g.commit_time[sha] = g.iso()
-            p.update(state="MERGED", mergeCommit={"oid": sha}, mergedAt=g.iso())
+            p.update(state="MERGED", mergeCommit={"oid": sha}, mergedAt=g.iso(), mergedHead=g.heads[p["headRefName"]])   # GitHub freezes a merged PR's head
             # GitHub closes "Closes #n" issues only on merges into the default branch.
             if p["baseRefName"] == "main" and g.auto_close:
                 for r in ticket.closing_refs(p["body"]):

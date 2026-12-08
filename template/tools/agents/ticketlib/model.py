@@ -429,14 +429,20 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
         return [] if sig and IDENTITY.match(identity_of(sig.group("sig"))) else \
             ["A setup PR body must end with a signature line: — orchestrator"]
     problems = []
+    own = {int(n) for n in re.findall(r"^\s*Closes\s+#(\d+)", text, re.M | re.I)}
+    stray = closing_keywords(text)
     if is_aggregate(head):
         if not re.search(r"^\s*Part of\s+#\d+", text, re.M | re.I):
             problems.append("An integration or batch PR needs 'Part of #<spec>'")
-        if (base or main) == main and re.search(r"^\s*(Closes|Fixes|Resolves)\s+#\d+", text, re.M | re.I):
-            problems.append("A spec or batch PR carries `Part of #<spec>` only; its tickets are already "
-                            "landed, so `Closes` makes merge refuse")
-    elif not re.search(r"^\s*Closes\s+#\d+", text, re.M | re.I):
-        problems.append("PR body needs 'Closes #<n>' (and 'Part of #<parent>')")
+        if (base or main) != main:
+            stray = []
+    else:
+        if not own:
+            problems.append("PR body needs 'Closes #<n>' (and 'Part of #<parent>')")
+        stray = [(n, k) for n, k in stray if n not in own]
+    for n, k in stray:
+        problems.append(f"'{k} #{n}' would make GitHub close #{n}; only a ticket PR's own 'Closes #<n>' may, so "
+                        "reword it (a spec or batch PR into main carries `Part of #<spec>` only)")
     probes = re.search(r"^\s*Probes:\s*(.+)$", text, re.M | re.I)
     if not probes or INLINE_PLACEHOLDER.search(probes.group(1)) or \
             not re.search(r"\b(green|red)\b", probes.group(1), re.I):
@@ -698,8 +704,17 @@ def worktree_path(repo_top: Path, branch: str) -> Path:
     return ws / ".worktrees" / repo / branch.replace("/", "-")
 
 
+CLOSING = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"
+                     r"(?:[\w.-]+/[\w.-]+#|https://github\.com/[\w.-]+/[\w.-]+/issues/|#)(\d+)", re.I)
+
+
+def closing_keywords(pr_body: str) -> list[tuple[int, str]]:
+    """Every (issue, keyword) pair GitHub would close on merge, in order."""
+    return [(int(m.group(2)), m.group(1)) for m in CLOSING.finditer(strip_comments(pr_body or ""))]
+
+
 def closing_refs(pr_body: str) -> list[int]:
-    return [int(n) for n in re.findall(r"^\s*Closes\s+#(\d+)", pr_body or "", re.M | re.I)]
+    return list(dict.fromkeys(n for n, _ in closing_keywords(pr_body)))
 
 
 def slug(title: str) -> str:

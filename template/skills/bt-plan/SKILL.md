@@ -10,6 +10,6 @@ Treat the owner's text after the command ($ARGUMENTS) as the request.
 1. `bt-to-spec`, which ends with the owner's approval.
 2. `bt-to-tickets`: offer the walkthrough once, then a fresh reviewer checks the breakdown and you record its verdict.
 3. Tell the owner, in one message, how you split it and that you are starting. Never ask them to approve the breakdown or the batch.
-4. Run `ticket.py next --role orchestrator`; it names the batch to start.
+4. Load `bt-work`, then run `ticket.py next --role orchestrator`; it names the batch to start.
 
 Without `tools/agents/ticket.py`, the spec and tickets are files under `.scratch/`, and the owner's approval of the spec is all that gates building.

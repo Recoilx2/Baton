@@ -6,9 +6,10 @@ from .model import (
     ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
     claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, identity_of,
-    is_wayfinder, keyword_comments, label_names, lint_handoff, parent_of, parse_signature, slug,
+    is_wayfinder, keyword_comments, label_names, lint_handoff, lint_pr, parent_of, parse_signature, slug,
     ticket_type, worktree_path,
 )
+from .approval import pr_files
 from .github import read_file, report
 from .verify import failing_test_proof, passing_receipt, read_receipt, verify_hint
 
@@ -111,6 +112,11 @@ def cmd_handoff(ctx, a):
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
+        problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main)
+        if problems:
+            raise ContractError(f"PR #{pr['number']}'s body fails the contract lint, and CI would fail it: "
+                                + "; ".join(problems) + f". Fix it with `gh pr edit {pr['number']} --body-file <file>`, "
+                                "then hand off again.")
         verify = (ctx.project.get("verify_command") or "").strip()
         if not verify:
             raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")

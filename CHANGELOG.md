@@ -2,6 +2,25 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.2: more fixes from the pilot (2026-12-08, contract 8.2).** MINOR.
+  Seven bugs from the Iron-Fellowship retro of spec #246, each fixed in code.
+  - *`bt-work` reloaded (#84).* The orchestrator ran a whole program without
+    loading it. The session-start check (startup, resume, clear, compact) now
+    prints its rules for the orchestrator's session; `/bt-think` and `/bt-plan`
+    name it as the next step.
+  - *Done handoff lints the PR body (#88),* so a failing body can't sit unseen.
+  - *One parser for GitHub's closing keywords (#85).* "Small fixes #264" in a
+    ship PR closed the standing spec; lint and `merge` now see every keyword
+    GitHub acts on, anywhere in the body.
+  - *Ship deletes the spec branch (#93)* after closing its landed tickets.
+  - *A resumed MINOR sync finishes (#87):* a merged PR's versions are read from
+    its merge commit, not the branch tips.
+  - *`merge` runs as a job (#92):* `job.py merge <pr> ...`, so a 2-minute tool
+    call can't cut its bookkeeping short.
+  - *Ship follow-ups wait for the ship (#86):* they are filed blocked by the
+    spec, a ship brings main into the other open spec branches, and a landed
+    ticket keeps its edges onto other specs' tickets.
+
 - **Baton 8.1: fixes from the first real pilot (2026-12-07, contract 8.1).** MINOR.
   Five errors from a real spec run (Iron-Fellowship, spec #224 and batch PR #261),
   each fixed in code where it can be.
