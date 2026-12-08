@@ -213,7 +213,7 @@ class HomeScript(unittest.TestCase):
         self.run_home(script)                                # clone it first
         env = {k: v for k, v in self.env.items() if k != "BATON_REPO"}
         r = self.run_home(script, env)
-        self.assertIn("npx skills add Recoilx2/baton --skill bt-setup -g", r.stdout)
+        self.assertIn("npx skills add Recoilx2/Baton --skill bt-setup -g", r.stdout)
         self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
 
     def test_checkout_prints_no_differs_line(self):
