@@ -1916,7 +1916,8 @@ class NextLoops(Sim):
         self.assertIn("--wait", err)
         self.assertIn("#4 Loose slice", err)
         self.assertIn("Report", err)
-        self.assertIn("Still working; nothing needs you yet.", err)
+        self.assertIn("one thing will need you", err)
+        self.assertNotIn("nothing needs you", err)
         self.assertNotIn("Only the owner can unblock", err)
 
     def test_needs_review_with_no_reviewable_pr_yet_is_in_flight(self):

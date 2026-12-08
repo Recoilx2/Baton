@@ -478,7 +478,11 @@ def inflight_line(ctx) -> tuple[str, bool]:
             + "; ".join(items) + ".", True)
 
 
-WAIT_MESSAGE = "Still working; nothing needs you yet."
+def wait_message(held: int) -> str:
+    """The whole message to the owner while the orchestrator waits. True even when owner items are held for the Report."""
+    if not held:
+        return "Still working; nothing needs you yet."
+    return f"Still working; {'one thing' if held == 1 else f'{held} things'} will need you when this is done."
 
 
 def listed(items: list[str]) -> str:
@@ -498,7 +502,7 @@ def idle_note(info: dict) -> str:
     if info["flight"]:
         return (f"{ship} Work is still in flight: {listed(info['flight'])}. Don't end your turn: "
                 f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can. "
-                f'If you must end your turn to wait, your whole message to the owner is exactly "{WAIT_MESSAGE}"'
+                f'If you must end your turn to wait, your whole message to the owner is exactly "{wait_message(len(info['owner']))}"'
                 + (f" The owner is also holding up {listed(info['owner'])}: keep that for the Report, don't ask now."
                    if info["owner"] else ""))
     if info["owner"]:
