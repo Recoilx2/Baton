@@ -72,8 +72,17 @@ def landed_edges_step(ctx, issues) -> list[str]:
     return [f"cleared the blocking edges held by landed " + ", ".join(f"#{i['number']}" for i in landed)] if landed else []
 
 
+def unlanded_findings(ctx, b: str) -> list[str]:
+    """The `docs/research/` files a research branch adds or changes that origin/<main> doesn't have."""
+    main = f"origin/{ctx.main}"
+    ctx.r.run(["git", "fetch", "--quiet", "origin", ctx.main, b], check=False)
+    files = ctx.r.run(["git", "diff", "--name-only", "--diff-filter=AM", f"{main}...origin/{b}", "--", "docs/research/"])
+    return [f for f in files.splitlines() if f and not ctx.r.ok(["git", "cat-file", "-e", f"{main}:{f}"])]
+
+
 def side_branches_step(ctx) -> list[str]:
-    """`prototype/*` and `research/*` branches are never merged; they go when the ticket that names them has closed."""
+    """`prototype/*` and `research/*` branches are never merged; they go when the ticket that names them has closed
+    (a research branch only once its findings are on main)."""
     out = ctx.r.run(["git", "ls-remote", "--heads", "origin", "prototype/*", "research/*"], check=False)
     names = [l.split("\trefs/heads/", 1)[1] for l in out.splitlines() if "\trefs/heads/" in l]
     if not names:
@@ -86,7 +95,9 @@ def side_branches_step(ctx) -> list[str]:
         if not mentions:
             res.append(f"{b}: no ticket names it; left alone")
         elif all(str(i.get("state", "")).upper() == "CLOSED" for i in mentions):
-            if ctx.r.dry_run:
+            if b.startswith("research/") and unlanded_findings(ctx, b):
+                res.append(f"{b}: findings not on {ctx.main}; left alone")
+            elif ctx.r.dry_run:
                 res.append(f"would delete {b} (its ticket closed)")
             else:
                 delete_remote_head(ctx, b)

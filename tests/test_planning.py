@@ -849,6 +849,52 @@ class Housekeep(Planning):
         self.assertIn("research/orphan: no ticket names it; left alone", self.last_output)
         self.assertEqual(self.g.deleted_remote, ["prototype/ui"])
 
+    def test_housekeep_keeps_a_research_branch_whose_findings_are_not_on_main(self):
+        for name, on_main in (("research/lost", False), ("research/landed", True)):
+            self.g.branches[name] = {"c0"}
+            self.g.heads[name] = "c0"
+            self.g.branch_files[name] = [f"docs/research/{name.split('/')[1]}.md"]
+            if on_main:
+                self.g.main_files |= set(self.g.branch_files[name])
+            self.cc("new", "--title", name, "--file", self.file(SLICE.replace("#10", "none")))
+            n = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
+            self.g.items[n]["body"] += f"\nBranch: {name}\n"
+            self.g.items[n]["state"] = "CLOSED"
+        self.cc("housekeep")
+        self.assertIn("research/lost: findings not on main; left alone", self.last_output)
+        self.assertEqual(self.g.deleted_remote, ["research/landed"])
+
+    def installed(self, when: str | None):
+        manifest = self.tmp / "workspace" / "demo" / "docs" / "agents" / ".contract-manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        if when:
+            manifest.write_text(json.dumps({"installed": when}))
+        else:
+            manifest.unlink(missing_ok=True)
+
+    def two_old_prs(self):
+        """A merged and an open PR from before install, both with a body that breaks the contract."""
+        merged = self.g.open_pr("old", "", "feat/old", "main")
+        self.g.items[merged].update(state="MERGED", mergedAt=self.g.iso())
+        self.g.open_pr("older", "", "feat/older", "main")
+        self.g.tick(60 * 24)
+
+    def audited(self) -> set[str]:
+        self.cc("audit")
+        return {f"#{n}" for n in range(1, self.g.next) if f"PR #{n}:" in self.last_output}
+
+    def test_audit_skips_closed_work_from_before_install_but_not_open_work(self):
+        self.two_old_prs()
+        self.installed(self.g.iso())
+        self.assertEqual(self.audited(), {"#3"})
+        self.assertIn("1 closed issues/PRs from before install", self.last_output)
+
+    def test_audit_without_a_manifest_audits_everything(self):
+        self.two_old_prs()
+        self.installed(None)
+        self.assertEqual(self.audited(), {"#2", "#3"})
+        self.assertNotIn("before install", self.last_output)
+
     def test_one_failing_chore_does_not_stop_the_others(self):
         real = sys.modules["ticketlib.housekeep"].cmd_stale
 
