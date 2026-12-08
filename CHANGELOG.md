@@ -2,6 +2,25 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.3: reviewers record their own verdicts (2026-12-08, contract 8.3).**
+  MINOR (the owner's call). From the Iron-Fellowship retro of spec #246.
+  - *A reviewer records its own verdict (#89).* `ticket.py review` takes
+    `start`, `approved` and `changes` only from a `reviewer#<n>`; the relay's
+    reviewer now records its verdict instead of posting nothing. When
+    `roles.reviewer` runs on another harness, the verdict must come from a
+    relay-launched reviewer (`BATON_HARNESS`), so a sub-agent on the
+    orchestrator's harness can't stand in. The orchestrator records only the
+    owner's own words (`approved --owner`).
+  - *A PR's opener comes from its claim (#90, the owner chose option B).* A
+    ticket PR's opener is the role in the ticket's signed claim; spec, batch and
+    setup PRs are the orchestrator's. The body signature is still linted but no
+    longer decides who may review.
+  - *Each criterion tested through its entry point (#91):* one reviewer rule in
+    `bt-code-review`, not a new check.
+  - *Fresh sessions at the natural breaks.* `/bt-plan` ends by telling the
+    owner to start a new session with `/bt-resume`; when work runs out,
+    `bt-work` says new work starts in a new session with `/bt-think`.
+
 - **Baton 8.2: more fixes from the pilot (2026-12-08, contract 8.2).** MINOR.
   Seven bugs from the Iron-Fellowship retro of spec #246, each fixed in code.
   - *`bt-work` reloaded (#84).* The orchestrator ran a whole program without
