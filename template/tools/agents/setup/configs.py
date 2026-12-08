@@ -48,6 +48,8 @@ CHECK_SAMPLE = "python3 tools/agents/setup check --quick"
 
 GH_SAMPLE = "gh issue view 1"
 
+JOB_RUN_SAMPLE = "python3 tools/agents/job.py run --name x -- sh -c id"
+
 
 def opencode_allowlist(root: Path) -> list[dict] | None:
     """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
@@ -69,6 +71,15 @@ def check_opencode_gh_reads(root: Path, rep: Report):
         rep.warn(f'{PERMS} do not allow `gh` reads, so agents can\'t see tickets or PRs: add '
                  f'{{"action": "shell", "resource": "gh *", "effect": "allow"}} after the broad deny, {PR_NOTE} '
                  "(the gh guard on PATH still refuses every gh write the contract doesn't allow)")
+
+
+def check_opencode_job_run(root: Path, rep: Report):
+    """`job.py run` runs any command, so an allowlist that permits it is no boundary."""
+    rules = opencode_allowlist(root)
+    if rules is not None and opencode_effect(rules, JOB_RUN_SAMPLE, "") == "allow":
+        rep.warn(f"{PERMS} allow `job.py run`, which runs any command and so bypasses the allowlist: replace the "
+                 "`python3 tools/agents/job.py *` rule with one rule each for `job.py verify *`, `wait *`, `tail *`, "
+                 f"`status *` and `revert-check *`, {PR_NOTE}")
 
 
 def check_opencode_shell_bypass(root: Path, rep: Report, shared: list[Path] | None = None):

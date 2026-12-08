@@ -63,7 +63,7 @@ The map is deliberately incomplete. **Not yet specified** holds decisions you ca
 1. **Name the destination** with `bt-grilling` and `bt-domain-modeling`; it fixes the scope.
 2. **Map the frontier.** Grill again, breadth-first: fan out across the space, surfacing the open decisions and the first steps takeable now. If no fog appears (the way is clear within one spec and the lint limits), you don't need a map: go on to `bt-to-spec` and `bt-to-tickets`, or one slice ticket for a small change.
 3. **Create the map**, then the tickets you can specify now, blockers first. Everything else stays in the fog.
-4. **Fire the research subagents**: one fresh subagent per `research` ticket, in parallel, using `bt-research`, committing under `docs/research/` on a throwaway `research/<name>` branch (pushed, no PR, never merged, deleted when its ticket closes), with a link from the ticket.
+4. **Fire the research subagents**: one fresh subagent per `research` ticket, in parallel, using `bt-research`, committing under `docs/research/` on a throwaway `research/<name>` branch (pushed, no PR, never merged, deleted once its findings are on main), with a link from the ticket.
 5. Stop. Charting is one session's work and resolves nothing.
 
 ### Work through the map
@@ -73,7 +73,7 @@ Invoked with a map; a ticket is optional, and without one you pick the next deci
 1. Load the map, not every ticket body.
 2. Take the named ticket, or the first on the frontier, and **claim it**.
 3. Resolve it as its `wayfinder:<type>` label says (read the label; the body never states the type). Fetch any related or closed ticket on demand (`gh issue view <n>`) and use the skills the Notes name. In doubt, grill.
-4. **Record it.** Post the signed answer (`ticket.py note <n> --keyword Resolution --file <answer>`), then `ticket.py close <n> --reason completed --answer <comment URL>` (add `--findings <link>` for research), append a one-line pointer to Decisions so far, and delete a closed ticket's `research/*` branch.
+4. **Record it.** Post the signed answer (`ticket.py note <n> --keyword Resolution --file <answer>`), then `ticket.py close <n> --reason completed --answer <comment URL>` (add `--findings <link>` for research), append a one-line pointer to Decisions so far, and cherry-pick a research finding onto the next spec branch.
 5. File newly surfaced tickets (blockers first) and graduate fog the answer made specifiable, deleting it from Not yet specified. Rule out of scope any ticket the answer shows is past the destination. Where the decision invalidates other tickets, update them or close them as not-planned with the reason.
 
 Other sessions may edit the tracker concurrently.
