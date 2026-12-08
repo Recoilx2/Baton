@@ -425,6 +425,14 @@ MUTATIONS = [
     ("check never looks at which Baton files are gitignored", S_CHECKS, "    check_tracked(root, rep, man, a.fix)\n", ""),
     ("permissions check is never run", S_CHECKS, "    check_opencode_permissions(root, rep)\n", ""),
     ("the reviewer harness check is never run", S_CHECKS, "    check_reviewer_harness(root, rep, roles, cmds)\n", ""),
+    # OpenCode's plugin: the file check and the smoke proof that it fired
+    ("plugin file never required", S_CONFIGS, '    if f.is_file() and "tools/agents" in f.read_text(errors="replace"):', "    if True:"),
+    ("plugin file asked of projects that don't use OpenCode", S_CONFIGS, "    if not opencode_used(root):\n        return\n    f = root / PLUGIN", "    f = root / PLUGIN"),
+    ("Baton's own plugin file makes .opencode a config", S_CONFIGS, "p.relative_to(root).as_posix() != PLUGIN for p", "True for p"),
+    ("plugin file check not run by check", S_CHECKS, "    check_opencode_plugin(root, rep)\n\n    if not a.quick:", "    if not a.quick:"),
+    ("smoke never judges the plugin", S_SMOKE, '("ok" if fired else "fail"),', '("ok"),'),
+    ("smoke trusts an old hook marker", S_SMOKE, "    if opencode:\n        marker.unlink(missing_ok=True)\n", "    if opencode:\n        pass\n"),
+    ("smoke loses the Claude hook's marker", S_SMOKE, "        if had_marker and not fired:\n            marker.touch()\n", "        pass\n"),
 ]
 
 
