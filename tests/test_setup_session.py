@@ -776,6 +776,16 @@ class SmokeExtras(SmokeBase):
                       "implementer m-fake (effort high, Fake); reviewer opus (effort high, Claude Code)",
                       quick.stdout)
 
+    def test_quick_check_hands_the_orchestrator_bt_works_rules_and_nobody_else(self):
+        rules = (self.proj / ".claude/skills/bt-work/SKILL.md").read_text().split("# Work\n", 1)[1].strip()
+        for env in ({}, {"AGENT_SIGNATURE": "orchestrator"}):
+            quick = self.py("check", "--quick", extra_env=env)
+            self.assertIn(rules, quick.stdout)
+            self.assertNotIn("description:", quick.stdout, "the skill's frontmatter stays out")
+        quick = self.py("check", "--quick", extra_env={"AGENT_SIGNATURE": "implementer#1"})
+        self.assertNotIn(rules, quick.stdout)
+        self.assertEqual(quick.returncode, self.py("check", "--quick").returncode)
+
     def test_check_warns_about_an_unusable_role_table(self):
         self.set_config(roles={
             "orchestrator": {"model": "Opus 5.5"},

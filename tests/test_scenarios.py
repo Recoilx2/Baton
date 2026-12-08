@@ -2995,6 +2995,19 @@ class VerifyReceiptsAndCounters(Sim):
         self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
         self.assertEqual(self.status(2), ["needs-review"])
 
+    def test_done_handoff_refuses_a_pr_body_that_fails_the_lint(self):
+        self.plan()
+        pr = self.claim_and_pr(2, handoff_now=False)
+        self.receipt(self.head_of(pr))
+        good = self.g.items[pr]["body"]
+        self.g.items[pr]["body"] = good.replace("green 41/41", "→ pass").rstrip().rsplit("\n", 1)[0] + "\n"
+        with self.assertRaisesRegex(ticket.ContractError, r"(?s)Probes.*signature.*gh pr edit"):
+            self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertEqual(self.status(2), ["in-progress"])
+        self.g.items[pr]["body"] = good
+        self.oc("handoff", "2", "--file", self.file(self.done_text(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
     def test_done_handoff_with_no_verify_command_is_refused(self):
         self.plan()
         pr = self.claim_and_pr(2, handoff_now=False)
