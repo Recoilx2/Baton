@@ -18,7 +18,7 @@ from .model import (
 )
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
-from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job
+from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered
 from .session import session_identity, session_start, stamp_session
 
 
@@ -215,9 +215,9 @@ def report_open(ctx, spec: int | None) -> list[dict]:
     for i in issues:
         names = label_names(i["labels"])
         key = "spec" if "spec" in names else (status_of(names, ctx.labels) or ["no status"])[0]
-        groups.setdefault(key, []).append(f"#{i['number']}")
+        groups.setdefault(key, []).append(numbered(i))
     for key in sorted(groups):
-        print(f"{key} ({len(groups[key])}): {', '.join(groups[key])}")
+        print(f"{key} ({len(groups[key])}): {'; '.join(groups[key])}")
     return issues
 
 
@@ -228,13 +228,13 @@ def report_waiting(ctx, issues: list[dict]):
     for i in issues:
         statuses = status_of(i["labels"], ctx.labels)
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
-            waiting.append(f"#{i['number']} one-way decision: {i['title']}")
+            waiting.append(f"{numbered(i)} (one-way decision)")
         elif any(s in OWNER_STATES for s in statuses):
-            waiting.append(f"#{i['number']} stuck ({statuses[0]}): {i['title']}")
+            waiting.append(f"{numbered(i)} (stuck, {statuses[0]})")
         for c in keyword_comments(i.get("comments"), KW_HANDOFF):
             m = re.search(r"^No red proof:\s*(.+)$", c["body"], re.M | re.I)
             if m:
-                waiting.append(f"#{i['number']} handed off without red proof: {m.group(1).strip()}")
+                waiting.append(f"{numbered(i)} (handed off without red proof): {m.group(1).strip()}")
     prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
                            ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
                             "number,title,body,comments,headRefName,headRefOid,baseRefName,state"])
@@ -244,7 +244,7 @@ def report_waiting(ctx, issues: list[dict]):
         except ContractError:                   # an unreadable gate is reported, not silently passed
             matched, manifests, approved = [], [], False
         if (matched or manifests) and not approved:
-            waiting.append(f"PR #{p['number']} waits on approval: {', '.join(matched + manifests)}")
+            waiting.append(f"{numbered(p, 'PR ')} waits on approval: {', '.join(matched + manifests)}")
     print("\n".join(f"- {w}" for w in waiting) or "- none")
 
 

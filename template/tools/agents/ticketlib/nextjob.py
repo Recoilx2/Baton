@@ -176,7 +176,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             approved = False
         if not approved:
             if info is not None:
-                info["owner"] = sorted(set(info["owner"] + [f"PR #{p['number']}"]))
+                info["owner"] = sorted(set(info["owner"] + [numbered(p, "PR ")]))
             continue                                 # only the owner can approve it; do the next job
         if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n]):
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
@@ -428,13 +428,13 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
         if "spec" in names:
             continue
         if s in OWNER_STATES or (s == "needs-review" and i["number"] in into_main):
-            owner.append(f"#{i['number']}")
+            owner.append(numbered(i))
         elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
             flight.append((i, s))
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
-            owner.append(f"#{i['number']}")
-    owner += [f"PR #{p['number']} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
+            owner.append(numbered(i))
+    owner += [f"{numbered(p, 'PR ')} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
     return flight, sorted(set(owner))
 
 
@@ -442,12 +442,21 @@ def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
     """What keeps the orchestrator working (in-progress or needs-review tickets,
     a running batch) and what only the owner can move (owner states; PRs into main)."""
     flight, owner = classify_flight(ctx, issues, prs)
-    return {"flight": [f"#{i['number']} {s or 'in a batch'}" for i, s in flight], "owner": owner}
+    return {"flight": [f"{numbered(i)} ({FLIGHT_WORDS.get(s, 'in a batch')})" for i, s in flight], "owner": owner}
 
 
 FLIGHT_WORDS = {"in-progress": "in progress", "needs-review": "in review"}   # any other status here means "in a batch"
 FLIGHT_SHOWN = 5                    # items named in the line; the rest are counted
 FLIGHT_TITLE = 60
+
+
+def short_title(row: dict, limit: int = FLIGHT_TITLE) -> str:
+    return " ".join((row.get("title") or "").split())[:limit]
+
+
+def numbered(row: dict, kind: str = "") -> str:
+    """"#2 Add login": the number with the title beside it, so the plain words are what gets repeated to the owner."""
+    return f"{kind}#{row['number']} {short_title(row)}".rstrip()
 
 
 def inflight_line(ctx) -> tuple[str, bool]:
@@ -461,7 +470,7 @@ def inflight_line(ctx) -> tuple[str, bool]:
         word = FLIGHT_WORDS.get(s, "in a batch")
         counts[word] = counts.get(word, 0) + 1
     n = len(flight)
-    items = [f'ticket #{i["number"]} "{" ".join((i.get("title") or "").split())[:FLIGHT_TITLE]}" ({FLIGHT_WORDS.get(s, "in a batch")})'
+    items = [f'ticket #{i["number"]} "{short_title(i)}" ({FLIGHT_WORDS.get(s, "in a batch")})'
              for i, s in flight[:FLIGHT_SHOWN]]
     if n > FLIGHT_SHOWN:
         items.append(f"and {n - FLIGHT_SHOWN} more")
@@ -469,20 +478,35 @@ def inflight_line(ctx) -> tuple[str, bool]:
             + "; ".join(items) + ".", True)
 
 
+def wait_message(held: int) -> str:
+    """The whole message to the owner while the orchestrator waits. True even when owner items are held for the Report."""
+    if not held:
+        return "Still working; nothing needs you yet."
+    return f"Still working; {'one thing' if held == 1 else f'{held} things'} will need you when this is done."
+
+
+def listed(items: list[str]) -> str:
+    """The items, at most FLIGHT_SHOWN named and the rest counted."""
+    more = [f"and {len(items) - FLIGHT_SHOWN} more"] if len(items) > FLIGHT_SHOWN else []
+    return "; ".join(items[:FLIGHT_SHOWN] + more)
+
+
 def idle_note(info: dict) -> str:
     """The sentence after "Nothing for the orchestrator": keep going, or stop."""
     ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
-                   f'it does and how it was proved. Ship it?" and merge with `job.py merge {s["pr"]} --owner-go-ahead '
+                   f'it does and how it was proved. Ship it?" Before the question, say how they can try it themselves: what to '
+                   f'run or open, in plain words (the project records no run command). Merge with `job.py merge {s["pr"]} --owner-go-ahead '
                    f'"<their words>"` once they say yes.' for s in info.get("ship", []))
     due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
            if info.get("unreported") else "")
     if info["flight"]:
-        return (f"{ship} Work is still in flight ({', '.join(info['flight'])}). Don't end your turn: "
-                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can."
-                + (f" Only the owner can unblock what is left: {', '.join(info['owner'])}."
+        return (f"{ship} Work is still in flight: {listed(info['flight'])}. Don't end your turn: "
+                f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can. "
+                f'If you must end your turn to wait, your whole message to the owner is exactly "{wait_message(len(info['owner']))}"'
+                + (f" The owner is also holding up {listed(info['owner'])}: keep that for the Report, don't ask now."
                    if info["owner"] else ""))
     if info["owner"]:
-        return f"{ship} Only the owner can unblock what is left: {', '.join(info['owner'])}.{due} Report and stop."
+        return f"{ship} Only the owner can unblock what is left: {listed(info['owner'])}.{due} Report and stop."
     return f" Nothing is left.{due}"
 
 

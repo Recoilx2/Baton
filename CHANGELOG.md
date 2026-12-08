@@ -2,6 +2,37 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.4: the orchestrator talks to the owner in specs (2026-12-08, contract 8.4).**
+  MINOR. In a pilot run the orchestrator sent the owner 29 messages while
+  breaking down one spec: step-by-step narration, bare ticket numbers and a
+  mid-work question, to an owner who has seen only the specs, their breakdowns
+  and the running product. Code can't check free text, so `ticket.py` now says
+  *when* to talk and hands over the words; the rules say *how*.
+  - *`AGENTS.md`, "Talking to the owner"* rests on one test: every message must
+    make sense from the specs, breakdowns and product alone. Talk in specs and
+    breakdown pieces (a ticket number beside the piece is fine), don't narrate,
+    and a question from the owner is not a change of plan: answer it, then carry
+    on. Shorter than before (341 words, was 346).
+  - *Cues at the moments that matter.* `batch start` prints what the spec splits
+    into; merging a batch PR with more of the spec left prints a one-line
+    milestone with its Decisions entries; the ship text adds how the owner can
+    try it. `bt-work` and `bt-to-tickets` drop the prose these replace.
+  - *Waiting says one line.* With work in flight, `next` gives the whole message
+    for a turn that ends to wait: "Still working; nothing needs you yet.", or
+    "one thing will need you when this is done" when owner items are held for
+    the Report instead of asked now. `bt-work` loses its duplicate line.
+  - *Titles beside ticket numbers* in `next` and `ticket.py report`, so the plain
+    words are what gets repeated to the owner.
+  - *OpenCode plugin* (`.opencode/plugins/baton.js`): the guard checks each shell
+    call and the session-start check reaches the model, as Claude Code's hooks
+    do. `check` reports it; `setup smoke` proves it fires. A Stop-style hook was
+    considered for the reporting problem and dropped: it runs after the message
+    is written.
+  - *Checked blind:* six situations from the pilot, written under 8.3 and 8.4
+    rules with each version's real tool output, judged unlabelled against the
+    owner's own words. 8.4 won 4, lost 1, tied 1; the loss (a false "nothing
+    needs you" while a ticket waited on the owner) is fixed above.
+
 - **Baton 8.3: reviewers record their own verdicts (2026-12-08, contract 8.3).**
   MINOR (the owner's call). From the Iron-Fellowship retro of spec #246.
   - *A reviewer records its own verdict (#89).* `ticket.py review` takes

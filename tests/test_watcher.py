@@ -77,7 +77,7 @@ class Inflight(Sim):
         self.oc("claim", "2")
         info = {}
         ticket.next_job(self.ctx_for_next(), "orchestrator", info)
-        self.assertEqual(info["flight"], ["#2 in-progress"])
+        self.assertEqual(info["flight"], ["#2 Cut chapters (in progress)"])
 
     def ctx_for_next(self):
         ctx = ticket.Ctx.__new__(ticket.Ctx)

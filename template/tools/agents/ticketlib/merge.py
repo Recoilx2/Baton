@@ -15,6 +15,7 @@ from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, 
 from .github import report
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
+from .planning import spec_children
 from .session import run_tool
 from .tidy import cmd_tidy
 from .decisions import (
@@ -406,11 +407,31 @@ def cmd_merge(ctx, a):
         else:
             delete_remote_head(ctx, head)
     print(note)
+    if head.startswith("batch/") and base != ctx.main and spec:
+        batch_merged_cue(ctx, int(spec.group(1)))
     if shipped:
         after_ship(ctx)
     if shipped or head.startswith(SETUP_PREFIX):
         main_into_open_branches(ctx)
     return 0
+
+
+def batch_merged_cue(ctx, spec_n: int):
+    """After a batch PR lands on the spec's branch with more of the spec still to build: what to tell the owner.
+    Printing never fails the merge, and the last batch gets none (the ship text says it is ready)."""
+    try:
+        issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300),
+                                  ["gh", "issue", "list", "--state", "open", "--limit", "300",
+                                   "--json", "number,title,body,labels,comments,state"])
+        spec = ctx.issue(spec_n)
+        left = [i for i in spec_children(spec, issues) if ctx.status(i) != "landed-on-integration"]
+    except (ContractError, OSError, KeyError):
+        return
+    if not left:
+        return
+    names = "; ".join(" ".join(i["title"].split())[:60] for i in left[:3]) + (f"; and {len(left) - 3} more" if len(left) > 3 else "")
+    print(f"Tell the owner: in one or two lines, what now works for spec '{spec['title']}' and what is next ({names}). "
+          "Add every Decisions entry from the Batch report (`ticket.py report` lists them), each with what it costs if wrong.")
 
 
 def post_shipped(ctx, spec_n: int, pr_n: int, sha: str, words: str | None):
