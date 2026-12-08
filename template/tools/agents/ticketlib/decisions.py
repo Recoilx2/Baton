@@ -48,14 +48,18 @@ def cmd_set(ctx, a):
 
 
 def unblock_dependants(ctx, n: int):
-    """A landed ticket stays open, so remove its edges onto tickets it blocks."""
+    """A landed ticket stays open, so remove its edges onto tickets it blocks under the same spec. A dependant
+    under another spec keeps its edge: the landed code isn't on its base until the ship."""
     try:
         blocker_id = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{n}", "--jq", "{id: .id}"])["id"]
         deps = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{n}/dependencies/blocking"]) or []
     except (ContractError, TypeError, KeyError):
         print(f"note: couldn't list issues blocked by #{n}; remove those edges by hand")
         return
+    mine = parent_of(ctx.issue(n)["body"])
     for d in deps:
+        if parent_of(ctx.issue(d["number"])["body"]) != mine:
+            continue
         ctx.r.run(["gh", "api", "--method", "DELETE",
                    f"repos/{ctx.repo()}/issues/{d['number']}/dependencies/blocked_by/{blocker_id}"],
                   write=True, check=False)
