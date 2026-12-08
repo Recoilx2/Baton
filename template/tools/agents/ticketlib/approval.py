@@ -3,13 +3,36 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF, closing_refs, field, first_line,
-    handoff_fields, keyword_comments, parse_signature, review_file_groups, role_of,
+    AGGREGATE_PREFIXES, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF, SETUP_PREFIX,
+    closing_refs, field, first_line, handoff_fields, keyword_comments, live_claims, parse_signature, review_file_groups,
+    role_of,
 )
 
 
-def pr_author_role(pr: dict) -> str | None:
+def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
+    """Who opened the PR: the orchestrator for a spec/*, batch/* or setup/* head; for a ticket/* head, the role
+    of the latest live claim on the tickets it closes (`issues`); else the body's signature line, which anyone
+    can edit, so it only decides when there is no claim to read."""
+    head = pr.get("headRefName") or ""
+    if head.startswith(AGGREGATE_PREFIXES + (SETUP_PREFIX,)):
+        return "orchestrator"
+    if head.startswith("ticket/"):
+        for issue in issues or []:
+            claims = live_claims(issue["comments"])
+            if claims:
+                return role_of(parse_signature(claims[-1]["body"]))
     return role_of(parse_signature(pr.get("body", "")))
+
+
+def closing_issues(ctx, pr: dict) -> list[dict]:
+    """The tickets the PR closes that can be read (a missing one is skipped)."""
+    out = []
+    for n in closing_refs(pr.get("body") or ""):
+        try:
+            out.append(ctx.issue(n))
+        except ContractError:
+            pass
+    return out
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:
@@ -23,7 +46,7 @@ def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | Non
     return heads
 
 
-def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
+def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None = None) -> dict | None:
     """The approval a merge relies on: the latest Approved, after any later
     Changes requested, for the PR's current head commit, and (unless the
     author may approve) from a role other than the PR's author's."""
@@ -36,7 +59,7 @@ def valid_approval(pr: dict, author_may_approve: bool) -> dict | None:
         return None
     if pr.get("headRefOid") not in approved_heads(last, pr.get("comments")):
         return None
-    if not author_may_approve and role_of(parse_signature(last["body"])) == pr_author_role(pr):
+    if not author_may_approve and role_of(parse_signature(last["body"])) == pr_author_role(pr, issues):
         return None
     return last
 
@@ -74,7 +97,7 @@ def head_anchor(pr: dict, handoffs: list[dict] | None = None) -> str | None:
     return min(times) if times else None
 
 
-def owner_approval(pr: dict, handoffs: list[dict] | None = None) -> dict | None:
+def owner_approval(pr: dict, handoffs: list[dict] | None = None, issues: list[dict] | None = None) -> dict | None:
     """An owner approval of the PR's current head: an unsigned 'Approved' line posted after the
     earliest ticket.py note that names that head (see head_anchor), or an orchestrator's Approved
     note quoting --owner. `handoffs` are the comments of the tickets the PR closes.
@@ -95,7 +118,7 @@ def owner_approval(pr: dict, handoffs: list[dict] | None = None) -> dict | None:
                 or (changes and changes[-1]["createdAt"] > c["createdAt"]):
             continue
         return c
-    note = valid_approval(pr, author_may_approve=False)
+    note = valid_approval(pr, author_may_approve=False, issues=issues)
     if not note or role_of(parse_signature(note["body"])) != "orchestrator":
         return None
     return note if re.search(r"^Owner:\s*\S", note["body"], re.M | re.I) else None
@@ -114,13 +137,9 @@ def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
     matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
     if not (matched or manifests):
         return matched, manifests, True
-    handoffs = []
-    for n in closing_refs(pr.get("body") or ""):
-        try:
-            handoffs += ctx.issue(n)["comments"]
-        except ContractError:
-            pass                                        # no ticket to read: that anchor is simply missing
-    return matched, manifests, bool(owner_approval(pr, handoffs))
+    issues = closing_issues(ctx, pr)                    # a ticket that can't be read: its anchor is simply missing
+    handoffs = [c for i in issues for c in i["comments"]]
+    return matched, manifests, bool(owner_approval(pr, handoffs, issues))
 
 
 def owner_gate_refusal(n: int, matched: list[str], manifests: list[str]) -> str:

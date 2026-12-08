@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_setup_session import OC_HARNESS, OpenCodeBase, setup  # noqa: E402
-from test_contract import SIG_CC, SIG_OC, ticket  # noqa: E402
+from test_contract import SIG_CC, SIG_OC, SIG_RV, ticket  # noqa: E402
 from test_scenarios import Sim  # noqa: E402
 
 class SmokeRoles(OpenCodeBase):
@@ -285,12 +285,12 @@ class SetupVerdict(Sim):
     # review
     def test_the_orchestrator_may_review_its_own_setup_pr(self):
         pr = self.open_setup(SIG_CC)
-        self.approve(pr)                                          # review start and approved, both as the author's role
+        self.approve(pr)                                          # a reviewer's verdict on the orchestrator's PR
         self.assertTrue(ticket.valid_approval(self.g.pr_view(pr), author_may_approve=True))
 
-    def test_an_implementer_may_not_review_its_own_setup_pr(self):
-        pr = self.open_setup(SIG_OC)
-        with self.assertRaisesRegex(ticket.ContractError, rf"PR #{pr} was opened by implementer; a different role reviews"):
+    def test_an_implementer_may_not_review_a_setup_pr_whoever_signed_its_body(self):
+        pr = self.open_setup(SIG_OC)                              # a setup/* head is the orchestrator's, the body says otherwise
+        with self.assertRaisesRegex(ticket.ContractError, "records its own verdict"):
             self.oc("review", str(pr), "start")
         self.assertEqual(self.g.items[pr]["comments"], [])
 
@@ -301,7 +301,7 @@ class SetupVerdict(Sim):
     def test_the_orchestrator_may_still_not_review_its_own_ticket_pr(self):
         pr = self.open_setup(SIG_CC, head="ticket/9-x")
         with self.assertRaisesRegex(ticket.ContractError, rf"PR #{pr} was opened by orchestrator; a different role reviews"):
-            self.cc("review", str(pr), "start")
+            self.cc("review", str(pr), "start")                   # no claim: the body's signature decides
 
     def test_a_head_that_only_looks_like_setup_is_not_exempt(self):
         pr = self.open_setup(SIG_CC, head="setup-notes")
@@ -310,9 +310,11 @@ class SetupVerdict(Sim):
 
     def test_the_aggregate_exception_is_unchanged(self):
         pr = self.open_setup(SIG_CC, head="batch/x-1")
-        self.cc("review", str(pr), "start")
+        self.rv("review", str(pr), "start")
+        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--owner", "the owner said ship",
+                "--file", self.file("Ran it.\nRevert check: n/a (no tests changed)."))     # the orchestrator, on its own aggregate
         pr2 = self.open_setup(SIG_OC, head="spec/y")
-        with self.assertRaisesRegex(ticket.ContractError, "a different role reviews"):
+        with self.assertRaisesRegex(ticket.ContractError, "records its own verdict"):
             self.oc("review", str(pr2), "start")
 
     # merge
@@ -322,28 +324,21 @@ class SetupVerdict(Sim):
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
-    def test_merge_refuses_a_setup_pr_whose_only_approval_is_its_implementer_authors_own(self):
-        pr = self.open_setup(SIG_OC)
-        self.approve(pr)                                          # a valid verdict, from the orchestrator ...
-        for c in self.g.items[pr]["comments"]:                    # ... re-signed as the author, as a hand-posted comment could be
-            c["body"] = c["body"].replace("— orchestrator", "— implementer")
-        with self.assertRaisesRegex(ticket.ContractError, "from a different role than the author"):
-            self.cc("merge", str(pr), "--owner-go-ahead", "ok")
-        self.assertEqual(self.g.items[pr]["state"], "OPEN")
-
-    def test_merge_refuses_the_orchestrators_own_ticket_pr_on_its_own_approval(self):
+    def test_merge_takes_a_ticket_prs_author_from_its_claim_not_its_body(self):
         self.plan()
         pr = self.claim_and_pr(2)
-        self.approve(pr)                                          # valid while the implementer is the author ...
+        self.approve(pr)                                          # a reviewer's verdict on the implementer's claimed ticket
         body = self.g.items[pr]["body"]
-        self.g.items[pr]["body"] = body.replace("— implementer", "— orchestrator")   # ... and not once the author is the orchestrator
+        self.g.items[pr]["body"] = body.replace("— implementer", "— reviewer")        # a re-signed body can't make the reviewer the author
         self.assertNotEqual(body, self.g.items[pr]["body"])
+        for c in self.g.items[pr]["comments"]:                    # but an approval signed by the claimant's own role is no verdict
+            c["body"] = c["body"].replace("— reviewer", "— implementer")
         with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
             self.cc("merge", str(pr))
 
     def test_the_approval_after_a_base_merge_still_counts_for_the_orchestrators_setup_pr(self):
         pr = self.open_setup(SIG_CC)
-        self.approve(pr)
+        self.approve_with_owner_words(pr)
         self.g.commit("main")                                     # main moved on, so merge brings it in first
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertIn("Base merged by ticket.py", self.last_output)

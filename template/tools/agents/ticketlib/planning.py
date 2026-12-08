@@ -258,8 +258,8 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
     if not valid_approval(ship, author_may_approve=True):
         return {**done, "stage": "ship-review", "job":
                 f"Review ship PR #{ship['number']} of spec #{n}: bt-ship's final review (bt-code-review in a fresh sub-agent "
-                f"over the whole branch), then `ticket.py review {ship['number']} start` and "
-                f"`ticket.py review {ship['number']} approved --head <sha> --file <review>`."}
+                f"over the whole branch) as reviewer#<n>, which records its verdict: `ticket.py review {ship['number']} start`, then "
+                f"`approved --head <sha> --file <review>`."}
     if not keyword_comments(comments, KW_CLEANUP):
         return {**done, "stage": "cleanup", "job":
                 f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "

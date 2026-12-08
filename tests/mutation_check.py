@@ -72,7 +72,7 @@ MUTATIONS = [
     ("claim race not detected", TL + "claims.py", "    if lost:\n        mine, first = lost", "    if False:\n        mine, first = lost"),
     ("approval ignores Base merged notes", TL + "approval.py", 'if pr.get("headRefOid") not in approved_heads(last, pr.get("comments")):', 'if field(last["body"], "Head") != pr.get("headRefOid"):'),
     ("Base merged chain ignores its From", TL + "approval.py", 'and field(c["body"], "From") in heads:', "and True:"),
-    ("owner review gate ignores approval", TL + "approval.py", "    return matched, manifests, bool(owner_approval(pr, handoffs))", "    return matched, manifests, True"),
+    ("owner review gate ignores approval", TL + "approval.py", "    return matched, manifests, bool(owner_approval(pr, handoffs, issues))", "    return matched, manifests, True"),
     ("bug handoff skips red proof", TL + "claims.py", "        if ticket_type(issue[\"body\"]) == \"bug\" and not no_red:", "        if False:"),
     ("an approval needs no revert check", TL + "review.py", r'        if not any(re.match(r"\W*Revert check:\s*\S", plain_line(l), re.I) for l in body.splitlines()):', "        if False:"),
     ("an owner comment needn't follow the note that names the head", TL + "approval.py",
@@ -97,7 +97,6 @@ MUTATIONS = [
     ("approval accepts a pass with the change reverted", TL + "review.py", ', "passes with the change reverted")):', ')):'),
     ("approval accepts a still-green result", TL + "review.py", '(still green|pass)', '(pass)'),
     ("approval refuses any line saying still green", TL + "review.py", '    return False\n\n\ndef cmd_review', '    return "still green" in text\n\n\ndef cmd_review'),
-    ('review lets an implementer post on its own aggregate', TL + 'review.py', ' and me == "orchestrator")', ')'),
 
     # Revert-check
     ("revert-check keeps the PR's source changes", RVP, "        restore_base_files(r, wt, fork, source)\n", "        pass\n"),
@@ -152,8 +151,8 @@ MUTATIONS = [
     ("a MAJOR sync skips the go-ahead", TL + "merge.py", "if hM == bM and hm > bm else", "if hm != bm or hM != bM else"),
     ("any setup PR counts as a sync", TL + "merge.py", 'if not head.startswith(SETUP_PREFIX + "sync-"):\n        return ""', 'if not head.startswith(SETUP_PREFIX):\n        return ""'),
     ("the resume path skips the approval", TL + "merge.py",
-     "        if not valid_approval(pr, author_may_approve=author_may):",
-     "        if not done and not valid_approval(pr, author_may_approve=author_may):"),
+     "        if not valid_approval(pr, author_may_approve=author_may, issues=issues):",
+     "        if not done and not valid_approval(pr, author_may_approve=author_may, issues=issues):"),
     ("the resume path skips the owner gate", TL + "merge.py",
      "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved:",
      "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved and not done:"),
@@ -167,8 +166,7 @@ MUTATIONS = [
     ("resume accepts any status", TL + "merge.py",
      "        if ctx.status(issue) != \"needs-review\" and not already:", "        if False:"),
     ("a closed spec's branch is merged into anyway", TL + "merge.py", "    return n if seen[n] else None", "    return None"),
-    ("merge takes every setup PR's author for the orchestrator", TL + 'merge.py', 'author_may = orchestrator_may_post_own_verdict(head, pr_author_role(pr))', 'author_may = orchestrator_may_post_own_verdict(head, "orchestrator")'),
-    ('the check after a base merge forgets the setup exemption', TL + 'merge.py', 'and not valid_approval(pr, orchestrator_may_post_own_verdict(head, pr_author_role(pr)))):', 'and not valid_approval(pr, False)):'),
+    ('the check after a base merge forgets the setup exemption', TL + 'merge.py', 'and not valid_approval(pr, orchestrator_may_post_own_verdict(head, pr_author_role(pr, issues)), issues)):', 'and not valid_approval(pr, False)):'),
 
     # Close, decide, hold and paid runs
     ("set without a reason", TL + "decisions.py", "    if not a.note:\n        raise ContractError(\"--note is required", "    if False:\n        raise ContractError(\"--note is required"),

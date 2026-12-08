@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import os
 import re
 
 from .model import (
     ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs,
     keyword_comments, orchestrator_may_post_own_verdict, parse_signature, role_of,
 )
-from .approval import pr_author_role
+from .approval import closing_issues, pr_author_role
 from .github import read_file
 
 
@@ -21,13 +22,31 @@ def last_decided(ctx, refs: list[int]) -> str:
     return max(times, default="")
 
 
-def reviewer_allowed(ctx, pr: dict) -> bool:
-    """A different role reviews. The orchestrator may also post the verdict on its own PR when it only
-    aggregates already-handled tickets (spec/* or batch/*) or is a setup/* PR; a fresh reviewer still reviews."""
-    me, author = ctx.role(), pr_author_role(pr)
+def reviewer_allowed(ctx, pr: dict, issues: list[dict]) -> bool:
+    """A different role reviews than opened the PR (its claim and branch, see pr_author_role). The orchestrator
+    may also post the verdict on its own PR when it only aggregates already-handled tickets (spec/* or batch/*)
+    or is a setup/* PR; a fresh reviewer still reviews."""
+    me, author = ctx.role(), pr_author_role(pr, issues)
     if author is None:
         raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role>')")
-    return author != me or (orchestrator_may_post_own_verdict(pr["headRefName"], author) and me == "orchestrator")
+    return author != me or orchestrator_may_post_own_verdict(pr["headRefName"], author)
+
+
+def need_reviewer(ctx, owner_words: bool):
+    """A verdict is recorded by a reviewer#<n> (the orchestrator only with --owner, for the owner's words). A
+    reviewer whose harness differs from the orchestrator's must be one relay.py launched there (BATON_HARNESS)."""
+    if owner_words:
+        ctx.need_role("orchestrator", "record the owner's words on a review")
+        return
+    if ctx.role() != "reviewer":
+        raise ContractError(f"A reviewer records its own verdict: run the review as reviewer#<n> (a sub-agent with "
+                            f"that identity, or `relay.py review`), not as {ctx.role()}")
+    roles = ctx.project.get("roles") or {}
+    harness = {r: str((roles.get(r) or {}).get("harness") or "").strip().lower()
+               for r in ("reviewer", "orchestrator") if isinstance(roles.get(r), dict)}
+    want = harness.get("reviewer")
+    if want and want != harness.get("orchestrator") and os.environ.get("BATON_HARNESS", "").strip().lower() != want:
+        raise ContractError(f"roles.reviewer is on {want}: its verdict comes from a reviewer `relay.py review` launched there")
 
 
 def plain_line(line: str) -> str:
@@ -55,8 +74,11 @@ def cmd_review(ctx, a):
     pr = ctx.pr(a.number)
     if pr["state"] != "OPEN":
         raise ContractError(f"PR #{a.number} isn't open")
-    if not reviewer_allowed(ctx, pr):
-        raise ContractError(f"PR #{a.number} was opened by {pr_author_role(pr)}; a different role reviews")
+    issues = closing_issues(ctx, pr)
+    if not reviewer_allowed(ctx, pr, issues):
+        raise ContractError(f"PR #{a.number} was opened by {pr_author_role(pr, issues)}; a different role reviews")
+    owner = bool(a.owner) and a.action == "approved"
+    need_reviewer(ctx, owner)
     me = ctx.role()
     reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
     refs = closing_refs(pr["body"])
@@ -68,7 +90,7 @@ def cmd_review(ctx, a):
         ctx.comment("pr", a.number, KW_REVIEWING, f"Round {review_rounds(pr, since) + 1}.")
         print(f"Started review of PR #{a.number} (round {review_rounds(pr, since) + 1})")
         return 0
-    if not [c for c in reviewing if role_of(parse_signature(c["body"])) == me]:
+    if not owner and not [c for c in reviewing if role_of(parse_signature(c["body"])) == me]:
         raise ContractError("Post `review <pr> start` first")
     if a.action == "approved":
         given = a.head
@@ -86,8 +108,7 @@ def cmd_review(ctx, a):
             raise ContractError("The `Revert check:` line says the check didn't prove the tests: FAILED, still green, or "
                                 "verify failing on the head or unable to run. Fix that (the tests must fail with the change reverted) "
                                 "and run `ticket.py revert-check` again before approving")
-        if a.owner:
-            ctx.need_role("orchestrator", "record the owner's words on a review")
+        if owner:
             body = f"{body}\n\nOwner: \"{a.owner}\""
         ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{body}")
         print(f"Approved PR #{a.number} at {pr['headRefOid'][:7]}")
