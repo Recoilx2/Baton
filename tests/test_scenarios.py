@@ -850,6 +850,29 @@ class SetupPRs(Sim):
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assertIn("MINOR contract sync 9.8 → 9.9", self.last_output)
 
+    def resume_sync(self, before: str, after: str, go_ahead=None):
+        """A sync PR merged on GitHub; the bookkeeping stopped. Both branch tips now show the new version."""
+        pr = self.open_setup()
+        self.approve(pr, sig=SIG_OC)
+        self.g.contract_versions.update({"main": before, "setup/sync-9.9": after})
+        with mock.patch("ticketlib.merge.main_into_open_branches"):
+            self.cc("merge", str(pr), "--owner-go-ahead", go_ahead or "ok")
+        sha = self.g.items[pr]["mergeCommit"]["oid"]
+        self.g.contract_versions.update({"main": after, f"{sha}^1": before, sha: after})
+        return pr
+
+    def test_a_resumed_minor_sync_finishes_without_a_go_ahead(self):
+        pr = self.resume_sync("9.8", "9.9")
+        with mock.patch("ticketlib.merge.main_into_open_branches") as called:
+            self.cc("merge", str(pr))
+        called.assert_called_once()
+        self.assertIn("MINOR contract sync 9.8 → 9.9", self.last_output)
+
+    def test_a_resumed_major_sync_still_needs_the_go_ahead(self):
+        pr = self.resume_sync("9.8", "10.0")
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))
+
     def test_merging_a_setup_pr_merges_main_into_the_open_branches(self):
         pr = self.open_setup()
         self.approve(pr, sig=SIG_OC)
@@ -2076,6 +2099,23 @@ class SpecCloses(Sim):
         self.run_as(SIG_CC, "merge", str(ship), "--owner-go-ahead", "ship it", project=project)
         return ship
 
+    def test_shipping_deletes_the_spec_branch_once_its_landed_tickets_close(self):
+        self.g.commit(SPEC_BRANCH)                                 # a full-length head sha
+        self.ship()
+        self.assertIn(SPEC_BRANCH, self.g.deleted_remote)
+        self.assertNotIn("kept remote branch", self.last_output)
+
+    def test_shipping_keeps_the_spec_branch_for_a_ticket_not_yet_landed(self):
+        self.ship(tickets=(2,))
+        self.assertNotIn(SPEC_BRANCH, self.g.deleted_remote)
+        self.assertIn("kept remote branch", self.last_output)
+
+    def test_shipping_a_spec_merges_main_into_the_other_open_spec_branches(self):
+        self.g.branches["spec/3-other"], self.g.heads["spec/3-other"] = {"other"}, "other"   # #3 stays open
+        self.ship(tickets=(2,))
+        self.assertEqual(self.last_output.count("spec/3-other:"), 1)
+        self.assertIn("spec/3-other: merged main and pushed", self.last_output)
+
     def test_merge_leaves_the_spec_open_and_names_what_keeps_it_open(self):
         self.ship(tickets=(2,))
         self.assertEqual(self.g.items[1]["state"], "OPEN")
@@ -2368,6 +2408,26 @@ class RealRunFindings(Sim):
         self.assertIn("note: couldn't delete the remote branch", self.last_output)
         self.assertEqual(self.status(2), ["landed-on-integration"])
         self.assertEqual(self.g.items[3]["blocked_by"], set())
+
+    def test_a_ticket_blocked_by_an_open_spec_is_not_offered_until_the_spec_closes(self):
+        self.plan()
+        for n in (2, 3):
+            self.g.items[n]["state"] = "CLOSED"
+        self.cc("new", "--title", "Cleanup", "--file", self.file(SLICE.replace("#10", "#1").replace("Blocked by: none", "Blocked by: #1")),
+                "--parent", "1", "--blocked-by", "1")
+        self.cc("check", "4", "--promote")
+        self.assertNotIn("Build #4", self.next_for(SIG_OC, "implementer"))
+        self.g.items[1]["state"] = "CLOSED"
+        self.assertIn("Build #4", self.next_for(SIG_OC, "implementer"))
+
+    def test_landing_keeps_the_edge_onto_a_ticket_of_another_spec(self):
+        self.plan()
+        self.cc("new", "--title", "Other spec", "--file", self.file(SPEC))                     # #4
+        self.cc("new", "--title", "Other slice", "--file", self.file(SLICE.replace("#10", "#4")), "--parent", "4")   # #5
+        self.g.items[5]["blocked_by"].add(2)
+        self.cc("merge", str(self.ready_pr()))
+        self.assertEqual(self.g.items[3]["blocked_by"], set(), "same spec: the landed code is on its base")
+        self.assertEqual(self.g.items[5]["blocked_by"], {2}, "other spec: it isn't until the ship")
 
     def half_land(self, pr: int):
         """GitHub merged the PR; ticket.py stopped before the bookkeeping."""
