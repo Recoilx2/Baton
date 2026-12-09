@@ -15,6 +15,7 @@ from .base import (
     master_commit, master_repo, project_top, read_origin, scrub, sha, template_files, vstr,
 )
 from .checks import cmd_check
+from .ci import refresh_verify
 from .gitignore import ensure_folders
 from .guard import ensure_claude_path, ensure_hooks
 from .project import correct_main_branch, mark_finished, migrate_project_json
@@ -200,6 +201,7 @@ def cmd_sync(a) -> int:
         os.execv(sys.executable, [sys.executable, str(mine), *sys.argv[1:]])
     key_lines = migrate_project_json(root, master)
     key_lines += correct_main_branch(root)
+    key_lines += refresh_verify(root)
     if finished_before:
         key_lines += mark_finished(root, master)
     ign = Report()

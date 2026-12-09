@@ -57,7 +57,9 @@ a rule outside Baton's own markers.
 `sync` copies new and changed template files, removes files the master no longer ships (a file
 you edited is kept and reported as a conflict), migrates `project.json` keys, and never touches
 the project-owned files: `project.json`, `project.md` and `CODING_STANDARDS.md`. When setup's own
-folder changed, it re-runs itself so the new steps apply.
+folder changed, it re-runs itself so the new steps apply. If `verify.yml` is still the copy
+`ci --write` made, sync re-renders it from `verify.yml.example` with the steps and verify command
+recorded in `project.json`; one you edited by hand is left alone and reported.
 
 A project installed before 8.0 has the old single-file setup program. The manifest lists it, the new
 master doesn't ship it, so the first sync removes it and adds this folder. OpenCode allowlists that name

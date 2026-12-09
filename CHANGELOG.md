@@ -2,6 +2,35 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.6: cut the Actions minutes (2026-12-09, contract 8.6).**
+  MINOR. In the pilot project GitHub billed 3,023 Linux minutes in a month over
+  1,676 runs. The contract check (`agents-contract`) ran 841 times in about 36
+  hours, each run 5 to 17 seconds but billed a full minute. Most came in pairs:
+  one `ticket.py` status change is a single `gh issue edit --add-label
+  --remove-label`, and GitHub fires `labeled` and `unlabeled` for it. The
+  `verify` workflow ran 2 to 3 minutes on every PR push, and a run for an old
+  commit kept going after a newer push.
+  - *`agents-contract.yml`* now watches issues only when they are `opened` or
+    `closed`, not on label or body edits. Every `ticket.py` write already checks
+    itself, and `ticket.py audit` catches a hand edit (two statuses, a failed
+    template, an unsigned comment, closed without its commit). `opened` stays
+    so a raw issue still gets `needs-triage`; `closed` stays so a completed
+    ticket without its commit on main is still reopened. A close that isn't
+    "completed" is skipped by a job-level `if:`, which bills nothing. PR
+    triggers are unchanged, since `merge` waits on PR checks and a PR fixed by
+    editing its body must re-run. It still has no `concurrency:` group.
+  - *`verify.yml.example`* has a `concurrency:` block per PR number with
+    `cancel-in-progress`, so a new push cancels the run on the old head. `merge`
+    reads only the head commit's checks, so a cancelled old run can't block it.
+  - *`setup sync`* used to update only the `.example`, so a project's own
+    `verify.yml` never changed. Sync now re-renders `verify.yml` from the
+    example, with the setup steps and verify command recorded in
+    `project.json`, when it is still the copy `ci --write` made. One edited by
+    hand is left alone and reported, and so is one that no longer matches
+    `project.json` (a project that ran `ci --write` before it recorded its
+    steps, or with `--verify`). For those, re-run `ci --write` with the same
+    options, or copy the `concurrency:` block in by hand.
+
 - **Baton 8.5: claim races between same-signature harnesses (2026-12-08, contract 8.5).**
   MINOR. Two harnesses signing the same identity could both win a
   near-simultaneous claim: each took the other's claim for its own and neither
