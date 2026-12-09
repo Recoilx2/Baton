@@ -2301,6 +2301,30 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("concurrency:", self.text)
         self.assertNotIn("cancel-in-progress", self.text)
 
+    def test_issue_events_are_only_opened_and_closed(self):
+        # ticket.py checks its own writes and `ticket.py audit` catches hand edits, so label and body
+        # edits needn't bill a run each; PR events keep their edited trigger (a PR fixed by its body must re-run).
+        issues = re.search(r"^  issues:\n    types: \[([^\]]*)\]", self.text, re.M)
+        prs = re.search(r"^  pull_request:\n    types: \[([^\]]*)\]", self.text, re.M)
+        self.assertEqual([s.strip() for s in issues.group(1).split(",")], ["opened", "closed"])
+        self.assertEqual([s.strip() for s in prs.group(1).split(",")], ["opened", "edited", "reopened"])
+
+    def test_a_close_runs_only_when_completed_and_pr_events_always_run(self):
+        expr = re.search(r"^    if: (.+)$", self.text, re.M).group(1)
+        self.assertNotIn("&& ''", expr)
+        py = expr.replace("||", " or ").replace("&&", " and ")
+        py = re.sub(r"github\.event_name|github\.event\.action|github\.event\.issue\.state_reason",
+                    lambda m: "ctx[%r]" % m.group(0), py)
+        def run(name, action, reason=None):
+            ctx = {"github.event_name": name, "github.event.action": action, "github.event.issue.state_reason": reason}
+            return bool(eval(py, {"ctx": ctx}))
+        self.assertTrue(run("issues", "opened"))
+        self.assertTrue(run("issues", "closed", "completed"))
+        self.assertFalse(run("issues", "closed", "not_planned"))
+        self.assertFalse(run("issues", "closed", None))
+        for action in ("opened", "edited", "reopened"):
+            self.assertTrue(run("pull_request", action), action)
+
     def test_checkout_is_pinned_to_a_full_commit_sha(self):
         self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")
 

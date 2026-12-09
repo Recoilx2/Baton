@@ -68,6 +68,43 @@ def workflow_problems(text: str) -> list[str]:
     return out
 
 
+def render_verify(example: str, steps: list[str], verify: str) -> str:
+    """The workflow text: the example with the setup steps and the verify command filled in."""
+    setup_yaml = ci_indent("\n".join(steps), 6) if steps else "      # No language setup steps; add them with --setup-step and re-run."
+    return example.replace("{{SETUP_STEPS}}", setup_yaml).replace("{{VERIFY}}", ci_indent(verify, 10))
+
+
+def refresh_verify(root: Path) -> list[str]:
+    """Sync: re-render verify.yml from the example when it is still Baton's own unedited copy.
+    The project's steps and verify command come from project.json, as `ci --write` recorded them.
+    Returns the lines sync prints; a hand-edited or missing workflow is left alone."""
+    dst, src, pj, mpath = root / VERIFY_WORKFLOW, root / VERIFY_EXAMPLE, root / "docs/agents/project.json", root / MANIFEST
+    if not (dst.exists() and src.exists() and pj.exists() and mpath.exists()):
+        return []
+    man, cfg = json.loads(mpath.read_text()), json.loads(pj.read_text())
+    files = man.get("created", {}).get("files", {})
+    verify, steps = (cfg.get("verify_command") or "").strip(), cfg.get("ci_setup_steps")
+    if VERIFY_WORKFLOW not in files or not verify or not isinstance(steps, list):
+        return []
+    text = render_verify(src.read_text(), steps, verify)
+    if dst.read_bytes() == text.encode() or workflow_problems(text):
+        return []
+    have = dst.read_text()
+    # Only when project.json still describes the file: sync fills ci_setup_steps with [] for an old project
+    # whose steps were never recorded, and `ci --write --verify` isn't recorded at all.
+    if ci_indent(verify, 10) not in have or (not steps and "# No language setup steps" not in have):
+        return []
+    if sha(dst) != files[VERIFY_WORKFLOW].get("after"):
+        if "concurrency:" in have:
+            return []
+        return [f"  NOTE {VERIFY_WORKFLOW} was edited by hand, so sync left it; compare it with {VERIFY_EXAMPLE} "
+                "(a `concurrency:` block there cancels a superseded run)"]
+    dst.write_text(text)
+    files[VERIFY_WORKFLOW] = {"after": sha(dst)}
+    mpath.write_text(json.dumps(man, indent=2) + "\n")
+    return [f"  updated  {VERIFY_WORKFLOW} (re-rendered from {VERIFY_EXAMPLE}; commit it)"]
+
+
 def cmd_ci(a, root: Path | None = None) -> int:
     """Write the verify workflow from the template, recording the setup steps in project.json."""
     if not a.write:
@@ -83,8 +120,7 @@ def cmd_ci(a, root: Path | None = None) -> int:
         sys.exit("set verify_command in docs/agents/project.json; `ci --write` needs it (or pass --verify)")
     steps = [normalise_step(st) for st in (a.setup_step or [])]
     text = src.read_text()
-    setup_yaml = ci_indent("\n".join(steps), 6) if steps else "      # No language setup steps; add them with --setup-step and re-run."
-    text = text.replace("{{SETUP_STEPS}}", setup_yaml).replace("{{VERIFY}}", ci_indent(verify, 10))
+    text = render_verify(text, steps, verify)
     problems = workflow_problems(text)
     if problems:
         sys.exit("not writing the workflow, it wouldn't be valid YAML: " + "; ".join(problems[:3]))
