@@ -1,10 +1,13 @@
 name: agents-contract
 
-# Checks every issue and PR against docs/agents/contract.md. On a private repo
-# without GitHub Pro this can only flag and repair after the fact; it can't block.
+# Checks new issues, completed closes and PRs against docs/agents/contract.md. On a
+# private repo without GitHub Pro this can only flag and repair after the fact; it
+# can't block. Issue label and body edits aren't watched: every ticket.py write
+# checks itself first, and `ticket.py audit` catches a hand edit. Each run bills a
+# minute at least, and one ticket.py label change fired two (labeled + unlabeled).
 on:
   issues:
-    types: [opened, edited, labeled, unlabeled, closed]
+    types: [opened, closed]
   pull_request:
     types: [opened, edited, reopened]
 
@@ -15,6 +18,10 @@ permissions:
 
 jobs:
   check:
+    # A close that isn't 'completed' needs no check; a skipped job bills nothing.
+    # PR events carry no issue, so they always run. The `||` keeps it true for
+    # every event except a not-completed issue close.
+    if: github.event_name != 'issues' || github.event.action != 'closed' || github.event.issue.state_reason == 'completed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

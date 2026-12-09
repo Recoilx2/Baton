@@ -6,6 +6,11 @@ name: verify
 on:
   pull_request:
 
+# A newer push to the same PR cancels the run still going on the old head.
+concurrency:
+  group: verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

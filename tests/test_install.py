@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import datetime as dt
 import io
+import hashlib
 import json
 import os
 import re
@@ -1056,6 +1057,83 @@ class VerifyWorkflow(InstalledProject):
                 self.assertEqual(rows[checkout][0], 6)
                 shutil.rmtree(self.proj / ".github")
                 (self.proj / "docs/agents/.contract-manifest.json").unlink()
+
+    def test_a_newer_run_cancels_the_one_still_going_on_the_same_pr(self):
+        text = (TPL / ".github/workflows/verify.yml.example").read_text()
+        top = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: true$", text, re.M)
+        self.assertIsNotNone(top, "a top-level concurrency block that cancels in progress")
+        self.assertIn("github.event.pull_request.number", top.group(1))
+        self.write_ci()
+        self.assertRegex((self.proj / ".github/workflows/verify.yml").read_text(), r"(?m)^concurrency:\n")
+
+    def record_verify_command(self):
+        pj = self.proj / "docs/agents/project.json"
+        cfg = json.loads(pj.read_text())
+        cfg["verify_command"] = "npm run lint && npm test"
+        pj.write_text(json.dumps(cfg))
+
+    def sync_with(self, example_edit):
+        self.write_ci("--setup-step", "- uses: actions/setup-node@abc\n  with:\n    node-version: 20")
+        self.record_verify_command()
+        self.commit_all()
+        ex = self.master / "template/.github/workflows/verify.yml.example"
+        ex.write_text(example_edit(ex.read_text()))
+        return self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+
+    def test_sync_re_renders_an_unedited_verify_workflow_with_the_projects_steps(self):
+        r = self.sync_with(lambda t: t.replace("permissions:", "# newer example\npermissions:"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        text = (self.proj / ".github/workflows/verify.yml").read_text()
+        self.assertIn("# newer example", text)
+        self.assertIn("uses: actions/setup-node@abc", text)
+        self.assertIn("npm run lint && npm test", text)
+        self.assertNotIn("{{SETUP_STEPS}}", text)
+        self.assertNotIn("{{VERIFY}}", text)
+        man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
+        self.assertEqual(man["created"]["files"][".github/workflows/verify.yml"]["after"],
+                         hashlib.sha256((self.proj / ".github/workflows/verify.yml").read_bytes()).hexdigest())
+        again = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual((self.proj / ".github/workflows/verify.yml").read_text(), text)
+
+    def test_sync_leaves_a_verify_workflow_alone_when_project_json_does_not_describe_it(self):
+        self.write_ci("--setup-step", "- uses: actions/setup-node@abc")
+        self.record_verify_command()
+        pj = self.proj / "docs/agents/project.json"
+        cfg = json.loads(pj.read_text())
+        cfg["ci_setup_steps"] = []                       # as sync leaves a project whose steps were never recorded
+        pj.write_text(json.dumps(cfg))
+        wf = self.proj / ".github/workflows/verify.yml"
+        before = wf.read_text()
+        ex = self.master / "template/.github/workflows/verify.yml.example"
+        ex.write_text(ex.read_text().replace("permissions:", "# newer example\npermissions:"))
+        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(wf.read_text(), before)
+        self.assertIn("actions/setup-node@abc", wf.read_text())
+
+    def test_sync_does_not_swap_in_a_verify_command_that_ci_write_was_given_by_flag(self):
+        self.write_ci()                                   # --verify "npm run lint && npm test"; project.json says `true`
+        wf = self.proj / ".github/workflows/verify.yml"
+        before = wf.read_text()
+        ex = self.master / "template/.github/workflows/verify.yml.example"
+        ex.write_text(ex.read_text().replace("permissions:", "# newer example\npermissions:"))
+        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(wf.read_text(), before)
+
+    def test_sync_leaves_a_hand_edited_verify_workflow_alone(self):
+        self.write_ci()
+        self.record_verify_command()
+        wf = self.proj / ".github/workflows/verify.yml"
+        wf.write_text(wf.read_text() + "# mine\n")
+        before = wf.read_text()
+        ex = self.master / "template/.github/workflows/verify.yml.example"
+        ex.write_text(ex.read_text().replace("permissions:", "# newer example\npermissions:"))
+        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(wf.read_text(), before)
+        self.assertIn("verify.yml", r.stdout)
 
     def test_odd_steps_are_normalised_or_refused(self):
         wide = "- uses: actions/setup-node@abc\n        with:\n          node-version: 20"   # bare first line, rest as in the workflow
