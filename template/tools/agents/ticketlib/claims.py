@@ -21,6 +21,12 @@ def batch_active(ctx, target: str, issues: list[dict]) -> int:
                 and ctx.status(i) == "in-progress" and active_claim(i["comments"])])
 
 
+def batch_frontier(ctx, issues: list[dict]) -> list[dict]:
+    """Tickets a builder could claim now: new or ready, no open blocker, no live claim."""
+    return [i for i in issues if ctx.status(i) in ("", "ready-for-agent")
+            and not ctx.open_blockers(i) and not active_claim(i["comments"])]
+
+
 def cmd_claim(ctx, a):
     ctx.need_sig()
     issue = ctx.issue(a.number)

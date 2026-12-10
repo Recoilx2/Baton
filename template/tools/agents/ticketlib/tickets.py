@@ -43,7 +43,7 @@ def cmd_lint(ctx, a):
     if a.kind == "pr":
         problems = lint_pr(text, a.head if a.head is not None else current_branch(), base=a.base, main=project_main())
     elif a.kind == "ticket":
-        problems = lint_ticket(text, ctx.project.get("ticket_limits") if ctx else None)
+        problems = lint_ticket(text, ctx.project.get("ticket_limits") if ctx else None, draft=True)
     else:
         problems = lint_handoff(text)
     report(problems, f"{a.kind} {a.file}")
