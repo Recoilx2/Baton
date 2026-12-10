@@ -202,10 +202,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                 and not lint_ticket(i["body"], ctx.project.get("ticket_limits")) \
                 and not planning_pending(ctx, i, issues, prs):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
-    survey = survey_due(ctx)
-    if survey:
-        return survey
-    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info)
+    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info) \
+        or survey_due(ctx)                   # the survey is a proposal: it never hides a retro or checkpoint
     return chore or planning_job(ctx, issues, prs, info) or relay_job(ctx) \
         or batch_dispatch_job(ctx, issues, by_n)
 

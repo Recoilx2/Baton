@@ -2173,6 +2173,18 @@ class Survey(Sim):
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
         self.assertNotIn("survey", self.last_output.lower())
 
+    def test_a_due_retro_comes_before_a_due_survey(self):
+        project = dict(PROJECT, survey_every_merged_tickets=1)
+        self.plan()
+        self.land(2)
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.housekeep()
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertTrue(self.last_output.startswith("Retro due"), self.last_output)
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertIn("Architecture survey due", self.last_output)
+
     def test_a_survey_note_older_than_the_comment_list_limit_still_counts(self):
         project = dict(PROJECT, survey_every_merged_tickets=2)
         self.plan()
