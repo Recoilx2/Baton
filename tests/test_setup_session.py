@@ -603,6 +603,15 @@ class CiWorkflow(SmokeBase):
         cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
         self.assertEqual(cfg["ci_setup_steps"], [self.SETUP_STEP])
 
+    def test_ci_write_without_setup_steps_keeps_the_recorded_ones(self):
+        self.py("ci", "--write", "--setup-step", self.SETUP_STEP)
+        r = self.py("ci", "--write")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+                      (self.proj / ".github/workflows/verify.yml").read_text())
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["ci_setup_steps"], [self.SETUP_STEP])
+
     def test_ci_write_defaults_to_the_projects_verify_command(self):
         r = self.py("ci", "--write")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

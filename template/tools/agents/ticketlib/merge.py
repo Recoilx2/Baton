@@ -5,11 +5,12 @@ import datetime as dt
 import json
 import re
 import shlex
+import time
 from pathlib import Path
 
 from .model import (
     ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED, SETUP_PREFIX, active_batch, closing_refs,
-    is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, strip_comments,
+    is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, strip_comments,
 )
 from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval
 from .github import report
@@ -21,6 +22,8 @@ from .tidy import cmd_tidy
 from .decisions import (
     close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under, unblock_dependants,
 )
+
+CHECKS_POLL = 30        # seconds between looks at CI checks that are still pending
 
 
 def landing_recorded(issue: dict, n: int) -> bool:
@@ -328,6 +331,11 @@ def cmd_merge(ctx, a):
         print(f"finishing bookkeeping for already-merged PR #{a.number}")
     else:
         failing = failing_checks(ctx, a.number)
+        give_up = time.monotonic() + parse_duration(ctx.project.get("job_limit") or "2h")   # job.py's own limit
+        while failing and all(f.endswith("(pending)") for f in failing) and time.monotonic() < give_up:
+            print(f"waiting for CI: {', '.join(failing)}")
+            time.sleep(CHECKS_POLL)
+            failing = failing_checks(ctx, a.number)
         if failing:
             raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
         code, _, err = ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])

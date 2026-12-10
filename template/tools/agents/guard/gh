@@ -4,8 +4,8 @@
 An allowlist. Without TICKET_CONTRACT_CALL=1 it passes read-only `gh` use (view, list,
 status, diff, checks, search, browse, `auth status`, `repo view`, `run view|list|watch`,
 `api` GET requests and GraphQL queries) and the raw writes the contract lists (`gh pr
-create`, `gh pr edit` for the body, `gh issue edit` for the body or needs-triage,
-`gh issue create -R <master_repo>`, and the REST pull-request creation fallback), and
+create`, `gh pr edit` for the body, `gh issue edit` for the body, the title or
+needs-triage, and the REST pull-request creation fallback), and
 refuses every other gh write, unknown subcommands included. Calls made by ticket.py itself
 carry TICKET_CONTRACT_CALL=1 and pass straight through.
 
@@ -33,7 +33,6 @@ STATUS = {"ready-for-agent", "in-progress", "needs-review", "needs-info",
           "ready-for-human", "landed-on-integration", "spec"}
 
 GLOBAL_WITH_VALUE = {"-R", "--repo", "--hostname"}
-ROOT = Path(__file__).resolve().parents[3]       # the project root: <root>/tools/agents/guard/gh
 FLAG_VALUE_MSG = "a flag's value looks like a flag; pass values plainly"
 ALIASES = {"ls": "list", "co": "checkout"}       # gh's built-in aliases of the reads below
 # Read-only gh: group -> verbs (None: every subcommand of the group reads).
@@ -56,6 +55,7 @@ CREATE_VALUE_FLAGS = {"-a", "--assignee", "-B", "--base", "-b", "--body", "-F", 
                       "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer",
                       "-T", "--template", "-t", "--title", "--recover"}
 BODY_FLAGS = {"-b", "--body", "-F", "--body-file"}
+TITLE_FLAGS = {"-t", "--title"}
 EDIT_LABEL_FLAGS = {"--add-label", "--remove-label"}
 GIT_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 HOOKS_PATH_KEY = "core.hookspath"    # git config keys are case-insensitive
@@ -262,24 +262,6 @@ def _api_refusal(args: list[str]) -> str | None:
     return API_MSG if API_WRITE_PATHS.search(path) else GENERIC
 
 
-def master_repo() -> str | None:
-    """The master copy's `owner/name` from the install manifest, or None when it names none."""
-    try:
-        value = json.loads((ROOT / "docs/agents/.contract-manifest.json").read_text()).get("master_repo")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return value if isinstance(value, str) and value else None
-
-
-def _repo_ok(flags: list[tuple[str, str | None]]) -> bool:
-    """Was -R/--repo given a value, and (when the manifest names the master repo) is it that repo?"""
-    repos = [v or "" for f, v in flags if f in ("-R", "--repo")]
-    if not repos or not all(repos):
-        return False
-    master = master_repo()
-    return not master or all(r.lower() == master.lower() for r in repos)
-
-
 def _help_only(args: list[str]) -> bool:
     return args[0] in ("help", "--help", "-h", "--version") or \
         (args[-1] in ("--help", "-h") and not any(a.startswith("-") for a in args[:-1]))
@@ -297,7 +279,7 @@ def refusal(argv: list[str]) -> str | None:
 def _refusal(argv: list[str]) -> str | None:
     if not argv or _help_only(argv):
         return None
-    group, verb, rest, pre = locate(argv)
+    group, verb, rest, _ = locate(argv)
     if group == "api":
         return _api_refusal(rest)
     if not group and not rest:
@@ -314,18 +296,13 @@ def _refusal(argv: list[str]) -> str | None:
             return "status labels go through ticket.py (claim|handoff|set); don't set them on `pr create`"
         return None
     if group == "issue" and verb == "create":
-        flags, _ = parse_flags(rest, CREATE_VALUE_FLAGS)
-        if _labels(flags, {"-l", "--label"}) & STATUS:
-            return "file tickets with `ticket.py new`; statuses come from `check --promote`"
-        if not _repo_ok(pre + flags):
-            return "file tickets with `ticket.py new`; raw `gh issue create` is only for `-R <master_repo>` candidates"
-        return None
+        return "file tickets with `ticket.py new`; raw `gh issue create` is refused"
     if group in ("pr", "issue") and verb == "edit":
-        flags, _ = parse_flags(rest, BODY_FLAGS | EDIT_LABEL_FLAGS)
+        flags, _ = parse_flags(rest, BODY_FLAGS | EDIT_LABEL_FLAGS | TITLE_FLAGS)
         if _labels(flags, EDIT_LABEL_FLAGS) & STATUS:
             return STATUS_EDIT
         names = {f for f, _ in flags} - GLOBAL_WITH_VALUE
-        allowed = BODY_FLAGS | (EDIT_LABEL_FLAGS if group == "issue" else set())
+        allowed = BODY_FLAGS | (EDIT_LABEL_FLAGS | TITLE_FLAGS if group == "issue" else set())
         if names <= allowed and _labels(flags, EDIT_LABEL_FLAGS) <= {"needs-triage"}:
             return None
         return STATUS_EDIT if names & EDIT_LABEL_FLAGS else GENERIC
