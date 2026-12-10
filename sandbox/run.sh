@@ -4,7 +4,7 @@
 #
 # Models (OpenRouter free ones; the owner picks, there are no defaults), as provider/model for OpenCode:
 #   SANDBOX_MODEL_ORCH SANDBOX_MODEL_IMPL SANDBOX_MODEL_REVIEW SANDBOX_MODEL_OWNER
-# Optional: SANDBOX_MODEL_REVIEW2 (second reviewer)  SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
+# Optional: SANDBOX_MODEL_REVIEW2 (second reviewer)  SANDBOX_MODEL_FALLBACK (the owner's answer when a model keeps failing)  SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dry=0; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
@@ -50,7 +50,7 @@ say "4. owner-bot loop (cap ${hours}h): setup, specs A and B, the kill test, shi
 do_ python3 "$here/owner_bot.py" --repo "$owner/baton-pantry" --checkout "$work" --max-hours "$hours" \
   --orch-model "${SANDBOX_MODEL_ORCH:-}" --owner-model "${SANDBOX_MODEL_OWNER:-}" \
   --first "Read $rc/skills/bt-setup/SKILL.md and set this project up." \
-  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}."
+  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.}"
 
 say "5. save evidence"
 do_ python3 "$here/reset.py" --evidence-only --checkout "$work"

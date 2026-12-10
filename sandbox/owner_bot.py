@@ -151,6 +151,22 @@ class Bot:
             return "WAIT"
         return said
 
+    def merge_setup(self):
+        """The owner's own step, like the kill test: an open setup PR is merged, the clone goes to main, a new session starts."""
+        r = subprocess.run(["gh", "-R", self.a.repo, "pr", "list", "--state", "open", "--json", "number,headRefName", "--jq",
+                            '.[] | select(.headRefName | startswith("setup/")) | .number'], capture_output=True, text=True)
+        if not r.stdout.split():
+            return False
+        n = r.stdout.split()[0]
+        m = subprocess.run(["gh", "-R", self.a.repo, "pr", "merge", n, "--merge"], capture_output=True, text=True)
+        log("event", "setup-merged" if m.returncode == 0 else "setup-merge-failed", "PR #%s %s" % (n, (m.stdout + m.stderr).strip()[-200:]))
+        if m.returncode:
+            return False
+        for g in (["git", "checkout", "-q", "main"], ["git", "pull", "-q"]):
+            subprocess.run(g, cwd=self.checkout, capture_output=True)
+        self.session = None
+        return True
+
     def inflight(self):
         r = subprocess.run([sys.executable, "tools/agents/ticket.py", "inflight"], cwd=self.checkout, capture_output=True, text=True)
         return r.returncode != 1                              # 1 is "nothing in flight"; an error counts as maybe
@@ -164,6 +180,8 @@ class Bot:
                 self.armed, last = False, self.after_kill()
                 self.killed, self.kill_done, stalls = False, True, 0
                 self.sent.append(("resume", RESUME[0]))
+            if self.merge_setup():
+                self.sent.append(("setup-merged", "the owner merged the setup PR; the next message starts a new session"))
             said = self.decide(last) if last.strip() else "WAIT"     # nothing said: nothing to answer
             head = said.split("\n")[0].strip()
             if head == "DONE":
