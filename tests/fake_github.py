@@ -355,6 +355,8 @@ class FakeGitHubRunner(ticket.Runner):
                 if a == "--add-blocked-by":
                     if g.items[int(rest[i + 1])]["kind"] == "pr":    # GitHub's dependencies take issues only
                         raise ticket.ContractError("gh issue edit failed: failed to update 1 issue")
+                    if int(rest[i + 1]) in item["blocked_by"]:      # GitHub refuses a link it already has
+                        raise ticket.ContractError("gh issue edit failed: failed to update 1 issue")
                     item["blocked_by"].add(int(rest[i + 1]))
                 if a == "--body-file":
                     item["body"] = input

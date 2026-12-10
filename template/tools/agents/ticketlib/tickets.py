@@ -16,7 +16,7 @@ from .model import (
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
-from .planning import require_spec_approved
+from .planning import require_spec_approved, source_pr
 
 
 def current_branch() -> str | None:
@@ -157,6 +157,13 @@ def promote_issue(ctx, issue: dict):
         raise ContractError("A spec is never promoted; it carries 'spec' only")
     if ctx.status(issue):
         raise ContractError(f"#{issue['number']} already has status '{ctx.status(issue)}'")
+    if ticket_type(issue["body"]) != "decision":
+        waits = source_pr(issue, ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                                                  ["gh", "pr", "list", "--state", "open", "--limit", "300",
+                                                   "--json", "number,comments"]))
+        if waits:
+            raise ContractError(f"#{issue['number']} was filed from #{waits}, which is still open; its code isn't "
+                                f"on the branch this ticket builds on. Promote it after #{waits} merges")
     parent = parent_of(issue["body"])
     if parent and ticket_type(issue["body"]) != "decision":
         under = ctx.issue(parent)
@@ -185,13 +192,16 @@ def cmd_block(ctx, a):
     try:
         ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
     except ContractError:
-        # GitHub's own error is bare; only now spend a call to see whether --by is a PR.
-        is_pr = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/issues/{a.by}", "--jq", ".pull_request != null"],
-                          check=False).strip()
-        if is_pr != "true":
-            raise
-        raise ContractError(f"#{a.by} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
-                            f"the ticket with `ticket.py set {a.number} needs-triage --note <why>`")
+        # GitHub's own error is bare: it also means the link exists already, which is fine (the body line
+        # below may be what's missing). Only if it doesn't, spend a call to see whether --by is a PR.
+        have = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{a.number}/dependencies/blocked_by"]) or []
+        if a.by not in {int(d["number"]) for d in have}:
+            is_pr = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/issues/{a.by}", "--jq", ".pull_request != null"],
+                              check=False).strip()
+            if is_pr != "true":
+                raise
+            raise ContractError(f"#{a.by} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
+                                f"the ticket with `ticket.py set {a.number} needs-triage --note <why>`")
     # The Blocked by line is what the Touches clash check reads, so keep it in step.
     body = ctx.issue(a.number)["body"]
     new = add_blocker_line(body, a.by)

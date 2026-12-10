@@ -1212,6 +1212,20 @@ class LocalMirror(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertIn("tracker copy unreadable", err.getvalue())
 
+    def test_a_write_makes_the_next_sync_re_read_even_when_the_probe_says_unchanged(self):
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        old_tag = self.g.etag()
+        with mock.patch.object(ticket.Runner, "run_result", return_value=(0, "", "")):
+            ticket.Runner(self.root).run(["gh", "issue", "comment", str(n)], write=True)   # the real write path
+        self.g.raw_comment(n, "Housekeeping done")
+        with mock.patch.object(self.g, "etag", return_value=old_tag):     # GitHub's list lags the write
+            m = mirror.sync(self.runner, "o/demo", root=self.root)
+            self.assertEqual([c["body"] for c in m.issue(n)["comments"]], ["Housekeeping done"])
+            self.g.raw_comment(n, "Later")                                # no write by us: the probe is trusted
+            m = mirror.sync(self.runner, "o/demo", root=self.root)
+            self.assertEqual(len(m.issue(n)["comments"]), 1)
+
     def test_a_probe_403_with_304_in_its_headers_is_not_unchanged(self):
         with mock.patch.object(self.runner, "run_result",
                                side_effect=lambda args, **kw: (1, "HTTP/2.0 403 Forbidden\nX-Cache: 304\n\n", "denied")):

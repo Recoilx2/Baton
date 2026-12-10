@@ -267,12 +267,21 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
             "ship": {"spec": n, "pr": ship["number"], "title": title}}
 
 
+def source_pr(ticket: dict, prs: list[dict]) -> int | None:
+    """The open PR this ticket was filed from (`new --from`; the PR holds a Filed note naming it). Its base
+    branch lacks that PR's code until it merges, so the ticket can't be built before."""
+    return next((p["number"] for p in prs if any(re.match(rf"Filed\s+#{ticket['number']}:", c.get("body") or "")
+                                                 for c in p.get("comments") or [])), None)
+
+
 def planning_pending(ctx, ticket: dict, issues: list[dict], prs: list[dict]) -> bool:
     """Is this ticket one of a spec still being planned? Its tickets become ready when `batch start` starts them
     (after the owner approved the spec and a fresh reviewer approved the breakdown), never one by one."""
     parent = parent_of(ticket["body"])
     if ticket_type(ticket["body"]) in UNCLAIMABLE:          # a decision waits on the owner whatever stage the spec is at
         return False
+    if source_pr(ticket, prs):                              # filed from a batch PR that hasn't merged yet
+        return True
     spec = next((i for i in issues if i["number"] == parent and "spec" in label_names(i["labels"])), None)
     if not spec:
         return False
