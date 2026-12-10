@@ -2,6 +2,8 @@
 
 # Baton
 
+[![HOL Guard](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fplugin%3Fslug%3Drecoilx2%252Fbaton%26metric%3Drelease)](https://hol.org/registry/plugins/recoilx2%2Fbaton?utm_source=hol_marketplace&utm_medium=plugins_badge&utm_campaign=plugins&utm_content=recoilx2%2Fbaton&ref=plugin-author-5064e14f)
+
 **Plan, build, review and ship a project with coding agents, through GitHub.**
 
 ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
