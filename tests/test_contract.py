@@ -1102,6 +1102,23 @@ class LocalMirror(unittest.TestCase):
         self.assertTrue(calls[0][1:3] == ["api", "-i"])         # only the conditional probe
         self.assertEqual(self.g.probes, 2)
 
+    def test_a_failed_fetch_keeps_the_dirty_marker(self):
+        self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        mirror.mark_dirty(self.root)
+        marker = mirror.mirror_path(self.root).with_suffix(".dirty")
+        real = self.runner.run_result
+
+        def failing(args, input=None, env_extra=None):
+            return real(args, input, env_extra) if "-i" in args else (1, "", "boom")
+        self.runner.run_result = failing
+        with self.assertRaises(mirror.MirrorError):
+            mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertTrue(marker.exists())
+        self.runner.run_result = real
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertFalse(marker.exists())
+
     def test_readers_return_gh_shaped_fields(self):
         n = self.file_issue("Fix it")
         self.g.raw_label(n, "in-progress")

@@ -204,7 +204,10 @@ def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
     dirty = path.with_suffix(".dirty")
     if p.stamp is UNCHANGED and (synced or not empty) and not dirty.exists():
         return Mirror(path)
-    dirty.unlink(missing_ok=True)         # cleared before the fetch: a write during it marks again
+    try:
+        marked = dirty.stat().st_mtime_ns  # a write during the fetch re-marks; only this mark is cleared below
+    except FileNotFoundError:
+        marked = None
     full = empty or not last
     since = ""
     if not full:
@@ -239,6 +242,11 @@ def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
         raise
     finally:
         conn.close()
+    try:
+        if marked is not None and dirty.stat().st_mtime_ns == marked:
+            dirty.unlink()
+    except FileNotFoundError:
+        pass
     return Mirror(path)
 
 
