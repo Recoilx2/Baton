@@ -68,7 +68,7 @@ One run per release that touches code or skills; rerun once on a fail, then a fr
 
 | Harness | Key reaches it as | Headless | Baton profile |
 |---|---|---|---|
-| OpenCode (`opencode-ai`) | `OPENROUTER_API_KEY` [?]; a wrapper adds `--standalone`, so it never attaches to your background service | `opencode run --agent <role>` | yes |
+| OpenCode (`@opencode/cli`, v2; the old `opencode-ai` is v1 and has no `--standalone`) | `OPENROUTER_API_KEY` [?]; a wrapper adds `--standalone`, so it never attaches to your background service | `opencode run --agent <role>` | yes |
 | Codex (`@openai/codex`) | `config.toml` in `.home/.codex` (base URL, `env_key`) [?] `wire_api` and free models | `codex exec` | no |
 | Qwen Code (`@qwen-code/qwen-code`) | `OPENAI_API_KEY` + `OPENAI_BASE_URL` (documented) | `qwen -p` | no |
 | Cline (`cline`) | once: `cline auth -p openrouter -k "$SANDBOX_OPENROUTER_API_KEY" -m <model>` [?] (stores the key under `.home`) | `cline --json "<task>"` | no |

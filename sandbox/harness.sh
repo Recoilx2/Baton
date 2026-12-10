@@ -14,7 +14,7 @@ q() { printf "export %s=%q\n" "$1" "$2"; }
 recipe() {
   pkg="" bin="" force=""; cfg() { :; }; xenv() { :; }
   case "$1" in
-  opencode) pkg=opencode-ai bin=opencode force=--standalone ;;   # `--standalone`: never attach to your own background service
+  opencode) pkg=@opencode/cli bin=opencode force=--standalone ;;   # `--standalone`: never attach to your own background service
   codex) pkg=@openai/codex bin=codex
     cfg() { mkdir -p "$home/.codex"; cat > "$home/.codex/config.toml" <<'T'
 model_provider = "openrouter"
