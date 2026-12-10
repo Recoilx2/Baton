@@ -25,7 +25,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, SIG_CC, SIG_OC, SLICE, TPL, load, template_files, ticket  # noqa: E402
-from test_scenarios import PROJECT, Sim, handoff  # noqa: E402
+from test_scenarios import PROJECT, SPEC_BRANCH, Sim, handoff  # noqa: E402
 from fake_github import FakeGitHubRunner  # noqa: E402
 
 job = load("job", TPL / "tools/agents/job.py")
@@ -1542,6 +1542,21 @@ class RelayReview(RelayBase):
         (self.out / "codes").write_text("1")
         self.assertEqual(self.review()[0], relay.HALTED)
 
+    def test_pr_writes_the_brief_itself_and_numbers_the_round(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.rv("review", str(pr), "start")
+        self.rv("review", str(pr), "changes", "--file", self.file("- A finding."))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = relay.main(["review", "--pr", str(pr)], runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+        self.assertEqual(rc, 0, err.getvalue())
+        d = self.proj / ".work" / "reviews" / str(pr)
+        self.assertTrue((d / "diff-r2.patch").is_file(), "one Changes requested before: round 2")
+        run = json.loads((self.out / "run-1.json").read_text())
+        self.assertIn(f".work/reviews/{pr}/findings-r2.md", run["prompt"])
+        self.assertIn("#2", (d / "brief-r2.md").read_text(), "the ticket the PR closes")
+
     def test_the_orchestrators_own_harness_is_refused(self):
         self.write_project(roles={"orchestrator": {"harness": "fake", "model": "m", "effort": "high"},
                                   "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
@@ -1640,6 +1655,59 @@ class RelayReview(RelayBase):
         self.assertEqual(rc, relay.REFUSED)
         self.assertIn("implementer", self.relay_err)
         self.assertFalse(self.pid_file().exists())
+
+
+class RoutineLoop(RelayBase):
+    """`relay.py loop`: the orchestrator's routine jobs, then a hand-back on the first job that needs judgement."""
+
+    def loop(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.dict(os.environ):
+            rc = relay.main(["loop", "--every", "0.01", *argv],
+                            runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+        return rc, out.getvalue()
+
+    def loop_notes(self):
+        return [c["body"] for c in self.g.items[1]["comments"] if "Loop stopped:" in c["body"]]
+
+    def test_it_does_the_routine_jobs_and_hands_back_the_first_other_job_unrecorded(self):
+        self.plan()
+        self.cc("new", "--title", "Extra", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("new", "--title", "Loose", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.g.raw_label(5, "needs-triage")
+        rc, out = self.loop()
+        self.assertEqual((rc, self.status(4)), (0, ["ready-for-agent"]), "it promoted #4 itself")
+        self.assertTrue(out.splitlines()[-1].startswith("Triage #5"), out)
+        self.assertEqual(self.loop_notes(), [], "a hand-back is not recorded")
+
+    def test_a_job_it_ran_failing_stops_it_with_a_note_on_the_spec(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.commit(SPEC_BRANCH)
+        self.g.merge_conflict = True
+        rc, out = self.loop()
+        self.assertEqual(rc, relay.HALTED)
+        self.assertEqual(self.status(2), ["needs-review"])
+        notes = self.loop_notes()
+        self.assertEqual(len(notes), 1, out)
+        self.assertEqual(ticket.first_line(notes[0]), "Note")
+        self.assertIn(f"Loop stopped: ticket merge {pr}", notes[0])
+        self.assertIn("conflicts", notes[0], "the last lines of its output")
+        self.assertEqual(ticket.identity_of(ticket.parse_signature(notes[0])), "orchestrator#loop")
+
+    def test_it_waits_while_work_is_in_flight_and_stops_at_its_limit(self):
+        self.plan()
+        self.claim_and_pr(2, handoff_now=False)
+        rc, out = self.loop("--limit", "0.3")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Nothing for the orchestrator", out)
+        self.assertEqual(self.loop_notes(), [])
+
+    def test_every_job_it_does_is_still_a_line_next_prints(self):
+        source = (TPL / "tools/agents/ticketlib/nextjob.py").read_text()
+        for prefix in relay.LOOP_JOBS:
+            self.assertIn(prefix, source)
 
 
 class RelayTestsCantHang(RelayBase):

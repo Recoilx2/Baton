@@ -19,7 +19,7 @@ from .model import (
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
 from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered, wait_message
-from .session import session_identity, session_start, stamp_session
+from .session import fresh_session_offer, session_identity, session_start, stamp_session
 
 
 HEARTBEAT_EVERY = 300       # the longest the orchestrator's heartbeat goes unrefreshed while `next --wait` runs (seconds)
@@ -104,6 +104,8 @@ def cmd_next(ctx, a):
             seen, checked = stamp, True
             if job:
                 print(job)
+                if a.role == "orchestrator" and (offer := fresh_session_offer(ctx)):
+                    print(offer)
                 return 0
         note = lambda: orchestrator_note(ctx.root, info) if a.role == "orchestrator" else ""
         if deadline is None:
