@@ -24,7 +24,7 @@ Pick the smallest view that makes the key point clear, placed beside the short t
 
 ## Evidence
 
-Concrete proof the change works: **paste the command and its trimmed real output, red then green**, the failing run before the fix, then the same command passing after it. The green is the verify command's own output, unfiltered (for a long suite, the `job.py wait` receipt line); trim the red to the lines that carry the signal. Never retype, invent, or turn output into pseudocode. For a bug fix, include the revert-and-fail run. "Tests are green" alone isn't evidence.
+Concrete proof the change works: **paste the command and its trimmed real output, red then green**, the failing run before the fix, then the same command passing after it. The body's `Red run:` line (required when test files change) holds the red's assertion message, or `n/a (why)`. The green is the verify command's own output, unfiltered (for a long suite, the `job.py wait` receipt line); trim the red to the lines that carry the signal. Never retype, invent, or turn output into pseudocode. For a bug fix, include the revert-and-fail run. "Tests are green" alone isn't evidence.
 
 ## Merge Danger
 

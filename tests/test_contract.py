@@ -213,6 +213,18 @@ Other fields.
             "Choice: drop it\nEvidence: probe is green\nUndo: restore the field\n"), [])
         self.assertEqual(len(ticket.decision_note_problems("Choice: drop it\n")), 2)
 
+    def test_a_pr_that_changes_tests_needs_a_filled_in_red_run(self):
+        files = ["src/app.py", "tests/test_app.py"]
+        self.assertTrue(ticket.lint_pr(PR, files=files))
+        self.assertEqual(ticket.lint_pr(PR, files=["src/app.py"]), [], "no test files: no Red run needed")
+        for line in ("AssertionError: 7 != 55", "n/a (a rename: no behaviour to fail)"):
+            self.assertEqual(ticket.lint_pr(PR.replace("Probes:", f"Red run: {line}\nProbes:"), files=files), [])
+        for line in ("", "<failing output before the fix, or n/a (why)>", "n/a (<why>)"):
+            self.assertTrue(ticket.lint_pr(PR.replace("Probes:", f"Red run: {line}\nProbes:"), files=files), line)
+        red = PR.replace("Probes:", "Red run: 7 != 55\nProbes:")
+        self.assertTrue(ticket.lint_pr(PR, files=["checks/one.sh"], project={"test_paths": ["checks/**"]}), "test_paths decides")
+        self.assertEqual(ticket.lint_pr(red, files=["checks/one.sh"], project={"test_paths": ["checks/**"]}), [])
+
     def test_pr_dependencies(self):
         deps = "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
         self.assertEqual(ticket.lint_pr(PR, files=["src/app.py"]), [])

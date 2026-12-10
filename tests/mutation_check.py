@@ -102,7 +102,7 @@ MUTATIONS = [
     ("revert-check keeps the PR's source changes", RVP, "        restore_base_files(r, wt, fork, source)\n", "        pass\n"),
     ("revert-check passes when verify passes", RVP, "    if code == 0:\n        return 1,", "    if code != 0:\n        return 1,"),
     ("revert-check reverts the tests too", RVP, "    source = [(s, p) for s, p in changed if not is_test_file(p, ctx.project)]", "    source = list(changed)"),
-    ("revert-check ignores test_paths", RVP, "    if not own:\n        return is_test_path(path)", "    if True:\n        return is_test_path(path)"),
+    ("revert-check ignores test_paths", TL + "model.py", "    if not own:\n        return is_test_path(path)", "    if True:\n        return is_test_path(path)"),
     ("revert-check skips the head check", RVP, "        if on_head:\n", "        if False:\n"),
     ("revert-check takes exit 127 as proof", RVP, "    if code in CANT_RUN:\n        return", "    if False:\n        return"),
     ("revert-check keeps files the PR added", RVP, '        if status == "A":', "        if False:"),
