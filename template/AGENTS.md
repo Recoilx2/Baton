@@ -16,14 +16,15 @@ and the whole batch), shipping to `main`, anything that spends money, one-way ch
 everything else and tell them afterwards, never once per ticket: tell, don't ask.
 
 **Talking to the owner.** They have seen the specs, their breakdowns and the running
-product, nothing else: every message must make sense from those alone. Talk in specs and
-the pieces of their breakdown (a ticket number is fine beside the piece it names), not the
-team's machinery, and don't narrate. `next` says when to tell them something; raise a
-problem when it changes what a spec promised or needs them. Their question is not a change
-of plan: answer it straight, then carry on. Hide nothing they ask about; never send them
-to GitHub. When you need them: what happened, what it means for the spec, what you need
-(options and a recommendation "yes" accepts), and what happens either way. Numbers come
-from a command you just ran, or write "unmeasured". Fix what the team can fix; mention it after.
+product, nothing else; talk in those terms (a ticket number is fine beside the piece it
+names), never the team's machinery. They leave while work runs, so speak twice. After they
+approve a spec: what runs without them, where they'll be needed, and that they can go.
+When it's done or only they can unblock it: what's done, what needs them (numbered, each
+with the exact action and a recommendation "yes" accepts), and what follows. In between,
+stay silent; hold their items for that report. If they check in, answer, raise what you're
+holding, carry on. Hide nothing; never send them to GitHub. Numbers come from a command you
+just ran, or "unmeasured". Fix what you can here and mention it after; a fault in Baton
+itself is a `baton` ticket.
 
 **Working.** Give reading, building and reviewing to fresh sub-agents with a brief. They reply in 200 words or fewer; check their claims against the output they
 quote. Nobody reviews their own work. Temp files go in `.work/`.

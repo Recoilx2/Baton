@@ -25,9 +25,9 @@ A **wide refactor** (one mechanical change whose blast radius fans across the co
 
 - Every owner decision is already settled in the grill and the spec; no ticket holds an open owner question. A one-way decision that surfaces now is a decision ticket: block the affected tickets on it (`ticket.py block <n> --by <decision>`) and tell the owner now.
 - Every ticket runs unattended: a verify command, no human, no paid calls.
-- Blocking edges are correct, including between tickets touching the same files (exports, schemas, migrations, the ADR folder). A stuck ticket then blocks only its dependants.
+- Blocking edges are correct, including between tickets touching the same files (exports, schemas, migrations, the ADR folder). A stuck ticket then blocks only its dependants. Block only where a ticket needs another's work, never to encode the plan's order.
 
-Draft each ticket in `.work/` on the template for its type (`docs/agents/templates/`) and lint it: `python3 tools/agents/ticket.py lint ticket <file>`. Without `tools/agents/ticket.py`, write the tickets as `.scratch/<feature>/NN-slug.md`, each with its `Blocked by:` line, and stop there.
+Decide the slicing yourself: titles, edges and what each delivers. Hand the writing to a fresh sub-agent on your own model and effort, never a cheaper one: it drafts each ticket in `.work/` on the template for its type (`docs/agents/templates/`), lints it (`python3 tools/agents/ticket.py lint ticket <file>`; `#NN01` stands for a ticket not yet filed), files them in step 3 and applies the review's fixes in step 4, replying with a summary you check. Without sub-agents, do it yourself. Without `tools/agents/ticket.py`, write the tickets as `.scratch/<feature>/NN-slug.md`, each with its `Blocked by:` line, and stop there.
 
 ## 3. Walkthrough (once), then file
 
@@ -47,6 +47,6 @@ Then file one issue per ticket, blockers first: `ticket.py new --title ... --fil
 - too coarse is the main failure: when in doubt, split along the feature; flag a thin ticket only when it can't be verified alone;
 - every place the breakdown interprets something the spec leaves open, listed one line each.
 
-It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Fix what it found (edit the filed tickets) and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
+It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Have the drafting sub-agent fix what it found (edit the filed tickets) and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
 
 Leave the batch start to `next`; it prints what to tell the owner.
