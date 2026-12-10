@@ -66,7 +66,7 @@ The kill test (script step 3) is the harness's: after the first "Approved." it p
 
 ## Harnesses
 
-`harness.sh install <name>` installs a CLI under `sandbox/.tools/<name>` (`npm install --prefix`, never `-g` or sudo), only when you ask. HOME, XDG_* and npm's dirs point at `sandbox/.home/`, so your own installs and auth are untouched. `remove <name>` deletes only that harness; `--purge` also empties `.home`. The key comes from `SANDBOX_OPENROUTER_API_KEY` or the file `SANDBOX_OPENROUTER_API_KEY_FILE` (default `/run/secrets/sandbox_openrouter_api_key`); `env` never prints it.
+`harness.sh install <name>` installs a CLI under `sandbox/.tools/<name>` (`npm install --prefix`, never `-g` or sudo), only when you ask. HOME, XDG_* and npm's dirs point at `sandbox/.home/`, so your own installs and auth are untouched. `remove <name>` deletes only that harness; `--purge` also empties `.home`. The key comes from `SANDBOX_OPENROUTER_API_KEY` or the file `SANDBOX_OPENROUTER_API_KEY_FILE` (default `/run/secrets/openrouter_test_api_key`); `env` never prints it.
 
 | Harness | Key reaches it as | Headless | Baton profile |
 |---|---|---|---|

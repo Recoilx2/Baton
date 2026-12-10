@@ -62,7 +62,7 @@ case "$cmd" in
     [ "${3:-}" = --purge ] && rm -rf "${home:?}"
     echo "removed $name${3:+ and $home}" ;;
   env)
-    keyfile="${SANDBOX_OPENROUTER_API_KEY_FILE:-/run/secrets/sandbox_openrouter_api_key}"
+    keyfile="${SANDBOX_OPENROUTER_API_KEY_FILE:-/run/secrets/openrouter_test_api_key}"
     if [ -z "${SANDBOX_OPENROUTER_API_KEY:-}" ] && [ ! -r "$keyfile" ]; then
       echo "SANDBOX_OPENROUTER_API_KEY is unset and there is no key file at $keyfile" >&2; exit 1
     fi
