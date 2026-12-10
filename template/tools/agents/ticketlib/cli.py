@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--title", required=True); s.add_argument("--file", required=True)
     s.add_argument("--parent", type=int); s.add_argument("--blocked-by")
     s.add_argument("--from", dest="from_issue", type=int, help="ticket or PR where it was found")
-    s.add_argument("--label", help="wayfinder:* only (maps and their tickets skip the template check)")
+    s.add_argument("--label", help="wayfinder:* (maps and their tickets skip the template check) or baton (a fault in Baton itself)")
     s.set_defaults(fn=cmd_new)
 
     s = sub.add_parser("quick", help="file a small fix and make it ready (claimed too, if you are the implementer)")

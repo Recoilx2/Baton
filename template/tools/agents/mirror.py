@@ -42,6 +42,14 @@ def mirror_path(root: Path) -> Path:
     return d / "mirror.sqlite3"
 
 
+def mark_dirty(root: Path):
+    """A write went to GitHub; its list answer lags, so the next sync must not trust the probe."""
+    try:
+        mirror_path(root).with_suffix(".dirty").touch()
+    except OSError:
+        pass
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     """Wait up to 30 s for another agent's write. WAL is switched on once: changing
     the journal mode needs an exclusive lock that doesn't honour the busy timeout,
@@ -193,8 +201,13 @@ def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
     p = probe(runner, repo, root=root)
     if hasattr(runner, "_baton_probe"):
         del runner._baton_probe           # a later sync must probe again, not reuse this answer
-    if p.stamp is UNCHANGED and (synced or not empty):
+    dirty = path.with_suffix(".dirty")
+    if p.stamp is UNCHANGED and (synced or not empty) and not dirty.exists():
         return Mirror(path)
+    try:
+        marked = dirty.stat().st_mtime_ns  # a write during the fetch re-marks; only this mark is cleared below
+    except FileNotFoundError:
+        marked = None
     full = empty or not last
     since = ""
     if not full:
@@ -221,7 +234,7 @@ def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
                          "data=excluded.data, updated_at=excluded.updated_at",
                          (r["number"], json.dumps(r), r.get("updated_at") or ""))
         _set_meta(conn, "etag", p.etag)
-        _set_meta(conn, "last_sync", p.stamp[1] if p.stamp not in (UNCHANGED, ()) else "")
+        _set_meta(conn, "last_sync", p.stamp[1] if p.stamp not in (UNCHANGED, ()) else last)
         _set_meta(conn, "synced", "1")
         conn.commit()
     except Exception:
@@ -229,6 +242,11 @@ def sync(runner, repo: str, root: Path | None = None) -> "Mirror":
         raise
     finally:
         conn.close()
+    try:
+        if marked is not None and dirty.stat().st_mtime_ns == marked:
+            dirty.unlink()
+    except FileNotFoundError:
+        pass
     return Mirror(path)
 
 

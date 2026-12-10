@@ -603,6 +603,15 @@ class CiWorkflow(SmokeBase):
         cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
         self.assertEqual(cfg["ci_setup_steps"], [self.SETUP_STEP])
 
+    def test_ci_write_without_setup_steps_keeps_the_recorded_ones(self):
+        self.py("ci", "--write", "--setup-step", self.SETUP_STEP)
+        r = self.py("ci", "--write")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+                      (self.proj / ".github/workflows/verify.yml").read_text())
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        self.assertEqual(cfg["ci_setup_steps"], [self.SETUP_STEP])
+
     def test_ci_write_defaults_to_the_projects_verify_command(self):
         r = self.py("ci", "--write")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1103,7 +1112,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
         doc = (MASTER / "harnesses/opencode.md").read_text()
         sec = doc[doc.index("## Permission allowlist"):]
         block = re.search(r"```jsonc\n(.*?)```", sec, re.S).group(1)
-        rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
+        rules = json.loads("\n".join(re.sub(r"\s+//.*$", "", l) for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
         eff = lambda c: setup.opencode_effect(rules, c)
         self.assertEqual(eff("python3 tools/agents/setup check --fix"), "allow")
         self.assertEqual(eff("python3 tools/agents/setup"), "ask")
@@ -1146,7 +1155,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
     def test_check_quick_is_allowed_by_the_doc_example(self):
         doc = (MASTER / "harnesses/opencode.md").read_text()
         block = re.search(r"```jsonc\n(.*?)```", doc[doc.index("## Permission allowlist"):], re.S).group(1)
-        rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
+        rules = json.loads("\n".join(re.sub(r"\s+//.*$", "", l) for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
         self.assertEqual(setup.opencode_effect(rules, setup.CHECK_SAMPLE), "allow")
 
     GH = "gh issue view 1"
@@ -1202,7 +1211,7 @@ class OpenCodeSetupAsks(unittest.TestCase):
         self.assertEqual(self.job_run_warnings([self.rule("python3 tools/agents/job.py *", "allow")]), [], "no shell allowlist, nothing to say")
         doc = (MASTER / "harnesses/opencode.md").read_text()
         block = re.search(r"```jsonc\n(.*?)```", doc[doc.index("## Permission allowlist"):], re.S).group(1)
-        rules = json.loads("\n".join(l for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
+        rules = json.loads("\n".join(re.sub(r"\s+//.*$", "", l) for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
         for s in ("verify --limit 2h", "wait verify --max 100s", "tail verify -n 40", "status", "revert-check 7"):
             self.assertEqual(setup.opencode_effect(rules, f"python3 tools/agents/job.py {s}"), "allow", s)
         self.assertNotEqual(setup.opencode_effect(rules, setup.JOB_RUN_SAMPLE), "allow")

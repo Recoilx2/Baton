@@ -118,7 +118,7 @@ def cmd_ci(a, root: Path | None = None) -> int:
     verify = (a.verify or cfg.get("verify_command") or "").strip()
     if not verify:
         sys.exit("set verify_command in docs/agents/project.json; `ci --write` needs it (or pass --verify)")
-    steps = [normalise_step(st) for st in (a.setup_step or [])]
+    steps = [normalise_step(st) for st in a.setup_step] if a.setup_step else list(cfg.get("ci_setup_steps") or [])
     text = src.read_text()
     text = render_verify(text, steps, verify)
     problems = workflow_problems(text)

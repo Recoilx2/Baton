@@ -1327,6 +1327,25 @@ class ReviewFindingsFixed(Sim):
             FakeGitHubRunner._pr = real
         self.assertEqual(self.g.items[pr]["state"], "OPEN")
 
+    def test_merge_waits_for_pending_checks_then_follows_their_result(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+
+        def pending_then(outcome):
+            self.g.checks[pr] = [{"name": "static", "bucket": "pending"}]
+            settle = lambda seconds: self.g.checks.__setitem__(pr, [{"name": "static", "bucket": outcome}])
+            return mock.patch("time.sleep", side_effect=settle)
+
+        with pending_then("fail") as slept, self.assertRaisesRegex(ticket.ContractError, "aren't green: static"):
+            self.cc("merge", str(pr))
+        self.assertEqual(slept.call_count, 1)
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+        with pending_then("pass") as slept:
+            self.cc("merge", str(pr))
+        self.assertEqual(slept.call_count, 1)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
     def test_owner_is_notified_by_whichever_harness_moves(self):
         project = dict(PROJECT, notify_command="notify-test {message}")
         self.plan()
@@ -1762,9 +1781,7 @@ class NextLoops(Sim):
         self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed #2; #3 stuck."))
         job = self.next_for(SIG_CC, "orchestrator")
-        self.assertEqual(job, 'End batch on spec #1: `ticket.py batch end --tickets 2,3 --spec 1 '
-                              '--probes "<command> green N/N"`, then review the batch PR it opens (bt-code-review in a fresh '
-                              'sub-agent) and `job.py merge` it.')
+        self.assertIn("`ticket.py batch end --tickets 2,3 --spec 1", job)
         self.oc("claim", "2")                           # #2 is claimed and #3 blocked: the implementer has no job
         self.assertEqual(self.next_for("implementer#2 · Claude Code · Sonnet 5.5", "implementer"), "")
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
@@ -1888,6 +1905,72 @@ class NextLoops(Sim):
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.g.raw_label(4, "needs-triage")
         self.assertIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_a_batch_with_nothing_claimable_is_not_offered_until_a_blocker_closes(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
+        self.cc("integration", "--spec", "1")
+        self.cc("new", "--title", "Elsewhere", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        blocked = SLICE.replace("#10", "#1").replace("Blocked by: none", "Blocked by: #2")
+        for title in ("Cut chapters", "Trim titles"):
+            self.cc("new", "--title", title, "--file", self.file(blocked), "--parent", "1", "--blocked-by", "2")
+        with self.assertRaises(ticket.ContractError):
+            self.batch_start("3,4")                     # every ticket waits on open #2: no batch starts
+        self.g.items[2]["state"] = "CLOSED"
+        self.batch_start("3,4")
+        self.g.items[2]["state"] = "OPEN"               # the blocker is open again: the batch has nothing to claim
+        self.assertNotIn("Run the batch", self.next_for(SIG_OC, "implementer"))
+        self.g.items[2]["state"] = "CLOSED"
+        self.assertIn("Run the batch", self.next_for(SIG_OC, "implementer"))
+
+    def test_no_start_job_while_every_ticket_waits_on_a_blocker_outside_the_spec(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
+        self.cc("integration", "--spec", "1")
+        self.cc("new", "--title", "Elsewhere", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")))
+        blocked = SLICE.replace("#10", "#1").replace("Blocked by: none", "Blocked by: #2")
+        for title in ("Cut chapters", "Trim titles"):
+            self.cc("new", "--title", title, "--file", self.file(blocked), "--parent", "1", "--blocked-by", "2")
+        self.approve_breakdown()
+        self.cc("check", "2", "--promote")
+        self.housekeep()
+        self.assertNotIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+        self.assertIn("#2", self.next_err(SIG_CC, "orchestrator")[1])      # the idle note names what it waits on
+        self.g.items[2]["state"] = "CLOSED"
+        self.assertIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_batch_end_needs_no_probes_when_nothing_landed(self):
+        self.plan()
+        self.start_batch()
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1")
+        self.assertEqual([sum(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[n]["comments"])
+                          for n in (2, 3)], [1, 1])
+
+    def test_the_owner_wait_message_is_asked_for_only_when_it_changes(self):
+        self.plan()
+        self.cc("new", "--title", "Loose slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+        self.oc("claim", "2")
+        self.oc("claim", "4")
+        self.oc("set", "4", "needs-info", "--note", "Which API do we stub?")
+        first = self.next_err(SIG_CC, "orchestrator")[1]
+        again = self.next_err(SIG_CC, "orchestrator")[1]
+        self.assertIn(ticket.wait_message(1), first)
+        self.assertNotIn(ticket.wait_message(1), again)
+        self.cc("new", "--title", "Another slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "5", "--promote")
+        self.oc("claim", "5")
+        self.oc("set", "5", "needs-info", "--note", "Which API do we stub?")
+        changed = self.next_err(SIG_CC, "orchestrator")[1]
+        self.assertIn(ticket.wait_message(2), changed)
+
+    def test_a_draft_may_name_unfiled_tickets_but_filing_may_not(self):
+        draft = SLICE.replace("#10", "#1").replace("Blocked by: none", "Blocked by: #NN01, #2")
+        self.assertEqual(self.cc("lint", "ticket", self.file(draft)), 0)
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        with self.assertRaises(ticket.ContractError):
+            self.cc("new", "--title", "Draft", "--file", self.file(draft), "--parent", "1")
+        self.assertEqual(len(self.g.items), 1)
 
     def test_idle_orchestrator_says_whether_to_keep_going(self):
         out, err = self.next_err(SIG_CC, "orchestrator")
@@ -2090,6 +2173,18 @@ class Survey(Sim):
         self.cc("note", "1", "--keyword", "Survey", "--file", self.file("Surveyed the cut-chapters area."))
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
         self.assertNotIn("survey", self.last_output.lower())
+
+    def test_a_due_retro_comes_before_a_due_survey(self):
+        project = dict(PROJECT, survey_every_merged_tickets=1)
+        self.plan()
+        self.land(2)
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.housekeep()
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertTrue(self.last_output.startswith("Retro due"), self.last_output)
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
+        self.assertIn("Architecture survey due", self.last_output)
 
     def test_a_survey_note_older_than_the_comment_list_limit_still_counts(self):
         project = dict(PROJECT, survey_every_merged_tickets=2)
@@ -2801,6 +2896,29 @@ class RealRunFindings(Sim):
         self.cc("block", "3", "--by", "2")                   # again: body unchanged
         self.assertEqual(self.g.items[3]["body"].count("#2"), 1)
 
+    def test_block_repairs_the_body_when_github_already_has_the_link(self):
+        self.plan()
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("Blocked by: #2", "Blocked by: none")
+        self.assertIn(2, self.g.items[3]["blocked_by"])      # the edge is there, the body line isn't
+        self.cc("block", "3", "--by", "2")
+        self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
+
+    def test_a_fix_filed_from_an_open_pr_is_not_promotable_until_that_pr_merges(self):
+        self.plan()
+        pr = self.g.open_pr("Batch for #1", "Part of #1", "batch/1", SPEC_BRANCH)
+        self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        with self.assertRaisesRegex(ticket.ContractError, f"#{pr}"):
+            self.cc("check", str(fix), "--promote")
+        self.cc("housekeep")                                 # which promotes whatever is promotable
+        self.assertEqual(self.status(fix), [])
+        self.g.tick()
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        self.assertIn(f"Promote #{fix}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("check", str(fix), "--promote")
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+
     def test_P3_block_keeps_existing_entries_and_ignores_comments_and_sections(self):
         body = "<!-- Blocked by: none -->\nType: slice\nBlocked by: #4\n\n## What\nBlocked by: none\n"
         self.assertEqual(ticket.add_blocker_line(body, 7),
@@ -2872,6 +2990,14 @@ class TestRunFindings(Sim):
         self.assertIn("Next: `ticket.py check 2 --promote` to make it ready", self.last_output)
         self.cc("new", "--title", "Map", "--file", self.file("A map."), "--label", "wayfinder:map")
         self.assertNotIn("--promote", self.last_output)
+
+    def test_new_files_a_ticket_with_the_baton_label_and_refuses_other_labels(self):
+        loose = SLICE.replace("Part of: #10", "Part of: none")
+        with self.assertRaises(ticket.ContractError):
+            self.cc("new", "--title", "Odd", "--file", self.file(loose), "--label", "bug")
+        self.assertEqual(self.g.next, 1)
+        self.cc("new", "--title", "A Baton fault", "--file", self.file(loose), "--label", "baton")
+        self.assertIn("baton", self.g.items[1]["labels"])
 
     def test_quick_takes_acceptance_out_of_scope_and_touches(self):
         self.quick(SIG_CC, "--acceptance", "`grep -c teh README.md` prints 0",

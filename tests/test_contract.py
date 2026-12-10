@@ -624,7 +624,7 @@ class Fixes(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertTrue(guard.refusal(argv))
         self.assertIsNone(guard.refusal(["api", "repos/o/r/issues/5"]))
-        self.assertIsNone(guard.refusal(["issue", "create", "-R", "o/master", "-l", "bug", "-t", "x"]))
+        self.assertTrue(guard.refusal(["issue", "create", "-R", "o/master", "-l", "bug", "-t", "x"]))
 
     def test_guard_sees_past_flag_values_and_graphql(self):
         for argv in (["api", "-H", "Accept: application/vnd.github+json", "-X", "PATCH", "repos/o/r/issues/5",
@@ -1102,6 +1102,23 @@ class LocalMirror(unittest.TestCase):
         self.assertTrue(calls[0][1:3] == ["api", "-i"])         # only the conditional probe
         self.assertEqual(self.g.probes, 2)
 
+    def test_a_failed_fetch_keeps_the_dirty_marker(self):
+        self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        mirror.mark_dirty(self.root)
+        marker = mirror.mirror_path(self.root).with_suffix(".dirty")
+        real = self.runner.run_result
+
+        def failing(args, input=None, env_extra=None):
+            return real(args, input, env_extra) if "-i" in args else (1, "", "boom")
+        self.runner.run_result = failing
+        with self.assertRaises(mirror.MirrorError):
+            mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertTrue(marker.exists())
+        self.runner.run_result = real
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        self.assertFalse(marker.exists())
+
     def test_readers_return_gh_shaped_fields(self):
         n = self.file_issue("Fix it")
         self.g.raw_label(n, "in-progress")
@@ -1211,6 +1228,20 @@ class LocalMirror(unittest.TestCase):
                                     ["gh", "issue", "list", "--state", "open"])
         self.assertEqual(len(rows), 1)
         self.assertIn("tracker copy unreadable", err.getvalue())
+
+    def test_a_write_makes_the_next_sync_re_read_even_when_the_probe_says_unchanged(self):
+        n = self.file_issue()
+        mirror.sync(self.runner, "o/demo", root=self.root)
+        old_tag = self.g.etag()
+        with mock.patch.object(ticket.Runner, "run_result", return_value=(0, "", "")):
+            ticket.Runner(self.root).run(["gh", "issue", "comment", str(n)], write=True)   # the real write path
+        self.g.raw_comment(n, "Housekeeping done")
+        with mock.patch.object(self.g, "etag", return_value=old_tag):     # GitHub's list lags the write
+            m = mirror.sync(self.runner, "o/demo", root=self.root)
+            self.assertEqual([c["body"] for c in m.issue(n)["comments"]], ["Housekeeping done"])
+            self.g.raw_comment(n, "Later")                                # no write by us: the probe is trusted
+            m = mirror.sync(self.runner, "o/demo", root=self.root)
+            self.assertEqual(len(m.issue(n)["comments"]), 1)
 
     def test_a_probe_403_with_304_in_its_headers_is_not_unchanged(self):
         with mock.patch.object(self.runner, "run_result",
@@ -2608,8 +2639,7 @@ class RawCommentsRefused(unittest.TestCase):
     def test_reads_and_unrelated_writes_still_pass(self):
         for argv in (["issue", "view", "5", "--comments"], ["api", "repos/o/r/issues/5/comments"],
                      ["api", "repos/o/r/issues/comments/9"],
-                     ["api", "graphql", "-f", "query={viewer{login}}"],
-                     ["issue", "create", "-R", "o/master", "--title", "x"]):
+                     ["api", "graphql", "-f", "query={viewer{login}}"]):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.refusal(argv))
 
@@ -2650,8 +2680,6 @@ class GuardAllowlist(unittest.TestCase):
                      ["pr", "create", "--title", "x", "--body-file", "b.md", "--label", "bug"],
                      ["pr", "edit", "5", "--body-file", "b.md"], ["pr", "edit", "5", "-F", "b.md"],
                      ["issue", "edit", "5", "--body-file", "b.md"], ["issue", "edit", "5", "--add-label", "needs-triage"],
-                     ["issue", "create", "-R", "o/master", "--title", "x"],
-                     ["issue", "create", "--repo=o/master", "--title", "x"],
                      ["api", "repos/o/r/pulls", "--method", "POST", "-f", "title=t", "-f", "head=h", "-f", "base=b",
                       "-F", "body=@b.md"],
                      ["api", "repos/o/r/pulls", "-f", "title=t"], ["api", "-X", "POST", "repos/o/r/pulls/", "-f", "title=t"]):
@@ -2691,7 +2719,7 @@ class GuardAllowlist(unittest.TestCase):
             ["api", "-X", "GET", "repos/o/r/issues/5", "--input", "q.json"],
             ["pr", "merge", "5", "--body", "--help"],
             ["issue", "edit", "5", "--add-label", "Landed-On-Integration"],
-            ["issue", "edit", "5", "--title", "x"], ["issue", "edit", "5", "--add-assignee", "me"],
+            ["issue", "edit", "5", "--add-assignee", "me"],
             ["issue", "edit", "5", "--body", "x", "--add-label", "bug"], ["pr", "edit", "5", "--add-label", "needs-triage"],
             ["pr", "edit", "5", "--title", "x"], ["pr", "edit", "5", "--base", "main"],
             ["pr", "create", "-dlin-progress"], ["pr", "create", "-l", "In-Progress,bug"],
@@ -2718,9 +2746,6 @@ class GuardAllowlist(unittest.TestCase):
             ["api", "-H", "-R", "-X", "PUT", "repos/o/r/pulls/1/merge"],
             ["issue", "edit", "1", "-R", "o/r", "--body", "-R", "--add-label", "in-progress"],
             ["issue", "edit", "1", "--body", "-R", "--add-label", "in-progress"],
-            ["issue", "create", "-t", "-R", "--label", "in-progress", "-b", "x"],
-            ["issue", "create", "-t", "-R", "-b", "y"],
-            ["issue", "create", "-R", "-t", "x"],
             ["pr", "create", "-t", "-R", "-l", "in-progress"],
             ["pr", "create", "-l", "-R", "-l", "in-progress"],
             ["pr", "create", "-cb", "-R"],
@@ -2758,29 +2783,17 @@ class GuardAllowlist(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertIsNone(guard.refusal(argv))
 
-    def test_issue_create_needs_the_masters_repo_when_the_manifest_names_one(self):
-        root = self.tmp / "proj"
-        (root / "docs/agents").mkdir(parents=True)
-        old = guard.ROOT
-        guard.ROOT = root
-        self.addCleanup(setattr, guard, "ROOT", old)
-        manifest = root / "docs/agents/.contract-manifest.json"
-        create = lambda *r: guard.refusal(["issue", "create", *r, "--title", "x"])
-        manifest.write_text(json.dumps({"master_repo": "Owner/Baton"}))
-        self.assertIsNone(create("-R", "owner/baton"))
-        self.assertIsNone(create("--repo=OWNER/BATON"))
-        self.assertIsNone(create("-ROwner/Baton"))
-        for r in (("-R", "o/other"), ("-R", "owner/baton", "-R", "o/other"), ("-R", ""), ("-R", "x/Owner/Baton"), ()):
-            with self.subTest(repo=r):
-                self.assertTrue(create(*r))
-        for value in (None, ""):
-            manifest.write_text(json.dumps({"master_repo": value}))
-            self.assertIsNone(create("-R", "o/any"))
-            self.assertTrue(create())
-        manifest.write_text("not json")
-        self.assertIsNone(create("-R", "o/any"))
-        manifest.unlink()
-        self.assertIsNone(create("-R", "o/any"))
+    def test_raw_issue_create_is_refused_in_every_form(self):
+        for argv in (["issue", "create", "--title", "x"], ["issue", "create", "-R", "o/any", "--title", "x"],
+                     ["issue", "create", "--repo=Owner/Baton", "-t", "x", "-l", "bug"], ["-R", "o/any", "issue", "create"]):
+            with self.subTest(argv=argv):
+                self.assertTrue(guard.refusal(argv))
+
+    def test_issue_edit_may_change_a_title_but_a_pr_edit_may_not(self):
+        self.assertIsNone(guard.refusal(["issue", "edit", "5", "--title", "x"]))
+        self.assertIsNone(guard.refusal(["issue", "edit", "5", "-t", "x", "--body-file", "b.md"]))
+        self.assertTrue(guard.refusal(["pr", "edit", "5", "--title", "x"]))
+        self.assertTrue(guard.refusal(["issue", "edit", "5", "--title", "x", "--add-assignee", "me"]))
 
     def test_refusals_name_ticket_py_or_the_contract_list(self):
         for argv, want in ((["alias", "set", "m", "x"], self.GENERIC), (["extension", "install", "x"], self.GENERIC),

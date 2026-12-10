@@ -15,6 +15,7 @@ from .model import (
     ticket_type,
 )
 from .approval import owner_gate, valid_approval
+from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
 from .session import halted_relays, live_relays, two_harness
 
@@ -201,10 +202,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                 and not lint_ticket(i["body"], ctx.project.get("ticket_limits")) \
                 and not planning_pending(ctx, i, issues, prs):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
-    survey = survey_due(ctx)
-    if survey:
-        return survey
-    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info)
+    chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info) \
+        or survey_due(ctx)                   # the survey is a proposal: it never hides a retro or checkpoint
     return chore or planning_job(ctx, issues, prs, info) or relay_job(ctx) \
         or batch_dispatch_job(ctx, issues, by_n)
 
@@ -220,6 +219,8 @@ def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None) ->
             info["owner"] = sorted(set(info["owner"] + [s["owner"]]))
         if s["ship"] and info is not None:
             info.setdefault("ship", []).append(s["ship"])
+        if s.get("waits") and info is not None:
+            info.setdefault("waits", []).append(s["waits"])
     return None
 
 
@@ -377,7 +378,7 @@ def batch_runs(ctx, issues: list[dict], by_n: dict) -> list[dict]:
     """Active batches (an orchestrator `Batch` start with no `Batch ended` after it), by target:
     {target, spec, members (open tickets), reported (an implementer `Batch report` on the spec
     after the start), open (not reported, and some member is neither landed nor waiting on
-    the owner: there is still work for a batch session)}."""
+    the owner, and something can be claimed or is already under way: there is work for a batch session)}."""
     batches: dict[str, list[dict]] = {}
     for i in issues:
         target = active_batch(i["comments"], ctx.orch)
@@ -392,8 +393,10 @@ def batch_runs(ctx, issues: list[dict], by_n: dict) -> list[dict]:
         reported = any(c["createdAt"] > started for c in reports)
         todo = [i for i in members if (status_of(i["labels"], ctx.labels) or [""])[0]
                 not in ({"landed-on-integration"} | OWNER_STATES)]
+        stuck = all(status_of(i["labels"], ctx.labels) == ["ready-for-agent"] for i in todo) \
+            and not batch_frontier(ctx, todo)           # everything left is blocked: no session can claim anything
         out.append({"target": target, "spec": spec, "members": members, "reported": reported,
-                    "open": spec is not None and not reported and bool(todo)})
+                    "open": spec is not None and not reported and bool(todo) and not stuck})
     return out
 
 
@@ -408,9 +411,10 @@ def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
                   if field(c["body"], "Target") == target]
         m = re.search(r"^Tickets:\s*(.+)$", listed[-1]["body"], re.M)
         nums = ",".join(re.findall(r"\d+", m.group(1))) if m else ",".join(str(i["number"]) for i in members)
-        return (f"End batch on spec #{spec}: `ticket.py batch end --tickets {nums} --spec {spec} "
-                f"--probes \"<command> green N/N\"`, then review the batch PR it opens (bt-code-review in a fresh "
-                f"sub-agent) and `job.py merge` it.")
+        landed = any(status_of(i["labels"], ctx.labels) == ["landed-on-integration"] for i in members)
+        probes = ' --probes "<command> green N/N"' if landed else ""      # an empty batch needs no checks
+        return (f"End batch on spec #{spec}: `ticket.py batch end --tickets {nums} --spec {spec}{probes}`, then review the batch PR "
+                f"it opens (bt-code-review in a fresh sub-agent) and `job.py merge` it.")
     return None
 
 
@@ -491,8 +495,9 @@ def listed(items: list[str]) -> str:
     return "; ".join(items[:FLIGHT_SHOWN] + more)
 
 
-def idle_note(info: dict) -> str:
-    """The sentence after "Nothing for the orchestrator": keep going, or stop."""
+def idle_note(info: dict, last_wait: str = "") -> str:
+    """The sentence after "Nothing for the orchestrator": keep going, or stop. `last_wait` is the owner
+    message already printed: when it is this one, the owner has it, so it isn't asked for again."""
     ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
                    f'it does and how it was proved. Ship it?" Before the question, say how they can try it themselves: what to '
                    f'run or open, in plain words (the project records no run command). Merge with `job.py merge {s["pr"]} --owner-go-ahead '
@@ -502,12 +507,15 @@ def idle_note(info: dict) -> str:
     if info["flight"]:
         return (f"{ship} Work is still in flight: {listed(info['flight'])}. Don't end your turn: "
                 f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can. "
-                f'If you must end your turn to wait, your whole message to the owner is exactly "{wait_message(len(info['owner']))}"'
+                + (f'If you must end your turn to wait, say nothing to the owner: they already have the waiting message.'
+                 if wait_message(len(info["owner"])) == last_wait else
+                 f'If you must end your turn to wait, your whole message to the owner is exactly "{wait_message(len(info['owner']))}"')
                 + (f" The owner is also holding up {listed(info['owner'])}: keep that for the Report, don't ask now."
                    if info["owner"] else ""))
     if info["owner"]:
         return f"{ship} Only the owner can unblock what is left: {listed(info['owner'])}.{due} Report and stop."
-    return f" Nothing is left.{due}"
+    waits = f" Still waiting on blockers outside their spec: {listed(info['waits'])}." if info.get("waits") else ""
+    return f" Nothing is left.{waits}{due}"
 
 
 def survey_due(ctx) -> str | None:

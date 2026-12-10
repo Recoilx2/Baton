@@ -8,10 +8,10 @@ import sys
 from .model import (
     ContractError, KW_BATCH, KW_BATCH_END, KW_INTEGRATION, active_batch, active_claim,
     batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names,
-    lint_ticket, now, parent_of, slug, touch_clashes,
+    blocked_by_line, lint_ticket, now, parent_of, slug, touch_clashes,
 )
 from .github import file_ticket, report
-from .claims import batch_active
+from .claims import batch_active, batch_frontier
 from .planning import breakdown_problems, require_breakdown_approved, require_spec_approved
 from .tickets import check_problems, promote_issue
 
@@ -114,10 +114,9 @@ def cmd_batch_next(ctx, a):
     if not members:
         raise ContractError(f"#{spec} has no active batch")
     target = active_batch(members[0]["comments"], ctx.orch)
-    for i in sorted(members, key=lambda i: i["number"]):
-        if active_batch(i["comments"], ctx.orch) == target and ctx.status(i) == "ready-for-agent" \
-                and not ctx.open_blockers(i) and not active_claim(i["comments"]):
-            print(f"#{i['number']} {i['title']}")
+    mine = [i for i in members if active_batch(i["comments"], ctx.orch) == target and ctx.status(i) == "ready-for-agent"]
+    for i in sorted(batch_frontier(ctx, mine), key=lambda i: i["number"]):
+        print(f"#{i['number']} {i['title']}")
     cap = int(ctx.project.get("max_parallel_implementers", 3))
     print(f"free slots: {cap - batch_active(ctx, target, issues)}")
     return 0
@@ -160,6 +159,10 @@ def cmd_batch(ctx, a):
             if problems:
                 report(problems, f"#{i['number']}")
                 raise ContractError(f"#{i['number']} fails its check; fix it before the batch starts")
+        if not batch_frontier(ctx, issues):
+            waits = sorted({b for i in issues for b in blocked_by_line(i["body"]) if ctx.issue(b)["state"] == "OPEN"})
+            raise ContractError(f"Nothing in the batch can be claimed yet: every ticket waits on an open "
+                                f"{', '.join(f'#{b}' for b in waits) or 'blocker'}")
         if not integ:
             integ = make_integration(ctx, a.spec, spec)
             print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
@@ -191,13 +194,13 @@ def cmd_batch(ctx, a):
         targets = {t for i in issues for t in ended_batch_targets(i["comments"], ctx.orch)}
     if len(targets) != 1:
         raise ContractError(f"Tickets aren't in one active batch: {targets or 'none'}")
-    if not a.probes or not re.search(r"\b(green|red)\b", a.probes, re.I):
-        raise ContractError("batch end needs --probes '<command> green|red ...' for the batch PR")
     target = targets.pop()
+    if (not a.probes or not re.search(r"\b(green|red)\b", a.probes, re.I)) and batch_branch_has_commits(ctx, target, integ):
+        raise ContractError("batch end needs --probes '<command> green|red ...' for the batch PR")
     landed = [f"#{i['number']}" for i in issues if ctx.status(i) == "landed-on-integration"]
     stuck = [f"#{i['number']}" for i in issues if ctx.status(i) != "landed-on-integration"]
     count = f"{len(landed)}/{len(issues)}"
-    probes = re.sub(r"\s+\d+/\d+\s*$", "", a.probes.strip()) + " " + count
+    probes = re.sub(r"\s+\d+/\d+\s*$", "", (a.probes or "").strip()) + " " + count
     body = (f"Part of #{a.spec}\nProbes: {probes}\n\n## Summary\nBatch {target}: landed "
             f"{', '.join(landed) or 'none'}; not landed {', '.join(stuck) or 'none'}.\n\n## Evidence\n"
             f"Each ticket's PR carries its own Probes line; this PR's: {probes}.\n\n## Merge Danger\n"

@@ -44,4 +44,4 @@ Record it where it was asked: `ticket.py note <n> --keyword Decided --file <thei
 
 ## Always
 
-- Raw `gh` writes are only `gh pr create`, `gh pr edit` (a PR body), `gh issue edit` (a ticket body or `needs-triage`) and `gh issue create -R <master_repo>` (a retro candidate). Never `gh pr review --approve`. Never post secrets.
+- Raw `gh` writes are only `gh pr create`, `gh pr edit` (a PR body) and `gh issue edit` (a ticket body, its title or `needs-triage`). Never `gh pr review --approve`. Never post secrets.

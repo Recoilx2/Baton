@@ -314,7 +314,7 @@ def touch_clashes(tickets: dict[int, str]) -> list[tuple[int, int, set[str]]]:
             if touches[a] & touches[b] and not gated(a, b) and not gated(b, a)]
 
 
-def lint_ticket(text: str, limits: dict | None = None) -> list[str]:
+def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template.
 
     `limits` is project.json's ticket_limits; offline callers get the defaults.
@@ -330,9 +330,10 @@ def lint_ticket(text: str, limits: dict | None = None) -> list[str]:
     elif not re.fullmatch(r"(#\d+|none)", part_of.strip(), re.I):
         problems.append(f"Part of must be '#<n>' or 'none', got '{part_of}'")
     blocked = header.get("blocked by")
+    ref = r"#(NN)?\d+" if draft else r"#\d+"              # a draft may name tickets not filed yet as #NN01
     if blocked is None:
         problems.append("Blocked by line missing (use 'none' or '#<n>, #<n>')")
-    elif not re.match(r"^(none|#\d+(\s*,\s*#\d+)*)\b", blocked.strip(), re.I):
+    elif not re.match(rf"^(none|{ref}(\s*,\s*{ref})*)\b", blocked.strip(), re.I):
         problems.append(f"Blocked by must start with 'none' or '#<n>', got '{blocked}'")
     if ttype == "decision":
         door = door_field(text)
