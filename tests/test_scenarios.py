@@ -1327,6 +1327,25 @@ class ReviewFindingsFixed(Sim):
             FakeGitHubRunner._pr = real
         self.assertEqual(self.g.items[pr]["state"], "OPEN")
 
+    def test_merge_waits_for_pending_checks_then_follows_their_result(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+
+        def pending_then(outcome):
+            self.g.checks[pr] = [{"name": "static", "bucket": "pending"}]
+            settle = lambda seconds: self.g.checks.__setitem__(pr, [{"name": "static", "bucket": outcome}])
+            return mock.patch("time.sleep", side_effect=settle)
+
+        with pending_then("fail") as slept, self.assertRaisesRegex(ticket.ContractError, "aren't green: static"):
+            self.cc("merge", str(pr))
+        self.assertEqual(slept.call_count, 1)
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+        with pending_then("pass") as slept:
+            self.cc("merge", str(pr))
+        self.assertEqual(slept.call_count, 1)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
     def test_owner_is_notified_by_whichever_harness_moves(self):
         project = dict(PROJECT, notify_command="notify-test {message}")
         self.plan()

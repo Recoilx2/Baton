@@ -63,6 +63,11 @@
       "description": "Triage category: new behaviour requested"
     },
     {
+      "name": "baton",
+      "color": "1d76db",
+      "description": "A problem in Baton itself, not this project"
+    },
+    {
       "name": "wayfinder:map",
       "color": "006b75",
       "description": "Wayfinder map issue"
