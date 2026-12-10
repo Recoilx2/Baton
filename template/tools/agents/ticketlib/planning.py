@@ -11,7 +11,7 @@ from .model import (
     active_batch, blocked_by_line, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     status_of, strip_comments, ticket_type, touch_clashes,
 )
-from .approval import valid_approval
+from .approval import valid_approval, wants_second
 from .claims import batch_frontier
 
 BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
@@ -258,11 +258,13 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
         return {**done, "stage": "ship", "job":
                 f"Ship spec #{n} ({title}): every ticket has landed on {integ}. Run bt-ship: bring {ctx.main} in, a fresh "
                 f"final review of the whole branch, the demo and its PR to {ctx.main} (`Part of #{n}`)."}
-    if not valid_approval(ship, author_may_approve=True):
+    second = wants_second(ctx, ship)
+    if not valid_approval(ship, author_may_approve=True, second=second):
         return {**done, "stage": "ship-review", "job":
                 f"Review ship PR #{ship['number']} of spec #{n}: bt-ship's final review (bt-code-review in a fresh sub-agent "
                 f"over the whole branch) as reviewer#<n>, which records its verdict: `ticket.py review {ship['number']} start`, then "
-                f"`approved --head <sha> --file <review>`."}
+                f"`approved --head <sha> --file <review>`."
+                + (" roles.reviewer2 is set: a second reviewer also records `approved --second`." if second else "")}
     if not keyword_comments(comments, KW_CLEANUP):
         return {**done, "stage": "cleanup", "job":
                 f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "

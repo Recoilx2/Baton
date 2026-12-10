@@ -386,6 +386,30 @@ class MainLoop(Sim):
         self.assert_clean()
 
 
+    def test_a_batch_pr_needs_both_reviewer_roles_when_reviewer2_is_set(self):
+        self.plan()
+        self.batch_start("2")
+        self.oc("merge", str(self.claim_and_pr(2)), "--batch")
+        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 1/1")
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        second = ("review", str(bpr), "approved", "--second", "--head", self.head_of(bpr),
+                  "--file", self.file("Ran it.\nRevert check: n/a (no tests changed)."))
+        with self.assertRaisesRegex(ticket.ContractError, "reviewer2"):
+            self.run_as("reviewer#2", *second)                       # unset: there is no second role to record
+        self.project = dict(PROJECT, roles={"reviewer2": {"model": "other family"}})
+        self.housekeep()
+        self.approve(bpr)                                            # the first reviewer alone
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(bpr))
+        self.assertNotIn("Merge PR", self.next_for(SIG_CC, "orchestrator"))
+        self.run_as(SIG_RV, *second)                                 # the same identity can't be both
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(bpr))
+        self.run_as("reviewer#2", *second)
+        self.assertIn(f"Merge PR #{bpr}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("merge", str(bpr))
+        self.assertEqual(self.g.items[bpr]["state"], "MERGED")
+
     def test_batch_start_cue_names_the_spec_and_its_pieces(self):
         self.plan()
         err = StringIO()

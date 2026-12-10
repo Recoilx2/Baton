@@ -100,6 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--file")
     s.add_argument("--head", help="for approved: the commit SHA you read (7+ characters)")
     s.add_argument("--owner", help="for approved on an owner-review PR: the owner's words")
+    s.add_argument("--second", action="store_true", help="for approved: the verdict of roles.reviewer2 (a batch or ship PR)")
     s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("merge", help="merge a PR under the contract's rules")
