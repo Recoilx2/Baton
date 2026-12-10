@@ -52,17 +52,18 @@ def cmd_lint(ctx, a):
 
 def cmd_new(ctx, a):
     body = read_file(a.file)
-    if a.label and not a.label.startswith("wayfinder:"):
-        raise ContractError("--label is only for wayfinder:* labels; statuses come from check --promote")
-    problems = [] if a.label else lint_ticket(body, ctx.project.get("ticket_limits"))
+    if a.label and a.label != "baton" and not a.label.startswith("wayfinder:"):
+        raise ContractError("--label is only for wayfinder:* labels and baton; statuses come from check --promote")
+    mapped = bool(a.label) and a.label != "baton"           # a baton ticket still follows its template
+    problems = [] if mapped else lint_ticket(body, ctx.project.get("ticket_limits"))
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
-    if a.parent is not None and not a.label and parent_of(body) != a.parent:
+    if a.parent is not None and not mapped and parent_of(body) != a.parent:
         raise ContractError(f"--parent {a.parent} but the body's `Part of:` says "
                             f"{('#%d' % parent_of(body)) if parent_of(body) else 'none'}; make them agree")
     parent = a.parent if a.parent is not None else parent_of(body)
-    if parent is not None and not a.label and (ctx.issue(parent).get("state") or "").upper() == "CLOSED":
+    if parent is not None and not mapped and (ctx.issue(parent).get("state") or "").upper() == "CLOSED":
         small = ctx.project.get("small_fixes_spec")
         has_small = isinstance(small, int) and not isinstance(small, bool)
         raise ContractError(f"#{parent} is closed; a new ticket can't be Part of it. " + (
@@ -71,7 +72,7 @@ def cmd_new(ctx, a):
             f"File it under the Small fixes spec: --parent {small} and `Part of: #{small}`." if has_small
             else "Reopen #%d or pick an open parent." % parent))
     url = file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
-    if url and not a.label and ticket_type(body) != "spec":
+    if url and not mapped and ticket_type(body) != "spec":
         print(f"Next: `ticket.py check {url.rstrip('/').split('/')[-1]} --promote` to make it ready")
     return 0
 

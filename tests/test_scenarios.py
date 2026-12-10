@@ -2990,6 +2990,14 @@ class TestRunFindings(Sim):
         self.cc("new", "--title", "Map", "--file", self.file("A map."), "--label", "wayfinder:map")
         self.assertNotIn("--promote", self.last_output)
 
+    def test_new_files_a_ticket_with_the_baton_label_and_refuses_other_labels(self):
+        loose = SLICE.replace("Part of: #10", "Part of: none")
+        with self.assertRaises(ticket.ContractError):
+            self.cc("new", "--title", "Odd", "--file", self.file(loose), "--label", "bug")
+        self.assertEqual(self.g.next, 1)
+        self.cc("new", "--title", "A Baton fault", "--file", self.file(loose), "--label", "baton")
+        self.assertIn("baton", self.g.items[1]["labels"])
+
     def test_quick_takes_acceptance_out_of_scope_and_touches(self):
         self.quick(SIG_CC, "--acceptance", "`grep -c teh README.md` prints 0",
                    "--acceptance", "a test covers the typo", "--out-of-scope", "Other docs",
