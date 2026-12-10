@@ -18,7 +18,7 @@ from .model import (
 )
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
-from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered
+from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered, wait_message
 from .session import session_identity, session_start, stamp_session
 
 
@@ -60,6 +60,23 @@ def nap(root: Path, role: str, seconds: float):
             beat(root)
 
 
+def orchestrator_note(root: Path, info: dict) -> str:
+    """`idle_note`, with the owner's waiting message asked for only when it differs from the last one printed here."""
+    path = Path(root) / ".work" / "watch" / "last-wait"
+    try:
+        last = path.read_text()
+    except OSError:
+        last = ""
+    note = idle_note(info, last)
+    if info["flight"] and wait_message(len(info["owner"])) != last:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(wait_message(len(info["owner"])))
+        except OSError:
+            pass
+    return note
+
+
 def cmd_inflight(ctx, a):
     """Print what is in flight in one line. Exit 0 when something is, 1 when nothing is, 2 on error. Read-only."""
     line, anything = inflight_line(ctx)
@@ -88,15 +105,15 @@ def cmd_next(ctx, a):
             if job:
                 print(job)
                 return 0
-        note = idle_note(info) if a.role == "orchestrator" else ""
+        note = lambda: orchestrator_note(ctx.root, info) if a.role == "orchestrator" else ""
         if deadline is None:
-            print(f"Nothing for the {a.role} right now.{note}", file=sys.stderr)
+            print(f"Nothing for the {a.role} right now.{note()}", file=sys.stderr)
             return 0
         if now() >= deadline:
-            print(f"Nothing for the {a.role} after {a.wait}.{note}", file=sys.stderr)
+            print(f"Nothing for the {a.role} after {a.wait}.{note()}", file=sys.stderr)
             return 0
         if a.role == "orchestrator" and not info["flight"]:
-            print(f"Nothing for the orchestrator.{note}", file=sys.stderr)
+            print(f"Nothing for the orchestrator.{note()}", file=sys.stderr)
             return 0
         nap(ctx.root, a.role, max(1.0, a.every))
         if a.role != "owner":
