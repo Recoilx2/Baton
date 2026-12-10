@@ -2,6 +2,48 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.7: fixes from a two-day pilot run (2026-12-10, contract 8.7).**
+  MINOR. Each item is a fault seen in a real run, fixed with the smallest change
+  and one regression test; no new settings, modules or mutation entries.
+  - *Stale board copy.* `next` kept naming jobs already done (housekeeping right
+    after `housekeep`), because the local copy's cheap "anything changed?" probe
+    to GitHub lags a write by seconds. Any `gh` write through `ticket.py` now
+    marks the copy, and the next sync fetches regardless of the probe.
+  - *Batches with nothing claimable.* Builders were sent to batches whose every
+    ticket waited on an open blocker elsewhere; six batches ended empty. `next`
+    no longer hands out or offers to start such a batch, `batch start` refuses
+    and names what it waits on, the idle note says which spec waits on which
+    blocker, and ending a batch where nothing landed needs no `--probes`.
+  - *Fix tickets from an open PR.* A fix filed with `new --from <pr>` became
+    claimable before that PR merged, so it was built on a branch without the
+    code it fixes. It now waits, and `check --promote` names the PR.
+  - *`block` repairs the body* when GitHub already has the link; `batch start`
+    had refused 14 times and the body was patched by hand.
+  - *Retro before the survey.* `next` offered the architecture survey ahead of
+    the retro; with the survey ignored, the retro never ran after a ship.
+  - *Merge waits on pending CI checks* instead of refusing; a failure still
+    refuses.
+  - *`setup ci --write` keeps the recorded setup steps* when none are passed; it
+    used to drop them and record none.
+  - *Draft placeholders.* `lint ticket` accepts `#NN01` for a ticket not yet
+    filed; filing still refuses it.
+  - *Guard.* `gh issue edit --title` is allowed. Raw `gh issue create` is refused
+    in every form: agents no longer file issues on the Baton repo. A fault in
+    Baton itself is filed in the project with the `baton` label (`new --label baton`), and the owner
+    is offered a short report to file upstream if they choose.
+  - *OpenCode builders can start a sub-agent* for `bt-implement`'s fresh
+    self-check: the profile's allowlist never allowed `subagent`, so the tool was
+    removed and builders reviewed their own work [v: probe v2.5.1].
+  - *Talking to the owner.* `AGENTS.md` now speaks at two moments: after a spec
+    is approved (what runs, where they'll be needed, that they can go) and when
+    work is done or needs them (done, numbered asks with a recommendation, what
+    follows), silent in between; a check-in gets an answer plus what's held. The
+    wait line is asked for once, not every cycle. The Report template has the
+    same Done / Needs you / Then shape.
+  - *Breakdowns.* The orchestrator decides the slicing; a sub-agent on its own
+    model drafts, lints and files the tickets and applies the review's fixes.
+    Edges block only on real dependencies, never the plan's order.
+
 - **Baton 8.6: cut the Actions minutes (2026-12-09, contract 8.6).**
   MINOR. In the pilot project GitHub billed 3,023 Linux minutes in a month over
   1,676 runs. The contract check (`agents-contract`) ran 841 times in about 36

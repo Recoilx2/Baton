@@ -219,6 +219,8 @@ def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None) ->
             info["owner"] = sorted(set(info["owner"] + [s["owner"]]))
         if s["ship"] and info is not None:
             info.setdefault("ship", []).append(s["ship"])
+        if s.get("waits") and info is not None:
+            info.setdefault("waits", []).append(s["waits"])
     return None
 
 
@@ -512,7 +514,8 @@ def idle_note(info: dict, last_wait: str = "") -> str:
                    if info["owner"] else ""))
     if info["owner"]:
         return f"{ship} Only the owner can unblock what is left: {listed(info['owner'])}.{due} Report and stop."
-    return f" Nothing is left.{due}"
+    waits = f" Still waiting on blockers outside their spec: {listed(info['waits'])}." if info.get("waits") else ""
+    return f" Nothing is left.{waits}{due}"
 
 
 def survey_due(ctx) -> str | None:

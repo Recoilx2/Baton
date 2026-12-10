@@ -1935,6 +1935,7 @@ class NextLoops(Sim):
         self.cc("check", "2", "--promote")
         self.housekeep()
         self.assertNotIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+        self.assertIn("#2", self.next_err(SIG_CC, "orchestrator")[1])      # the idle note names what it waits on
         self.g.items[2]["state"] = "CLOSED"
         self.assertIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
 

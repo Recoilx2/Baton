@@ -8,7 +8,7 @@ import re
 
 from .model import (
     ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
-    active_batch, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
+    active_batch, blocked_by_line, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     status_of, strip_comments, ticket_type, touch_clashes,
 )
 from .approval import valid_approval
@@ -241,7 +241,8 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
                     f"Review the breakdown of spec #{n} ({title}): a fresh sub-agent checks {listing} with the breakdown "
                     f"reviewer brief in bt-to-tickets, then `ticket.py breakdown {n} approve|changes --file <verdict>`."}
         if not batch_frontier(ctx, kids):                   # `batch start` would refuse: wait for a blocker to close
-            return {**done, "stage": "batch"}
+            waits = sorted({b for i in kids for b in blocked_by_line(i["body"]) if b not in nums and ctx.issue(b)["state"] == "OPEN"})
+            return {**done, "stage": "batch", "waits": f"spec #{n} {title[:60]} (waits on {', '.join(f'#{b}' for b in waits)})"}
         return {**done, "stage": "batch", "job":
                 f"Start the batch on spec #{n} ({title}): `ticket.py batch start --tickets {','.join(map(str, nums))} --spec {n}`. "
                 "It makes the integration branch, makes the tickets ready and notifies the owner, then prints what to tell them."}
