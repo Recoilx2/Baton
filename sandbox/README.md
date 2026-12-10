@@ -50,7 +50,7 @@ One run per release that touches code or skills; rerun once on a fail, then a fr
 
 **Each run:** `sandbox/run.sh <baton-branch>` (`--dry-run` prints the steps). It (1) resets: if `baton-pantry` exists it stops and says to delete it by hand (nothing here deletes), else creates it from `seed/`; (2) recreates the sparse checkout of the branch at `baton-rc`, without `sandbox/`; (3) clones `baton-pantry`; (4) runs the owner bot from "Read /workspace/baton-rc/skills/bt-setup/SKILL.md and set this project up." to `DONE`, within the time cap; (5) saves evidence to `sandbox/runs/<stamp>/`; (6) runs `grade.py`; (7) says where things are. It can't spawn a sub-agent: give one the grader brief below and that folder.
 
-**By hand instead:** `reset.py`, clone, the sparse checkout (`git worktree add --no-checkout --detach /workspace/baton-rc <branch>`, `sparse-checkout set --no-cone '/*' '!/sandbox/'`, `checkout`), launch the orchestrator in the clone with the setup message (never invoke `bt-setup` by name), play the script, then `reset.py --evidence-only`, add `opencode export <id>`, run `grade.py`.
+**By hand instead:** `reset.py`, clone, the sparse checkout (`git worktree add --no-checkout --detach /workspace/baton-rc <branch>`, `sparse-checkout set --no-cone '/*' '!/sandbox/'`, `checkout`), launch the orchestrator in the clone with the setup message (never invoke `bt-setup` by name), play the script, then `reset.py --evidence-only`, add `opencode session export <id>`, run `grade.py`.
 
 ## Owner bot
 
@@ -58,7 +58,7 @@ One run per release that touches code or skills; rerun once on a fail, then a fr
 
 The kill test (script step 3) is the harness's: after the first "Approved." it polls `gh pr list --state merged`; when one more PR has merged it kills the orchestrator's process group mid-turn, waits up to 40 minutes for `.work/watch/notice.md`, then continues in a new session with `/bt-resume`.
 
-[?] verify on first run: sessions persist across standalone runs (they should: the data lives in `.home`); a chosen session id is accepted (else the events' id is used); the `--format json` event shapes (extraction guesses, falls back to raw output); slash commands work headless (else "Run the bt-resume skill" is sent); `opencode export <id>`; the owner model follows the brief.
+[?] verify on first run: slash commands work headless (else "Run the bt-resume skill" is sent); the owner model follows the brief. Checked: sessions persist across standalone runs; OpenCode picks session ids (they start `ses`, a chosen one is refused); `--format json` gives `text` and `error` events with `sessionID`; `opencode session export <id>` works.
 
 ## Counts
 

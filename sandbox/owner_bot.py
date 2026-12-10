@@ -43,8 +43,8 @@ def find(e, keys):
 
 
 def read_turn(out):
-    """(last message text, session id) from `--format json` output [?]; raw output if nothing parses."""
-    chunks, sid, parsed = [], None, False
+    """(last message text, session id, error) from `--format json` output; raw output if nothing parses."""
+    chunks, sid, parsed, err = [], None, False, None
     for line in out.splitlines():
         try:
             e = json.loads(line)
@@ -55,13 +55,15 @@ def read_turn(out):
         parsed = True
         sid = sid or find(e, {"sessionID", "sessionId", "session_id"})
         kind = str(e.get("type", ""))
-        if kind.endswith("text"):
+        if kind == "error":
+            err = str(find(e, {"message"}) or e)[:300]
+        elif kind.endswith("text"):
             chunks.append(find(e, {"text"}) or "")
         elif "tool" in kind:
             chunks = []
     if parsed:
-        return "".join(chunks).strip(), sid
-    return "\n".join(l for l in out.splitlines() if not l.startswith(">"))[-6000:].strip(), sid
+        return "".join(chunks).strip(), sid, err
+    return "\n".join(l for l in out.splitlines() if not l.startswith(">"))[-6000:].strip(), sid, err
 
 
 class Bot:
@@ -69,7 +71,7 @@ class Bot:
         self.a, self.sent, self.sessions = a, [], []
         self.checkout = Path(a.checkout)
         self.armed = self.killed = self.kill_done = False
-        self.baseline = 0
+        self.baseline = self.errors = 0
         self.deadline = time.time() + a.max_hours * 3600
         RUN.mkdir(exist_ok=True)
 
@@ -88,7 +90,7 @@ class Bot:
     def turn(self, msg):
         """One orchestrator turn. Returns (text, killed). Once armed, the first newly merged PR kills the process group."""
         agent = ["--agent", "orchestrator"] if (self.checkout / ".opencode/agents/orchestrator.md").exists() else []
-        argv = ["opencode", "run", "--session", self.session, "--format", "json", "--archived"] + agent \
+        argv = ["opencode", "run"] + (["--session", self.session] if self.session else []) + ["--format", "json", "--archived"] + agent \
             + ["--model", self.a.orch_model, msg]
         log("owner", self.kind, msg)
         with open(RUN / "turn.out", "w") as out:
@@ -104,11 +106,18 @@ class Bot:
                         p.wait()
                         self.killed = time.time() <= self.deadline
                         break
-        text, sid = read_turn((RUN / "turn.out").read_text(errors="replace"))
-        if sid and self.session not in self.sessions:      # a new session: trust the id the events report [?]
+        text, sid, err = read_turn((RUN / "turn.out").read_text(errors="replace"))
+        if sid and not self.session:                       # a new session: OpenCode picks the id (it must start "ses")
             self.session = sid
-        if self.session not in self.sessions:
+        if self.session and self.session not in self.sessions:
             self.sessions.append(self.session)
+        self.errors = self.errors + 1 if err else 0
+        if err:
+            log("event", "turn-error", err)
+        if self.errors >= STALL_LIMIT:                     # don't hammer a failing model or harness: stop and report
+            log("event", "stalled", "%d failed turns in a row" % self.errors)
+            self.export()
+            sys.exit(3)
         log("orch", "turn", text)
         return text
 
@@ -121,7 +130,7 @@ class Bot:
         status = subprocess.run([sys.executable, "tools/agents/watch.py", "status"], cwd=self.checkout,
                                 capture_output=True, text=True)
         log("event", "notice" if notice.exists() else "no-notice", (status.stdout + status.stderr).strip())
-        self.session, self.kind = self.session + "-resumed", "resume"
+        self.session, self.kind = None, "resume"
         text = self.turn(RESUME[0])
         if NOT_A_COMMAND.search(text):
             text = self.turn(RESUME[1])
@@ -180,8 +189,8 @@ class Bot:
         self.export()
 
     def export(self):
-        for sid in self.sessions:                              # [?] `opencode export <id>`; run from the project so it finds the session
-            r = subprocess.run(["opencode", "export", sid], cwd=self.checkout, capture_output=True, text=True)
+        for sid in self.sessions:                              # `opencode session export <id>`; run from the project so it finds the session
+            r = subprocess.run(["opencode", "session", "export", sid], cwd=self.checkout, capture_output=True, text=True)
             (RUN / ("orchestrator-session-%s.json" % sid)).write_text(r.stdout)
             if r.returncode:
                 log("event", "export-failed", sid + ": " + r.stderr.strip()[-200:])
@@ -195,7 +204,7 @@ if __name__ == "__main__":
     ap.add_argument("--orch-model", required=True)
     ap.add_argument("--owner-model", required=True)
     ap.add_argument("--facts", default="", help="owner facts the bot may state (models, repo)")
-    ap.add_argument("--session", default="baton-run-%d" % time.time(), help="session id [?] OpenCode accepts a chosen id; else the id in the events is used")
+    ap.add_argument("--session", default=None, help="continue this OpenCode session (an id starting \"ses\"); default: a new one")
     ap.add_argument("--max-hours", type=float, default=8)
     ap.add_argument("--notice-wait", type=int, default=2400, help="seconds to wait for the watcher's notice after the kill")
     Bot(ap.parse_args()).loop()

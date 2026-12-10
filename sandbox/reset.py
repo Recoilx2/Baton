@@ -59,9 +59,9 @@ def save_evidence(repo, checkout, dry):
         else "no checkout at %s: audit not run\n" % checkout
     pointers = (
         "relay logs:       relay/<identity>/<seq>.log (copied from %s/.work/relay)\n"
-        "orchestrator:     orchestrator-session-<id>.json (owner_bot.py's `opencode export`), owner-bot.jsonl (transcript),\n"
+        "orchestrator:     orchestrator-session-<id>.json (owner_bot.py's `opencode session export`), owner-bot.jsonl (transcript),\n"
         "                  gh-calls.log (the guard's call log), meta.json (branch, commit, models); all from sandbox/.run/\n"
-        "                  if a run was driven by hand, add the export by hand: `opencode export <sessionID>`\n"
+        "                  if a run was driven by hand, add the export by hand: `opencode session export <sessionID>`\n"
         "project record:   %s/docs/agents/project.md, docs/agents/.contract-manifest.json\n" % (checkout, checkout))
     if not dry:
         (out / "audit.txt").write_text(audit)
