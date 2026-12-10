@@ -2,6 +2,36 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.8: the routine loop, a second reviewer and proof of red (2026-12-10, contract 8.8).**
+  MINOR. Proved in the sandbox before any project uses it.
+  - *`relay.py loop`.* In the pilot the orchestrator spent most of a long session
+    on steps that need no judgement, and wrote its own script to do them. The
+    loop now does only those: merge an approved PR, promote, housekeep, end a
+    batch where nothing landed, start a relay, and review a ticket PR when the
+    reviewer runs on another harness. Any other job stops it, printed as `next`
+    printed it, for the orchestrator to do. An unexpected outcome stops it with
+    a signed "Loop stopped" note on the spec, which the retro reads.
+  - *`relay.py review --pr <n>`* writes the review brief itself (the diff from
+    `git diff base...head`, the tickets, the round, the findings path).
+    `--role reviewer2` launches the second reviewer on its own harness.
+  - *A second reviewer, opt-in.* With `roles.reviewer2` set, batch and ship PRs,
+    where one review is the only gate, need an approval from each role, by two
+    different reviewers (`review <pr> approved --second`). Unset, nothing changes.
+  - *The red run.* A PR that changes tests needs a `Red run:` line: the failing
+    output from before the fix, or `n/a (<why>)`. Checked at merge and handoff.
+  - *Revert check: inconclusive.* When the reverted code doesn't build (a type
+    error, a missing import), the check says so instead of counting it as
+    caught; the reviewer then looks at the Red run.
+  - *A fresh session at a natural break.* After a batch ends or a spec ships, if
+    this orchestrator session has posted three Reports, `next` says to offer the
+    owner a fresh session with `/bt-resume` in the next Report. No takeover
+    guard: nothing identifies a session reliably across harnesses.
+  - *The sandbox* (`sandbox/`, outside `template/`, never installed): a public
+    test repo, `baton-pantry`, a seed project, two fixed specs, an owner bot,
+    counts and one command (`sandbox/run.sh <branch>`) to run a release
+    candidate end to end on free or cheap models. The agents set up from a
+    sparse checkout without `sandbox/`. `MAINTAINING.md` makes it a release step.
+
 - **Baton 8.7: fixes from a two-day pilot run (2026-12-10, contract 8.7).**
   MINOR. Each item is a fault seen in a real run, fixed with the smallest change
   and one regression test; no new settings, modules or mutation entries.
