@@ -226,7 +226,7 @@ MUTATIONS = [
     ("claim posts no Claim-Id", TL + "claims.py", '             f"Claim-Id: {claim_id}"]', '             ]'),
     ("check ignores an edge the body lacks", TL + "tickets.py", "    if edges - body:", "    if False:"),
     ("check ignores a body blocker with no edge", TL + "tickets.py", "    if stale:\n", "    if False:\n"),
-    ("new accepts a closed parent", TL + "tickets.py", '    if parent is not None and not a.label and (ctx.issue(parent).get("state") or "").upper() == "CLOSED":', "    if False:"),
+    ("new accepts a closed parent", TL + "tickets.py", '    if parent is not None and not mapped and (ctx.issue(parent).get("state") or "").upper() == "CLOSED":', "    if False:"),
     ("setup PR lint skips the signature check", TL + "model.py", "        return [] if sig and IDENTITY.match(identity_of(sig.group(\"sig\"))) else \\\n", "        return [] if True else \\\n"),
     ("decision door not required", TL + "model.py", "        door = door_field(text)\n", "        door = door_field(text) or \"two-way\"\n"),
     ("two-way door with one-way ticks allowed", TL + "model.py", "        if ticks and door == \"two-way\":", "        if False:"),
