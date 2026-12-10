@@ -38,11 +38,16 @@ def revert_check(ctx, pr: dict) -> tuple[int, str, list[str]]:
     """A PR's revert check: fetch its base and head from origin, then `revert_check_refs`."""
     if not (ctx.project.get("verify_command") or "").strip():
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
-    r, base, head = ctx.r, pr["baseRefName"], pr["headRefName"]
-    code, _, err = r.run_result(["git", "fetch", "--quiet", "origin", base, head])
+    fetch_pr_refs(ctx, pr)
+    return revert_check_refs(ctx, f"origin/{pr['baseRefName']}", pr["headRefOid"], f"pr{pr['number']}")
+
+
+def fetch_pr_refs(ctx, pr: dict):
+    """Fetch the PR's base and head branches from origin, so `origin/<base>` and its head commit resolve locally."""
+    base, head = pr["baseRefName"], pr["headRefName"]
+    code, _, err = ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])
     if code:
         raise ContractError(f"fetching '{base}' and '{head}' from origin failed: {err.strip() or f'git exited {code}'}")
-    return revert_check_refs(ctx, f"origin/{base}", pr["headRefOid"], f"pr{pr['number']}")
 
 
 def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int, str, list[str]]:

@@ -572,18 +572,21 @@ def cmd_start(ctx, a) -> int:
         files.unlock()
 
 
-def pr_brief(ctx, n: int, sig: str) -> Path:
+def pr_brief(ctx, n: int, sig: str, second: bool = False) -> Path:
     """Write the review brief for PR #n under .work/reviews/<n>/ and return its path: the diff against the PR's
-    base saved to a file, the tickets it closes, the round (earlier "Changes requested" verdicts + 1), the findings
-    path, and the commands that start the review and record the verdict."""
+    base saved to a file (`git diff origin/<base>...<head>`: gh's own diff is capped), the tickets it closes, the
+    round (earlier "Changes requested" verdicts + 1), the findings path, and the commands that start the review
+    and record the verdict (`--second` for roles.reviewer2)."""
     pr = ctx.pr(n)
     rnd = len(ticket.keyword_comments(pr["comments"], ticket.KW_CHANGES)) + 1
     d = ctx.root / ".work" / "reviews" / str(n)
     d.mkdir(parents=True, exist_ok=True)
     diff, findings, brief = (d / f"{name}-r{rnd}.{ext}" for name, ext in (("diff", "patch"), ("findings", "md"), ("brief", "md")))
-    diff.write_text(ctx.r.run(["gh", "pr", "diff", str(n)]))
+    ticket.fetch_pr_refs(ctx, pr)
     rel = lambda p: os.path.relpath(p, ctx.root)
     base, head, sha = pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
+    diff.write_text(ctx.r.run(["git", "diff", f"origin/{base}...{sha}"]))
+    flag = " --second" if second else ""
     review = f"python3 tools/agents/ticket.py review {n}"
     tickets = ", ".join(f"#{t}" for t in ticket.closing_refs(pr["body"])) or "none named; see the PR body"
     brief.write_text(
@@ -594,32 +597,33 @@ def pr_brief(ctx, n: int, sig: str) -> Path:
         "then review the whole PR at this head.\n"
         "- Check the four sections (Standards, Spec, Fit, Proof) against CODING_STANDARDS.md, the ADRs and the ticket.\n"
         f"- Findings path: {rel(findings)}.\n"
-        f"- Start with `{review} start`, then record your verdict yourself: `{review} approved --head {sha} --file {rel(findings)}` "
+        f"- Start with `{review} start`, then record your verdict yourself: `{review} approved{flag} --head {sha} --file {rel(findings)}` "
         f"or `{review} changes --file {rel(findings)}`.\n")
     return brief
 
 
 def cmd_review(ctx, a) -> int:
-    """One headless reviewer run on roles.reviewer's harness, from the brief the orchestrator wrote: the same
-    command, environment, guard and log as an implementer session. A reviewer on the orchestrator's harness is
-    a sub-agent instead, and is refused here."""
+    """One headless reviewer run on roles.reviewer's harness (--role reviewer2: roles.reviewer2's), from the
+    brief the orchestrator wrote: the same command, environment, guard and log as an implementer session. A
+    reviewer on the orchestrator's harness is a sub-agent instead, and is refused here."""
     roles = ctx.project.get("roles") or {}
-    rev = roles.get("reviewer") or {}
+    role = a.role
+    rev = roles.get(role) or {}
     harness = (rev.get("harness") or "").strip() if isinstance(rev, dict) else ""
     if not harness:
-        raise Refused("no reviewer harness: set roles.reviewer in docs/agents/project.json (the setup session does this)")
+        raise Refused(f"no reviewer harness: set roles.{role} in docs/agents/project.json (the setup session does this)")
     orch = roles.get("orchestrator")
     if isinstance(orch, dict) and harness.lower() == str(orch.get("harness") or "").lower():
         raise Refused(f"the reviewer's harness ({harness}) is the orchestrator's: launch it as a sub-agent")
-    sig = (a.sig or "reviewer#1").strip()
+    sig = (a.sig or ("reviewer#2" if role == "reviewer2" else "reviewer#1")).strip()   # two approvals need two identities
     if not re.fullmatch(r"reviewer(#[A-Za-z0-9_-]+)?", sig):
         raise Refused("a review run signs as reviewer#<n>")
-    brief = pr_brief(ctx, a.pr, sig) if a.pr else Path(a.brief)
+    brief = pr_brief(ctx, a.pr, sig, role == "reviewer2") if a.pr else Path(a.brief)
     if not brief.is_file():
         raise Refused(f"no brief file at {a.brief}")
     margs = model_args_of(rev)
     template = command_template(ctx, harness, margs)
-    smoke_line_needed(ctx.root, harness, "reviewer")
+    smoke_line_needed(ctx.root, harness, role)
     if not shutil.which(template[0], path=child_env(ctx.root, sig)["PATH"]):
         raise Refused(f"'{template[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
     files = Files(ctx.root, ticket.identity_of(sig))
@@ -630,7 +634,7 @@ def cmd_review(ctx, a) -> int:
         seq = files.next_seq()
         prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
         prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review with the bt-code-review "
-                               "skill. Record your verdict yourself: `ticket.py review <pr> start`, then `approved --head <sha> --file <findings>` "
+                               "skill. Record your verdict yourself: `ticket.py review <pr> start`, then `approved" + (" --second" if role == "reviewer2" else "") + " --head <sha> --file <findings>` "
                                "or `changes --file <findings>`; change no files except your findings file. " + SHELL_RULE + "\n\n"
                                + brief.read_text())
         argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
@@ -850,6 +854,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--brief", help="file holding the review brief (the diff file, ticket or spec, base ref, findings path)")
     g.add_argument("--pr", type=int, help="write the brief for this PR under .work/reviews/<n>/ and review it")
+    s.add_argument("--role", choices=("reviewer", "reviewer2"), default="reviewer", help="whose harness and model run it (reviewer2 records --second); default reviewer")
     s.add_argument("--limit", default="1h", help="safety timeout for the run (90s, 30m, 8h); default 1h")
     s = sub.add_parser("loop", help="the orchestrator's routine steps, until one needs judgement")
     s.add_argument("--as", dest="sig", help=f"identity (default {LOOP_ID})")

@@ -1545,6 +1545,7 @@ class RelayReview(RelayBase):
     def test_pr_writes_the_brief_itself_and_numbers_the_round(self):
         self.plan()
         pr = self.claim_and_pr(2)
+        self.g.items[pr].update(files=["big/batch.py"], diff_capped=True)
         self.rv("review", str(pr), "start")
         self.rv("review", str(pr), "changes", "--file", self.file("- A finding."))
         out, err = io.StringIO(), io.StringIO()
@@ -1552,10 +1553,33 @@ class RelayReview(RelayBase):
             rc = relay.main(["review", "--pr", str(pr)], runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
         self.assertEqual(rc, 0, err.getvalue())
         d = self.proj / ".work" / "reviews" / str(pr)
-        self.assertTrue((d / "diff-r2.patch").is_file(), "one Changes requested before: round 2")
+        self.assertEqual((d / "diff-r2.patch").read_text(), "big/batch.py",
+                         "the diff is git's, base...head, since gh pr diff is capped; one Changes requested before: round 2")
         run = json.loads((self.out / "run-1.json").read_text())
         self.assertIn(f".work/reviews/{pr}/findings-r2.md", run["prompt"])
         self.assertIn("#2", (d / "brief-r2.md").read_text(), "the ticket the PR closes")
+
+    def test_role_reviewer2_runs_on_its_own_model_signs_as_a_second_reviewer_and_briefs_second(self):
+        argv_file = self.tmp / "argv.json"
+        script = self.tmp / "argv_harness.py"
+        script.write_text("import json, sys\njson.dump(sys.argv[1:], open(sys.argv[1], 'w'))\n")
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"},
+                                  "reviewer": {"harness": "Fake", "model": "m", "effort": "high", "model_args": ["-m", "one"]},
+                                  "reviewer2": {"harness": "Fake", "model": "m2", "effort": "high", "model_args": ["-m", "two"]}})
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        cfg["harness_commands"]["Fake"] = [sys.executable, str(script), str(argv_file), "{model_args}", "{prompt}"]
+        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: ok\n- Fake reviewer2 verified 2026-12-04: ok")
+        self.plan()
+        pr = self.claim_and_pr(2)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = relay.main(["review", "--pr", str(pr), "--role", "reviewer2"],
+                            runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+        self.assertEqual(rc, 0)
+        got = json.loads(argv_file.read_text())
+        self.assertEqual(got[1:3], ["-m", "two"], "reviewer2's model, not the first reviewer's")
+        self.assertIn("approved --second --head", got[3])
+        self.assertTrue((self.proj / ".work/relay/reviewer#2/001.log").exists(), "a second identity, so two approvals can differ")
 
     def test_the_orchestrators_own_harness_is_refused(self):
         self.write_project(roles={"orchestrator": {"harness": "fake", "model": "m", "effort": "high"},

@@ -338,7 +338,7 @@ MUTATIONS = [
     ("session kill never escalates to SIGKILL", R, "        job.kill_group(self.child.pid, signal.SIGKILL)   # the group, even if the leader already exited\n        self.child.wait()", "        job.kill_group(self.child.pid, signal.SIGTERM)   # the group, even if the leader already exited\n        self.child.wait()"),
     ("session killed at its limit counts as success", R, "        return 124\n", "        return 0\n"),
     ("review launches a reviewer on the orchestrator's harness", R, '    if isinstance(orch, dict) and harness.lower() == str(orch.get("harness") or "").lower():', "    if False:"),
-    ("review needs no reviewer smoke line", R, '    smoke_line_needed(ctx.root, harness, "reviewer")\n', ""),
+    ("review needs no reviewer smoke line", R, '    smoke_line_needed(ctx.root, harness, role)\n', ""),
     ("the implementer's relay accepts any role's smoke line", R, 'def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):', 'def smoke_line_needed(root: Path, harness: str, role: str = ""):'),
     ("review runs as the implementer", R, 'str(prompt_file), margs, "reviewer")', 'str(prompt_file), margs, "implementer")'),
     ("a failing review run exits 0", R, "    return STOPPED if rc == 0 else HALTED\n\n\ndef relay_files", "    return STOPPED\n\n\ndef relay_files"),
