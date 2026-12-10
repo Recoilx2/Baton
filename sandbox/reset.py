@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Save the current run's evidence, then (once the old repo is deleted by hand) recreate <owner>/pantry from seed/.
+"""Save the current run's evidence, then (once the old repo is deleted by hand) recreate <owner>/baton-pantry from seed/.
 
 Never deletes anything. Run it in your normal terminal (your own gh login), not the sandbox shell.
 """
@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO_NAME = "baton-pantry"      # test repos are named for the project they test; the program inside stays `pantry`
 DESCRIPTION = "A small command-line pantry tracker"
 LISTS = {
     "issues": ["issue", "list", "--state", "all", "--limit", "1000", "--json",
@@ -57,13 +58,20 @@ def save_evidence(repo, checkout, dry):
     audit = run([sys.executable, str(ticket), "audit"], cwd=checkout, dry=dry, check=False) if (dry or ticket.exists()) \
         else "no checkout at %s: audit not run\n" % checkout
     pointers = (
-        "relay logs:       %s/.work/relay/<identity>/<seq>.log\n"
-        "orchestrator:     in the sandbox shell, `opencode session export <sessionID>` > %s/orchestrator-session.json\n"
-        "                  (`opencode session list` shows the ID)\n"
-        "project record:   %s/docs/agents/project.md, docs/agents/.contract-manifest.json\n" % (checkout, out, checkout))
+        "relay logs:       relay/<identity>/<seq>.log (copied from %s/.work/relay)\n"
+        "orchestrator:     orchestrator-session-<id>.json (owner_bot.py's `opencode export`), owner-bot.jsonl (transcript),\n"
+        "                  gh-calls.log (the guard's call log), meta.json (branch, commit, models); all from sandbox/.run/\n"
+        "                  if a run was driven by hand, add the export by hand: `opencode export <sessionID>`\n"
+        "project record:   %s/docs/agents/project.md, docs/agents/.contract-manifest.json\n" % (checkout, checkout))
     if not dry:
         (out / "audit.txt").write_text(audit)
         (out / "pointers.txt").write_text(pointers)
+        work = checkout / ".work"
+        for src, dst in [(work / "relay", out / "relay"), (work / "watch", out / "watch"), (HERE / ".run", out)]:
+            if src.is_dir():
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+        for log in work.glob("*.log"):              # a guard call log written into .work, if any
+            shutil.copy(log, out / log.name)
     return stamp
 
 
@@ -71,16 +79,21 @@ def main():
     who = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True).stdout.strip()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--owner", default=who, help="GitHub account (default: the gh user)")
-    ap.add_argument("--checkout", default="/workspace/pantry", help="local clone of the repo, for ticket.py audit")
+    ap.add_argument("--checkout", default="/workspace/baton-pantry", help="local clone of the repo, for ticket.py audit")
+    ap.add_argument("--evidence-only", action="store_true", help="save evidence and exit 0; create nothing (run.sh's step 5)")
+    ap.add_argument("--no-evidence", action="store_true", help="if the repo exists, just stop with the delete message (run.sh's step 1)")
     ap.add_argument("--dry-run", action="store_true", help="print what would happen; write and create nothing")
     a = ap.parse_args()
     if not a.owner:
         sys.exit("no --owner and no gh login")
-    repo = "%s/pantry" % a.owner
+    repo = "%s/%s" % (a.owner, REPO_NAME)
+    if a.evidence_only:
+        save_evidence(repo, Path(a.checkout), a.dry_run)
+        return 0
     if exists(repo):
-        stamp = save_evidence(repo, Path(a.checkout), a.dry_run)
-        print("pantry still exists. Delete it at https://github.com/%s/settings (Danger Zone → Delete), "
-              "then run the reset again. This run's evidence is saved in sandbox/runs/%s/." % (repo, stamp))
+        stamp = "" if a.no_evidence else save_evidence(repo, Path(a.checkout), a.dry_run)
+        print("%s still exists. Delete it at https://github.com/%s/settings (Danger Zone → Delete), then run again.%s"
+              % (REPO_NAME, repo, " This run's evidence is saved in sandbox/runs/%s/." % stamp if stamp else ""))
         return 1
     with tempfile.TemporaryDirectory() as tmp:
         if a.dry_run:
@@ -91,7 +104,7 @@ def main():
             run(["git", "add", "-A"], cwd=tmp)
             run(["git", "commit", "-q", "-m", "Initial commit"], cwd=tmp)
             run(["gh", "repo", "create", repo, "--public", "--description", DESCRIPTION, "--source", tmp, "--push"])
-    print("Next: git clone https://github.com/%s %s, then follow sandbox/README.md step 2." % (repo, a.checkout))
+    print("Created %s. Next: clone it to %s (run.sh does this), then the branch checkout." % (repo, a.checkout))
     return 0
 
 
