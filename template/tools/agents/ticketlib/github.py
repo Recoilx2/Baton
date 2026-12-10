@@ -44,6 +44,8 @@ class Runner:
         if write and self.dry_run:
             print("DRY-RUN:", shlex.join(args))
             return ""
+        if write and args[0] == "gh":
+            mirror.mark_dirty(self.cwd)       # GitHub's list lags a write; the next sync must re-read
         code, out, err = self.run_result(args, input, env_extra)
         if check and code != 0:
             raise ContractError(f"`{shlex.join(args[:3])} …` failed: {err.strip() or out.strip()}")

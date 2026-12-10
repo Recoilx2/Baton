@@ -2801,6 +2801,29 @@ class RealRunFindings(Sim):
         self.cc("block", "3", "--by", "2")                   # again: body unchanged
         self.assertEqual(self.g.items[3]["body"].count("#2"), 1)
 
+    def test_block_repairs_the_body_when_github_already_has_the_link(self):
+        self.plan()
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("Blocked by: #2", "Blocked by: none")
+        self.assertIn(2, self.g.items[3]["blocked_by"])      # the edge is there, the body line isn't
+        self.cc("block", "3", "--by", "2")
+        self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
+
+    def test_a_fix_filed_from_an_open_pr_is_not_promotable_until_that_pr_merges(self):
+        self.plan()
+        pr = self.g.open_pr("Batch for #1", "Part of #1", "batch/1", SPEC_BRANCH)
+        self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        with self.assertRaisesRegex(ticket.ContractError, f"#{pr}"):
+            self.cc("check", str(fix), "--promote")
+        self.cc("housekeep")                                 # which promotes whatever is promotable
+        self.assertEqual(self.status(fix), [])
+        self.g.tick()
+        self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
+        self.assertIn(f"Promote #{fix}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("check", str(fix), "--promote")
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+
     def test_P3_block_keeps_existing_entries_and_ignores_comments_and_sections(self):
         body = "<!-- Blocked by: none -->\nType: slice\nBlocked by: #4\n\n## What\nBlocked by: none\n"
         self.assertEqual(ticket.add_blocker_line(body, 7),
