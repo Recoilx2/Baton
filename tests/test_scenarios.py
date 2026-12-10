@@ -2270,6 +2270,24 @@ class Duties(Sim):
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
         self.assertNotIn("Checkpoint due", self.next_with(project))
 
+    def test_a_fresh_session_is_offered_after_a_ship_once_this_session_posted_three_reports(self):
+        self.plan()
+        root = self.tmp / "workspace" / "demo"
+        began = ticket.marker(root, "orchestrator")
+        began.parent.mkdir(parents=True, exist_ok=True)
+        began.write_text(f"{self.g.now.timestamp():.3f}\n")      # this session began now
+        report = lambda: self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
+        shipped = lambda: self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        offered = lambda: len(self.next_for(SIG_CC, "orchestrator").splitlines()) == 2    # the job line, then the offer
+        report(); report(); shipped()
+        self.assertFalse(offered(), "two Reports are too few")
+        report()
+        self.assertFalse(offered(), "the ship is older than the latest Report")
+        shipped()
+        self.assertTrue(offered())
+        report()
+        self.assertFalse(offered(), "the offer ends with the Report that makes it")
+
     def test_a_ticket_pr_merge_does_not_merge_main_into_the_open_branches(self):
         self.plan()
         pr = self.claim_and_pr(2)

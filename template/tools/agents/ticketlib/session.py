@@ -17,13 +17,14 @@ import sys
 import time
 from pathlib import Path
 
-from .model import identity_of, keyword_comments, role_of
+from .model import ContractError, KW_BATCH_END, KW_SHIPPED, identity_of, keyword_comments, role_of
 
 SETUP_QUICK_CHECK = ["tools/agents/setup", "check", "--quick"]     # the setup package runs as a directory
 WATCH_START = ["tools/agents/watch.py", "start"]
 DEFAULT_STALE_MINUTES, MIN_STALE_MINUTES = 30, 10                     # the same bounds as watch.py's
 TOOL_TIMEOUT = 120
 RULES_CAP = 1500
+REPORTS_BEFORE_OFFER = 3        # Reports one session posts before `next` offers the owner a fresh session
 
 
 def run_tool(root: Path, argv: list[str], role: str | None = None) -> tuple[int, str] | None:
@@ -71,12 +72,16 @@ def is_new_session(root: Path, identity: str, project: dict) -> bool:
         return True
 
 
-def stamp_session(root: Path, identity: str):
-    """Refresh this identity's marker (a local file, never a GitHub call, never a reason for `next` to fail)."""
+def stamp_session(root: Path, identity: str, fresh: bool = False):
+    """Refresh this identity's marker (a local file, never a GitHub call, never a reason for `next` to fail).
+    A new session writes its start time into it; later calls only touch it, so the content stays the start."""
     path = marker(root, identity)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{time.time():.3f}\n")
+        if fresh or not path.exists():
+            path.write_text(f"{time.time():.3f}\n")
+        else:
+            os.utime(path)
     except OSError:
         pass
 
@@ -111,10 +116,14 @@ def extras_lines(root: Path, role: str) -> list[str]:
     return out
 
 
+def all_issue_comments(ctx) -> list[dict]:
+    return ctx.mirror_or_gh(lambda m: m.issues("all", limit=300),
+                            ["gh", "issue", "list", "--state", "all", "--limit", "300", "--json", "number,comments"])
+
+
 def latest_report(ctx) -> str:
     """The newest orchestrator Report note on any issue, as a link (or its issue number): where the last session left off."""
-    rows = ctx.mirror_or_gh(lambda m: m.issues("all", limit=300),
-                            ["gh", "issue", "list", "--state", "all", "--limit", "300", "--json", "number,comments"])
+    rows = all_issue_comments(ctx)
     best = None
     for row in rows:
         for c in keyword_comments(row.get("comments"), "Report", by=ctx.orch):
@@ -126,6 +135,26 @@ def latest_report(ctx) -> str:
     return f"{c.get('url') or '#' + str(n)} (posted {c['createdAt']})"
 
 
+def fresh_session_offer(ctx) -> str | None:
+    """After a batch ended or a spec shipped (no Report since), once this session has posted
+    REPORTS_BEFORE_OFFER Reports: the line telling the orchestrator to offer the owner a fresh session."""
+    try:
+        began = marker(ctx.root, session_identity(ctx, "orchestrator")).read_text().strip()
+        began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(began)))
+    except (OSError, ValueError):
+        return None
+    try:
+        comments = [c for row in all_issue_comments(ctx) for c in row.get("comments") or []]
+    except ContractError:                       # an offer must never stop `next`
+        return None
+    reports = [c["createdAt"] for c in keyword_comments(comments, "Report", by=ctx.orch) if c["createdAt"] > began]
+    breaks = [c["createdAt"] for kw in (KW_SHIPPED, KW_BATCH_END) for c in keyword_comments(comments, kw)]
+    if len(reports) < REPORTS_BEFORE_OFFER or max(breaks, default="") < max(reports):
+        return None
+    return ("This session has posted several Reports: in your next Report's Then or Needs-you part, offer the owner a "
+            "fresh session (`/bt-resume` starts one from the Report). Work continues meanwhile; nothing stops.")
+
+
 def session_identity(ctx, role: str) -> str:
     """Who this session is: the signature's identity (implementer#2) when it speaks for `role`, else the role."""
     return (identity_of(ctx.sig) if role_of(ctx.sig) == role else None) or role
@@ -135,7 +164,7 @@ def session_start(ctx, role: str) -> list[str]:
     """The briefing for the first `next` of a session: [] when this session already started."""
     ident = session_identity(ctx, role)
     fresh = is_new_session(ctx.root, ident, ctx.project)
-    stamp_session(ctx.root, ident)
+    stamp_session(ctx.root, ident, fresh)
     if not fresh:
         return []
     out = ["[session start]"]

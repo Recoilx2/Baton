@@ -8,7 +8,7 @@ The owner has asked for a **retrospective**: suggest improvements to the coding 
 
 ## Steps
 
-1. **Read the primary sources**: the session logs of every harness (paths in `docs/agents/project.md`) plus the session's tickets, PRs and signed comments. Default to the current session; for a long or messy one, use a fresh session on its log.
+1. **Read the primary sources**: the session logs of every harness (paths in `docs/agents/project.md`) plus the session's tickets, PRs and signed comments, and any "Loop stopped" notes (a routine step that needed judgement). Default to the current session; for a long or messy one, use a fresh session on its log.
 
 2. **Look for candidates** in these categories:
 

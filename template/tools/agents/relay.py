@@ -8,7 +8,8 @@ bt-diagnosing-bugs, then a stuck handoff); the relay adds no judgement.
 
   relay.py start --as implementer#1 [--detach] [--once] [--max-jobs N] [--limit 8h]
   relay.py stop [--as <identity> | --all]     the current session finishes, then the relay exits
-  relay.py review --brief <file> [--as reviewer#1] [--limit 1h]   one headless reviewer run (below)
+  relay.py review (--brief <file> | --pr <n>) [--as reviewer#1] [--limit 1h]   one headless reviewer run (below)
+  relay.py loop [--limit 4h] [--every 10m]    the orchestrator's routine steps (below)
   relay.py status                             one line per relay
   relay.py log [--as <identity>] --tail N     capped tail (default 20, at most 100) of the newest session log
 
@@ -25,6 +26,11 @@ batch branch, since the session started.
 `review` is for a reviewer on another harness than the orchestrator's (roles.reviewer): the same
 command, guard, environment and log as an implementer session, one fresh run per review; its findings
 go where the brief says, and it records its own verdict with `ticket.py review`. Exit 0 when the run exits 0, 3 otherwise.
+`--pr <n>` writes the brief itself under .work/reviews/<n>/: the PR's diff, its tickets, the round, the findings path.
+
+`loop` runs in the background as the orchestrator (default identity orchestrator#loop) and does only the routine
+jobs `next` names (LOOP_JOBS). Anything else it prints verbatim and exits 0; the orchestrator does that job. When a
+job it ran fails, it prints what happened, records a `Note` ("Loop stopped: ...") on the housekeeping spec and exits 3.
 
 Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refused
 (bad config, or this identity is already running: a pid lock); 3 halted for the
@@ -566,6 +572,33 @@ def cmd_start(ctx, a) -> int:
         files.unlock()
 
 
+def pr_brief(ctx, n: int, sig: str) -> Path:
+    """Write the review brief for PR #n under .work/reviews/<n>/ and return its path: the diff against the PR's
+    base saved to a file, the tickets it closes, the round (earlier "Changes requested" verdicts + 1), the findings
+    path, and the commands that start the review and record the verdict."""
+    pr = ctx.pr(n)
+    rnd = len(ticket.keyword_comments(pr["comments"], ticket.KW_CHANGES)) + 1
+    d = ctx.root / ".work" / "reviews" / str(n)
+    d.mkdir(parents=True, exist_ok=True)
+    diff, findings, brief = (d / f"{name}-r{rnd}.{ext}" for name, ext in (("diff", "patch"), ("findings", "md"), ("brief", "md")))
+    diff.write_text(ctx.r.run(["gh", "pr", "diff", str(n)]))
+    rel = lambda p: os.path.relpath(p, ctx.root)
+    base, head, sha = pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
+    review = f"python3 tools/agents/ticket.py review {n}"
+    tickets = ", ".join(f"#{t}" for t in ticket.closing_refs(pr["body"])) or "none named; see the PR body"
+    brief.write_text(
+        f"Review PR #{n} (head `{head}`, base `{base}`, head commit {sha}) with the bt-code-review skill, as {sig}. Round {rnd}.\n\n"
+        f"- Diff: {rel(diff)} (the PR's diff against `{base}`).\n"
+        f"- Ticket(s) it closes: {tickets} (`gh issue view <n>`); PR body: `gh pr view {n}`.\n"
+        f"- Round {rnd}: if earlier rounds requested changes (`gh pr view {n} --comments`), check each was addressed, "
+        "then review the whole PR at this head.\n"
+        "- Check the four sections (Standards, Spec, Fit, Proof) against CODING_STANDARDS.md, the ADRs and the ticket.\n"
+        f"- Findings path: {rel(findings)}.\n"
+        f"- Start with `{review} start`, then record your verdict yourself: `{review} approved --head {sha} --file {rel(findings)}` "
+        f"or `{review} changes --file {rel(findings)}`.\n")
+    return brief
+
+
 def cmd_review(ctx, a) -> int:
     """One headless reviewer run on roles.reviewer's harness, from the brief the orchestrator wrote: the same
     command, environment, guard and log as an implementer session. A reviewer on the orchestrator's harness is
@@ -581,7 +614,7 @@ def cmd_review(ctx, a) -> int:
     sig = (a.sig or "reviewer#1").strip()
     if not re.fullmatch(r"reviewer(#[A-Za-z0-9_-]+)?", sig):
         raise Refused("a review run signs as reviewer#<n>")
-    brief = Path(a.brief)
+    brief = pr_brief(ctx, a.pr, sig) if a.pr else Path(a.brief)
     if not brief.is_file():
         raise Refused(f"no brief file at {a.brief}")
     margs = model_args_of(rev)
@@ -673,6 +706,128 @@ def cmd_log(root: Path, a) -> int:
     return STOPPED
 
 
+# --------------------------------------------------------------------------
+# The routine loop
+# --------------------------------------------------------------------------
+
+LOOP_ID = "orchestrator#loop"
+LOOP_TAIL = 6               # lines of a failed job's output kept in the note
+
+
+def job_number(text: str) -> str:
+    return re.search(r"#(\d+)", text).group(1)
+
+
+def loop_end_batch(ctx, text: str) -> list[str] | None:
+    """An empty batch only: the job line has no --probes."""
+    m = re.search(r"--tickets ([\d,]+) --spec (\d+)", text)
+    return ["ticket", "batch", "end", "--tickets", m[1], "--spec", m[2]] if m and "--probes" not in text else None
+
+
+def loop_review(ctx, text: str) -> list[str] | None:
+    """A ticket PR (not a batch, spec or setup one), when the reviewer runs on another harness."""
+    roles = ctx.project.get("roles") or {}
+    harness = [str(r.get("harness") or "").lower() if isinstance(r, dict) else "" for r in (roles.get("reviewer"), roles.get("orchestrator"))]
+    head = ctx.pr(int(job_number(text)))["headRefName"]
+    if harness[0] and harness[0] != harness[1] and not ticket.is_aggregate(head) and not head.startswith(ticket.SETUP_PREFIX):
+        return ["relay", "review", "--pr", job_number(text)]
+    return None
+
+
+def loop_relay(ctx, text: str) -> list[str] | None:
+    m = re.search(r"--as (implementer#[\w-]+)", text)
+    return ["relay", "start", "--detach", "--as", m[1]] if m else None
+
+
+# The jobs the loop does itself, by the start of the line `next` prints; a builder returns the command, or None
+# when the orchestrator must do this one. A wording change in nextjob.py fails a test, not the loop.
+LOOP_JOBS = {
+    "Merge PR #": lambda ctx, t: ["ticket", "merge", job_number(t)],
+    "Promote #": lambda ctx, t: ["ticket", "check", job_number(t), "--promote"],
+    "Housekeeping due": lambda ctx, t: ["ticket", "housekeep"],
+    "End batch on spec #": loop_end_batch,
+    "Review PR #": loop_review,
+    "Start the implementer relay": loop_relay,
+}
+
+
+def loop_command(ctx, text: str) -> list[str] | None:
+    build = next((b for prefix, b in LOOP_JOBS.items() if text.startswith(prefix)), None)
+    return build(ctx, text) if build else None
+
+
+def loop_run(argv: list[str], factory) -> tuple[int, str]:
+    """One command in this process (`ticket` or `relay` first): its exit code and everything it printed."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            rc = (ticket.main if argv[0] == "ticket" else main)(argv[1:], runner_factory=factory)
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 2
+        except Exception as e:                      # the loop's job is to report, not to crash
+            rc = 1
+            print(f"{type(e).__name__}: {e}")
+    return rc, buf.getvalue()
+
+
+def loop_failed(ctx, what: str, out: str) -> int:
+    """Stop on something unexpected: say it, and record it where a later retro reads it."""
+    body = f"Loop stopped: {what}\n" + "\n".join(job.clip(l, 300) for l in out.strip().splitlines()[-LOOP_TAIL:])
+    print(body, flush=True)
+    with contextlib.suppress(ticket.ContractError):
+        target = ticket.housekeeping_target(ctx, ticket.load_issues(ctx)[0])
+        if target:
+            ctx.comment("issue", target["number"], "Note", body)
+    return HALTED
+
+
+def cmd_loop(ctx, a, factory) -> int:
+    sig = ctx.need_sig()
+    if ticket.role_of(sig) != "orchestrator":
+        raise Refused("the loop runs as the orchestrator; sign as orchestrator#<tag>")
+    os.environ["AGENT_SIGNATURE"] = sig             # the in-process ticket.py commands sign as this identity
+    end = time.time() + job.parse_duration(a.limit)
+    every = job.parse_duration(a.every)
+    stop = []
+    old = {s: signal.signal(s, lambda *_: stop.append(1)) for s in (signal.SIGINT, signal.SIGTERM)}
+    last = None
+    try:
+        say(f"loop {sig} running (pid {os.getpid()}); it prints the job it stops on")
+        while True:
+            if stop or time.time() >= end:
+                say("loop: stopped" if stop else "loop: time limit reached")
+                return STOPPED
+            ticket.beat(ctx.root)
+            ticket.latest_update(ctx)
+            info: dict = {}
+            try:
+                text = gh_read(ticket.next_job, ctx, "orchestrator", info)
+            except ticket.ContractError as e:
+                return loop_failed(ctx, "next", f"GitHub check failed: {e}")
+            if not text:
+                if not info.get("flight"):
+                    print(f"Nothing for the orchestrator.{ticket.orchestrator_note(ctx.root, info)}", flush=True)
+                    return STOPPED
+                until = time.time() + every
+                while not stop and time.time() < until:
+                    time.sleep(min(1.0, max(0.0, until - time.time())))
+                continue
+            argv = loop_command(ctx, text)
+            if argv is None:
+                print(text, flush=True)
+                return STOPPED
+            if text == last:
+                return loop_failed(ctx, " ".join(argv), f"the same job came back after it ran: {job.clip(text, 200)}")
+            last = text
+            rc, out = loop_run(argv, factory)
+            if rc or "REFUSED" in out:
+                return loop_failed(ctx, " ".join(argv), out or f"exit {rc}")
+            say(f"ran: {job.clip(text, 100)}")
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="relay.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -692,8 +847,14 @@ def build_parser() -> argparse.ArgumentParser:
     ident(s); s.add_argument("--all", action="store_true")
     s = sub.add_parser("review", help="one headless reviewer run, when roles.reviewer is on another harness than the orchestrator's")
     ident(s)
-    s.add_argument("--brief", required=True, help="file holding the review brief (the diff file, ticket or spec, base ref, findings path)")
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("--brief", help="file holding the review brief (the diff file, ticket or spec, base ref, findings path)")
+    g.add_argument("--pr", type=int, help="write the brief for this PR under .work/reviews/<n>/ and review it")
     s.add_argument("--limit", default="1h", help="safety timeout for the run (90s, 30m, 8h); default 1h")
+    s = sub.add_parser("loop", help="the orchestrator's routine steps, until one needs judgement")
+    s.add_argument("--as", dest="sig", help=f"identity (default {LOOP_ID})")
+    s.add_argument("--every", default="10m", help="wait between checks while work is in flight (90s, 10m); default 10m")
+    s.add_argument("--limit", default="4h", help="stop after this long (30m, 4h); default 4h")
     sub.add_parser("status", help="one line per relay")
     s = sub.add_parser("log", help=f"the last lines of the newest session log (at most {LOG_CAP})")
     ident(s); s.add_argument("--tail", type=int, default=LOG_DEFAULT)
@@ -708,7 +869,9 @@ def main(argv: list[str] | None = None, runner_factory=ticket.Runner) -> int:
             return cmd_status(root)
         if a.cmd == "log":
             return cmd_log(root, a)
-        ctx = ticket.Ctx(root, runner_factory(root, False), a.sig or os.environ.get("AGENT_SIGNATURE"))
+        ctx = ticket.Ctx(root, runner_factory(root, False), a.sig or (LOOP_ID if a.cmd == "loop" else os.environ.get("AGENT_SIGNATURE")))
+        if a.cmd == "loop":
+            return cmd_loop(ctx, a, runner_factory)
         if a.cmd == "stop":
             return cmd_stop(ctx, a)
         if a.cmd == "review":
