@@ -4,7 +4,7 @@
 #
 # Models (OpenRouter free ones; the owner picks, there are no defaults), as provider/model for OpenCode:
 #   SANDBOX_MODEL_ORCH SANDBOX_MODEL_IMPL SANDBOX_MODEL_REVIEW SANDBOX_MODEL_OWNER
-# Optional: SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
+# Optional: SANDBOX_MODEL_REVIEW2 (second reviewer)  SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dry=0; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
@@ -42,7 +42,7 @@ if [ "$dry" = 0 ]; then
   python3 - "$here/.run/meta.json" "$branch" "$(git -C "$rc" rev-parse HEAD)" "$(sed -n 's/^Contract-Version: //p' "$rc/template/docs/agents/contract.md" 2>/dev/null)" <<'P'
 import json, os, sys, time
 json.dump({"branch": sys.argv[2], "commit": sys.argv[3], "contract": sys.argv[4], "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "models": {r: os.environ["SANDBOX_MODEL_" + r.upper()] for r in ("orch", "impl", "review", "owner")}}, open(sys.argv[1], "w"), indent=2)
+           "models": {r: os.environ["SANDBOX_MODEL_" + r.upper()] for r in ("orch", "impl", "review", "review2", "owner") if os.environ.get("SANDBOX_MODEL_" + r.upper())}}, open(sys.argv[1], "w"), indent=2)
 P
 fi
 
@@ -50,7 +50,7 @@ say "4. owner-bot loop (cap ${hours}h): setup, specs A and B, the kill test, shi
 do_ python3 "$here/owner_bot.py" --repo "$owner/baton-pantry" --checkout "$work" --max-hours "$hours" \
   --orch-model "${SANDBOX_MODEL_ORCH:-}" --owner-model "${SANDBOX_MODEL_OWNER:-}" \
   --first "Read $rc/skills/bt-setup/SKILL.md and set this project up." \
-  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}."
+  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}."
 
 say "5. save evidence"
 do_ python3 "$here/reset.py" --evidence-only --checkout "$work"
