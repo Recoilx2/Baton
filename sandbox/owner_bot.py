@@ -90,7 +90,7 @@ class Bot:
     def turn(self, msg):
         """One orchestrator turn. Returns (text, killed). Once armed, the first newly merged PR kills the process group."""
         agent = ["--agent", "orchestrator"] if (self.checkout / ".opencode/agents/orchestrator.md").exists() else []
-        argv = ["opencode", "run"] + (["--session", self.session] if self.session else []) + ["--format", "json", "--archived"] + agent \
+        argv = ["opencode", "run"] + (["--session", self.session] if self.session else []) + ["--format", "json", "--archived", "--auto"] + agent \
             + ["--model", self.a.orch_model, msg]
         log("owner", self.kind, msg)
         with open(RUN / "turn.out", "w") as out:

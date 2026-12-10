@@ -13,4 +13,5 @@ Rules:
 - Step 3 of the script (closing the terminal, waiting for the notice, resuming) is done by the harness. Skip it. Treat it as done once SENT SO FAR shows a `resume`.
 - Step 5 (the progress question) is sent once, after Spec B is approved and the orchestrator says building is under way.
 - A question inside the script's scope ("yes" to its recommendations, "Approved." to a plan) is answered with the script line, not ANSWER.
+- Setup comes before the script. Answer its proposal with `ANSWER:` and the models in FACTS for each role, and "yes" to the rest. Answer a request to approve or run a setup command with `ANSWER: yes, go ahead`.
 - If you are unsure whether a line fits, reply `WAIT`.

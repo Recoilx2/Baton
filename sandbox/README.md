@@ -58,7 +58,7 @@ One run per release that touches code or skills; rerun once on a fail, then a fr
 
 The kill test (script step 3) is the harness's: after the first "Approved." it polls `gh pr list --state merged`; when one more PR has merged it kills the orchestrator's process group mid-turn, waits up to 40 minutes for `.work/watch/notice.md`, then continues in a new session with `/bt-resume`.
 
-[?] verify on first run: slash commands work headless (else "Run the bt-resume skill" is sent); the owner model follows the brief. Checked: sessions persist across standalone runs; OpenCode picks session ids (they start `ses`, a chosen one is refused); `--format json` gives `text` and `error` events with `sessionID`; `opencode session export <id>` works.
+Headless (OpenCode refuses the question tool and `ask` permissions in `opencode run`): the sandbox's user config denies `question`, so the pre-setup session asks in text as Baton's deny-all profile does afterwards, and the orchestrator's turns run with `--auto`, standing in for the owner approving setup's prompts. [?] verify on first run: slash commands work headless (else "Run the bt-resume skill" is sent); the owner model follows the brief. Checked: sessions persist across standalone runs; OpenCode picks session ids (they start `ses`, a chosen one is refused); `--format json` gives `text` and `error` events with `sessionID`; `opencode session export <id>` works.
 
 ## Counts
 
