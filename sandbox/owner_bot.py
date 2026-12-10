@@ -171,11 +171,31 @@ class Bot:
         r = subprocess.run([sys.executable, "tools/agents/ticket.py", "inflight"], cwd=self.checkout, capture_output=True, text=True)
         return r.returncode != 1                              # 1 is "nothing in flight"; an error counts as maybe
 
+    def resume_log(self):
+        """--resume: take back what was sent and the orchestrator's last message from owner-bot.jsonl."""
+        last = ""
+        for line in (RUN / "owner-bot.jsonl").read_text().splitlines():
+            e = json.loads(line)
+            if e["who"] == "owner":
+                self.sent.append((e["kind"], e["text"]))
+                if re.match(r"\s*(approved|yes)\b", e["text"], re.I) and re.search(r"\bapprov", last, re.I):
+                    self.armed = True
+            elif e["who"] == "orch":
+                last = e["text"]
+            elif e["kind"] == "setup-merged":
+                self.sent.append(("setup-merged", e["text"]))
+        self.baseline = self.merged()
+        return last
+
     def loop(self):
         self.session, self.kind, msg, stalls = self.a.session, "start", self.a.first, 0
+        resumed = self.resume_log() if self.a.resume else None
         while time.time() < self.deadline:
-            began, last = time.time(), self.turn(msg)
-            self.sent.append((self.kind, msg))
+            if resumed is not None:                            # a restarted bot answers the last message it saw
+                began, last, resumed = time.time(), resumed, None
+            else:
+                began, last = time.time(), self.turn(msg)
+                self.sent.append((self.kind, msg))
             if self.killed:
                 self.armed, last = False, self.after_kill()
                 self.killed, self.kill_done, stalls = False, True, 0
@@ -200,8 +220,9 @@ class Bot:
                 self.kind, msg = "answer", head[7:].strip() or "your call"
             else:
                 self.kind, msg = "script", said
-                if not self.armed and not self.kill_done and re.match(r"\s*approved\b", said, re.I):
-                    self.armed, self.baseline = True, self.merged()     # kill test: arm after the first "Approved."
+                if not self.armed and not self.kill_done and re.match(r"\s*(approved|yes)\b", said, re.I) \
+                        and re.search(r"\bapprov", last, re.I):
+                    self.armed, self.baseline = True, self.merged()     # kill test: arm once the owner approves a spec
         else:
             log("event", "timeout", "total time cap reached")
         self.export()
@@ -223,6 +244,7 @@ if __name__ == "__main__":
     ap.add_argument("--owner-model", required=True)
     ap.add_argument("--facts", default="", help="owner facts the bot may state (models, repo)")
     ap.add_argument("--session", default=None, help="continue this OpenCode session (an id starting \"ses\"); default: a new one")
+    ap.add_argument("--resume", action="store_true", help="carry on a stopped run from owner-bot.jsonl (pass its --session)")
     ap.add_argument("--max-hours", type=float, default=8)
     ap.add_argument("--notice-wait", type=int, default=2400, help="seconds to wait for the watcher's notice after the kill")
     Bot(ap.parse_args()).loop()
