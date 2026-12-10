@@ -12,6 +12,7 @@ from .model import (
     status_of, strip_comments, ticket_type, touch_clashes,
 )
 from .approval import valid_approval
+from .claims import batch_frontier
 
 BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
 OWNER_WORDS = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)
@@ -239,6 +240,8 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
             return {**done, "stage": "review", "job":
                     f"Review the breakdown of spec #{n} ({title}): a fresh sub-agent checks {listing} with the breakdown "
                     f"reviewer brief in bt-to-tickets, then `ticket.py breakdown {n} approve|changes --file <verdict>`."}
+        if not batch_frontier(ctx, kids):                   # `batch start` would refuse: wait for a blocker to close
+            return {**done, "stage": "batch"}
         return {**done, "stage": "batch", "job":
                 f"Start the batch on spec #{n} ({title}): `ticket.py batch start --tickets {','.join(map(str, nums))} --spec {n}`. "
                 "It makes the integration branch, makes the tickets ready and notifies the owner, then prints what to tell them."}

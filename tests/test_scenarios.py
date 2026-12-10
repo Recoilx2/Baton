@@ -1923,6 +1923,21 @@ class NextLoops(Sim):
         self.g.items[2]["state"] = "CLOSED"
         self.assertIn("Run the batch", self.next_for(SIG_OC, "implementer"))
 
+    def test_no_start_job_while_every_ticket_waits_on_a_blocker_outside_the_spec(self):
+        self.cc("new", "--title", "Chapters from units", "--file", self.file(SPEC))
+        self.approve_spec()
+        self.cc("integration", "--spec", "1")
+        self.cc("new", "--title", "Elsewhere", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")))
+        blocked = SLICE.replace("#10", "#1").replace("Blocked by: none", "Blocked by: #2")
+        for title in ("Cut chapters", "Trim titles"):
+            self.cc("new", "--title", title, "--file", self.file(blocked), "--parent", "1", "--blocked-by", "2")
+        self.approve_breakdown()
+        self.cc("check", "2", "--promote")
+        self.housekeep()
+        self.assertNotIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+        self.g.items[2]["state"] = "CLOSED"
+        self.assertIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+
     def test_batch_end_needs_no_probes_when_nothing_landed(self):
         self.plan()
         self.start_batch()
