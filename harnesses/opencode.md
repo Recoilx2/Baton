@@ -59,6 +59,7 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
     { "action": "glob", "resource": "*", "effect": "allow" },
     { "action": "grep", "resource": "*", "effect": "allow" },
     { "action": "skill", "resource": "*", "effect": "allow" },
+    { "action": "subagent", "resource": "*", "effect": "allow" },   // bt-implement's fresh self-check [v: probe v2.5.1]
     { "action": "shell", "resource": "python3 tools/agents/setup *", "effect": "ask" },
     { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
