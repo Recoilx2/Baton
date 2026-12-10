@@ -40,6 +40,7 @@ def count(d):
     rounds = {p["number"]: len(notes([p], "Changes requested")) for p in prs if notes([p], "Changes requested")}
     c = {"refused": len(re.findall(r"\bREFUSED: ", sess + logs)),
          "gh_writes_refused": len(re.findall(r"gh guard: refused", sess + logs)),
+         "rate_limited": len(re.findall(r"\b429\b|rate.?limit", sess + logs, re.I)),   # the free key's limits, not a Baton fault
          "review_rounds": {"total": sum(rounds.values()), "max": max(rounds.values(), default=0), "_by_pr": rounds},
          "fix_tickets": sum(bool(re.search(r"^\W*Type:\s*fix\b", i.get("body") or "", re.I | re.M)) for i in issues),
          "loop_stops": len(re.findall(LOOP_STOP, sess + raw)) + len(notes(issues + prs, LOOP_STOP)),

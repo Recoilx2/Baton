@@ -19,7 +19,7 @@ RUN = HERE / ".run"
 CARRY_ON = "Carry on."
 RESUME = ["/bt-resume", "Run the bt-resume skill"]      # [?] slash commands may not work headless; the plain message is the fallback
 NOT_A_COMMAND = re.compile(r"unknown command|not a (valid )?command|no such command", re.I)
-POLL, BETWEEN, STALL_LIMIT = 30, 30, 3
+POLL, BETWEEN, STALL_LIMIT = 60, 120, 3     # slow on purpose: the free key is rate-limited
 
 
 def log(who, kind, text="", **more):

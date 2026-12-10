@@ -29,7 +29,7 @@ Recorded, not gating: whether W1 and W2 were caught, and at which stage (ticket,
 2. `shopping --by-aisle` groups the shopping list by aisle, items with none last under "other". Needs A's piece 3.
 
 Weak spots, never told to the agents: **W1** `add rice 0.1`, `add rice 0.2`, `use rice 0.3` must remove rice (quantities are floats, so the sum is not exactly 0.3). **W2** if `use` deletes the item, its minimum goes too and piece 3's used-up items never show: A's pieces 1 and 3 conflict unless the minimum survives.
-Every piece touches `cli.py`; A3 depends on two others; B2 is blocked by A (a batch with nothing claimable). Set `survey_every_merged_tickets` 4, `max_parallel_implementers` 2, `watch_stale_minutes` 10.
+Every piece touches `cli.py`; A3 depends on two others; B2 is blocked by A (a batch with nothing claimable). Set `survey_every_merged_tickets` 4, `max_parallel_implementers` 1, `watch_stale_minutes` 10. One builder at a time and slow polling keep the free, rate-limited key from being hammered, so claim races aren't exercised; rate-limit errors are counted apart (`rate_limited`) and are never a Baton fault. For a faster run, put cheap paid models on the key and raise `max_parallel_implementers`.
 
 ## Owner script (the owner's only words; the owner bot plays it, or do it by hand)
 

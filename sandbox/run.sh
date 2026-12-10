@@ -4,12 +4,12 @@
 #
 # Models (OpenRouter free ones; the owner picks, there are no defaults), as provider/model for OpenCode:
 #   SANDBOX_MODEL_ORCH SANDBOX_MODEL_IMPL SANDBOX_MODEL_REVIEW SANDBOX_MODEL_OWNER
-# Optional: SANDBOX_MAX_HOURS (8)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
+# Optional: SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dry=0; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
 branch="${1:?usage: run.sh [--dry-run] <baton-branch>}"
-work="${SANDBOX_WORKDIR:-/workspace/baton-pantry}" rc="${SANDBOX_RC:-/workspace/baton-rc}" hours="${SANDBOX_MAX_HOURS:-8}"
+work="${SANDBOX_WORKDIR:-/workspace/baton-pantry}" rc="${SANDBOX_RC:-/workspace/baton-rc}" hours="${SANDBOX_MAX_HOURS:-24}"
 say() { printf '\n== %s\n' "$*"; }
 do_() { if [ "$dry" = 1 ]; then echo "would run: $*"; else "$@"; fi; }
 
