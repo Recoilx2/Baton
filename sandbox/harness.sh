@@ -66,6 +66,8 @@ case "$cmd" in
     if [ -z "${SANDBOX_OPENROUTER_API_KEY:-}" ] && [ ! -r "$keyfile" ]; then
       echo "SANDBOX_OPENROUTER_API_KEY is unset and there is no key file at $keyfile" >&2; exit 1
     fi
+    # GitHub and git use the owner's own login and identity; only the harnesses are isolated
+    q GH_CONFIG_DIR "${GH_CONFIG_DIR:-$HOME/.config/gh}"; q GIT_CONFIG_GLOBAL "${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}"
     q PATH "$tools/bin:$PATH"; q HOME "$home"; q XDG_CONFIG_HOME "$home/.config"; q XDG_DATA_HOME "$home/.local/share"
     q XDG_CACHE_HOME "$home/.cache"; q npm_config_cache "$home/.npm"; q npm_config_userconfig "$home/.npmrc"
     # the key is read inside the eval'd line, so its value never appears in this output
