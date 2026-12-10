@@ -12,7 +12,7 @@ from .model import (
     ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED, SETUP_PREFIX, active_batch, closing_refs,
     is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, strip_comments,
 )
-from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval
+from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval, wants_second
 from .github import report
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
@@ -259,7 +259,7 @@ def cmd_merge(ctx, a):
     base, head = pr["baseRefName"], pr["headRefName"]
     files = pr_files(ctx, pr)
     if not done:
-        problems = lint_pr(pr["body"], head, files, base, ctx.main)
+        problems = lint_pr(pr["body"], head, files, base, ctx.main, ctx.project)
         if problems:
             report(problems, f"PR #{a.number}")
             raise ContractError("PR body doesn't match the contract")
@@ -296,10 +296,12 @@ def cmd_merge(ctx, a):
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
         author_may = orchestrator_may_post_own_verdict(head, pr_author_role(pr, issues))
-        if not valid_approval(pr, author_may_approve=author_may, issues=issues):
+        second = wants_second(ctx, pr)
+        if not valid_approval(pr, author_may_approve=author_may, issues=issues, second=second):
             raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
                                 "for the PR's current head commit"
-                                + ("" if author_may else ", from a different role than the author"))
+                                + ("" if author_may else ", from a different role than the author")
+                                + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
     if head.startswith(SETUP_PREFIX) and base != ctx.main:
         raise ContractError(f"A setup/* PR merges into {ctx.main} only, not '{base}'")
     if not is_aggregate(head) and not head.startswith(SETUP_PREFIX) and not refs:

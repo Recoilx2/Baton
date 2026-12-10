@@ -1,21 +1,28 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from .model import ContractError, is_test_path, path_matches
+from .model import ContractError, is_test_file
 from .verify import run_verify_in, scratch_worktree
 
 CANT_RUN = (126, 127)       # the shell couldn't run the command: no evidence either way
 TAIL_LINES = 5
+# A reverted run that fails only because the new tests no longer build (they use code the revert removed)
+# proves nothing about their assertions. BUILD_ERROR names such failures (TypeScript, Python, Node, Java, Rust,
+# C and Go linkers); ASSERTED names a real assertion failure (pytest/unittest, Jest, Chai, JUnit, Go), and one of
+# those anywhere in the output keeps the run a proof. A bare "Expected" isn't one: TypeScript says "Expected 2 arguments".
+BUILD_ERROR = re.compile(r"error TS\d+|SyntaxError|ImportError|ModuleNotFoundError|Cannot find module|cannot find symbol"
+                         r"|unresolved import|undefined reference|error\[E\d+\]")
+ASSERTED = re.compile(r"AssertionError|\bassert|\bExpected:|\bexpected\b.*\bto\b|\bFAIL:")
 
 
-def is_test_file(path: str, project: dict) -> bool:
-    """`test_paths` globs from project.json when it lists any (a leading `**/` also matches the repo root),
-    else the contract's own test-path rule, which knows nested test folders."""
-    own = [p for p in (project.get("test_paths") or []) if isinstance(p, str)]
-    if not own:
-        return is_test_path(path)
-    return any(path_matches(path, g) or (g.startswith("**/") and path_matches(path, g[3:])) for g in own)
+def didnt_build(out: str) -> str:
+    """The first line showing the reverted tree failed to build (see BUILD_ERROR), or "" when the output has
+    none or also shows an assertion failing."""
+    if ASSERTED.search(out):
+        return ""
+    return next((l.strip() for l in out.splitlines() if BUILD_ERROR.search(l)), "")
 
 
 def restore_base_files(r, wt: Path, base: str, changes: list[tuple[str, str]]):
@@ -103,7 +110,7 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
     mixed = [u for u in units if u[2] and u[3]]
     if not mixed:
         return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
-    proved, shown = 0, []
+    proved, shown, unbuilt = 0, [], []
     with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
         on_tip, _ = run_verify_in(r, wt, verify)
         if on_tip:
@@ -123,8 +130,13 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
                 return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}", tail
             if code == 0:
                 return 1, f"Revert check: FAILED: verify passes with the change reverted{where}", []
+            if bad := didnt_build(out):
+                unbuilt.append(f"{bad}{where}")
+                continue
             proved += 1
             shown += [f"merge {m[:7]}: {subject}:", *tail]
+    if unbuilt and not proved:
+        return 0, f"Revert check: inconclusive (the reverted code didn't build: {unbuilt[0]})", shown
     return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {proved} proved, "
                f"{len(units) - proved} n/a)", shown)
 
@@ -168,6 +180,8 @@ def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str
         return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code})", tail
     if code == 0:
         return 1, "Revert check: FAILED: verify passes with the change reverted", []
+    if bad := didnt_build(out):
+        return 0, f"Revert check: inconclusive (the reverted code didn't build: {bad})", tail
     return 0, f"Revert check: verify fails with the change reverted (exit {code})", tail
 
 

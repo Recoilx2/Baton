@@ -121,7 +121,7 @@ def cmd_handoff(ctx, a):
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
-        problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main)
+        problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main, ctx.project)
         if problems:
             raise ContractError(f"PR #{pr['number']}'s body fails the contract lint, and CI would fail it: "
                                 + "; ".join(problems) + f". Fix it with `gh pr edit {pr['number']} --body-file <file>`, "

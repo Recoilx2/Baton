@@ -120,6 +120,16 @@ class RevertCheck(RealRepo):
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 7)"))
         self.assertEqual(tail, ["FAIL: assertion x"], "the output's last lines go with the line")
 
+    def test_a_reverted_run_that_did_not_build_is_inconclusive_not_a_proof(self):
+        self.push_branch("ticket/1-x", self.FIX)
+        build = "grep -q 'VALUE = 2' src/app.py || { echo 'tests/test_app.py(3,5): error TS2304: Cannot find name x'; exit 2; }"
+        code, line, _ = ticket.revert_check(self.ctx({"verify_command": build}), self.pr("ticket/1-x"))
+        self.assertEqual(code, 0, "inconclusive is not FAILED")
+        self.assertTrue(line.startswith("Revert check: inconclusive") and "error TS2304" in line, line)
+        mixed = "grep -q 'VALUE = 2' src/app.py || { echo 'error TS2554: Expected 2 arguments'; echo 'AssertionError: 1 != 2'; exit 2; }"
+        code, line, _ = ticket.revert_check(self.ctx({"verify_command": mixed}), self.pr("ticket/1-x"))
+        self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 2)"), "an assertion failed too")
+
     def test_verify_failing_on_the_head_is_n_a_and_non_zero(self):
         self.push_branch("ticket/1-x", self.FIX)
         code, line, tail = ticket.revert_check(self.ctx({"verify_command": "exit 4"}), self.pr("ticket/1-x"))

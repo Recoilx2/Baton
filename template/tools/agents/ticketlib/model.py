@@ -407,6 +407,15 @@ def is_test_path(path: str) -> bool:
     return any(fnmatch.fnmatchcase(name, pat) for pat in TEST_NAME_PATTERNS)
 
 
+def is_test_file(path: str, project: dict) -> bool:
+    """`test_paths` globs from project.json when it lists any (a leading `**/` also matches the repo root),
+    else the contract's own test-path rule, which knows nested test folders."""
+    own = [p for p in (project.get("test_paths") or []) if isinstance(p, str)]
+    if not own:
+        return is_test_path(path)
+    return any(path_matches(path, g) or (g.startswith("**/") and path_matches(path, g[3:])) for g in own)
+
+
 def review_file_groups(ctx, files: list[str]) -> tuple[list[str], list[str]]:
     """(owner-path matches, dependency manifests) among a PR's changed files.
     Manifests are returned apart, but merge treats both groups as owner-review."""
@@ -417,12 +426,13 @@ def review_file_groups(ctx, files: list[str]) -> tuple[list[str], list[str]]:
 
 
 def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
-            base: str | None = None, main: str = "main") -> list[str]:
+            base: str | None = None, main: str = "main", project: dict | None = None) -> list[str]:
     """PR body problems. A PR of one ticket must close it; an aggregate
     (spec/* or batch/* head) names its spec with 'Part of'. A manifest change
     lists its new dependencies, with registry URLs, under '## Dependencies'.
     A spec or batch PR into main (`base`, default `main`) also carries no closing keyword: its tickets
-    already landed. Into an integration branch it may close them."""
+    already landed. Into an integration branch it may close them. A PR that changes test files (`project`'s
+    `test_paths`, see is_test_file) carries a `Red run:` line: the failing output from before the fix, or n/a (why)."""
     text = strip_comments(text or "")
     if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket, but still need a role signature last
         lines = [l for l in text.splitlines() if l.strip()]
@@ -455,6 +465,11 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
             problems.append(f"PR body section missing: ## {h}")
         elif not SIG_LINE.sub("", body).strip():
             problems.append(f"PR body section empty: ## {h}")
+    if any(is_test_file(f, project or {}) for f in files or []):
+        red = re.search(r"^\W*Red run:[ \t]*(.*)$", text, re.M | re.I)
+        if not red or INLINE_PLACEHOLDER.sub("", red.group(1)).strip(" ()").lower() in ("", "n/a"):
+            problems.append("PR changes test files, so the body needs a filled-in 'Red run: <the failing output from "
+                            "before the fix>' line, or 'Red run: n/a (<why>)'")
     if any(path_matches(f, p) for f in files or [] for p in DEPENDENCY_MANIFESTS):
         deps = sections.get("dependencies", "")
         entries = [l.strip() for l in deps.splitlines()

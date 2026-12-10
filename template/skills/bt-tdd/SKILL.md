@@ -38,7 +38,7 @@ If the interface's shape is in question, `bt-codebase-design` has the vocabulary
 ## Rules of the loop
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. No speculative features.
-- **Watch it fail for the right reason.** Run it and read the output. It must fail (not error) because the behaviour is missing, not from a typo or bad setup. An error: fix it and re-run. Passes at once: it tests something that already works, so fix the test, not the code. Put the red run in the PR's Evidence.
+- **Watch it fail for the right reason.** Run it and read the output. It must fail (not error) because the behaviour is missing, not from a typo or bad setup. An error: fix it and re-run. Passes at once: it tests something that already works, so fix the test, not the code. Put the red run in the PR (`Red run:`, see bt-pr).
 - **Assert the exact result**, not just that something happened (no error, non-empty output).
 - **Break it once.** After green, break the line the test covers, confirm it fails, restore the line.
 - **Try the awkward inputs**: empty, missing, malformed, boundary values, paths with spaces.

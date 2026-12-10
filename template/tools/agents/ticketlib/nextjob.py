@@ -14,7 +14,7 @@ from .model import (
     lint_ticket, live_claims, parent_of, parse_signature, role_of, status_of, strip_comments,
     ticket_type,
 )
-from .approval import owner_gate, valid_approval
+from .approval import owner_gate, valid_approval, wants_second
 from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
 from .session import halted_relays, live_relays, two_harness
@@ -179,10 +179,12 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             if info is not None:
                 info["owner"] = sorted(set(info["owner"] + [numbered(p, "PR ")]))
             continue                                 # only the owner can approve it; do the next job
-        if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n]):
+        second = wants_second(ctx, p)
+        if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n], second):
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
         return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh reviewer#<n> (sub-agent or "
-                f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`.")
+                f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`."
+                + (" roles.reviewer2 is set: a second reviewer also records `approved --second`." if second else ""))
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
             return (f"Decide #{i['number']} ({i['title']}): it is a two-way door, so choose the recommended option and "

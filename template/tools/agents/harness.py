@@ -15,7 +15,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-ROLE_NAMES = ("orchestrator", "implementer", "reviewer")   # the roles in project.json's role table
+ROLE_NAMES = ("orchestrator", "implementer", "reviewer", "reviewer2")   # the roles in project.json's role table (reviewer2 optional)
 
 
 def common_dir(root: Path) -> Path:

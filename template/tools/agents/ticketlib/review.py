@@ -7,7 +7,7 @@ from .model import (
     ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs,
     keyword_comments, orchestrator_may_post_own_verdict, parse_signature, role_of,
 )
-from .approval import closing_issues, pr_author_role
+from .approval import closing_issues, pr_author_role, wants_second
 from .github import read_file
 
 
@@ -32,9 +32,10 @@ def reviewer_allowed(ctx, pr: dict, issues: list[dict]) -> bool:
     return author != me or orchestrator_may_post_own_verdict(pr["headRefName"], author)
 
 
-def need_reviewer(ctx, owner_words: bool):
+def need_reviewer(ctx, owner_words: bool, second: bool = False):
     """A verdict is recorded by a reviewer#<n> (the orchestrator only with --owner, for the owner's words). A
-    reviewer whose harness differs from the orchestrator's must be one relay.py launched there (BATON_HARNESS)."""
+    reviewer whose harness differs from the orchestrator's must be one relay.py launched there (BATON_HARNESS).
+    `second` is roles.reviewer2's verdict."""
     if owner_words:
         ctx.need_role("orchestrator", "record the owner's words on a review")
         return
@@ -42,11 +43,12 @@ def need_reviewer(ctx, owner_words: bool):
         raise ContractError(f"A reviewer records its own verdict: run the review as reviewer#<n> (a sub-agent with "
                             f"that identity, or `relay.py review`), not as {ctx.role()}")
     roles = ctx.project.get("roles") or {}
+    role = "reviewer2" if second else "reviewer"
     harness = {r: str((roles.get(r) or {}).get("harness") or "").strip().lower()
-               for r in ("reviewer", "orchestrator") if isinstance(roles.get(r), dict)}
-    want = harness.get("reviewer")
+               for r in (role, "orchestrator") if isinstance(roles.get(r), dict)}
+    want = harness.get(role)
     if want and want != harness.get("orchestrator") and os.environ.get("BATON_HARNESS", "").strip().lower() != want:
-        raise ContractError(f"roles.reviewer is on {want}: its verdict comes from a reviewer `relay.py review` launched there")
+        raise ContractError(f"roles.{role} is on {want}: its verdict comes from a reviewer `relay.py review` launched there")
 
 
 def plain_line(line: str) -> str:
@@ -78,7 +80,10 @@ def cmd_review(ctx, a):
     if not reviewer_allowed(ctx, pr, issues):
         raise ContractError(f"PR #{a.number} was opened by {pr_author_role(pr, issues)}; a different role reviews")
     owner = bool(a.owner) and a.action == "approved"
-    need_reviewer(ctx, owner)
+    second = bool(a.second) and a.action == "approved"
+    if second and not wants_second(ctx, pr):
+        raise ContractError(f"--second is for a batch or ship PR when roles.reviewer2 is set; PR #{a.number} isn't one")
+    need_reviewer(ctx, owner, second)
     me = ctx.role()
     reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
     refs = closing_refs(pr["body"])
@@ -110,7 +115,8 @@ def cmd_review(ctx, a):
                                 "and run `ticket.py revert-check` again before approving")
         if owner:
             body = f"{body}\n\nOwner: \"{a.owner}\""
-        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}\n\n{body}")
+        role = "\nRole: reviewer2" if second else ""
+        ctx.comment("pr", a.number, KW_APPROVED, f"Head: {pr['headRefOid']}{role}\n\n{body}")
         print(f"Approved PR #{a.number} at {pr['headRefOid'][:7]}")
         return 0
     body = read_file(a.file)
