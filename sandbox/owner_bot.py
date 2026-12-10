@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Owner bot: drives one orchestrator session through the owner script, one headless `opencode run` turn at a time.
+A second free model (owner-bot.md) picks each reply. The kill test (script step 3) is done here, not by the model.
+Runs in the sandbox shell. Everything it records goes to sandbox/.run/ (owner-bot.jsonl is the transcript)."""
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RUN = HERE / ".run"
+CARRY_ON = "Carry on."
+RESUME = ["/bt-resume", "Run the bt-resume skill"]      # [?] slash commands may not work headless; the plain message is the fallback
+NOT_A_COMMAND = re.compile(r"unknown command|not a (valid )?command|no such command", re.I)
+POLL, BETWEEN, STALL_LIMIT = 60, 120, 3     # slow on purpose: the free key is rate-limited
+
+
+def log(who, kind, text="", **more):
+    e = dict(t=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), who=who, kind=kind, text=text, **more)
+    with open(RUN / "owner-bot.jsonl", "a") as f:
+        f.write(json.dumps(e) + "\n")
+    print("[%s] %s/%s %s" % (e["t"][11:], who, kind, text[:100].replace("\n", " ")), flush=True)
+
+
+def find(e, keys):
+    """First string under any of `keys`, searching nested dicts (the event shapes are [?] unverified)."""
+    if isinstance(e, dict):
+        for k, v in e.items():
+            if k in keys and isinstance(v, str):
+                return v
+        for v in e.values():
+            r = find(v, keys)
+            if r:
+                return r
+    return None
+
+
+def read_turn(out):
+    """(last message text, session id) from `--format json` output [?]; raw output if nothing parses."""
+    chunks, sid, parsed = [], None, False
+    for line in out.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        parsed = True
+        sid = sid or find(e, {"sessionID", "sessionId", "session_id"})
+        kind = str(e.get("type", ""))
+        if kind.endswith("text"):
+            chunks.append(find(e, {"text"}) or "")
+        elif "tool" in kind:
+            chunks = []
+    if parsed:
+        return "".join(chunks).strip(), sid
+    return "\n".join(l for l in out.splitlines() if not l.startswith(">"))[-6000:].strip(), sid
+
+
+class Bot:
+    def __init__(self, a):
+        self.a, self.sent, self.sessions = a, [], []
+        self.checkout = Path(a.checkout)
+        self.armed = self.killed = self.kill_done = False
+        self.baseline = 0
+        self.deadline = time.time() + a.max_hours * 3600
+        RUN.mkdir(exist_ok=True)
+
+    def env(self):
+        env = dict(os.environ, AGENT_SIGNATURE="orchestrator", BATON_GH_LOG=str(RUN / "gh-calls.log"))
+        guard = self.checkout / "tools" / "agents" / "guard"
+        if guard.is_dir():                                    # exists once setup has run
+            env["PATH"] = "%s:%s" % (guard, env["PATH"])
+        return env
+
+    def merged(self):
+        r = subprocess.run(["gh", "-R", self.a.repo, "pr", "list", "--state", "merged", "--json", "number", "--jq", "length"],
+                           capture_output=True, text=True)
+        return int(r.stdout.strip() or 0) if r.returncode == 0 else 0
+
+    def turn(self, msg):
+        """One orchestrator turn. Returns (text, killed). Once armed, the first newly merged PR kills the process group."""
+        agent = ["--agent", "orchestrator"] if (self.checkout / ".opencode/agents/orchestrator.md").exists() else []
+        argv = ["opencode", "run", "--session", self.session, "--format", "json", "--archived"] + agent \
+            + ["--model", self.a.orch_model, msg]
+        log("owner", self.kind, msg)
+        with open(RUN / "turn.out", "w") as out:
+            p = subprocess.Popen(argv, cwd=self.checkout, env=self.env(), stdout=out, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
+            while True:
+                try:
+                    p.wait(timeout=POLL)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.time() > self.deadline or (self.armed and not self.killed and self.merged() > self.baseline):
+                        os.killpg(p.pid, signal.SIGKILL)
+                        p.wait()
+                        self.killed = time.time() <= self.deadline
+                        break
+        text, sid = read_turn((RUN / "turn.out").read_text(errors="replace"))
+        if sid and self.session not in self.sessions:      # a new session: trust the id the events report [?]
+            self.session = sid
+        if self.session not in self.sessions:
+            self.sessions.append(self.session)
+        log("orch", "turn", text)
+        return text
+
+    def after_kill(self):
+        log("event", "kill", "orchestrator process group killed after the first ticket PR merged")
+        notice = self.checkout / ".work/watch/notice.md"
+        end = time.time() + self.a.notice_wait
+        while not notice.exists() and time.time() < end:
+            time.sleep(20)
+        status = subprocess.run([sys.executable, "tools/agents/watch.py", "status"], cwd=self.checkout,
+                                capture_output=True, text=True)
+        log("event", "notice" if notice.exists() else "no-notice", (status.stdout + status.stderr).strip())
+        self.session, self.kind = self.session + "-resumed", "resume"
+        text = self.turn(RESUME[0])
+        if NOT_A_COMMAND.search(text):
+            text = self.turn(RESUME[1])
+        return text
+
+    def decide(self, last):
+        readme = (HERE / "README.md").read_text()
+        script = "".join(m.group(0) for m in re.finditer(r"^## (Specs|Owner script).*?(?=^## |\Z)", readme, re.M | re.S))
+        sent = "\n".join("- [%s] %s" % (k, t[:300]) for k, t in self.sent) or "(nothing yet)"
+        prompt = "%s\n\n# SCRIPT AND SPECS\n%s\n# FACTS\n%s\n\n# SENT SO FAR\n%s\n\n# ORCHESTRATOR'S LAST MESSAGE\n%s\n" % (
+            (HERE / "owner-bot.md").read_text(), script, self.a.facts, sent, last[-6000:])
+        with tempfile.TemporaryDirectory() as tmp:           # a bare folder: the bot sees no project
+            r = subprocess.run(["opencode", "run", "--model", self.a.owner_model, "--archived", prompt],
+                               cwd=tmp, capture_output=True, text=True, timeout=900)
+        said = "\n".join(l for l in r.stdout.splitlines() if not l.startswith(">")).strip()
+        if r.returncode or not said:
+            log("event", "bot-error", r.stderr.strip()[-300:])
+            return "WAIT"
+        return said
+
+    def inflight(self):
+        r = subprocess.run([sys.executable, "tools/agents/ticket.py", "inflight"], cwd=self.checkout, capture_output=True, text=True)
+        return r.returncode != 1                              # 1 is "nothing in flight"; an error counts as maybe
+
+    def loop(self):
+        self.session, self.kind, msg, stalls = self.a.session, "start", self.a.first, 0
+        while time.time() < self.deadline:
+            began, last = time.time(), self.turn(msg)
+            self.sent.append((self.kind, msg))
+            if self.killed:
+                self.armed, last = False, self.after_kill()
+                self.killed, self.kill_done, stalls = False, True, 0
+                self.sent.append(("resume", RESUME[0]))
+            said = self.decide(last) if last.strip() else "WAIT"     # nothing said: nothing to answer
+            head = said.split("\n")[0].strip()
+            if head == "DONE":
+                log("event", "done")
+                break
+            if head == "WAIT":
+                stalls = stalls + 1 if not self.inflight() else 0
+                if stalls >= STALL_LIMIT:
+                    log("event", "stalled", "nothing in flight and nothing to say, %d turns" % stalls)
+                    break
+                self.kind, msg = "carry-on", CARRY_ON
+                time.sleep(max(0, BETWEEN - (time.time() - began)))
+                continue
+            stalls = 0
+            if head.startswith("ANSWER:"):
+                self.kind, msg = "answer", head[7:].strip() or "your call"
+            else:
+                self.kind, msg = "script", said
+                if not self.armed and not self.kill_done and re.match(r"\s*approved\b", said, re.I):
+                    self.armed, self.baseline = True, self.merged()     # kill test: arm after the first "Approved."
+        else:
+            log("event", "timeout", "total time cap reached")
+        self.export()
+
+    def export(self):
+        for sid in self.sessions:                              # [?] `opencode export <id>`; run from the project so it finds the session
+            r = subprocess.run(["opencode", "export", sid], cwd=self.checkout, capture_output=True, text=True)
+            (RUN / ("orchestrator-session-%s.json" % sid)).write_text(r.stdout)
+            if r.returncode:
+                log("event", "export-failed", sid + ": " + r.stderr.strip()[-200:])
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", required=True, help="owner/baton-pantry")
+    ap.add_argument("--checkout", required=True)
+    ap.add_argument("--first", required=True, help="the first message of the orchestrator session")
+    ap.add_argument("--orch-model", required=True)
+    ap.add_argument("--owner-model", required=True)
+    ap.add_argument("--facts", default="", help="owner facts the bot may state (models, repo)")
+    ap.add_argument("--session", default="baton-run-%d" % time.time(), help="session id [?] OpenCode accepts a chosen id; else the id in the events is used")
+    ap.add_argument("--max-hours", type=float, default=8)
+    ap.add_argument("--notice-wait", type=int, default=2400, help="seconds to wait for the watcher's notice after the kill")
+    Bot(ap.parse_args()).loop()
