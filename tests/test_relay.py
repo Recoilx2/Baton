@@ -1728,6 +1728,14 @@ class RoutineLoop(RelayBase):
         self.assertNotIn("Nothing for the orchestrator", out)
         self.assertEqual(self.loop_notes(), [])
 
+    def test_a_second_loop_is_refused(self):
+        self.plan()
+        held = relay.Files(self.proj, relay.LOOP_ID)
+        held.lock()
+        self.addCleanup(held.unlock)
+        rc, out = self.loop()
+        self.assertEqual((rc, out), (relay.REFUSED, ""), "nothing ran")
+
     def test_every_job_it_does_is_still_a_line_next_prints(self):
         source = (TPL / "tools/agents/ticketlib/nextjob.py").read_text()
         for prefix in relay.LOOP_JOBS:

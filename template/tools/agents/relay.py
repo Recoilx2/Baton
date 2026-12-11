@@ -29,7 +29,8 @@ go where the brief says, and it records its own verdict with `ticket.py review`.
 `--pr <n>` writes the brief itself under .work/reviews/<n>/: the PR's diff, its tickets, the round, the findings path.
 
 `loop` runs in the background as the orchestrator (default identity orchestrator#loop) and does only the routine
-jobs `next` names (LOOP_JOBS). Anything else it prints verbatim and exits 0; the orchestrator does that job. When a
+jobs `next` names (LOOP_JOBS); one per identity (a pid lock), and `next` hands out nothing while it runs.
+Anything else it prints verbatim and exits 0; the orchestrator does that job. `relay.py stop --as <it>` stops it. When a
 job it ran fails, it prints what happened, records a `Note` ("Loop stopped: ...") on the housekeeping spec and exits 3.
 
 Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refused
@@ -792,14 +793,16 @@ def cmd_loop(ctx, a, factory) -> int:
     os.environ["AGENT_SIGNATURE"] = sig             # the in-process ticket.py commands sign as this identity
     end = time.time() + job.parse_duration(a.limit)
     every = job.parse_duration(a.every)
+    files = Files(ctx.root, sig)
+    files.lock()                                    # one loop per identity; `next` reads the pid file and waits
     stop = []
     old = {s: signal.signal(s, lambda *_: stop.append(1)) for s in (signal.SIGINT, signal.SIGTERM)}
     last = None
     try:
         say(f"loop {sig} running (pid {os.getpid()}); it prints the job it stops on")
         while True:
-            if stop or time.time() >= end:
-                say("loop: stopped" if stop else "loop: time limit reached")
+            if stop or files.stop.exists() or time.time() >= end:
+                say("loop: time limit reached" if time.time() >= end else "loop: stopped")
                 return STOPPED
             ticket.beat(ctx.root)
             ticket.latest_update(ctx)
@@ -828,6 +831,7 @@ def cmd_loop(ctx, a, factory) -> int:
                 return loop_failed(ctx, " ".join(argv), out or f"exit {rc}")
             say(f"ran: {job.clip(text, 100)}")
     finally:
+        files.unlock()
         for s, h in old.items():
             signal.signal(s, h)
 

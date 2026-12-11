@@ -220,6 +220,17 @@ def halted_relays(ctx) -> list[tuple[str, str]]:
         return []
 
 
+def running_loop(ctx) -> str | None:
+    """The orchestrator's routine loop (`relay.py loop`) running on this machine, by its identity."""
+    return next((i for i in live_relays(ctx) if role_of(i) == "orchestrator"), None)
+
+
+def loop_does(ctx, job: str) -> bool:
+    """Whether `relay.py loop` does this orchestrator job itself."""
+    import relay                                # tools/agents is on sys.path: ticket.py puts it there
+    return relay.loop_command(ctx, job) is not None
+
+
 def live_relays(ctx) -> list[str]:
     """Identities with a running relay on this machine (a pid file whose process is alive)."""
     here = str(Path(__file__).resolve().parent.parent)

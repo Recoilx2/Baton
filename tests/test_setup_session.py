@@ -1851,6 +1851,18 @@ class WorktreeAllow(unittest.TestCase):
                 self.assertEqual(len(msgs), 1, msgs)
                 self.assertIn("must start with", msgs[0])
 
+    def test_sub_agents_on_opencode_need_each_signature_allowed_by_name(self):
+        one = {"roles": {r: {"harness": "OpenCode"} for r in ("orchestrator", "reviewer")}}
+        sign = lambda i: allow("shell", f"AGENT_SIGNATURE={i} python3 tools/agents/ticket.py *")
+        base = [DENY, allow("external_directory", "*")]
+        _, msgs = self.check(base + [sign("implementer#1"), sign("reviewer#1")], project=one)
+        (msg,) = msgs
+        self.assertIn('"AGENT_SIGNATURE=reviewer#2 python3 tools/agents/ticket.py *"', msg)
+        self.assertNotIn("reviewer#1", msg)
+        self.assertEqual(self.check(base + [sign(i) for i in setup.SUB_AGENT_IDS], project=one)[1], [])
+        other = {"roles": {"orchestrator": {"harness": "OpenCode"}, "implementer": {"harness": "Codex"}, "reviewer": {"harness": "Codex"}}}
+        self.assertEqual(self.check(base, project=other)[1], [], "no sub-agents on OpenCode")
+
     def test_no_opencode_json_or_a_broken_one_is_not_judged(self):
         with tempfile.TemporaryDirectory() as d:
             rep = setup.Report()

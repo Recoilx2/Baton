@@ -221,6 +221,8 @@ Other fields.
             self.assertEqual(ticket.lint_pr(PR.replace("Probes:", f"Red run: {line}\nProbes:"), files=files), [])
         for line in ("", "<failing output before the fix, or n/a (why)>", "n/a (<why>)"):
             self.assertTrue(ticket.lint_pr(PR.replace("Probes:", f"Red run: {line}\nProbes:"), files=files), line)
+        agg = re.sub(r"(?im)^\s*Closes\s+#\d+\s*$", "", PR)
+        self.assertEqual(ticket.lint_pr(agg, head="batch/1-x", files=files), [], "a batch PR's tickets carried their own")
         red = PR.replace("Probes:", "Red run: 7 != 55\nProbes:")
         self.assertTrue(ticket.lint_pr(PR, files=["checks/one.sh"], project={"test_paths": ["checks/**"]}), "test_paths decides")
         self.assertEqual(ticket.lint_pr(red, files=["checks/one.sh"], project={"test_paths": ["checks/**"]}), [])

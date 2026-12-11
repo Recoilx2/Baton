@@ -431,8 +431,9 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
     (spec/* or batch/* head) names its spec with 'Part of'. A manifest change
     lists its new dependencies, with registry URLs, under '## Dependencies'.
     A spec or batch PR into main (`base`, default `main`) also carries no closing keyword: its tickets
-    already landed. Into an integration branch it may close them. A PR that changes test files (`project`'s
-    `test_paths`, see is_test_file) carries a `Red run:` line: the failing output from before the fix, or n/a (why)."""
+    already landed. Into an integration branch it may close them. A ticket PR that changes test files (`project`'s
+    `test_paths`, see is_test_file) carries a `Red run:` line: the failing output from before the fix, or n/a (why).
+    An aggregate doesn't: each of its tickets' PRs carried its own."""
     text = strip_comments(text or "")
     if (head or "").startswith(SETUP_PREFIX):       # setup and sync PRs carry no ticket, but still need a role signature last
         lines = [l for l in text.splitlines() if l.strip()]
@@ -465,7 +466,7 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
             problems.append(f"PR body section missing: ## {h}")
         elif not SIG_LINE.sub("", body).strip():
             problems.append(f"PR body section empty: ## {h}")
-    if any(is_test_file(f, project or {}) for f in files or []):
+    if not is_aggregate(head) and any(is_test_file(f, project or {}) for f in files or []):
         red = re.search(r"^\W*Red run:[ \t]*(.*)$", text, re.M | re.I)
         if not red or INLINE_PLACEHOLDER.sub("", red.group(1)).strip(" ()").lower() in ("", "n/a"):
             problems.append("PR changes test files, so the body needs a filled-in 'Red run: <the failing output from "

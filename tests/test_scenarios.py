@@ -2252,8 +2252,9 @@ class Duties(Sim):
         self.start_batch()
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
-        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
-                         "Housekeeping due: run `ticket.py housekeep` (it records the Housekeeping note on spec #1 itself).")
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator").splitlines(),
+                         ["Housekeeping due: run `ticket.py housekeep` (it records the Housekeeping note on spec #1 itself).",
+                          ticket.LOOP_LINE], "a routine job: the loop does it")
         self.housekeep()
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
 
@@ -2302,7 +2303,7 @@ class Duties(Sim):
         began.write_text(f"{self.g.now.timestamp():.3f}\n")      # this session began now
         report = lambda: self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
         shipped = lambda: self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
-        offered = lambda: len(self.next_for(SIG_CC, "orchestrator").splitlines()) == 2    # the job line, then the offer
+        offered = lambda: "offer the owner a fresh session" in self.next_for(SIG_CC, "orchestrator")
         report(); report(); shipped()
         self.assertFalse(offered(), "two Reports are too few")
         report()

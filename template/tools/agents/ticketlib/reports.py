@@ -19,7 +19,7 @@ from .model import (
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
 from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered, wait_message
-from .session import fresh_session_offer, session_identity, session_start, stamp_session
+from .session import fresh_session_offer, loop_does, running_loop, session_identity, session_start, stamp_session
 
 
 HEARTBEAT_EVERY = 300       # the longest the orchestrator's heartbeat goes unrefreshed while `next --wait` runs (seconds)
@@ -84,6 +84,10 @@ def cmd_inflight(ctx, a):
     return 0 if anything else 1
 
 
+LOOP_LINE = ("A routine job: don't do it by hand, start `python3 tools/agents/relay.py loop` in the background. "
+             "It does this job and each routine one after it, and stops on the first that needs you.")
+
+
 def cmd_next(ctx, a):
     """Print the job that is this role's turn; print nothing if none. Read-only, apart from the session
     marker and, on the first call of a session, what `session_start` runs (setup's check, the watcher).
@@ -94,6 +98,9 @@ def cmd_next(ctx, a):
     if a.role != "owner":                   # the first call of a session: check setup, start the watcher, brief the agent
         for line in session_start(ctx, a.role):
             print(line, file=sys.stderr)
+    if a.role == "orchestrator" and (loop := running_loop(ctx)):
+        print(f"The routine loop ({loop}) is running: wait for it to stop, then do the job it printed.", file=sys.stderr)
+        return 0
     while True:
         if a.role == "orchestrator":
             beat(ctx.root)                  # every run and every --wait poll: watch.py reads it
@@ -104,6 +111,8 @@ def cmd_next(ctx, a):
             seen, checked = stamp, True
             if job:
                 print(job)
+                if a.role == "orchestrator" and loop_does(ctx, job):
+                    print(LOOP_LINE)
                 if a.role == "orchestrator" and (offer := fresh_session_offer(ctx)):
                     print(offer)
                 return 0

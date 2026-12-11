@@ -243,7 +243,7 @@ def planning_owner_lines(ctx, issues: list[dict], prs: list[dict]) -> list[str]:
 
 def relay_job(ctx) -> str | None:
     """Two harnesses: the implementer's session starts only when the orchestrator starts a relay for it."""
-    if not two_harness(ctx) or live_relays(ctx):
+    if not two_harness(ctx) or any(role_of(i) != "orchestrator" for i in live_relays(ctx)):   # the routine loop isn't a relay for it
         return None
     if not next_job(ctx, "implementer", relay=True):
         return None

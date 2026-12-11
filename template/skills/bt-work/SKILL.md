@@ -12,14 +12,14 @@ You are the head programmer: you run the loop, the owner decides only what `AGEN
 
 Run `python3 tools/agents/ticket.py next --role orchestrator`, do what it prints, run it again. It names the skill for each job. When it prints nothing, read the line it sends to stderr.
 
-- Run the routine steps with `python3 tools/agents/relay.py loop` in the background, and no `next` meanwhile. When it stops, do the job it printed; exit 3 means it posted a "Loop stopped" note: read it.
+- When `next` says a job is routine, start `python3 tools/agents/relay.py loop` in the background; `next` waits while it runs. When it stops, do the job it printed; exit 3 means it posted a "Loop stopped" note: read it.
 - Stop only when nothing is left or only the owner can unblock what remains. Post a Report first (`ticket.py report` has the facts; `ticket.py note <spec> --keyword Report --file <f>`; `next` says "Report due"). Then `python3 tools/agents/watch.py stop`, tell the owner what waits on them, and that new work starts in a new session with `/bt-think`.
 - Fix every WARN or FAIL in the session-start check that a session can; report the rest to the owner.
 
 ## Sub-agents
 
 - Paste the ticket or spec body into the brief; a sub-agent may not reach GitHub. Name the model and effort.
-- Each gets its own identity (`implementer#<n>`, `reviewer#<n>`) in `AGENT_SIGNATURE`; only you dispatch them.
+- Each gets its own identity (`implementer#1`, `reviewer#1`, `reviewer#2`) as a prefix on every `ticket.py` call, since its shell starts with yours: `AGENT_SIGNATURE=reviewer#1 python3 tools/agents/ticket.py …`. Only you dispatch them.
 - One harness: after `batch start`, `next` hands the batch to one `implementer#1` sub-agent running `bt-implement-spec`; dispatch it once, and again after a restart.
 
 ## Reviews

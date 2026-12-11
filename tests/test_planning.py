@@ -472,6 +472,19 @@ class TwoHarnesses(Planning):
         job = self.job()
         self.assertTrue(job.startswith("Start the implementer relay: `python3 tools/agents/relay.py start --detach --as implementer#1`"), job)
 
+    def test_a_routine_job_hands_the_orchestrator_the_loop(self):
+        self.assertIn(ticket.LOOP_LINE, self.job())
+
+    def test_while_the_loop_runs_next_hands_out_nothing(self):
+        self.live = ["orchestrator#loop"]
+        job, err = self.err_of()
+        self.assertEqual(job, "")
+        self.assertIn("orchestrator#loop", err, "it names what runs")
+
+    def test_the_routine_loop_is_not_a_relay_for_the_implementer(self):
+        sys.modules["ticketlib.nextjob"].live_relays = lambda ctx: ["orchestrator#loop"]
+        self.assertTrue(self.job().startswith("Start the implementer relay"))
+
     def test_a_live_relay_means_nothing_to_do(self):
         self.live = ["implementer#1"]
         self.assertEqual(self.job(), "")

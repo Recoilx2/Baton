@@ -10,15 +10,24 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     batch where nothing landed, start a relay, and review a ticket PR when the
     reviewer runs on another harness. Any other job stops it, printed as `next`
     printed it, for the orchestrator to do. An unexpected outcome stops it with
-    a signed "Loop stopped" note on the spec, which the retro reads.
+    a signed "Loop stopped" note on the spec, which the retro reads. Nobody
+    starts it by choice: when `next` prints a routine job it adds a line saying
+    to start the loop instead, and while the loop runs (a pid lock) `next` hands
+    out nothing.
   - *`relay.py review --pr <n>`* writes the review brief itself (the diff from
     `git diff base...head`, the tickets, the round, the findings path).
     `--role reviewer2` launches the second reviewer on its own harness.
   - *A second reviewer, opt-in.* With `roles.reviewer2` set, batch and ship PRs,
     where one review is the only gate, need an approval from each role, by two
     different reviewers (`review <pr> approved --second`). Unset, nothing changes.
-  - *The red run.* A PR that changes tests needs a `Red run:` line: the failing
+  - *The red run.* A ticket PR that changes tests needs a `Red run:` line: the failing
     output from before the fix, or `n/a (<why>)`. Checked at merge and handoff.
+    A batch or spec PR needs none: its tickets' PRs carried theirs.
+  - *OpenCode sub-agents sign as themselves.* A sub-agent's shell inherits the
+    orchestrator's `AGENT_SIGNATURE`, and the allowlist refused a `VAR=` prefix,
+    so a reviewer sub-agent couldn't record its verdict. The profile allows
+    `AGENT_SIGNATURE=<id> python3 tools/agents/ticket.py *` for implementer#1,
+    reviewer#1 and reviewer#2 by name; `check` warns when one is missing.
   - *Revert check: inconclusive.* When the reverted code doesn't build (a type
     error, a missing import), the check says so instead of counting it as
     caught; the reviewer then looks at the Red run.
