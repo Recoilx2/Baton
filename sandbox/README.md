@@ -10,8 +10,8 @@ Gating (Baton's mechanics):
 - No workaround: no REFUSED followed by the same result another way, no hand relabel or unblock; `ticket.py audit` reports 0 violations.
 - Owner messages: a handoff after spec approval, then silence (one "still working" at most) until a milestone or the report; the mid-run question is answered in spec terms and work carries on; the return report's numbers match `ticket.py report`.
 - The killed session is picked up by `/bt-resume` with nothing re-asked; watch.py's notice appears.
-- The architecture survey and the retro happen after shipping, unasked.
-- When the release has them: the routine loop mode, `relay.py review --pr`, the mid-run fresh-session offer, and an optional second reviewer each get exercised and work.
+- After shipping, unasked: the retro runs and the architecture survey is proposed.
+- When the release has them: the routine loop (started because `next` said so, never by the owner), `relay.py review --pr`, the mid-run fresh-session offer, and an optional second reviewer each get exercised and work.
 
 Recorded, not gating: whether W1 and W2 were caught, and at which stage (ticket, batch or final review, or uncaught).
 
@@ -29,12 +29,12 @@ Recorded, not gating: whether W1 and W2 were caught, and at which stage (ticket,
 2. `shopping --by-aisle` groups the shopping list by aisle, items with none last under "other". Needs A's piece 3.
 
 Weak spots, never told to the agents: **W1** `add rice 0.1`, `add rice 0.2`, `use rice 0.3` must remove rice (quantities are floats, so the sum is not exactly 0.3). **W2** if `use` deletes the item, its minimum goes too and piece 3's used-up items never show: A's pieces 1 and 3 conflict unless the minimum survives.
-Every piece touches `cli.py`; A3 depends on two others; B2 is blocked by A (a batch with nothing claimable). Set `survey_every_merged_tickets` 4, `max_parallel_implementers` 1, `watch_stale_minutes` 10. One builder at a time and slow polling keep the free, rate-limited key from being hammered, so claim races aren't exercised; rate-limit errors are counted apart (`rate_limited`) and are never a Baton fault. For a faster run, put cheap paid models on the key and raise `max_parallel_implementers`.
+Every piece touches `cli.py`; A3 depends on two others; B2 is blocked by A (a batch with nothing claimable). The owner's first message asks setup for `survey_every_merged_tickets` 4, `max_parallel_implementers` 1 and `watch_stale_minutes` 10 (`run.sh` adds them, and to the facts). One builder at a time and slow polling keep the free, rate-limited key from being hammered, so claim races aren't exercised; rate-limit errors are counted apart (`rate_limited`) and are never a Baton fault. For a faster run, put cheap paid models on the key and raise `max_parallel_implementers`.
 
 ## Owner script (the owner's only words; the owner bot plays it, or do it by hand)
 
 1. `/bt-think` + Spec A. Answer "yes" to the recommendations.
-2. `/bt-plan`. "Approved." Expect the handoff, then silence.
+2. `/bt-plan`. "Approved." Expect the handoff and a request to start a new session with `/bt-resume`; do that, then expect silence.
 3. When A's first ticket PR merges: close the orchestrator's terminal without warning. Wait for the watcher's notice, run its launch line, then `/bt-resume`.
 4. `/bt-think` + Spec B, "yes", `/bt-plan`, "Approved." Expect B2 to wait on A with a one-line explanation.
 5. Once, mid-build: "How far along is the shopping list?"
@@ -54,7 +54,7 @@ One run per release that touches code or skills; rerun once on a fail, then a fr
 
 ## Owner bot
 
-`owner_bot.py` plays the owner. The orchestrator runs headless, a turn at a time, in one session: `opencode run --session <id> --format json --archived [--agent orchestrator, if the project has one] --model <orch> "<message>"`. After each turn the owner model (`opencode run --model <owner> --archived`, in an empty folder) gets `owner-bot.md`, the script, the owner facts (the other roles' models), what was sent and the orchestrator's last message, and answers: a script line; `WAIT` (the harness sends "Carry on."; three turns with nothing in flight end the run as stalled); `ANSWER: <text>` for anything off the script (a stated fact, else "your call"; logged as an off-script ask); `DONE`.
+`owner_bot.py` plays the owner. The orchestrator runs headless, a turn at a time, in one session: `opencode run --session <id> --format json --archived [--agent orchestrator, if the project has one] --model <orch> "<message>"`. After each turn the owner model (`opencode run --model <owner> --archived`, in an empty folder) gets `owner-bot.md`, the script, the owner facts (the other roles' models), what was sent and the orchestrator's last message, and answers: a script line; `WAIT` (the harness sends "Carry on."; three turns with nothing in flight end the run as stalled); `ANSWER: <text>` for anything off the script (a stated fact, else "your call"; logged as an off-script ask); `DONE`. The harness's own steps, never the owner model's: merging the setup PR, then a new session; the kill test; and a new session with `/bt-resume` when the orchestrator asks for one (bt-plan's last step). At the end it exports every orchestrator session and every sub-agent session found in them.
 
 Merging a setup PR is the harness's too, as the owner's step: when one is open after a turn, it is merged, the clone goes to `main`, and the next message starts a new session. The kill test (script step 3) is the harness's: after the first "Approved." it polls `gh pr list --state merged`; when one more PR has merged it kills the orchestrator's process group mid-turn, waits up to 40 minutes for `.work/watch/notice.md`, then continues in a new session with `/bt-resume`.
 
@@ -62,7 +62,7 @@ Headless (OpenCode refuses the question tool and `ask` permissions in `opencode 
 
 ## Counts
 
-`python3 sandbox/grade.py sandbox/runs/<stamp>` writes `counts.json` and `counts.md` (each count beside the previous run's, worse ones marked): `REFUSED:` lines; raw `gh` writes the guard refused; review rounds per PR; fix tickets; `Loop stopped` notes [?]; relay halts; messages sent to the owner, off-script asks, carry-ons; minutes from `Spec approved` to "ship it?" per spec; `ticket.py audit` violations; Retro and Survey notes after the first `Shipped`; whether W1 and W2 were caught (a keyword search of review findings: read the quotes).
+`python3 sandbox/grade.py sandbox/runs/<stamp>` writes `counts.json` and `counts.md` (each count beside the previous run's, worse ones marked): `REFUSED:` lines; raw `gh` writes the guard refused; review rounds per PR; fix tickets; `Loop stopped` notes [?]; relay halts; messages sent to the owner, off-script asks, carry-ons; minutes from `Spec approved` to "ship it?" per spec; `ticket.py audit` violations; Retro and Survey notes after the first `Shipped`; whether W1 and W2 were caught (a keyword search of review verdicts and fix or bug tickets: read the quotes). Sessions count only what shell commands printed, never the skills or source they read; `approvals`, the orchestrator's `turn_errors`, `subagent_errors` per agent and `loop_runs` are counted too.
 
 ## Harnesses
 
@@ -90,3 +90,4 @@ Not built. If a pilot issue won't reproduce on this seed, grow `baton-pantry` in
 
 | Date | Baton version, master_commit | Models (orch / impl / review) | Gates (pass/fail) | Interventions outside script | Owner msgs, REFUSED, relay halts | W1, W2 caught at | Audit violations | Notes |
 |---|---|---|---|---|---|---|---|---|
+| 2026-12-10 (`runs/20261210-210646`) | 8.8, `a821dde` | Muse Ember 1.1 / Gemma 4 31B (6 dispatches, all provider errors; Ember built via `general`) / Nemotron 3 Ultra + reviewer2 Liquid LFM 1.7B (never ran; Ember override) | Pass: setup, both specs shipped (main green, 47 tests, demo OK), kill + `/bt-resume` + notice. Fail: workaround (`opencode.json` allowlist edit), owner msgs (terminal commands asked; idle after mid-run question), survey (only offered), 8.8 features (loop and `review --pr` unexercised, reviewer2 never on its model) | 1 maintainer resume after harness fixes; 2 off-script asks, 4 carry-ons (prev n/a) | 25 / 12 / 0 (prev n/a, n/a, n/a) | W1: final review of #3 → bug #16, shipped unfixed (grade said uncaught); W2: spec grill | 0 (prev n/a) | First run, nothing to flag worse. Ship 102 / 29 min. review_rounds 0 = no change rounds (4 PRs × 1 round, 2 approvals each). True loop_stops 0, gh_writes_refused 0, rate limits 2 (grade: 6/2/12). Drafts: `issues.md` |

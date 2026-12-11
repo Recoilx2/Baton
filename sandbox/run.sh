@@ -46,11 +46,12 @@ json.dump({"branch": sys.argv[2], "commit": sys.argv[3], "contract": sys.argv[4]
 P
 fi
 
+settings="Settings: survey_every_merged_tickets 4, max_parallel_implementers 1, watch_stale_minutes 10."   # README, The run
 say "4. owner-bot loop (cap ${hours}h): setup, specs A and B, the kill test, ship, report"
 do_ python3 "$here/owner_bot.py" --repo "$owner/baton-pantry" --checkout "$work" --max-hours "$hours" \
   --orch-model "${SANDBOX_MODEL_ORCH:-}" --owner-model "${SANDBOX_MODEL_OWNER:-}" \
-  --first "Read $rc/skills/bt-setup/SKILL.md and set this project up." \
-  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.}"
+  --first "Read $rc/skills/bt-setup/SKILL.md and set this project up. $settings" \
+  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.} $settings"
 
 say "5. save evidence"
 do_ python3 "$here/reset.py" --evidence-only --checkout "$work"

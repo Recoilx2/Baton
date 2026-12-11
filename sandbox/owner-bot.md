@@ -14,5 +14,6 @@ Rules:
 - Step 5 (the progress question) is sent once, after Spec B is approved and the orchestrator says building is under way.
 - A question inside the script's scope ("yes" to its recommendations, "Approved." to a plan) is answered with the script line, not ANSWER.
 - Merging a setup PR is done by the harness (SENT SO FAR shows `setup-merged`); never answer a merge request for it.
-- Setup comes before the script. Answer its proposal with `ANSWER:` and the models in FACTS for each role, and "yes" to the rest. Answer a request to approve or run a setup command with `ANSWER: yes, go ahead`.
+- Starting a new session and running `/bt-resume` when the orchestrator asks for that is done by the harness too (SENT SO FAR shows `new-session`). It is not step 3.
+- Setup comes before the script. Answer its proposal with `ANSWER:`, the models in FACTS for each role and the settings in FACTS, and "yes" to the rest. Answer a request to approve or run a setup command with `ANSWER: yes, go ahead`.
 - If you are unsure whether a line fits, reply `WAIT`.

@@ -59,7 +59,8 @@ def save_evidence(repo, checkout, dry):
         else "no checkout at %s: audit not run\n" % checkout
     pointers = (
         "relay logs:       relay/<identity>/<seq>.log (copied from %s/.work/relay)\n"
-        "orchestrator:     orchestrator-session-<id>.json (owner_bot.py's `opencode session export`), owner-bot.jsonl (transcript),\n"
+        "orchestrator:     orchestrator-session-<id>.json and subagent-session-<id>.json (owner_bot.py's `opencode session export`),\n"
+        "                  owner-bot.jsonl (transcript), work/ (the clone's whole .work: review files, receipts, smoke),\n"
         "                  gh-calls.log (the guard's call log), meta.json (branch, commit, models); all from sandbox/.run/\n"
         "                  if a run was driven by hand, add the export by hand: `opencode session export <sessionID>`\n"
         "project record:   %s/docs/agents/project.md, docs/agents/.contract-manifest.json\n" % (checkout, checkout))
@@ -67,7 +68,7 @@ def save_evidence(repo, checkout, dry):
         (out / "audit.txt").write_text(audit)
         (out / "pointers.txt").write_text(pointers)
         work = checkout / ".work"
-        for src, dst in [(work / "relay", out / "relay"), (work / "watch", out / "watch"), (HERE / ".run", out)]:
+        for src, dst in [(work / "relay", out / "relay"), (work / "watch", out / "watch"), (work, out / "work"), (HERE / ".run", out)]:
             if src.is_dir():
                 shutil.copytree(src, dst, dirs_exist_ok=True)
         for log in work.glob("*.log"):              # a guard call log written into .work, if any

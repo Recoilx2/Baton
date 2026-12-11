@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 RUN = HERE / ".run"
 CARRY_ON = "Carry on."
 RESUME = ["/bt-resume", "Run the bt-resume skill"]      # [?] slash commands may not work headless; the plain message is the fallback
+NEW_SESSION = re.compile(r"new session.{0,120}/bt-resume|/bt-resume.{0,120}new session", re.I | re.S)   # bt-plan's last step
 NOT_A_COMMAND = re.compile(r"unknown command|not a (valid )?command|no such command", re.I)
 POLL, BETWEEN, STALL_LIMIT = 60, 120, 3     # slow on purpose: the free key is rate-limited
 
@@ -202,6 +203,9 @@ class Bot:
                 self.sent.append(("resume", RESUME[0]))
             if self.merge_setup():
                 self.sent.append(("setup-merged", "the owner merged the setup PR; the next message starts a new session"))
+            elif NEW_SESSION.search(last) and self.kind not in ("new-session", "resume"):   # the owner does what bt-plan asks: a new session, /bt-resume
+                self.session, self.kind, msg = None, "new-session", RESUME[0]
+                continue
             said = self.decide(last) if last.strip() else "WAIT"     # nothing said: nothing to answer
             head = said.split("\n")[0].strip()
             if head == "DONE":
@@ -228,11 +232,24 @@ class Bot:
         self.export()
 
     def export(self):
-        for sid in self.sessions:                              # `opencode session export <id>`; run from the project so it finds the session
+        """Each orchestrator session and, through the sub-agent results in it, every sub-agent session below it."""
+        todo, done = [("orchestrator", sid) for sid in self.sessions], set()
+        while todo:
+            who, sid = todo.pop(0)
+            if sid in done:
+                continue
+            done.add(sid)                                     # `opencode session export <id>`; run from the project so it finds the session
             r = subprocess.run(["opencode", "session", "export", sid], cwd=self.checkout, capture_output=True, text=True)
-            (RUN / ("orchestrator-session-%s.json" % sid)).write_text(r.stdout)
+            (RUN / ("%s-session-%s.json" % (who, sid))).write_text(r.stdout)
             if r.returncode:
                 log("event", "export-failed", sid + ": " + r.stderr.strip()[-200:])
+                continue
+            try:
+                msgs = json.loads(r.stdout).get("messages") or []
+            except (ValueError, AttributeError):
+                continue
+            todo += [("subagent", m["metadata"]["childID"]) for m in msgs
+                     if m.get("type") == "synthetic" and (m.get("metadata") or {}).get("childID")]
 
 
 if __name__ == "__main__":
