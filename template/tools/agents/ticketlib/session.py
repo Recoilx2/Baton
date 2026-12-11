@@ -64,6 +64,19 @@ def marker(root: Path, identity: str) -> Path:
     return Path(root) / ".work" / "session" / identity.replace("#", "-")
 
 
+def resumed(root: Path) -> Path:
+    """When the orchestrator last ran `next --fresh` (bt-resume): the last session, and its sub-agents, are over."""
+    return Path(root) / ".work" / "session" / "orchestrator.resumed"
+
+
+def resumed_at(root: Path) -> str:
+    """That time in GitHub's format, or "" if never."""
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(resumed(root).read_text())))
+    except (OSError, ValueError):
+        return ""
+
+
 def is_new_session(root: Path, identity: str, project: dict) -> bool:
     """No marker, or one older than watch_stale_minutes: the last session is over."""
     try:
@@ -164,6 +177,12 @@ def session_start(ctx, role: str, fresh: bool = False) -> list[str]:
     """The briefing for the first `next` of a session (`fresh`: the caller says it is one): [] when this
     session already started."""
     ident = session_identity(ctx, role)
+    if fresh and role == "orchestrator":
+        try:
+            resumed(ctx.root).parent.mkdir(parents=True, exist_ok=True)
+            resumed(ctx.root).write_text(f"{time.time():.3f}\n")
+        except OSError:
+            pass
     fresh = fresh or is_new_session(ctx.root, ident, ctx.project)
     stamp_session(ctx.root, ident, fresh)
     if not fresh:

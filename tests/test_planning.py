@@ -558,6 +558,16 @@ class OneHarness(Planning):
         self.cc("set", "2", "ready-for-agent", "--note", "the session restarted")      # the claim ended with the restart
         self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"))
 
+    def test_a_claim_from_before_bt_resume_is_released_then_the_batch_dispatched(self):
+        self.oc("claim", "2")
+        self.assertEqual(self.job(), "", "a live sub-agent's claim: wait")
+        resumed = session.resumed(self.tmp / "workspace" / "demo")
+        resumed.parent.mkdir(parents=True, exist_ok=True)
+        resumed.write_text(f"{self.g.now.timestamp() + 60}\n")                       # /bt-resume after the claim
+        self.assertIn("ticket.py release 2", self.job())
+        self.cc("release", "2", "--reason", "its implementer ended with the last session")
+        self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"))
+
     def test_a_reported_batch_is_ended_not_dispatched(self):
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed 2 and 3."))
         self.assertTrue(self.job().startswith("End batch on spec #1"))
@@ -682,6 +692,7 @@ class SessionStart(Planning):
         with redirect_stderr(err):
             self.run_as(SIG_CC, "next", "--role", "orchestrator", "--fresh")
         self.assertIn("[session start]", err.getvalue())
+        self.assertTrue(session.resumed_at(self.root), "a claim older than this is a sub-agent of the last session")
 
     def test_the_implementer_gets_its_own_extras_and_no_watcher(self):
         err = self.next_stderr("implementer", SIG_OC)

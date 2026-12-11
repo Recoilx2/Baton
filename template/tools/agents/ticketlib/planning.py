@@ -286,7 +286,7 @@ def planning_pending(ctx, ticket: dict, issues: list[dict], prs: list[dict]) -> 
     parent = parent_of(ticket["body"])
     if ticket_type(ticket["body"]) in UNCLAIMABLE:          # a decision waits on the owner whatever stage the spec is at
         return False
-    if source_pr(ticket, prs):                              # filed from a batch PR that hasn't merged yet
+    if source_pr(ticket, prs) and not active_batch(ticket["comments"], ctx.orch):   # filed from an open PR, built after it
         return True
     spec = next((i for i in issues if i["number"] == parent and "spec" in label_names(i["labels"])), None)
     if not spec:

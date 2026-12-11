@@ -37,6 +37,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     read, `merge` reads the head's Actions runs and commit statuses instead
     (other apps' check runs aren't seen); if those fail too, it names the
     permissions to add.
+  - *Sandbox run 4.* A fix ticket filed from an open batch PR joins that batch
+    and builds on its branch: before, it waited for the batch PR to merge, which
+    its own review blocked. After `/bt-resume`, a batch held only by claims from
+    before it gets a `next` job to release them, so the batch can be dispatched
+    again (the sub-agents holding them ended with the last session).
   - *Revert check: inconclusive.* When the reverted code doesn't build (a type
     error, a missing import), the check says so instead of counting it as
     caught; the reviewer then looks at the Red run.

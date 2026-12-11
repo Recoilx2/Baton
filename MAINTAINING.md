@@ -22,7 +22,7 @@ Most rules are enforced by `ticket.py` and the guard, so agents don't read them;
 3. Add a CHANGELOG entry at the top: date, version, MINOR or MAJOR, why, what changed, in plain words.
 4. Run the suite: `python3 -I -B -m unittest discover -s tests`. It runs with a stub `gh` first on `PATH` (`tests/_tmp.py`), so it never reaches GitHub.
 5. For a release touching code or skills, do a sandbox run ([sandbox/README.md](sandbox/README.md)) before the PR and put its result row in the PR body; wording-only releases write "Sandbox: skipped (wording only)".
-6. Run mutation checks for the gates the release changed: `python3 tests/mutation_check.py -j 3 --only "<name>"`.
+6. Run mutation checks for the gates the release changed, never the full list: `python3 tests/mutation_check.py -j 3 --only "<name>"`.
 7. After the owner merges, tag the merge commit `v<version>`.
 
 Project-specific rules never go in the template. They go in that project's `docs/agents/project.md`. The skills are forks of Matt Pocock's (MIT; the licence ships in `template/skills/`) plus a few rules adapted from obra/superpowers; each header records where it came from, and nothing is regenerated from upstream. Write skills and rules by `bt-writing-for-agents`.

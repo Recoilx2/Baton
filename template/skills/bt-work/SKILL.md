@@ -24,7 +24,7 @@ Run `python3 tools/agents/ticket.py next --role orchestrator`, do what it prints
 
 ## Reviews
 
-A PR that needs an `Approved` goes to a fresh reviewer, `roles.reviewer`: a sub-agent on your harness, otherwise `relay.py review --pr <n>`; it records its own verdict. A batch's ticket PRs merge unreviewed; the batch PR is the one reviewed. Its findings, and an integration PR's, become one fix ticket listing them all (`ticket.py new --from <pr> --parent <spec>`). If `merge` refuses for a conflict, changed diff or failing verify, `ticket.py set <n> ready-for-agent --note "<what merge said>"`.
+A PR that needs an `Approved` goes to a fresh reviewer, `roles.reviewer`: a sub-agent on your harness, otherwise `relay.py review --pr <n>`; it records its own verdict. A batch's ticket PRs merge unreviewed; the batch PR is the one reviewed. Its findings, and an integration PR's, become one fix ticket listing them all (`ticket.py new --from <pr> --parent <spec>`); a batch PR's fix joins that batch, so promote it now. If `merge` refuses for a conflict, changed diff or failing verify, `ticket.py set <n> ready-for-agent --note "<what merge said>"`.
 
 ## Relays (two harnesses)
 

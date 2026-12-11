@@ -2946,9 +2946,21 @@ class RealRunFindings(Sim):
         self.cc("block", "3", "--by", "2")
         self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
 
-    def test_a_fix_filed_from_an_open_pr_is_not_promotable_until_that_pr_merges(self):
+    def test_a_fix_filed_from_an_open_batch_pr_joins_its_batch_and_builds_on_it(self):
         self.plan()
         pr = self.g.open_pr("Batch for #1", "Part of #1", "batch/1", SPEC_BRANCH)
+        self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        self.cc("check", str(fix), "--promote")                # no waiting on the PR whose reviewers asked for it
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+        self.assertEqual(ticket.active_batch(self.g.items[fix]["comments"]), "batch/1", "it is cut from the batch branch")
+        self.oc("claim", str(fix))
+        self.assertIn("Base: batch/1", self.last_output)
+
+    def test_a_fix_filed_from_an_open_pr_is_not_promotable_until_that_pr_merges(self):
+        self.plan()
+        pr = self.g.open_pr("Ticket 2", "Closes #2", "ticket/2-x", SPEC_BRANCH)
         self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
                 "--parent", "1", "--from", str(pr))
         fix = max(self.g.items)

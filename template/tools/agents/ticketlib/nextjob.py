@@ -17,7 +17,7 @@ from .model import (
 from .approval import owner_gate, valid_approval, wants_second
 from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
-from .session import halted_relays, live_relays, two_harness
+from .session import halted_relays, live_relays, resumed_at, two_harness
 
 
 def owner_answered(comments: list[dict]) -> bool:
@@ -259,13 +259,21 @@ def relay_job(ctx) -> str | None:
 
 def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
     """One harness: no relay will run an active batch, so the orchestrator gives it to an `implementer#1` sub-agent.
-    Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart."""
+    Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart. A
+    claim from before the orchestrator's last `/bt-resume` (`next --fresh`) is a sub-agent that ended with the last
+    session: released first."""
     if two_harness(ctx):
         return None
+    since = resumed_at(ctx.root)
     for r in batch_runs(ctx, issues, by_n):
-        held = any((status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress" and active_claim(i["comments"])
-                   for i in r["members"])
-        if r["open"] and not held:
+        claims = [(i["number"], c) for i in r["members"] if (status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress"
+                  and (c := active_claim(i["comments"]))]
+        dead = [n for n, c in claims if since and c["createdAt"] < since]
+        if claims and len(dead) == len(claims):
+            return (f"Release #{dead[0]}: its claim is from before this session's `/bt-resume`, so the sub-agent holding it "
+                    f"ended with the last session. `ticket.py release {dead[0]} --reason \"its implementer ended with the last "
+                    f"session\"`, then `next` again.")
+        if r["open"] and not claims:
             return (f"Dispatch the batch on spec #{r['spec']} (target {r['target']}): a fresh sub-agent as `implementer#1` "
                     f"runs bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier). It claims within minutes: "
                     f"dispatch once, then wait on `next`.")
