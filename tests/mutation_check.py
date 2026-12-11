@@ -123,6 +123,8 @@ MUTATIONS = [
     ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                return 1, f\"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}\"", "            if False:\n                return 1, f\"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}\""),
 
     # Merge
+    ("a fine-grained token's runs read as green", TL + "merge.py", "                  else None if r.get(\"conclusion\") in (\"success\", \"skipped\", \"neutral\") else \"fail\")", "                  else None)"),
+    ("an unreadable fallback reads as green", TL + "merge.py", "    if not isinstance(runs, dict) or not isinstance(status, dict):\n        raise", "    if False:\n        raise"),
     ("merge skips the receipt gate", TL + "merge.py",
      "        last_line = verify_for_merge(ctx, pr[\"headRefOid\"])",
      "        last_line = \"\""),

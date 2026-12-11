@@ -494,5 +494,38 @@ def failing_checks(ctx, n: int) -> list[str]:
                 if c.get("bucket") in ("fail", "pending", "cancel")]
     if "no checks reported" in f"{err} {out}".lower():
         return []
+    if "not accessible by personal access token" in f"{err} {out}".lower():
+        return failing_runs(ctx, n)
     reason = err.strip() or out.strip() or f"gh exited {code}"
     raise ContractError(f"couldn't read CI checks for PR #{n}: {reason}. Fix gh auth or the network, then rerun.")
+
+
+def failing_runs(ctx, n: int) -> list[str]:
+    """`failing_checks` for a fine-grained token, which can't be given the Checks API: the PR head's GitHub Actions
+    runs and commit statuses, read the same way (failed, cancelled or still running). Check runs from other apps
+    aren't seen."""
+    def read(args):
+        code, out, err = ctx.r.run_result(args)
+        try:
+            return json.loads(out) if not code else None
+        except ValueError:
+            return None
+    pr = read(["gh", "pr", "view", str(n), "--json", "headRefOid"]) or {}
+    sha = pr.get("headRefOid") if isinstance(pr, dict) else None
+    runs = sha and read(["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100"])
+    status = sha and read(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status"])
+    if not isinstance(runs, dict) or not isinstance(status, dict):
+        raise ContractError(f"couldn't read CI checks for PR #{n}: the token can't read the Checks API, and reading "
+                            "Actions runs and commit statuses failed too. Give the token Actions: Read-only and "
+                            "Commit statuses: Read-only, then rerun.")
+    out = []
+    for r in runs.get("workflow_runs") or []:
+        bucket = ("pending" if r.get("status") != "completed" else "cancel" if r.get("conclusion") == "cancelled"
+                  else None if r.get("conclusion") in ("success", "skipped", "neutral") else "fail")
+        if bucket:
+            out.append(f"{r.get('name')} ({bucket})")
+    for s in status.get("statuses") or []:
+        bucket = {"pending": "pending", "failure": "fail", "error": "fail"}.get(s.get("state"))
+        if bucket:
+            out.append(f"{s.get('context')} ({bucket})")
+    return out

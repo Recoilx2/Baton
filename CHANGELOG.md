@@ -32,6 +32,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     ticket edited at that ticket's own merge, not n/a. `next --fresh` (bt-resume)
     starts a session even right after the last one. `relay.py stop --all` with
     no relays prints "no relays", not REFUSED.
+  - *Merge with a fine-grained token.* Such a token can't be given the Checks API,
+    so `merge` couldn't read CI and refused every PR. When GitHub refuses that
+    read, `merge` reads the head's Actions runs and commit statuses instead
+    (other apps' check runs aren't seen); if those fail too, it names the
+    permissions to add.
   - *Revert check: inconclusive.* When the reverted code doesn't build (a type
     error, a missing import), the check says so instead of counting it as
     caught; the reviewer then looks at the Red run.
