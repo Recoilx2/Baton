@@ -45,7 +45,8 @@ def find(e, keys):
 
 
 def read_turn(out):
-    """(last message text, session id, error) from `--format json` output; raw output if nothing parses."""
+    """(the turn's text, every message of it, session id, error) from `--format json` output; raw output if
+    nothing parses. A question asked before a tool call stays in."""
     chunks, sid, parsed, err = [], None, False, None
     for line in out.splitlines():
         try:
@@ -61,8 +62,8 @@ def read_turn(out):
             err = str(find(e, {"message"}) or e)[:300]
         elif kind.endswith("text"):
             chunks.append(find(e, {"text"}) or "")
-        elif "tool" in kind:
-            chunks = []
+        elif "tool" in kind and chunks and chunks[-1] != "\n\n":
+            chunks.append("\n\n")
     if parsed:
         return "".join(chunks).strip(), sid, err
     return "\n".join(l for l in out.splitlines() if not l.startswith(">"))[-6000:].strip(), sid, err
@@ -120,7 +121,7 @@ class Bot:
             log("event", "stalled", "%d failed turns in a row" % self.errors)
             self.export()
             sys.exit(3)
-        log("orch", "turn", text)
+        log("orch", "turn", text, session=self.session)
         return text
 
     def after_kill(self):
@@ -138,12 +139,17 @@ class Bot:
             text = self.turn(RESUME[1])
         return text
 
-    def decide(self, last):
+    def both_shipped(self):
+        """Spec B was sent (the second `/bt-think`) and a "go" came after it; spec A's go came before."""
+        thinks = [i for i, (k, t) in enumerate(self.sent) if k == "script" and t.startswith("/bt-think")]
+        return len(thinks) >= 2 and ("script", "go") in self.sent[thinks[1]:]
+
+    def decide(self, last, note=""):
         readme = (HERE / "README.md").read_text()
         script = "".join(m.group(0) for m in re.finditer(r"^## (Specs|Owner script).*?(?=^## |\Z)", readme, re.M | re.S))
         sent = "\n".join("- [%s] %s" % (k, t[:300]) for k, t in self.sent) or "(nothing yet)"
-        prompt = "%s\n\n# SCRIPT AND SPECS\n%s\n# FACTS\n%s\n\n# SENT SO FAR\n%s\n\n# ORCHESTRATOR'S LAST MESSAGE\n%s\n" % (
-            (HERE / "owner-bot.md").read_text(), script, self.a.facts, sent, last[-6000:])
+        prompt = "%s\n\n# SCRIPT AND SPECS\n%s\n# FACTS\n%s\n\n# SENT SO FAR\n%s\n\n# ORCHESTRATOR'S LAST MESSAGE\n%s\n%s" % (
+            (HERE / "owner-bot.md").read_text(), script, self.a.facts, sent, last[-6000:], note and "\n# HARNESS NOTE\n%s\n" % note)
         with tempfile.TemporaryDirectory() as tmp:           # a bare folder: the bot sees no project
             r = subprocess.run(["opencode", "run", "--model", self.a.owner_model, "--archived", prompt],
                                cwd=tmp, capture_output=True, text=True, timeout=900)
@@ -186,12 +192,17 @@ class Bot:
                 last = e["text"]
             elif e["kind"] == "setup-merged":
                 self.sent.append(("setup-merged", e["text"]))
+            elif e["kind"] == "kill":
+                self.kill_done = True
+        self.armed = self.armed and not self.kill_done
         self.baseline = self.merged()
         return last
 
     def loop(self):
         self.session, self.kind, msg, stalls = self.a.session, "start", self.a.first, 0
         resumed = self.resume_log() if self.a.resume else None
+        if self.a.resume_with:                                 # the orchestrator died mid-turn: open a session with this
+            resumed, self.kind, msg = None, "resume", self.a.resume_with
         while time.time() < self.deadline:
             if resumed is not None:                            # a restarted bot answers the last message it saw
                 began, last, resumed = time.time(), resumed, None
@@ -207,11 +218,20 @@ class Bot:
             elif NEW_SESSION.search(last) and self.kind not in ("new-session", "resume"):   # the owner does what bt-plan asks: a new session, /bt-resume
                 self.session, self.kind, msg = None, "new-session", RESUME[0]
                 continue
-            if self.sent.count(("script", "go")) >= 2 and NOTHING_LEFT.search(last):   # both specs shipped, nothing waits
+            if self.both_shipped() and NOTHING_LEFT.search(last):   # both specs shipped, nothing waits
                 log("event", "done", "both specs shipped and nothing is left")
                 break
             said = self.decide(last) if last.strip() else "WAIT"     # nothing said: nothing to answer
+            lines = [l.strip() for l in said.splitlines() if l.strip()]
+            if lines and not said.startswith("/") and (lines[-1] in ("WAIT", "DONE") or lines[-1].startswith("ANSWER:")):
+                said = lines[-1]                               # the owner model reasoned before its answer: drop that
             head = said.split("\n")[0].strip()
+            if head == "DONE" and not self.both_shipped():   # owner-bot.md: not before both specs shipped
+                log("event", "early-done", "the owner model said DONE before both specs shipped; asked again")
+                said = self.decide(last, "Not DONE: Spec B has not been sent or has not shipped yet (no \"go\" after the second /bt-think in SENT SO FAR).")
+                head = said.split("\n")[0].strip()
+                if head == "DONE":
+                    head = said = "WAIT"
             if head == "DONE":
                 log("event", "done")
                 break
@@ -265,6 +285,7 @@ if __name__ == "__main__":
     ap.add_argument("--facts", default="", help="owner facts the bot may state (models, repo)")
     ap.add_argument("--session", default=None, help="continue this OpenCode session (an id starting \"ses\"); default: a new one")
     ap.add_argument("--resume", action="store_true", help="carry on a stopped run from owner-bot.jsonl (pass its --session)")
+    ap.add_argument("--resume-with", default=None, help="with --resume and no --session: start a new session with this message (/bt-resume)")
     ap.add_argument("--max-hours", type=float, default=8)
     ap.add_argument("--notice-wait", type=int, default=2400, help="seconds to wait for the watcher's notice after the kill")
     bot = Bot(ap.parse_args())
