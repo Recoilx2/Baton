@@ -31,6 +31,8 @@ def shell_output(paths):
             continue
         out += [c.get("text") or "" for m in msgs for p in m.get("content") or []
                 if p.get("type") == "tool" and p.get("name") == "shell" for c in (p.get("state") or {}).get("content") or []]
+        out += [(m.get("text") or "").split("\n", 1)[-1] for m in msgs           # a background shell's result
+                if m.get("type") == "synthetic" and (m.get("metadata") or {}).get("source") == "shell"]
     return "\n".join(out)
 
 

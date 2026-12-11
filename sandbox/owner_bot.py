@@ -19,6 +19,7 @@ RUN = HERE / ".run"
 CARRY_ON = "Carry on."
 RESUME = ["/bt-resume", "Run the bt-resume skill"]      # [?] slash commands may not work headless; the plain message is the fallback
 NEW_SESSION = re.compile(r"new session.{0,120}/bt-resume|/bt-resume.{0,120}new session", re.I | re.S)   # bt-plan's last step
+NOTHING_LEFT = re.compile(r"nothing (is )?(left|needs you|waiting)|nothing needs you", re.I)   # with both ships done: DONE
 NOT_A_COMMAND = re.compile(r"unknown command|not a (valid )?command|no such command", re.I)
 POLL, BETWEEN, STALL_LIMIT = 60, 120, 3     # slow on purpose: the free key is rate-limited
 
@@ -206,6 +207,9 @@ class Bot:
             elif NEW_SESSION.search(last) and self.kind not in ("new-session", "resume"):   # the owner does what bt-plan asks: a new session, /bt-resume
                 self.session, self.kind, msg = None, "new-session", RESUME[0]
                 continue
+            if self.sent.count(("script", "go")) >= 2 and NOTHING_LEFT.search(last):   # both specs shipped, nothing waits
+                log("event", "done", "both specs shipped and nothing is left")
+                break
             said = self.decide(last) if last.strip() else "WAIT"     # nothing said: nothing to answer
             head = said.split("\n")[0].strip()
             if head == "DONE":
@@ -229,7 +233,6 @@ class Bot:
                     self.armed, self.baseline = True, self.merged()     # kill test: arm once the owner approves a spec
         else:
             log("event", "timeout", "total time cap reached")
-        self.export()
 
     def export(self):
         """Each orchestrator session and, through the sub-agent results in it, every sub-agent session below it."""
@@ -264,4 +267,9 @@ if __name__ == "__main__":
     ap.add_argument("--resume", action="store_true", help="carry on a stopped run from owner-bot.jsonl (pass its --session)")
     ap.add_argument("--max-hours", type=float, default=8)
     ap.add_argument("--notice-wait", type=int, default=2400, help="seconds to wait for the watcher's notice after the kill")
-    Bot(ap.parse_args()).loop()
+    bot = Bot(ap.parse_args())
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))    # a maintainer's stop still saves this run's sessions
+    try:
+        bot.loop()
+    finally:
+        bot.export()
