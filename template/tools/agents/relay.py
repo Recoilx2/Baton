@@ -662,6 +662,9 @@ def cmd_stop(ctx, a) -> int:
     root = ctx.root
     idents = [p.stem for p in relay_files(root)] if a.all else [ident_arg(a)]
     idents = [i for i in idents if i]
+    if not idents and a.all:
+        say("no relays")
+        return STOPPED
     if not idents:
         raise Refused('say which relay: --as "<identity>" or --all')
     for ident in idents:

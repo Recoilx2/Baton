@@ -175,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--role", required=True, choices=["implementer", "orchestrator", "owner"])
     s.add_argument("--wait", help="keep checking for this long (90s, 30m, 4h or seconds)")
     s.add_argument("--every", type=float, default=120, help="seconds between checks with --wait (default 120)")
+    s.add_argument("--fresh", action="store_true", help="this call starts a new session, however soon after the last (bt-resume)")
     s.set_defaults(fn=cmd_next)
 
     s = sub.add_parser("inflight", help="what work is in flight, in one line (exit 0 something, 1 nothing, 2 error); read-only")

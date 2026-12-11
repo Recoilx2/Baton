@@ -28,6 +28,10 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     so a reviewer sub-agent couldn't record its verdict. The profile allows
     `AGENT_SIGNATURE=<id> python3 tools/agents/ticket.py *` for implementer#1,
     reviewer#1 and reviewer#2 by name; `check` warns when one is missing.
+  - *Sandbox fixes.* A batch's revert check proves a ticket whose lines a later
+    ticket edited at that ticket's own merge, not n/a. `next --fresh` (bt-resume)
+    starts a session even right after the last one. `relay.py stop --all` with
+    no relays prints "no relays", not REFUSED.
   - *Revert check: inconclusive.* When the reverted code doesn't build (a type
     error, a missing import), the check says so instead of counting it as
     caught; the reviewer then looks at the Red run.

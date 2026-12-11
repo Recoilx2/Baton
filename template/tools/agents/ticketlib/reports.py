@@ -96,7 +96,7 @@ def cmd_next(ctx, a):
     deadline = now() + dt.timedelta(seconds=parse_duration(a.wait, "--wait")) if a.wait else None
     seen, checked, info = None, False, {}
     if a.role != "owner":                   # the first call of a session: check setup, start the watcher, brief the agent
-        for line in session_start(ctx, a.role):
+        for line in session_start(ctx, a.role, a.fresh):
             print(line, file=sys.stderr)
     if a.role == "orchestrator" and (loop := running_loop(ctx)):
         print(f"The routine loop ({loop}) is running: wait for it to stop, then do the job it printed.", file=sys.stderr)

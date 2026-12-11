@@ -625,15 +625,30 @@ class PerMergedTicket(Aggregate):
         code, line, _ = self.check()
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 1 proved, 1 n/a)"))
 
-    def test_a_ticket_whose_changes_were_edited_by_a_later_ticket_cannot_be_reversed_and_is_refused(self):
+    def test_a_ticket_whose_changes_a_later_ticket_edited_is_proved_where_it_merged(self):
+        self.start()
+        self.merge_ticket(1, PROVING)
+        self.merge_ticket(2, {"src/app.py": "VALUE = 3\n", "tests/test_two.py": "two\n"})
+        verify = "grep -q 'VALUE = [23]' src/app.py && { [ ! -e tests/test_two.py ] || grep -q 'VALUE = 3' src/app.py; }"
+        code, line, _ = self.check(verify=verify)
+        self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 2 proved, 0 n/a)"))
+
+    def test_a_ticket_whose_tests_pass_without_it_where_it_merged_still_fails(self):
+        self.start()
+        self.merge_ticket(1, {"src/app.py": "VALUE = 2\n", "tests/test_one.py": "one\n"})
+        self.merge_ticket(2, {"src/app.py": "VALUE = 3\n", "tests/test_two.py": "two\n"})
+        sha = git("rev-parse", "--short=7", "HEAD~1", cwd=self.clone)
+        code, line, _ = self.check(verify="{ [ ! -e tests/test_two.py ] || grep -q 'VALUE = 3' src/app.py; }")
+        self.assertEqual((code, line), (1, f"Revert check: FAILED: verify passes with the change reverted (merge {sha}: Merge ticket 1)"))
+
+    def test_a_ticket_that_cannot_be_proved_where_it_merged_proves_nothing(self):
         self.start()
         self.merge_ticket(1, PROVING)
         self.merge_ticket(2, {"src/app.py": "VALUE = 3\n", "tests/test_two.py": "two\n"})
         sha = git("rev-parse", "--short=7", "HEAD~1", cwd=self.clone)
-        code, line, _ = self.check(verify="grep -q 'VALUE = [23]' src/app.py")
+        code, line, _ = self.check(verify="[ -e tests/test_two.py ] && grep -q 'VALUE = [23]' src/app.py")
         self.assertEqual(code, 1)
-        self.assertEqual(line, "Revert check: n/a (verify can't run with the change reverted: the ticket's changes "
-                               f"don't reverse cleanly at the tip) (merge {sha}: Merge ticket 1)")
+        self.assertIn(f"(merge {sha}: Merge ticket 1)", line)
         self.assertTrue(ticket.revert_check_proved_nothing(line))
 
     def test_a_command_that_cannot_run_with_a_ticket_reverted_proves_nothing(self):

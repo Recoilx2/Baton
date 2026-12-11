@@ -160,10 +160,11 @@ def session_identity(ctx, role: str) -> str:
     return (identity_of(ctx.sig) if role_of(ctx.sig) == role else None) or role
 
 
-def session_start(ctx, role: str) -> list[str]:
-    """The briefing for the first `next` of a session: [] when this session already started."""
+def session_start(ctx, role: str, fresh: bool = False) -> list[str]:
+    """The briefing for the first `next` of a session (`fresh`: the caller says it is one): [] when this
+    session already started."""
     ident = session_identity(ctx, role)
-    fresh = is_new_session(ctx.root, ident, ctx.project)
+    fresh = fresh or is_new_session(ctx.root, ident, ctx.project)
     stamp_session(ctx.root, ident, fresh)
     if not fresh:
         return []

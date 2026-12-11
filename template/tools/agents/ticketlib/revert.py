@@ -56,7 +56,8 @@ def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int
     from `base_ref`? Git and verify only; no GitHub. Verify must pass on the head first, and a command that
     can't run proves nothing. An aggregate branch (its first-parent chain from the fork is merge commits only,
     one per ticket PR) is checked on its tip, once per merged ticket: that ticket's own non-test changes are
-    reversed there, every test stays as at the tip, and verify must fail. Any other branch is judged on its
+    reversed there, every test stays as at the tip, and verify must fail. A ticket whose changes a later one
+    edited is checked the same way at its own merge. Any other branch is judged on its
     whole diff."""
     if not (ctx.project.get("verify_command") or "").strip():
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
@@ -122,13 +123,12 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
             return 1, f"Revert check: n/a (verify fails on the head: exit {on_tip})", []
         for m, subject, _, patches in mixed:
             where = f" (merge {m[:7]}: {subject})"
-            r.run(["git", "-C", str(wt), "reset", "--hard", "-q", tip])
-            r.run(["git", "-C", str(wt), "clean", "-fdq"])
-            for patch in patches:
-                code, _, _ = r.run_bytes(["git", "-C", str(wt), "apply", "-R", "--binary", "--whitespace=nowarn", "-"], input=patch)
-                if code:
+            if not reversed_at(r, wt, tip, patches):
+                # a later ticket changed the same lines: check this one where it merged, with its own tests
+                reversed_at(r, wt, m, [])
+                if run_verify_in(r, wt, verify)[0] or not reversed_at(r, wt, m, patches):
                     return 1, ("Revert check: n/a (verify can't run with the change reverted: the ticket's changes "
-                               f"don't reverse cleanly at the tip){where}"), []
+                               f"don't reverse cleanly at the tip or where it merged){where}"), []
             code, out = run_verify_in(r, wt, verify)
             tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
             if code in CANT_RUN:
@@ -144,6 +144,14 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
         return 0, f"Revert check: inconclusive (the reverted code didn't build: {unbuilt[0]})", shown
     return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {proved} proved, "
                f"{len(units) - proved} n/a)", shown)
+
+
+def reversed_at(r, wt: Path, at: str, patches: list[bytes]) -> bool:
+    """Reset the worktree to `at` and reverse the patches there; False when one doesn't apply."""
+    r.run(["git", "-C", str(wt), "reset", "--hard", "-q", at])
+    r.run(["git", "-C", str(wt), "clean", "-fdq"])
+    return all(r.run_bytes(["git", "-C", str(wt), "apply", "-R", "--binary", "--whitespace=nowarn", "-"], input=p)[0] == 0
+               for p in patches)
 
 
 def aggregate_merges(r, base_ref: str, oid: str) -> list[tuple[str, str, str]]:

@@ -676,6 +676,13 @@ class SessionStart(Planning):
         os.utime(marker, (old, old))
         self.assertIn("[session start]", self.next_stderr())
 
+    def test_fresh_starts_a_session_however_soon_after_the_last(self):
+        self.next_stderr()
+        err = StringIO()
+        with redirect_stderr(err):
+            self.run_as(SIG_CC, "next", "--role", "orchestrator", "--fresh")
+        self.assertIn("[session start]", err.getvalue())
+
     def test_the_implementer_gets_its_own_extras_and_no_watcher(self):
         err = self.next_stderr("implementer", SIG_OC)
         self.assertIn("Prove UI changes with a Playwright test.", err)

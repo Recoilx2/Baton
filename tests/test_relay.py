@@ -1060,6 +1060,13 @@ class StaleClaims(Sim):
 
 
 class RelayWorktrees(RelayBase):
+    def test_stop_all_with_no_relays_is_not_refused(self):
+        os.chdir(self.proj)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(relay.main(["stop", "--all"]), 0)
+        self.assertNotIn("REFUSED", out.getvalue() + err.getvalue())
+
     def test_relay_state_lock_status_and_stop_are_machine_wide(self):
         (self.proj / "tools/agents/guard/gh").write_text("# stub\n")
         subprocess.run(["git", "-C", str(self.proj), "add", "-A"], check=True)
