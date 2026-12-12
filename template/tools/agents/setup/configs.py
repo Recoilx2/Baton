@@ -157,6 +157,16 @@ def opencode_relay_sessions(root: Path) -> bool:
     return not harness or harness.lower().replace(" ", "") == "opencode"
 
 
+SUB_AGENT_IDS = ("implementer#1", "reviewer#1", "reviewer#2")   # the identities an orchestrator dispatches on its own harness
+
+
+def opencode_sub_agents(root: Path) -> bool:
+    """Do sub-agents run on OpenCode: the orchestrator is on it, and so is the implementer or a reviewer?"""
+    norm = lambda r: str(r.get("harness") or "").lower().replace(" ", "") if isinstance(r, dict) else ""
+    roles = roles_config(root)
+    return norm(roles.get("orchestrator")) == "opencode" and "opencode" in {norm(roles.get(r)) for r in ("implementer", "reviewer", "reviewer2")}
+
+
 def check_opencode_permissions(root: Path, rep: Report):
     """OpenCode projects deny by default; `execute` and `automation*` are never allowed; the worktree folder is allowed."""
     f = root / "opencode.json"
@@ -183,6 +193,13 @@ def check_opencode_permissions(root: Path, rep: Report):
                      f'{{"action": "external_directory", "resource": "{wt}", "effect": "allow"}} and '
                      f'{{"action": "external_directory", "resource": "{wt}/**", "effect": "allow"}} '
                      "after the deny in a setup PR (harnesses/opencode.md, Worktrees)")
+    if first_is_deny and opencode_sub_agents(root):
+        sign = lambda i: f"AGENT_SIGNATURE={i} python3 tools/agents/ticket.py"
+        missing = [i for i in SUB_AGENT_IDS if opencode_effect(rules, sign(i) + " status", "") != "allow"]
+        if missing:
+            rep.warn(f"{PERMS} don't let a sub-agent sign its own ticket.py calls (its shell inherits the orchestrator's "
+                     "AGENT_SIGNATURE): add " + ", ".join(f'{{"action": "shell", "resource": "{sign(i)} *", "effect": "allow"}}'
+                                                         for i in missing) + f", {PR_NOTE}")
 
 
 def opencode_used(root: Path) -> bool:

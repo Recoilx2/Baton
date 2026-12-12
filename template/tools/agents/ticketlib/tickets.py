@@ -10,9 +10,9 @@ import mirror
 
 from .model import (
     parent_of,
-    CLOSE_ON_MAIN, ContractError, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
+    CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, active_batch, add_blocker_line, is_held,
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
-    label_problems, lint_handoff, lint_pr, lint_ticket, status_of, ticket_type, worktree_path,
+    label_problems, lint_handoff, lint_pr, lint_ticket, role_of, status_of, ticket_type, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
@@ -72,9 +72,24 @@ def cmd_new(ctx, a):
             f"File it under the Small fixes spec: --parent {small} and `Part of: #{small}`." if has_small
             else "Reopen #%d or pick an open parent." % parent))
     url = file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
+    if url and a.from_issue and not mapped:
+        join_batch_pr(ctx, a.from_issue, int(url.rstrip("/").split("/")[-1]))
     if url and not mapped and ticket_type(body) != "spec":
         print(f"Next: `ticket.py check {url.rstrip('/').split('/')[-1]} --promote` to make it ready")
     return 0
+
+
+def join_batch_pr(ctx, pr: int, n: int):
+    """A fix for an open batch PR is built on that PR's branch, like the batch's own tickets: the orchestrator's
+    `Batch` note puts it in that batch, so it can be promoted now and the batch PR is reviewed again once it lands.
+    Waiting for the batch PR to merge first would never end: its reviewers asked for this fix."""
+    code, out, _ = ctx.r.run_result(["gh", "pr", "view", str(pr), "--json", "headRefName,state"])
+    try:
+        head, state = (json.loads(out).get(k) for k in ("headRefName", "state")) if not code else ("", "")
+    except (ValueError, AttributeError):
+        return
+    if state == "OPEN" and (head or "").startswith("batch/") and role_of(ctx.sig) == "orchestrator":
+        ctx.comment("issue", n, KW_BATCH, f"Target: {head}\nTickets: #{n}")
 
 
 def cmd_quick(ctx, a):
@@ -162,7 +177,7 @@ def promote_issue(ctx, issue: dict):
         waits = source_pr(issue, ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
                                                   ["gh", "pr", "list", "--state", "open", "--limit", "300",
                                                    "--json", "number,comments"]))
-        if waits:
+        if waits and not active_batch(issue["comments"], ctx.orch):     # a batch PR's fix builds on its batch
             raise ContractError(f"#{issue['number']} was filed from #{waits}, which is still open; its code isn't "
                                 f"on the branch this ticket builds on. Promote it after #{waits} merges")
     parent = parent_of(issue["body"])

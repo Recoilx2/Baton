@@ -272,6 +272,10 @@ class FakeGitHubRunner(ticket.Runner):
             if args[1] == "-C" and args[3] == "diff":
                 w = g.scratch[args[2]]
                 return "altered" if g.merge_alters_patch and args[4].endswith(w["new"] or "-") else "the diff"
+            if args[1] == "diff" and len(args) == 3 and "..." in args[2]:      # a PR's diff, three dots, as `gh pr diff` gave it
+                base, oid = args[2].removeprefix("origin/").split("...")
+                return "\n".join("\n".join(p.get("files") or []) for p in g.items.values()
+                                 if p["kind"] == "pr" and p["baseRefName"] == base and g.heads.get(p["headRefName"]) == oid)
             if args[1] == "diff" and args[3].startswith("--diff-filter"):     # files a branch adds, against main
                 files = g.branch_files.get(args[4].split("...origin/")[1], [])
                 return "".join(f"{f}\n" for f in files if f.startswith(args[-1]))
@@ -424,6 +428,8 @@ class FakeGitHubRunner(ticket.Runner):
         if verb == "checks":
             return json.dumps(g.checks.get(int(rest[0]), []))
         if verb == "diff":
+            if g.items[int(rest[0])].get("diff_capped"):
+                raise ticket.ContractError("HTTP 406: the diff exceeded the maximum number of lines (20000)")
             return "\n".join(g.items[int(rest[0])].get("files") or [])
         if verb == "merge":
             n = int(rest[0]); p = g.items[n]; g.tick()

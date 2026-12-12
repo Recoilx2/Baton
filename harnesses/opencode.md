@@ -63,6 +63,9 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
     { "action": "shell", "resource": "python3 tools/agents/setup *", "effect": "ask" },
     { "action": "shell", "resource": "python3 *bt-setup/home.py*", "effect": "ask" },
     { "action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow" },
+    { "action": "shell", "resource": "AGENT_SIGNATURE=implementer#1 python3 tools/agents/ticket.py *", "effect": "allow" },
+    { "action": "shell", "resource": "AGENT_SIGNATURE=reviewer#1 python3 tools/agents/ticket.py *", "effect": "allow" },
+    { "action": "shell", "resource": "AGENT_SIGNATURE=reviewer#2 python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/watch.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/job.py verify *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/job.py wait *", "effect": "allow" },
@@ -104,6 +107,7 @@ A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project direc
 
 - Launch with `PATH="$PWD/tools/agents/guard:$PATH"`; the relay and `smoke` put the guard first in the child's environment themselves. No project-config route for PATH is known [?]. `check --harness OpenCode` fails when `gh` in the shell is not the guard.
 - `AGENT_SIGNATURE` goes in the launching environment [Baton's convention]; the smoke test checks that the shell sees it.
+- A sub-agent's shell inherits the orchestrator's `AGENT_SIGNATURE`, and `--as` can't override it, so a sub-agent prefixes each `ticket.py` call with its own: `AGENT_SIGNATURE=reviewer#1 python3 tools/agents/ticket.py …`. The list allows that prefix for each identity by name, never `reviewer#*`: `*` would also match a second `VAR=` and a different command [v: pantry run, 2026-12-10]. `check` warns when one is missing while a sub-agent role is on OpenCode.
 - Exit codes aren't documented: smoke measured 0 for a clean run (even with a refused shell call) and 1 for an invalid flag [v: smoke v2.3.2].
 - `--print-logs` sends logs to stderr; `opencode debug paths` says where data, config and logs are [v: `--help`]. Baton relies on the launcher's own capture (`.work/smoke/<harness>/run.log`, `.work/relay/<id>/<seq>.log`).
 

@@ -9,7 +9,7 @@ Word counts (`wc -w`) of the current files:
 | Layer | Loaded when | Words |
 |---|---|---|
 | `AGENTS.md` + `CLAUDE.md`, plus the session-start lines `ticket.py next` prints once | Always | 346 |
-| `bt-work` (the orchestrator skill) | Starting any work | 700 |
+| `bt-work` (the orchestrator skill) | Starting any work | 714 |
 | One `bt-` skill (its whole folder) | When that step uses it | 40 (bt-architecture) to 2,205 (bt-writing-for-agents, a maintainer's guide) |
 | `DESIGN.md`, `CHANGELOG.md` | Never | 3,150 and 17,553 |
 
@@ -21,8 +21,9 @@ Most rules are enforced by `ticket.py` and the guard, so agents don't read them;
 2. Bump `Contract-Version` in `template/docs/agents/contract.md`. **MINOR** for checks, template fixes and wording: projects pick it up on their next `python3 tools/agents/setup sync`, landed as a PR the orchestrator merges after a fresh reviewer's verdict. **MAJOR** for roles, merging, spending or who decides what: each project asks its owner before applying it.
 3. Add a CHANGELOG entry at the top: date, version, MINOR or MAJOR, why, what changed, in plain words.
 4. Run the suite: `python3 -I -B -m unittest discover -s tests`. It runs with a stub `gh` first on `PATH` (`tests/_tmp.py`), so it never reaches GitHub.
-5. Run mutation checks for the gates the release changed: `python3 tests/mutation_check.py -j 3 --only "<name>"`.
-6. After the owner merges, tag the merge commit `v<version>`.
+5. For a release touching code or skills, do a sandbox run ([sandbox/README.md](sandbox/README.md)) before the PR and put its result row in the PR body; wording-only releases write "Sandbox: skipped (wording only)".
+6. Run mutation checks for the gates the release changed, never the full list: `python3 tests/mutation_check.py -j 3 --only "<name>"`.
+7. After the owner merges, tag the merge commit `v<version>`.
 
 Project-specific rules never go in the template. They go in that project's `docs/agents/project.md`. The skills are forks of Matt Pocock's (MIT; the licence ships in `template/skills/`) plus a few rules adapted from obra/superpowers; each header records where it came from, and nothing is regenerated from upstream. Write skills and rules by `bt-writing-for-agents`.
 

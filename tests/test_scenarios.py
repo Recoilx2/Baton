@@ -386,6 +386,30 @@ class MainLoop(Sim):
         self.assert_clean()
 
 
+    def test_a_batch_pr_needs_both_reviewer_roles_when_reviewer2_is_set(self):
+        self.plan()
+        self.batch_start("2")
+        self.oc("merge", str(self.claim_and_pr(2)), "--batch")
+        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 1/1")
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        second = ("review", str(bpr), "approved", "--second", "--head", self.head_of(bpr),
+                  "--file", self.file("Ran it.\nRevert check: n/a (no tests changed)."))
+        with self.assertRaisesRegex(ticket.ContractError, "reviewer2"):
+            self.run_as("reviewer#2", *second)                       # unset: there is no second role to record
+        self.project = dict(PROJECT, roles={"reviewer2": {"model": "other family"}})
+        self.housekeep()
+        self.approve(bpr)                                            # the first reviewer alone
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(bpr))
+        self.assertNotIn("Merge PR", self.next_for(SIG_CC, "orchestrator"))
+        self.run_as(SIG_RV, *second)                                 # the same identity can't be both
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(bpr))
+        self.run_as("reviewer#2", *second)
+        self.assertIn(f"Merge PR #{bpr}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("merge", str(bpr))
+        self.assertEqual(self.g.items[bpr]["state"], "MERGED")
+
     def test_batch_start_cue_names_the_spec_and_its_pieces(self):
         self.plan()
         err = StringIO()
@@ -2228,8 +2252,9 @@ class Duties(Sim):
         self.start_batch()
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
-        self.assertEqual(self.next_for(SIG_CC, "orchestrator"),
-                         "Housekeeping due: run `ticket.py housekeep` (it records the Housekeeping note on spec #1 itself).")
+        self.assertEqual(self.next_for(SIG_CC, "orchestrator").splitlines(),
+                         ["Housekeeping due: run `ticket.py housekeep` (it records the Housekeeping note on spec #1 itself).",
+                          ticket.LOOP_LINE], "a routine job: the loop does it")
         self.housekeep()
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
 
@@ -2269,6 +2294,24 @@ class Duties(Sim):
                       "`ticket.py note <spec> --keyword Report --file <report>`) and keep working", self.next_with(project))
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
         self.assertNotIn("Checkpoint due", self.next_with(project))
+
+    def test_a_fresh_session_is_offered_after_a_ship_once_this_session_posted_three_reports(self):
+        self.plan()
+        root = self.tmp / "workspace" / "demo"
+        began = ticket.marker(root, "orchestrator")
+        began.parent.mkdir(parents=True, exist_ok=True)
+        began.write_text(f"{self.g.now.timestamp():.3f}\n")      # this session began now
+        report = lambda: self.cc("note", "1", "--keyword", "Report", "--file", self.file("session report"))
+        shipped = lambda: self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        offered = lambda: "offer the owner a fresh session" in self.next_for(SIG_CC, "orchestrator")
+        report(); report(); shipped()
+        self.assertFalse(offered(), "two Reports are too few")
+        report()
+        self.assertFalse(offered(), "the ship is older than the latest Report")
+        shipped()
+        self.assertTrue(offered())
+        report()
+        self.assertFalse(offered(), "the offer ends with the Report that makes it")
 
     def test_a_ticket_pr_merge_does_not_merge_main_into_the_open_branches(self):
         self.plan()
@@ -2903,9 +2946,21 @@ class RealRunFindings(Sim):
         self.cc("block", "3", "--by", "2")
         self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
 
-    def test_a_fix_filed_from_an_open_pr_is_not_promotable_until_that_pr_merges(self):
+    def test_a_fix_filed_from_an_open_batch_pr_joins_its_batch_and_builds_on_it(self):
         self.plan()
         pr = self.g.open_pr("Batch for #1", "Part of #1", "batch/1", SPEC_BRANCH)
+        self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        self.cc("check", str(fix), "--promote")                # no waiting on the PR whose reviewers asked for it
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+        self.assertEqual(ticket.active_batch(self.g.items[fix]["comments"]), "batch/1", "it is cut from the batch branch")
+        self.oc("claim", str(fix))
+        self.assertIn("Base: batch/1", self.last_output)
+
+    def test_a_fix_filed_from_an_open_pr_is_not_promotable_until_that_pr_merges(self):
+        self.plan()
+        pr = self.g.open_pr("Ticket 2", "Closes #2", "ticket/2-x", SPEC_BRANCH)
         self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
                 "--parent", "1", "--from", str(pr))
         fix = max(self.g.items)

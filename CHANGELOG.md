@@ -2,6 +2,59 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.8: the routine loop, a second reviewer and proof of red (2026-12-10, contract 8.8).**
+  MINOR. Proved in the sandbox before any project uses it.
+  - *`relay.py loop`.* In the pilot the orchestrator spent most of a long session
+    on steps that need no judgement, and wrote its own script to do them. The
+    loop now does only those: merge an approved PR, promote, housekeep, end a
+    batch where nothing landed, start a relay, and review a ticket PR when the
+    reviewer runs on another harness. Any other job stops it, printed as `next`
+    printed it, for the orchestrator to do. An unexpected outcome stops it with
+    a signed "Loop stopped" note on the spec, which the retro reads. Nobody
+    starts it by choice: when `next` prints a routine job it adds a line saying
+    to start the loop instead, and while the loop runs (a pid lock) `next` hands
+    out nothing.
+  - *`relay.py review --pr <n>`* writes the review brief itself (the diff from
+    `git diff base...head`, the tickets, the round, the findings path).
+    `--role reviewer2` launches the second reviewer on its own harness.
+  - *A second reviewer, opt-in.* With `roles.reviewer2` set, batch and ship PRs,
+    where one review is the only gate, need an approval from each role, by two
+    different reviewers (`review <pr> approved --second`). Unset, nothing changes.
+  - *The red run.* A ticket PR that changes tests needs a `Red run:` line: the failing
+    output from before the fix, or `n/a (<why>)`. Checked at merge and handoff.
+    A batch or spec PR needs none: its tickets' PRs carried theirs.
+  - *OpenCode sub-agents sign as themselves.* A sub-agent's shell inherits the
+    orchestrator's `AGENT_SIGNATURE`, and the allowlist refused a `VAR=` prefix,
+    so a reviewer sub-agent couldn't record its verdict. The profile allows
+    `AGENT_SIGNATURE=<id> python3 tools/agents/ticket.py *` for implementer#1,
+    reviewer#1 and reviewer#2 by name; `check` warns when one is missing.
+  - *Sandbox fixes.* A batch's revert check proves a ticket whose lines a later
+    ticket edited at that ticket's own merge, not n/a. `next --fresh` (bt-resume)
+    starts a session even right after the last one. `relay.py stop --all` with
+    no relays prints "no relays", not REFUSED.
+  - *Merge with a fine-grained token.* Such a token can't be given the Checks API,
+    so `merge` couldn't read CI and refused every PR. When GitHub refuses that
+    read, `merge` reads the head's Actions runs and commit statuses instead
+    (other apps' check runs aren't seen); if those fail too, it names the
+    permissions to add.
+  - *Sandbox run 4.* A fix ticket filed from an open batch PR joins that batch
+    and builds on its branch: before, it waited for the batch PR to merge, which
+    its own review blocked. After `/bt-resume`, a batch held only by claims from
+    before it gets a `next` job to release them, so the batch can be dispatched
+    again (the sub-agents holding them ended with the last session).
+  - *Revert check: inconclusive.* When the reverted code doesn't build (a type
+    error, a missing import), the check says so instead of counting it as
+    caught; the reviewer then looks at the Red run.
+  - *A fresh session at a natural break.* After a batch ends or a spec ships, if
+    this orchestrator session has posted three Reports, `next` says to offer the
+    owner a fresh session with `/bt-resume` in the next Report. No takeover
+    guard: nothing identifies a session reliably across harnesses.
+  - *The sandbox* (`sandbox/`, outside `template/`, never installed): a public
+    test repo, `baton-pantry`, a seed project, two fixed specs, an owner bot,
+    counts and one command (`sandbox/run.sh <branch>`) to run a release
+    candidate end to end on free or cheap models. The agents set up from a
+    sparse checkout without `sandbox/`. `MAINTAINING.md` makes it a release step.
+
 - **Baton 8.7: fixes from a two-day pilot run (2026-12-10, contract 8.7).**
   MINOR. Each item is a fault seen in a real run, fixed with the smallest change
   and one regression test; no new settings, modules or mutation entries.

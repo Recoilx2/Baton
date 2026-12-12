@@ -213,6 +213,20 @@ Other fields.
             "Choice: drop it\nEvidence: probe is green\nUndo: restore the field\n"), [])
         self.assertEqual(len(ticket.decision_note_problems("Choice: drop it\n")), 2)
 
+    def test_a_pr_that_changes_tests_needs_a_filled_in_red_run(self):
+        files = ["src/app.py", "tests/test_app.py"]
+        self.assertTrue(ticket.lint_pr(PR, files=files))
+        self.assertEqual(ticket.lint_pr(PR, files=["src/app.py"]), [], "no test files: no Red run needed")
+        for line in ("AssertionError: 7 != 55", "n/a (a rename: no behaviour to fail)"):
+            self.assertEqual(ticket.lint_pr(PR.replace("Probes:", f"Red run: {line}\nProbes:"), files=files), [])
+        for line in ("", "<failing output before the fix, or n/a (why)>", "n/a (<why>)"):
+            self.assertTrue(ticket.lint_pr(PR.replace("Probes:", f"Red run: {line}\nProbes:"), files=files), line)
+        agg = re.sub(r"(?im)^\s*Closes\s+#\d+\s*$", "", PR)
+        self.assertEqual(ticket.lint_pr(agg, head="batch/1-x", files=files), [], "a batch PR's tickets carried their own")
+        red = PR.replace("Probes:", "Red run: 7 != 55\nProbes:")
+        self.assertTrue(ticket.lint_pr(PR, files=["checks/one.sh"], project={"test_paths": ["checks/**"]}), "test_paths decides")
+        self.assertEqual(ticket.lint_pr(red, files=["checks/one.sh"], project={"test_paths": ["checks/**"]}), [])
+
     def test_pr_dependencies(self):
         deps = "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
         self.assertEqual(ticket.lint_pr(PR, files=["src/app.py"]), [])
@@ -464,6 +478,39 @@ class ChecksAndOutput(unittest.TestCase):
         self.assertEqual(self.checks(1, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])
         with self.assertRaises(ticket.ContractError):
             self.checks(8, "")
+
+    def fine_grained(self, runs=None, statuses=None, fails=""):
+        """`gh pr checks` refused as for a fine-grained token; the fallback reads Actions runs and statuses."""
+        def run_result(args, input=None):
+            if args[:3] == ["gh", "pr", "checks"]:
+                return 1, "", "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup)"
+            if fails and fails in " ".join(args):
+                return 1, "", "HTTP 403: Resource not accessible by personal access token"
+            if args[:3] == ["gh", "pr", "view"]:
+                return 0, '{"headRefOid": "abc123"}', ""
+            if "actions/runs?head_sha=abc123" in args[-1]:
+                return 0, json.dumps({"workflow_runs": runs or []}), ""
+            if args[-1].endswith("commits/abc123/status"):
+                return 0, json.dumps({"statuses": statuses or []}), ""
+            raise AssertionError(args)
+        ctx = argparse.Namespace(r=argparse.Namespace(run_result=run_result))
+        return ticket.failing_checks(ctx, 7)
+
+    def test_a_fine_grained_token_reads_actions_runs_and_statuses_instead(self):
+        done = lambda name, conclusion: {"name": name, "status": "completed", "conclusion": conclusion}
+        self.assertEqual(self.fine_grained(), [])
+        self.assertEqual(self.fine_grained([done("verify", "success"), done("lint", "skipped")],
+                                           [{"context": "ci/x", "state": "success"}]), [])
+        self.assertEqual(self.fine_grained([done("verify", "failure"), done("lint", "cancelled"),
+                                            {"name": "docs", "status": "in_progress", "conclusion": None}],
+                                           [{"context": "ci/x", "state": "pending"}, {"context": "ci/y", "state": "error"}]),
+                         ["verify (fail)", "lint (cancel)", "docs (pending)", "ci/x (pending)", "ci/y (fail)"])
+
+    def test_a_fine_grained_token_that_cant_read_runs_either_is_refused_naming_the_permission(self):
+        for fails in ("actions/runs", "/status", "pr view"):
+            with self.subTest(fails=fails):
+                with self.assertRaisesRegex(ticket.ContractError, "Actions: Read-only"):
+                    self.fine_grained(fails=fails)
 
     def test_failing_checks_are_reported(self):
         self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])

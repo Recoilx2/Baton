@@ -472,6 +472,19 @@ class TwoHarnesses(Planning):
         job = self.job()
         self.assertTrue(job.startswith("Start the implementer relay: `python3 tools/agents/relay.py start --detach --as implementer#1`"), job)
 
+    def test_a_routine_job_hands_the_orchestrator_the_loop(self):
+        self.assertIn(ticket.LOOP_LINE, self.job())
+
+    def test_while_the_loop_runs_next_hands_out_nothing(self):
+        self.live = ["orchestrator#loop"]
+        job, err = self.err_of()
+        self.assertEqual(job, "")
+        self.assertIn("orchestrator#loop", err, "it names what runs")
+
+    def test_the_routine_loop_is_not_a_relay_for_the_implementer(self):
+        sys.modules["ticketlib.nextjob"].live_relays = lambda ctx: ["orchestrator#loop"]
+        self.assertTrue(self.job().startswith("Start the implementer relay"))
+
     def test_a_live_relay_means_nothing_to_do(self):
         self.live = ["implementer#1"]
         self.assertEqual(self.job(), "")
@@ -543,6 +556,16 @@ class OneHarness(Planning):
         self.oc("claim", "2")
         self.assertEqual(self.job(), "")
         self.cc("set", "2", "ready-for-agent", "--note", "the session restarted")      # the claim ended with the restart
+        self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"))
+
+    def test_a_claim_from_before_bt_resume_is_released_then_the_batch_dispatched(self):
+        self.oc("claim", "2")
+        self.assertEqual(self.job(), "", "a live sub-agent's claim: wait")
+        resumed = session.resumed(self.tmp / "workspace" / "demo")
+        resumed.parent.mkdir(parents=True, exist_ok=True)
+        resumed.write_text(f"{self.g.now.timestamp() + 60}\n")                       # /bt-resume after the claim
+        self.assertIn("ticket.py release 2", self.job())
+        self.cc("release", "2", "--reason", "its implementer ended with the last session")
         self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"))
 
     def test_a_reported_batch_is_ended_not_dispatched(self):
@@ -662,6 +685,14 @@ class SessionStart(Planning):
         old = time.time() - 3 * 3600
         os.utime(marker, (old, old))
         self.assertIn("[session start]", self.next_stderr())
+
+    def test_fresh_starts_a_session_however_soon_after_the_last(self):
+        self.next_stderr()
+        err = StringIO()
+        with redirect_stderr(err):
+            self.run_as(SIG_CC, "next", "--role", "orchestrator", "--fresh")
+        self.assertIn("[session start]", err.getvalue())
+        self.assertTrue(session.resumed_at(self.root), "a claim older than this is a sub-agent of the last session")
 
     def test_the_implementer_gets_its_own_extras_and_no_watcher(self):
         err = self.next_stderr("implementer", SIG_OC)

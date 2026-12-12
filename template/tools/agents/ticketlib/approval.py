@@ -4,8 +4,8 @@ import re
 
 from .model import (
     AGGREGATE_PREFIXES, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF, SETUP_PREFIX,
-    closing_refs, field, first_line, handoff_fields, keyword_comments, live_claims, parse_signature, review_file_groups,
-    role_of,
+    closing_refs, field, first_line, handoff_fields, identity_of, is_aggregate, keyword_comments, live_claims, parse_signature,
+    review_file_groups, role_of,
 )
 
 
@@ -46,10 +46,26 @@ def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | Non
     return heads
 
 
-def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None = None) -> dict | None:
+def wants_second(ctx, pr: dict) -> bool:
+    """A batch or ship PR (spec/* or batch/* head) needs a second reviewer's approval when project.json sets
+    `roles.reviewer2`: there one review is the only gate. Ticket and setup PRs never do."""
+    roles = ctx.project.get("roles")
+    return isinstance(roles, dict) and bool(roles.get("reviewer2")) and is_aggregate(pr.get("headRefName"))
+
+
+def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None = None,
+                   second: bool = False) -> dict | None:
     """The approval a merge relies on: the latest Approved, after any later
     Changes requested, for the PR's current head commit, and (unless the
-    author may approve) from a role other than the PR's author's."""
+    author may approve) from a role other than the PR's author's. With `second`
+    (see wants_second) that holds for the `Role: reviewer2` approvals and the others
+    alike, from two different reviewer identities."""
+    if second:
+        approved = keyword_comments(pr.get("comments"), KW_APPROVED)
+        got = [valid_approval({**pr, "comments": [c for c in pr["comments"] if c not in approved
+                                                  or (field(c["body"], "Role") == "reviewer2") == two]},
+                              author_may_approve, issues) for two in (False, True)]
+        return got[1] if all(got) and len({identity_of(parse_signature(c["body"])) for c in got}) == 2 else None
     approvals = keyword_comments(pr.get("comments"), KW_APPROVED)
     changes = keyword_comments(pr.get("comments"), KW_CHANGES)
     if not approvals:

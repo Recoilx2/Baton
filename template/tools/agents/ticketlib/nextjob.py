@@ -14,10 +14,10 @@ from .model import (
     lint_ticket, live_claims, parent_of, parse_signature, role_of, status_of, strip_comments,
     ticket_type,
 )
-from .approval import owner_gate, valid_approval
+from .approval import owner_gate, valid_approval, wants_second
 from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
-from .session import halted_relays, live_relays, two_harness
+from .session import halted_relays, live_relays, resumed_at, two_harness
 
 
 def owner_answered(comments: list[dict]) -> bool:
@@ -179,10 +179,12 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             if info is not None:
                 info["owner"] = sorted(set(info["owner"] + [numbered(p, "PR ")]))
             continue                                 # only the owner can approve it; do the next job
-        if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n]):
+        second = wants_second(ctx, p)
+        if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n], second):
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
         return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh reviewer#<n> (sub-agent or "
-                f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`.")
+                f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`."
+                + (" roles.reviewer2 is set: a second reviewer also records `approved --second`." if second else ""))
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
             return (f"Decide #{i['number']} ({i['title']}): it is a two-way door, so choose the recommended option and "
@@ -241,7 +243,7 @@ def planning_owner_lines(ctx, issues: list[dict], prs: list[dict]) -> list[str]:
 
 def relay_job(ctx) -> str | None:
     """Two harnesses: the implementer's session starts only when the orchestrator starts a relay for it."""
-    if not two_harness(ctx) or live_relays(ctx):
+    if not two_harness(ctx) or any(role_of(i) != "orchestrator" for i in live_relays(ctx)):   # the routine loop isn't a relay for it
         return None
     if not next_job(ctx, "implementer", relay=True):
         return None
@@ -257,13 +259,21 @@ def relay_job(ctx) -> str | None:
 
 def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
     """One harness: no relay will run an active batch, so the orchestrator gives it to an `implementer#1` sub-agent.
-    Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart."""
+    Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart. A
+    claim from before the orchestrator's last `/bt-resume` (`next --fresh`) is a sub-agent that ended with the last
+    session: released first."""
     if two_harness(ctx):
         return None
+    since = resumed_at(ctx.root)
     for r in batch_runs(ctx, issues, by_n):
-        held = any((status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress" and active_claim(i["comments"])
-                   for i in r["members"])
-        if r["open"] and not held:
+        claims = [(i["number"], c) for i in r["members"] if (status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress"
+                  and (c := active_claim(i["comments"]))]
+        dead = [n for n, c in claims if since and c["createdAt"] < since]
+        if claims and len(dead) == len(claims):
+            return (f"Release #{dead[0]}: its claim is from before this session's `/bt-resume`, so the sub-agent holding it "
+                    f"ended with the last session. `ticket.py release {dead[0]} --reason \"its implementer ended with the last "
+                    f"session\"`, then `next` again.")
+        if r["open"] and not claims:
             return (f"Dispatch the batch on spec #{r['spec']} (target {r['target']}): a fresh sub-agent as `implementer#1` "
                     f"runs bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier). It claims within minutes: "
                     f"dispatch once, then wait on `next`.")
