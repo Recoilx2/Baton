@@ -51,7 +51,18 @@ def refresh(path):
     if have != want:
         return f"{path} is on {have or 'a detached HEAD'}, not the default branch {want}; switch it or set BATON_HOME elsewhere"
     r = git(path, "pull", "--ff-only")
-    return None if r.returncode == 0 else f"git pull --ff-only failed in {path}: {(r.stderr.strip().splitlines() or ['no detail'])[-1]}"
+    if r.returncode == 0:
+        return None
+    # Upstream history was rewritten: this clean copy is never worked in, so move it to upstream and keep the
+    # old tip on a branch. A fetch that fails (the network) still refuses.
+    old = git(path, "rev-parse", "--short", "HEAD").stdout.strip()
+    if (git(path, "fetch", "--quiet", "origin", want).returncode == 0
+            and git(path, "branch", "-f", f"before-rewrite-{old}").returncode == 0
+            and git(path, "reset", "--hard", "--quiet", f"origin/{want}").returncode == 0):
+        print(f"note: {path} couldn't fast-forward (upstream history was rewritten); moved it to origin/{want}, "
+              f"the old tip is on before-rewrite-{old}", file=sys.stderr)
+        return None
+    return f"git pull --ff-only failed in {path}: {(r.stderr.strip().splitlines() or ['no detail'])[-1]}"
 
 
 def note_if_behind(path):

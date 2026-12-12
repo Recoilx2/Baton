@@ -2,6 +2,17 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.82: two leftovers from issue #6 (2026-12-12, contract 8.82).**
+  MINOR.
+  - *`next` and red CI.* `next` offered "Merge PR #n" for an approved PR whose
+    CI had failed, though `merge` refuses it, so the orchestrator got the same
+    impossible job again and again. It now skips that PR and says CI is red,
+    why to look, and what to do.
+  - *A rewritten upstream.* `home.py` stopped when Baton's history was
+    rewritten, because a fast-forward can't follow it. The cache is never worked
+    in, so it now moves to upstream and keeps the old tip on a
+    `before-rewrite-<sha>` branch.
+
 - **Baton 8.81: `setup sync` stays in its own checkout (2026-12-12, contract 8.81).**
   MINOR. Run in a linked worktree, `sync` wrote the update into the main
   checkout instead, on top of the owner's uncommitted edits (issue #6). It now
