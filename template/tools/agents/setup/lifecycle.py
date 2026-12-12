@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 from .base import (
-    CONTRACT, MANIFEST, PROGRESS_FROM, PROJECT_OWNED, contract_version, destinations, find_project_root,
-    master_commit, master_repo, project_top, read_origin, scrub, sha, template_files, vstr,
+    CONTRACT, MANIFEST, PROGRESS_FROM, PROJECT_OWNED, contract_version, destinations,
+    master_commit, master_repo, project_top, read_origin, run, scrub, sha, template_files, vstr,
 )
 from .checks import cmd_check
 from .ci import refresh_verify
@@ -133,7 +133,10 @@ def print_sync_summary(old_v, new_v, updated, added, removed, conflicts, key_lin
 
 
 def cmd_sync(a) -> int:
-    root = find_project_root()
+    # The checkout it runs in, never another one: a worktree made because the main checkout is busy must not
+    # have its sync land on the owner's uncommitted edits there.
+    code, top = run(["git", "rev-parse", "--show-toplevel"])
+    root = project_top(Path(top if code == 0 else "."))
     mpath = root / MANIFEST
     if not mpath.exists():
         sys.exit("Not installed here; run install from the master copy")

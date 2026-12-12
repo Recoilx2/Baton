@@ -2,6 +2,12 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.81: `setup sync` stays in its own checkout (2026-12-12, contract 8.81).**
+  MINOR. Run in a linked worktree, `sync` wrote the update into the main
+  checkout instead, on top of the owner's uncommitted edits (issue #6). It now
+  writes to the checkout it runs in. Contract versions are major.minor whole
+  numbers, so 8.81 follows 8.8.
+
 - **Baton 8.8: the routine loop, a second reviewer and proof of red (2026-12-10, contract 8.8).**
   MINOR. Proved in the sandbox before any project uses it.
   - *`relay.py loop`.* In the pilot the orchestrator spent most of a long session
