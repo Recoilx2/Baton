@@ -1970,6 +1970,21 @@ class Setup(unittest.TestCase):
     def project_json(self):
         return self.proj / "docs/agents/project.json"
 
+    def test_sync_in_a_worktree_writes_that_worktree_not_the_main_checkout(self):
+        self.installed()
+        git("add", "-A", cwd=self.proj)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "baton", cwd=self.proj)
+        wt = self.tmp / "sync-wt"
+        git("worktree", "add", "-q", "-b", "setup/sync", str(wt), cwd=self.proj)
+        contract = self.master / "template/docs/agents/contract.md"
+        v = re.search(r"Contract-Version: (\d+)\.(\d+)", contract.read_text())
+        contract.write_text(contract.read_text().replace(v.group(0), f"Contract-Version: {v.group(1)}.{int(v.group(2)) + 1}"))
+        (self.master / "template/docs/agents/templates/after.md").write_text("# After (v1.1)\n")
+        s = self.run_py(wt / "tools/agents/setup", "sync", cwd=wt)
+        self.assertEqual(s.returncode, 0, s.stdout + s.stderr)
+        self.assertEqual((wt / "docs/agents/templates/after.md").read_text(), "# After (v1.1)\n")
+        self.assertFalse((self.proj / "docs/agents/templates/after.md").exists(), "the main checkout is untouched")
+
     def installed(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
         return self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
@@ -1980,9 +1995,11 @@ class Setup(unittest.TestCase):
         changed = self.master / "template/tools/agents/setup/base.py"
         argv = ["tools/agents/setup", "sync", "--accept-major"]
         lifecycle = modules.lifecycle
+        cwd = os.getcwd()
+        os.chdir(self.proj)                         # sync works on the checkout it runs in
+        self.addCleanup(os.chdir, cwd)
         with mock.patch.object(lifecycle, "__file__", str(mine / "lifecycle.py")), mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(lifecycle.os, "execv") as execv, \
-                mock.patch.object(lifecycle, "find_project_root", return_value=self.proj):
+                mock.patch.object(lifecycle.os, "execv") as execv:
             with contextlib.redirect_stdout(io.StringIO()):
                 setup.cmd_sync(argparse.Namespace(master=str(self.master), accept_major=True))
             execv.assert_not_called()           # nothing differs
