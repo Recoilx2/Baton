@@ -1409,6 +1409,22 @@ class ReviewFindingsFixed(Sim):
         self.run_as(same_model.replace("reviewer", "orchestrator"), "merge", str(pr))
         self.assertEqual(self.status(2), ["landed-on-integration"])
 
+    def test_an_approved_pr_with_red_ci_is_not_offered_for_merge(self):
+        self.plan()
+        self.oc("claim", "2")
+        branch = self.branch_of(2)
+        self.g.commit(branch, SPEC_BRANCH)
+        pr = self.g.open_pr(f"{branch}: change", pr_body(2, 1), branch, SPEC_BRANCH)
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.approve(pr)
+        self.g.checks[pr] = [{"name": "stack", "bucket": "fail"}]
+        err = StringIO()
+        with redirect_stderr(err):
+            self.assertNotIn(f"Merge PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
+        self.assertIn(f"PR #{pr} (stack (fail))", err.getvalue())
+        self.g.checks[pr] = [{"name": "stack", "bucket": "pass"}]
+        self.assertIn(f"Merge PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
+
     def test_next_hands_each_role_its_turn(self):
         self.plan()
         self.assertIn("Build #2", self.next_for(SIG_OC, "implementer"))   # #3 is blocked by #2

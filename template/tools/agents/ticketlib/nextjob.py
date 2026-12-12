@@ -181,6 +181,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             continue                                 # only the owner can approve it; do the next job
         second = wants_second(ctx, p)
         if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n], second):
+            if red := red_checks(ctx, p["number"]):         # merge would refuse it: don't offer it again and again
+                if info is not None:
+                    info.setdefault("red", []).append(f"PR #{p['number']} ({', '.join(red)})")
+                continue
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
         return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh reviewer#<n> (sub-agent or "
                 f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`."
@@ -505,6 +509,16 @@ def listed(items: list[str]) -> str:
     return "; ".join(items[:FLIGHT_SHOWN] + more)
 
 
+def red_checks(ctx, n: int) -> list[str]:
+    """An approved PR's checks that failed or were cancelled; a pending one isn't red (merge waits for it), and
+    an unreadable read leaves the merge job for `merge` to explain."""
+    from .merge import failing_checks
+    try:
+        return [c for c in failing_checks(ctx, n) if not c.endswith("(pending)")]
+    except ContractError:
+        return []
+
+
 def idle_note(info: dict, last_wait: str = "") -> str:
     """The sentence after "Nothing for the orchestrator": keep going, or stop. `last_wait` is the owner
     message already printed: when it is this one, the owner has it, so it isn't asked for again."""
@@ -514,6 +528,10 @@ def idle_note(info: dict, last_wait: str = "") -> str:
                    f'"<their words>"` once they say yes.' for s in info.get("ship", []))
     due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
            if info.get("unreported") else "")
+    red = (f" CI is red on approved {listed(info['red'])}: `gh run view <run> --log-failed` says why. If the code broke it, fix "
+             "it on the branch; if CI itself failed (an outage), it merges once CI is re-run: say so in the Report."
+             if info.get("red") else "")
+    ship += red
     if info["flight"]:
         return (f"{ship} Work is still in flight: {listed(info['flight'])}. Don't end your turn: "
                 f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can. "
@@ -525,7 +543,7 @@ def idle_note(info: dict, last_wait: str = "") -> str:
     if info["owner"]:
         return f"{ship} Only the owner can unblock what is left: {listed(info['owner'])}.{due} Report and stop."
     waits = f" Still waiting on blockers outside their spec: {listed(info['waits'])}." if info.get("waits") else ""
-    return f" Nothing is left.{waits}{due}"
+    return f"{red} Nothing is left.{waits}{due}"
 
 
 def survey_due(ctx) -> str | None:

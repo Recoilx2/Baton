@@ -90,6 +90,19 @@ class HomeScript(unittest.TestCase):
         self.assertEqual((self.cache / "f.txt").read_text(), "2\n")
         self.assertEqual(r.stdout.strip().splitlines()[-1], str(self.cache.resolve()))
 
+    def test_rewritten_upstream_history_moves_the_copy_and_keeps_the_old_tip(self):
+        self.run_home()
+        old = subprocess.run(["git", "-C", str(self.cache), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        (self.seed / "f.txt").write_text("rewritten\n")
+        sh("commit", "-a", "--amend", "-m", "one, rewritten", cwd=self.seed)
+        sh("push", "--force", "origin", "main", cwd=self.seed)
+        r = self.run_home()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.cache / "f.txt").read_text(), "rewritten\n")
+        kept = subprocess.run(["git", "-C", str(self.cache), "rev-parse", f"before-rewrite-{old[:7]}"],
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(kept, old, "the old tip is kept on a branch")
+
     def test_dirty_tree_refuses_without_pulling(self):
         self.run_home()
         self.push_new_commit()
