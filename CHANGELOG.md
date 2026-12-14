@@ -2,6 +2,13 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.83: a ship PR's revert check survives conflict-resolving merges (2026-12-14, contract 8.83).**
+  MINOR. On a spec of 19 tickets, one ticket's merge had resolved a conflict, so
+  its changes reversed neither at the tip nor at its own merge. The whole check
+  then failed, and the approval gate refused its line. That ticket now counts as
+  n/a (its ticket PR carried its own Red run) and the check goes on. With no
+  ticket checkable at all, the line says "inconclusive", which the gate accepts.
+
 - **Baton 8.82: two leftovers from issue #6 (2026-12-12, contract 8.82).**
   MINOR.
   - *`next` and red CI.* `next` offered "Merge PR #n" for an approved PR whose
