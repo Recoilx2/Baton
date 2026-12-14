@@ -641,15 +641,24 @@ class PerMergedTicket(Aggregate):
         code, line, _ = self.check(verify="{ [ ! -e tests/test_two.py ] || grep -q 'VALUE = 3' src/app.py; }")
         self.assertEqual((code, line), (1, f"Revert check: FAILED: verify passes with the change reverted (merge {sha}: Merge ticket 1)"))
 
-    def test_a_ticket_that_cannot_be_proved_where_it_merged_proves_nothing(self):
+    def test_a_ticket_that_cannot_be_checked_where_it_merged_is_na_and_the_gate_takes_the_line(self):
         self.start()
         self.merge_ticket(1, PROVING)
         self.merge_ticket(2, {"src/app.py": "VALUE = 3\n", "tests/test_two.py": "two\n"})
+        code, line, _ = self.check(verify="[ -e tests/test_two.py ] && grep -q 'VALUE = 3' src/app.py")
+        self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 1 proved, 1 n/a)"))
+        self.assertFalse(ticket.revert_check_proved_nothing(line))
+
+    def test_no_ticket_that_can_be_checked_is_inconclusive_and_the_gate_takes_the_line(self):
+        self.start()
+        self.merge_ticket(1, PROVING)
+        self.merge_ticket(2, {"src/app.py": "VALUE = 3\n"})          # rewrites #1's line; no tests of its own
         sha = git("rev-parse", "--short=7", "HEAD~1", cwd=self.clone)
-        code, line, _ = self.check(verify="[ -e tests/test_two.py ] && grep -q 'VALUE = [23]' src/app.py")
-        self.assertEqual(code, 1)
+        code, line, _ = self.check(verify="grep -q 'VALUE = 3' src/app.py")
+        self.assertEqual(code, 0)
+        self.assertTrue(line.startswith("Revert check: inconclusive"), line)
         self.assertIn(f"(merge {sha}: Merge ticket 1)", line)
-        self.assertTrue(ticket.revert_check_proved_nothing(line))
+        self.assertFalse(ticket.revert_check_proved_nothing(line))
 
     def test_a_command_that_cannot_run_with_a_ticket_reverted_proves_nothing(self):
         self.start()
