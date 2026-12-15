@@ -2,6 +2,11 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.85: the rest of 8.84 (2026-12-15, contract 8.85).**
+  MINOR. 8.84 stopped `next` offering to promote a `baton` issue, but the
+  routine loop's `housekeep` still promoted it by itself, and `check --promote`
+  accepted it. Both now leave it alone: `check --promote` refuses it.
+
 - **Baton 8.84: Baton faults filed in a project stay out of its work (2026-12-14, contract 8.84).**
   MINOR. A project files a fault in Baton itself as a `baton`-labelled issue,
   for the owner to report upstream. Two things went wrong with it:
