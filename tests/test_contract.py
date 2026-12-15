@@ -1562,7 +1562,7 @@ class DocLint(unittest.TestCase):
         self.assertTrue(named, "the docs name ticket.py commands")
 
     def test_word_budgets(self):
-        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 350, "AGENTS.md")
+        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 370, "AGENTS.md")
         for p in sorted(SKILLS.glob("*/SKILL.md")):
             if p.parent.name != "bt-writing-for-agents":
                 with self.subTest(skill=p.parent.name):

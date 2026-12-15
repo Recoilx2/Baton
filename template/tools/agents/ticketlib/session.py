@@ -77,6 +77,14 @@ def resumed_at(root: Path) -> str:
         return ""
 
 
+def started_at(root: Path, identity: str) -> str:
+    """When this identity's session began (its marker's content), in GitHub's format, or "" if unknown."""
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(marker(root, identity).read_text())))
+    except (OSError, ValueError):
+        return ""
+
+
 def is_new_session(root: Path, identity: str, project: dict) -> bool:
     """No marker, or one older than watch_stale_minutes: the last session is over."""
     try:
@@ -151,10 +159,8 @@ def latest_report(ctx) -> str:
 def fresh_session_offer(ctx) -> str | None:
     """After a batch ended or a spec shipped (no Report since), once this session has posted
     REPORTS_BEFORE_OFFER Reports: the line telling the orchestrator to offer the owner a fresh session."""
-    try:
-        began = marker(ctx.root, session_identity(ctx, "orchestrator")).read_text().strip()
-        began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(began)))
-    except (OSError, ValueError):
+    began = started_at(ctx.root, session_identity(ctx, "orchestrator"))
+    if not began:
         return None
     try:
         comments = [c for row in all_issue_comments(ctx) for c in row.get("comments") or []]
