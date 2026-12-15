@@ -43,7 +43,7 @@ def promote_step(ctx, issues, prs) -> list[str]:
     out = []
     for i in issues:
         names = label_names(i["labels"])
-        if status_of(names, ctx.labels) or "spec" in names or is_wayfinder(names) or is_held(names, i["comments"]) \
+        if status_of(names, ctx.labels) or "spec" in names or "baton" in names or is_wayfinder(names) or is_held(names, i["comments"]) \
                 or "needs-triage" in names or not ticket_type(i["body"]) \
                 or lint_ticket(i["body"], ctx.project.get("ticket_limits")) or planning_pending(ctx, i, issues, prs):
             continue

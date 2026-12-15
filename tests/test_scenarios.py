@@ -893,6 +893,10 @@ class SetupPRs(Sim):
                 "--label", "baton")
         fault = max(self.g.items)
         self.assertNotIn(f"Promote #{fault}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("housekeep")
+        self.assertEqual(self.status(fault), [], "the routine loop leaves it alone too")
+        with self.assertRaisesRegex(ticket.ContractError, "never promoted"):
+            self.cc("check", str(fault), "--promote")
         self.g.commit("setup/sync-9.9")
         pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9 (fixes #{fault}).\n\n— "
                             + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", "main")

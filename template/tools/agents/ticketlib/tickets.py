@@ -171,6 +171,8 @@ def promote_issue(ctx, issue: dict):
     ctx.need_role("orchestrator", "promote a ticket to ready-for-agent")
     if ticket_type(issue["body"]) == "spec":
         raise ContractError("A spec is never promoted; it carries 'spec' only")
+    if "baton" in label_names(issue["labels"]):
+        raise ContractError(f"#{issue['number']} is a Baton fault, for the owner to report upstream; it is never promoted")
     if ctx.status(issue):
         raise ContractError(f"#{issue['number']} already has status '{ctx.status(issue)}'")
     if ticket_type(issue["body"]) != "decision":
