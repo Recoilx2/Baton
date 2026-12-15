@@ -14,12 +14,12 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     ship. The first batch after a ship in the same session is a stage boundary: the
     orchestrator tells the owner the spec is live and which comes next, and asks whether
     to carry on here or in a new session with `/bt-resume`.
-  - *Talking to the owner.* Technical terms are fine, but never names they haven't seen
-    (a file, a function, a record, a bare ticket number): it says what the thing is.
-    Questions go at the end of its last message, and asking ends its turn, so a question
+  - *Talking to the owner.* One principle in place of a list: write for someone who knows
+    the product and the specs but has never seen the code or the board, so every word must
+    mean something to them. Questions go at the end of its last message, and asking ends its turn, so a question
     is never buried under more work; one still unanswered is asked again there in full.
     After a question from the owner it answers, then goes back to the stage's work, and
-    what the owner says wins. AGENTS.md's word budget goes from 350 to 400 for this.
+    what the owner says wins. AGENTS.md grows by 23 words; its budget goes from 350 to 370.
 - **Baton 8.86: three faults from the live projects (2026-12-15, contract 8.86).**
   MINOR.
   - *A big ship couldn't merge.* `merge` read the PR's changed files from
