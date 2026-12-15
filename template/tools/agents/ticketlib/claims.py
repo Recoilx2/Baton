@@ -58,6 +58,12 @@ def cmd_claim(ctx, a):
                                 "Next: wait for a ticket to land (ticket.py next --role implementer --wait 4h)")
     branch = claimed_branch(issue["comments"]) or f"ticket/{a.number}-{slug(issue['title'])}"
     base = ctx.spec_branch(issue)
+    small = ctx.project.get("small_fixes_spec")
+    if small and base != ctx.main and parent_of(issue["body"]) == small:
+        ctx.r.run_result(["git", "fetch", "--quiet", "origin", ctx.main, base])
+        if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{ctx.main}", f"origin/{base}"]):
+            raise ContractError(f"{base} is behind {ctx.main} (the merge after the last ship didn't reach it): the "
+                                f"orchestrator merges {ctx.main} into it, then claim again")
     claim_id = secrets.token_hex(4)
     lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}",
              f"Claim-Id: {claim_id}"]

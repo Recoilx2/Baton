@@ -2,6 +2,20 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.86: three faults from the live projects (2026-12-15, contract 8.86).**
+  MINOR.
+  - *A big ship couldn't merge.* `merge` read the PR's changed files from
+    GitHub's diff, which GitHub refuses past 20,000 lines or 300 files. It now
+    reads the paged list of changed files when the diff is refused.
+  - *The `.gitignore` check differed between machines.* `setup check --fix`
+    folded the skill folders into one `bt-*` line only when no other folder
+    on disk shared the prefix, so an untracked local skill folder changed the
+    block, and a clean checkout then failed the check. The block now always
+    names each folder, so it is the same everywhere.
+  - *Small fixes work on a stale branch.* `claim` now refuses a Small fixes
+    ticket while that branch is behind main (the merge after a ship didn't
+    reach it, say from a conflict), and says to merge main into it first.
+
 - **Baton 8.85: the rest of 8.84 (2026-12-15, contract 8.85).**
   MINOR. 8.84 stopped `next` offering to promote a `baton` issue, but the
   routine loop's `housekeep` still promoted it by itself, and `check --promote`

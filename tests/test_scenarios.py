@@ -1778,6 +1778,28 @@ class QuickAndWait(Sim):
         self.assertEqual(self.status(n), ["landed-on-integration"])
         self.assertEqual(self.audit(), [])
 
+    def test_a_pr_too_big_for_githubs_diff_still_merges(self):
+        self.plan()
+        self.quick(SIG_CC, project=dict(PROJECT, small_fixes_spec=1))
+        n = max(self.g.items)
+        pr = self.claim_and_pr(n)
+        self.g.items[pr]["diff_capped"] = True                 # GitHub's 406 past 20,000 lines or 300 files
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(n), ["landed-on-integration"])
+
+    def test_a_small_fixes_ticket_is_not_claimed_while_its_branch_is_behind_main(self):
+        self.plan()
+        self.project = dict(PROJECT, small_fixes_spec=1)
+        self.quick(SIG_CC)
+        n = max(self.g.items)
+        self.g.commit("main")                                   # a ship whose merge into Small fixes didn't happen
+        with self.assertRaisesRegex(ticket.ContractError, "behind main"):
+            self.oc("claim", str(n))
+        self.g.merge_in(SPEC_BRANCH, "main")
+        self.oc("claim", str(n))
+        self.assertIn(f"Base: {SPEC_BRANCH}", self.last_output)
+
     def test_quick_refuses_bad_verify(self):
         for bad in ("", "a `b`"):
             with self.assertRaises(ticket.ContractError):
