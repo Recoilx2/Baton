@@ -204,7 +204,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             continue                                 # held on purpose: neither triaged nor promoted
         if "needs-triage" in names:
             return f"Triage #{i['number']} ({i['title']}): run bt-triage."
-        if not st(i) and "spec" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
+        if not st(i) and "spec" not in names and "baton" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
                 and not lint_ticket(i["body"], ctx.project.get("ticket_limits")) \
                 and not planning_pending(ctx, i, issues, prs):
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."

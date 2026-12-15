@@ -2,6 +2,16 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.84: Baton faults filed in a project stay out of its work (2026-12-14, contract 8.84).**
+  MINOR. A project files a fault in Baton itself as a `baton`-labelled issue,
+  for the owner to report upstream. Two things went wrong with it:
+  - *Merging the sync that fixes it.* A `setup/sync-*` PR whose description
+    said "fixes #5" couldn't merge: `merge` took #5 as its ticket and refused
+    because #5 never had a handoff. A `setup/*` PR now ignores the `baton`
+    issues it names, and GitHub closes them when it merges into main.
+  - *`next` offered to promote it* to the project's implementer. It no longer
+    does; a `baton` issue isn't the project's work.
+
 - **Baton 8.83: a ship PR's revert check survives conflict-resolving merges (2026-12-14, contract 8.83).**
   MINOR. On a spec of 19 tickets, one ticket's merge had resolved a conflict, so
   its changes reversed neither at the tip nor at its own merge. The whole check
