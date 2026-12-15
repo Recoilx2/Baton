@@ -483,6 +483,9 @@ class FakeGitHubRunner(ticket.Runner):
         url = next((a for a in rest if a.startswith("repos/")), "")
         params = dict(x.split("=", 1) for x in url.split("?", 1)[1].split("&") if "=" in x) if "?" in url else {}
         since = params.get("since", "")
+        files = re.search(r"/pulls/(\d+)/files$", url)
+        if files:                                      # the paged changed-files list, never capped like the diff
+            return "\n".join(g.items[int(files.group(1))].get("files") or [])
         if "/issues?" in url and "sort=updated" in url and params.get("per_page") == "1":
             g.probes += 1                              # the conditional idle check `next --wait` makes
             newest = sorted(g.items.values(), key=lambda i: (g.updated_at(i), i["number"]), reverse=True)[:1]

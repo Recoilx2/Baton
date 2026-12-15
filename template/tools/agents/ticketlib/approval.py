@@ -143,7 +143,11 @@ def owner_approval(pr: dict, handoffs: list[dict] | None = None, issues: list[di
 def pr_files(ctx, pr: dict) -> list[str]:
     """Every changed path: `gh pr diff --name-only` has no 100-file cap, unlike
     `pr view`'s files field, which can hide an owner-review file."""
-    out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
+    try:
+        out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
+    except ContractError:            # GitHub refuses a diff past 20,000 lines or 300 files; the files list pages instead
+        out = ctx.r.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
+                         "--jq", ".[].filename"])
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 

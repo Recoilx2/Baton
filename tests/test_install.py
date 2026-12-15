@@ -141,11 +141,11 @@ class ManagedBlock(FixHelpers, InstalledProject):
         self.install()
         self.fix()
         lines = setup.block_lines(self.gitignore(), setup.managed_span(self.gitignore()))
-        for want in ("!.claude/settings.json", "!.claude/skills", ".claude/skills/*", "!.claude/skills/bt-*",
+        for want in ("!.claude/settings.json", "!.claude/skills", ".claude/skills/*", "!.claude/skills/bt-work",
                      "!.claude/skills/LICENSE-mattpocock-skills"):
             self.assertIn(want, lines)
         self.assertNotIn("!.claude/agents", lines, "no agent lines when no agent path is ignored")
-        self.assertLess(len(lines), 8)
+        self.assertNotIn("!.claude/skills/bt-*", lines, "each folder by name, so the block is the same on every machine")
         self.assertFalse([l for l in lines if l.startswith(".claude/*") or l.startswith(".agents")])
 
     def test_a_project_pattern_with_its_own_exceptions_works(self):
@@ -198,6 +198,17 @@ class ManagedBlock(FixHelpers, InstalledProject):
         (self.proj / ".git/info/exclude").write_text(".claude/*\n")
         self.assertIn("the rule is in .git/info/exclude", self.check())
         self.assertNotIn("run tools/agents/setup check --fix", self.check())
+
+    def test_the_block_is_the_same_with_or_without_a_local_skill_folder(self):
+        (self.proj / ".gitignore").write_text(".claude/*\n")
+        self.install()
+        self.fix()
+        clean = self.gitignore()
+        (self.proj / ".claude/skills/bt-mine").mkdir(parents=True)
+        (self.proj / ".claude/skills/bt-mine/SKILL.md").write_text("mine\n")
+        self.assertNotIn("FAIL", self.check(), "a clean checkout's block passes here too")
+        self.fix()
+        self.assertEqual(self.gitignore(), clean)
 
     def test_a_folder_that_only_shares_the_skill_prefix_is_not_freed(self):
         (self.proj / ".gitignore").write_text(".claude/*\n")

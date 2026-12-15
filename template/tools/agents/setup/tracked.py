@@ -182,15 +182,6 @@ def generate_lines(root: Path, targets: list[str], baseline: str, fine: frozense
                 break
             add(f"{nodes[i]}/*")
             containers.append(nodes[i])
-    for c in sorted(set(containers)):                          # many sibling skill folders become one pattern
-        names = sorted(Path(l).name for l in leaves if Path(l).parent.as_posix() == c)
-        prefix = os.path.commonprefix(names)
-        if len(names) >= 3 and len(prefix) >= 2:
-            existing = [d.name for d in (root / c).iterdir() if d.name.startswith(prefix)]     # files count too
-            if set(existing) <= set(names):
-                first = lines.index(f"!{c}/{names[0]}")
-                lines = [l for l in lines if l not in {f"!{c}/{n}" for n in names}]
-                lines.insert(first, f"!{c}/{prefix}*")
     return lines, sorted(set(containers))
 
 
