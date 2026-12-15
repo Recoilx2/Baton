@@ -888,6 +888,18 @@ class SetupPRs(Sim):
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assertIn('Owner go-ahead: "land the sync"', self.last_output)
 
+    def test_a_sync_that_fixes_a_baton_fault_merges_and_next_never_promotes_the_fault(self):
+        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")),
+                "--label", "baton")
+        fault = max(self.g.items)
+        self.assertNotIn(f"Promote #{fault}", self.next_for(SIG_CC, "orchestrator"))
+        self.g.commit("setup/sync-9.9")
+        pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9 (fixes #{fault}).\n\n— "
+                            + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", "main")
+        self.approve(pr)
+        self.cc("merge", str(pr), "--owner-go-ahead", "land the sync")
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
     def test_the_other_role_may_still_review_it(self):
         pr = self.open_setup()
         self.approve(pr)

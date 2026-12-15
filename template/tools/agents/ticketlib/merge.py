@@ -265,6 +265,8 @@ def cmd_merge(ctx, a):
             raise ContractError("PR body doesn't match the contract")
     refs = closing_refs(pr["body"])
     issues = [ctx.issue(n) for n in refs]
+    if head.startswith(SETUP_PREFIX):   # a sync may close the Baton faults it fixes; they aren't its tickets
+        issues = [i for i in issues if "baton" not in label_names(i["labels"])]
     # A spec/* head may merge into an integration branch, not just main: bind it
     # before the base-specific rules so the later bookkeeping can always use it.
     spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
