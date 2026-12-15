@@ -378,6 +378,25 @@ class NextWalksASpec(Planning):
         self.housekeep()
         self.assertTrue(self.job().startswith("Retro due on spec #1"))
 
+    def test_one_spec_builds_at_a_time_and_its_ship_is_a_stage_boundary(self):
+        self.landed_spec()
+        self.cc("new", "--title", "Second spec", "--file", self.file(SPEC))
+        two = str(max(self.g.items))
+        self.cc("approve-spec", two, "--owner", "Yes")
+        self.cc("new", "--title", "Other", "--file", self.file(SLICE.replace("#10", "#" + two)), "--parent", two)
+        self.cc("breakdown", two, "approve", "--file", self.file("approve: scope, order and size.\nInterpretations: none"))
+        self.g.open_pr("late fix", "no closing line", "junk/late", SPEC_BRANCH)              # spec #1 is still building
+        self.assertEqual(self.job(), "", "no batch starts while another spec builds")
+        root = self.tmp / "workspace" / "demo"
+        ticket.marker(root, "orchestrator").write_text(f"{self.g.now.timestamp():.3f}\n")   # this session began before the ship
+        for kw in ("Shipped", "Housekeeping", "Retro"):
+            self.cc("note", "1", "--keyword", kw, "--file", self.file(kw))
+        job = self.job()
+        self.assertTrue(job.startswith("End of a stage: spec #1 (Chapters from units) shipped in this session"), job)
+        self.assertIn(f"Start the batch on spec #{two}", job)
+        ticket.marker(root, "orchestrator").write_text(f"{self.g.now.timestamp() + 60:.3f}\n")   # a new session
+        self.assertTrue(self.job().startswith(f"Start the batch on spec #{two}"))
+
     def test_a_ticket_filed_after_the_verdict_sends_the_breakdown_back_to_review(self):
         self.spec()
         self.housekeep()

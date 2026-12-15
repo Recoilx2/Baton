@@ -17,7 +17,7 @@ from .model import (
 from .approval import owner_gate, valid_approval, wants_second
 from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
-from .session import halted_relays, live_relays, resumed_at, two_harness
+from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, two_harness
 
 
 def owner_answered(comments: list[dict]) -> bool:
@@ -210,15 +210,28 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
     chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info) \
         or survey_due(ctx)                   # the survey is a proposal: it never hides a retro or checkpoint
-    return chore or planning_job(ctx, issues, prs, info) or relay_job(ctx) \
+    return chore or planning_job(ctx, issues, prs, info, closed_specs) or relay_job(ctx) \
         or batch_dispatch_job(ctx, issues, by_n)
 
 
-def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None) -> str | None:
+def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None, closed: list[dict] = ()) -> str | None:
     """The first open spec with planning or shipping work for the orchestrator. A spec that waits on the owner
-    (approval, a stuck breakdown, "ship it") is noted in `info` and the next spec is tried."""
-    for spec in (i for i in issues if "spec" in label_names(i["labels"])):
-        s = spec_stage(ctx, spec, issues, prs)
+    (approval, a stuck breakdown, "ship it") is noted in `info` and the next spec is tried. One spec builds at a
+    time: no batch starts while another spec is building or waits to ship, and the first after a ship in this
+    session is a stage boundary, so the owner chooses to carry on here or in a new session."""
+    specs = [(i, spec_stage(ctx, i, issues, prs)) for i in issues if "spec" in label_names(i["labels"])]
+    busy = any(s["stage"] in ("building", "ship", "ship-review", "cleanup", "ready") for _, s in specs)
+    since = started_at(ctx.root, session_identity(ctx, "orchestrator"))
+    live = [i for i in [*issues, *closed] if "spec" in label_names(i["labels"]) and since
+            and any(c["createdAt"] >= since for c in keyword_comments(i["comments"], KW_SHIPPED))]
+    for spec, s in specs:
+        if s["stage"] == "batch" and s["job"]:
+            if busy:
+                continue
+            if live:
+                return (f"End of a stage: spec #{live[-1]['number']} ({live[-1]['title']}) shipped in this session. Tell the "
+                        f"owner it is live and that spec #{spec['number']} ({spec['title']}) is next, and ask whether to carry "
+                        f"on here or in a new session with `/bt-resume`. Once they say carry on: " + s["job"])
         if s["job"]:
             return s["job"]
         if s["owner"] and info is not None:

@@ -6,7 +6,7 @@ argument-hint: "<topic>"
 ---
 <!-- Baton's own owner command, 2026-12-07. -->
 
-Treat the owner's text after the command ($ARGUMENTS) as the idea. Run `bt-grill-with-docs` on it: in rounds, the whole frontier each time, numbered, each question with a recommended answer that "yes" accepts. It records glossary terms and ADRs as decisions land.
+Treat the owner's text after the command ($ARGUMENTS) as the idea. First tell the owner where they are: this stage settles the idea through questions; nothing is written up or built; `/bt-plan` follows. Run `bt-grill-with-docs` on it: in rounds, the whole frontier each time, numbered, each question with a recommended answer that "yes" accepts. It records glossary terms and ADRs as decisions land.
 
 - Needs facts: `bt-research`. Needs a feel for a design: `bt-prototype`.
 - More than one spec's worth of decisions, or more slices than the ticket limits allow in one spec: `bt-wayfinder` to map it, resolve its decisions, then `bt-to-spec` from the map.
