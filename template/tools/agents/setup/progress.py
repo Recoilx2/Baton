@@ -52,7 +52,7 @@ def cmd_progress(a) -> int:
         return cant(f"reading {MANIFEST} on origin: {text}")
     if state == "ok":
         try:
-            ver = tuple(int(x) for x in str(json.loads(text)["contract_version"]).split("."))[:2]
+            ver = tuple(int(x) for x in str(json.loads(text)["contract_version"]).split("."))
         except (ValueError, KeyError, TypeError):
             return cant("the manifest on origin isn't readable")
         if ver < PROGRESS_FROM:

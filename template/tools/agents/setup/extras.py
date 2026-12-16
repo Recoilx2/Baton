@@ -68,7 +68,7 @@ def extras_section(chosen: dict) -> str:
         if not spec:
             continue
         for line_roles, text in spec["lines"]:
-            got = [r for r in line_roles if r in roles]
+            got = [r for r in line_roles if r in roles] + (["reviewer2"] if "reviewer2" in roles and "reviewer" in line_roles else [])
             if got:
                 lines.append(f"- {name} [{', '.join(got)}]: " + (text or "none (applies automatically once installed)"))
     return "\n".join(lines)
@@ -144,7 +144,8 @@ def check_extras(root: Path, rep: Report):
     """Chosen extras are listed in project.md Extras; Context7's key variable is set (never its value)."""
     chosen = chosen_extras(root)
     md = root / "docs/agents/project.md"
-    listed = {e["name"] for e in parse_extras(md.read_text() if md.exists() else "")}
+    entries = parse_extras(md.read_text() if md.exists() else "")
+    listed = {e["name"] for e in entries}
     for name in chosen:
         if name in REMOVED_EXTRAS:
             rep.warn(f"project.json extras names {name}, which is no longer supported: {removed_extra_note(name)}")
@@ -153,6 +154,10 @@ def check_extras(root: Path, rep: Report):
         elif name not in listed:
             rep.warn(f"extra {name} is enabled in project.json but missing from project.md Extras "
                      f"(run `python3 tools/agents/setup extras enable {name}`)")
+        elif left := {r for e in parse_extras("## Extras\n" + extras_section({name: chosen[name]})) for r in e["roles"]} \
+                - {r for e in entries if e["name"] == name for r in e["roles"]}:
+            rep.warn(f"extra {name} is enabled for {', '.join(sorted(left))} in project.json but project.md Extras "
+                     f"leaves them out (run `python3 tools/agents/setup extras enable {name} --roles {','.join(chosen[name])}`)")
         else:
             rep.ok(f"extra {name} listed in project.md Extras")
     if "Context7" in chosen:

@@ -1762,6 +1762,14 @@ class RoutineLoop(RelayBase):
         self.assertIn("Nothing has moved for", out)
         self.assertEqual(len(self.loop_notes()), 1, "recorded where a retro reads it")
 
+    def test_a_bad_stall_minutes_never_breaks_the_loop(self):
+        self.plan()
+        self.claim_and_pr(2, handoff_now=False)
+        for bad in (None, "soon", -5):
+            self.write_project(stall_minutes=bad)
+            rc, out = self.loop("--limit", "0.3")
+            self.assertEqual(rc, 0, f"{bad!r}: {out}")
+
     def test_a_second_loop_is_refused(self):
         self.plan()
         held = relay.Files(self.proj, relay.LOOP_ID)

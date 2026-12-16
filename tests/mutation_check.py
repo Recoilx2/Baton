@@ -471,6 +471,10 @@ MUTATIONS = [
     ("the loop doesn't wake the orchestrator on a halt", R, "return HALTED if ticket.halted_relays(ctx) else STOPPED", "return STOPPED"),
     ("the loop never notices a stall", R, "elif stall and time.time() - since >= stall:", "elif False:"),
     ("stop leaves a halted relay named", R, 'f.update(state="stopped", result="cleared by stop")', "pass"),
+    ("reviewer2 loses the reviewer's extra line", SETUP + "extras.py", ' + (["reviewer2"] if "reviewer2" in roles and "reviewer" in line_roles else [])', ""),
+    ("check passes a role the Extras section leaves out", SETUP + "extras.py", 'rep.warn(f"extra {name} is enabled for', 'rep.ok(f"extra {name} is enabled for'),
+    ("a bad stall_minutes breaks the loop", R, "    except (TypeError, ValueError):\n        stall = 3600.0", "    except ZeroDivisionError:\n        stall = 3600.0"),
+    ("the stage boundary names an older ship", TL + "nextjob.py", "key=shipped)", "key=lambda i: 0)"),
     ("a patch sync needs the owner", TL + "merge.py", r"(\d+(?:\.\d+)?)\s*$", r"(\d+)\s*$"),
 ]
 
