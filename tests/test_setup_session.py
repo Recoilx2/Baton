@@ -919,7 +919,6 @@ class Survey(unittest.TestCase):
         self.assertEqual(got["gh"][0], "MISSING")
         self.assertEqual(got["opencode"][0], "MISSING")
         self.assertEqual(got["claude (Claude Code)"][0], "MISSING")
-        self.assertEqual(got["Playwright extra (node and npx)"][0], "MISSING")
         self.assertIn("nothing was installed", out)
         self.assertEqual(list(self.bin.iterdir()), [])
 
@@ -959,29 +958,6 @@ class Survey(unittest.TestCase):
         got, out = self.survey(CONTEXT7_API_KEY="s3cret-value")
         self.assertEqual(got["Context7 extra (CONTEXT7_API_KEY)"], ("OK", "is set"))
         self.assertNotIn("s3cret-value", out)
-
-    def test_playwright_on_musl_needs_a_system_chromium_and_names_its_path(self):
-        self.tool("node")
-        self.tool("npx")
-        got, _ = self.survey()
-        self.assertEqual(got["libc"][0], "OK")
-        self.assertIn("musl", got["libc"][1])
-        self.assertEqual(got["Playwright extra (browser)"][0], "MISSING")
-        self.assertIn("apk add chromium", got["Playwright extra (browser)"][1])
-        self.tool("chromium")
-        got, _ = self.survey()
-        self.assertEqual(got["Playwright extra (browser)"][0], "OK")
-        self.assertIn(f"--executable-path {self.bin / 'chromium'} --headless --no-sandbox", got["Playwright extra (browser)"][1])
-
-    def test_playwright_on_glibc_counts_its_cache_or_a_system_chrome(self):
-        self.rel.write_text("ID=debian\n")
-        self.assertIn("glibc", self.survey()[0]["libc"][1])
-        self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "MISSING")
-        (self.home / ".cache/ms-playwright/chromium-1234").mkdir(parents=True)
-        self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "OK")
-        shutil.rmtree(self.home / ".cache")
-        self.tool("google-chrome")
-        self.assertEqual(self.survey()[0]["Playwright extra (browser)"][0], "OK")
 
 if __name__ == "__main__":
     unittest.main()
@@ -2043,11 +2019,11 @@ class OldProjects(OpenCodeBase):
 
 
 class SurveyAfterRtkSerena(Survey):
-    def test_the_inventory_lists_neither_and_still_lists_the_three_extras(self):
+    def test_the_inventory_lists_neither_and_suggests_only_context7_and_deepwiki(self):
         got, out = self.survey()
         for name in got:
-            self.assertNotRegex(name, r"RTK|Serena|uv", name)
-        for want in ("Context7 extra (CONTEXT7_API_KEY)", "DeepWiki extra", "Playwright extra (node and npx)"):
+            self.assertNotRegex(name, r"RTK|Serena|uv|Playwright", name)
+        for want in ("Context7 extra (CONTEXT7_API_KEY)", "DeepWiki extra"):
             self.assertIn(want, got)
         self.tool("rtk")
         self.tool("serena")

@@ -2,6 +2,12 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.87.2: setup no longer suggests Playwright (2026-12-16, contract 8.87.2).**
+  PATCH. The owner's decision. Setup's extras question now offers Context7 or DeepWiki only,
+  the machine survey no longer checks for node, npx or a browser for Playwright, and the
+  project profile's note on Playwright is gone. Nothing new is suggested in its place. The
+  extra itself stays, so a project that already enabled it keeps it.
+
 - **Baton 8.87.1: a stopped implementer is noticed, and three small fixes (2026-12-16, contract 8.87.1).**
   PATCH. The first release with a third version number, for small fixes between minor releases.
   - *The second reviewer runs as itself.* `relay.py review --role reviewer2` used reviewer2's
