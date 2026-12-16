@@ -21,6 +21,9 @@ per harness; `tools/agents/setup smoke` proves it.
   orchestrator's session as ended when `ticket.py next` hasn't stamped
   `.work/watch/heartbeat` for this long (`next --wait` stamps it at least every
   5 minutes), then tells the owner if work is still in flight.
+- `stall_minutes` (default 60; 0 turns it off): the routine loop stops and hands
+  back to the orchestrator when work is in flight and nothing has moved (the
+  board, or any relay's files) for this long.
 - `test_paths` (optional): globs for the test files `ticket.py revert-check`
   keeps as on the PR head. Unset: a path with a `test`, `tests`, `spec` or
   `__tests__` folder at any depth, or a file named `test_*`, `*_test.*`,

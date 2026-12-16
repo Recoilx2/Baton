@@ -262,14 +262,15 @@ def relay_job(ctx) -> str | None:
     """Two harnesses: the implementer's session starts only when the orchestrator starts a relay for it."""
     if not two_harness(ctx) or any(role_of(i) != "orchestrator" for i in live_relays(ctx)):   # the routine loop isn't a relay for it
         return None
-    if not next_job(ctx, "implementer", relay=True):
-        return None
-    halted = halted_relays(ctx)
+    halted = halted_relays(ctx)                  # first, even with its ticket still claimed: nothing else will move it
     if halted:
         who, why = halted[0]
         return (f"Relay {who} halted: {why}. Diagnose before restarting: dispatch a fresh sub-agent with bt-diagnosing-bugs "
                 f"to read `relay.py log --as {who} --tail 100` and name the cause; fix what the team can, tell the owner "
-                f"what stopped, then restart with `python3 tools/agents/relay.py start --detach --as {who}`.")
+                f"what stopped, then restart with `python3 tools/agents/relay.py start --detach --as {who}` "
+                f"(or clear it with `relay.py stop --as {who}` if it shouldn't run again).")
+    if not next_job(ctx, "implementer", relay=True):
+        return None
     return ("Start the implementer relay: `python3 tools/agents/relay.py start --detach --as implementer#1` "
             "(`relay.py status` shows whether one is running); never read its logs.")
 

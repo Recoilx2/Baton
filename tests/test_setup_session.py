@@ -742,6 +742,14 @@ class SmokeExtras(SmokeBase):
         self.assertEqual(setup.parse_extras((self.proj / "docs/agents/project.md").read_text()), [])
         self.assertEqual(json.loads((self.proj / "docs/agents/project.json").read_text())["extras"], {})
 
+    def test_extras_writes_the_worktree_it_runs_in(self):
+        wt = self.tmp / f"wt{self.n}"
+        git("worktree", "add", "-q", "-b", f"wt{self.n}", str(wt), cwd=self.proj)
+        self.py("extras", "enable", "Playwright", cwd=wt)
+        extras = lambda p: json.loads((p / "docs/agents/project.json").read_text()).get("extras") or {}
+        self.assertIn("Playwright", extras(wt))
+        self.assertNotIn("Playwright", extras(self.proj), "the main checkout is untouched")
+
     def test_unknown_extra_refused(self):
         self.assertNotEqual(self.py("extras", "enable", "Nope").returncode, 0)
 

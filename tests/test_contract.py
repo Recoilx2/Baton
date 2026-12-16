@@ -1913,9 +1913,9 @@ class Setup(unittest.TestCase):
         return subprocess.run([sys.executable, *map(str, args)], cwd=cwd, capture_output=True, text=True)
 
     def test_install_check_sync(self):
-        v = re.search(r"Contract-Version: (\d+)\.(\d+)", (TPL / "docs/agents/contract.md").read_text())
+        v = re.search(r"Contract-Version: (\d+)\.(\d+)(\.\d+)?", (TPL / "docs/agents/contract.md").read_text())
         major, minor = int(v.group(1)), int(v.group(2))
-        cur, nxt, big = f"{major}.{minor}", f"{major}.{minor + 1}", f"{major + 1}.0"
+        cur, nxt, big = f"{major}.{minor}{v.group(3) or ''}", f"{major}.{minor + 1}", f"{major + 1}.0"
         (self.proj / "AGENTS.md").write_text("# Old rules\n")
         r = self.run_py(self.setup_py, "install", "--project", self.proj, "--verify", "pytest -q", cwd=self.proj)
         self.assertIn("MIGRATION: 1 existing files differ", r.stdout)
@@ -2130,6 +2130,14 @@ class Setup(unittest.TestCase):
         setup.ensure_hooks(self.proj, rep, fix=True)
         self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks")
         self.assertEqual([l for l, _ in rep.lines], ["FIXED"])
+
+    def test_ensure_hooks_knows_its_own_folder_written_as_a_full_path(self):
+        git("config", "core.hooksPath", str(self.proj / "tools/agents/hooks"), cwd=self.proj)
+        rep = setup.Report()
+        setup.ensure_hooks(self.proj, rep, fix=False)
+        self.assertEqual([l for l, _ in rep.lines], ["OK"])
+        setup.ensure_hooks(self.proj, rep, fix=True)
+        self.assertEqual(self.config("core.hooksPath"), "tools/agents/hooks", "the relative form, so each worktree runs its own")
 
     def test_ensure_hooks_leaves_another_manager_alone(self):
         git("config", "core.hooksPath", ".husky", cwd=self.proj)

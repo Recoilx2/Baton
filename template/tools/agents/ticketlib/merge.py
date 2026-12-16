@@ -121,12 +121,12 @@ def minor_sync(ctx, pr: dict) -> str:
     vers = []
     for ref in ((f"{sha}^1", sha) if sha else (f"origin/{base}", f"origin/{head}")):
         code, out, _ = ctx.r.run_result(["git", "show", f"{ref}:docs/agents/contract.md"])
-        m = re.search(r"^Contract-Version:\s*(\d+)\.(\d+)\s*$", out, re.M) if code == 0 else None
+        m = re.search(r"^Contract-Version:\s*(\d+)\.(\d+(?:\.\d+)?)\s*$", out, re.M) if code == 0 else None
         if not m:
             return ""
-        vers.append((int(m.group(1)), int(m.group(2))))
-    (bM, bm), (hM, hm) = vers
-    return f"{bM}.{bm} → {hM}.{hm}" if hM == bM and hm > bm else ""
+        vers.append((int(m.group(1)), tuple(map(int, m.group(2).split("."))), f"{m.group(1)}.{m.group(2)}"))
+    (bM, bm, bs), (hM, hm, hs) = vers
+    return f"{bs} → {hs}" if hM == bM and hm > bm else ""
 
 
 def open_integration_branches(ctx) -> list[str]:

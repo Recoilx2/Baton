@@ -638,7 +638,7 @@ def cmd_review(ctx, a) -> int:
                                "skill. Record your verdict yourself: `ticket.py review <pr> start`, then `approved" + (" --second" if role == "reviewer2" else "") + " --head <sha> --file <findings>` "
                                "or `changes --file <findings>`; change no files except your findings file. " + SHELL_RULE + "\n\n"
                                + brief.read_text())
-        argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, "reviewer")
+        argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, role)
         rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
         rc = rl.run_child(argv, log, harness)
     finally:
@@ -673,6 +673,8 @@ def cmd_stop(ctx, a) -> int:
             f.stop.write_text("stop")
             say(f"stop requested for {ident} (pid {f.holder()}); it ends after its current session")
         else:
+            if job.read_json(f.state).get("state") in ("halted", "running", "idle"):
+                f.update(state="stopped", result="cleared by stop")     # next stops naming it
             say(f"{ident} isn't running")
     return STOPPED
 
@@ -778,6 +780,15 @@ def loop_run(argv: list[str], factory) -> tuple[int, str]:
     return rc, buf.getvalue()
 
 
+def relay_activity(root: Path) -> float:
+    """When any relay last wrote anything (its state or a session log): a working relay keeps this moving."""
+    times = []
+    for f in [*job.state_dir(root, "relay", per_worktree=False).glob("*"), *(root / ".work/relay").glob("*/*")]:
+        with contextlib.suppress(OSError):              # a log pruned between the listing and the read
+            times.append(f.stat().st_mtime)
+    return max(times, default=0.0)
+
+
 def loop_failed(ctx, what: str, out: str) -> int:
     """Stop on something unexpected: say it, and record it where a later retro reads it."""
     body = f"Loop stopped: {what}\n" + "\n".join(job.clip(l, 300) for l in out.strip().splitlines()[-LOOP_TAIL:])
@@ -800,7 +811,8 @@ def cmd_loop(ctx, a, factory) -> int:
     files.lock()                                    # one loop per identity; `next` reads the pid file and waits
     stop = []
     old = {s: signal.signal(s, lambda *_: stop.append(1)) for s in (signal.SIGINT, signal.SIGTERM)}
-    last = None
+    last, moved, since = None, None, time.time()
+    stall = 60 * float(ctx.project.get("stall_minutes", 60))   # 0: never
     try:
         say(f"loop {sig} running (pid {os.getpid()}); it prints the job it stops on")
         while True:
@@ -818,6 +830,13 @@ def cmd_loop(ctx, a, factory) -> int:
                 if not info.get("flight"):
                     print(f"Nothing for the orchestrator.{ticket.orchestrator_note(ctx.root, info)}", flush=True)
                     return STOPPED
+                now = (tuple(info["flight"]), relay_activity(ctx.root))
+                if now != moved:
+                    moved, since = now, time.time()
+                elif stall and time.time() - since >= stall:
+                    return loop_failed(ctx, "nothing has moved", f"Nothing has moved for {round(stall / 60)} minutes with "
+                                       f"work in flight: {'; '.join(info['flight'])}. Check `relay.py status`, then dispatch "
+                                       "a fresh sub-agent with bt-diagnosing-bugs to find why.")
                 until = time.time() + every
                 while not stop and time.time() < until:
                     time.sleep(min(1.0, max(0.0, until - time.time())))
@@ -825,7 +844,7 @@ def cmd_loop(ctx, a, factory) -> int:
             argv = loop_command(ctx, text)
             if argv is None:
                 print(text, flush=True)
-                return STOPPED
+                return HALTED if ticket.halted_relays(ctx) else STOPPED
             if text == last:
                 return loop_failed(ctx, " ".join(argv), f"the same job came back after it ran: {job.clip(text, 200)}")
             last = text

@@ -2,6 +2,27 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.87.1: a stopped implementer is noticed, and three small fixes (2026-12-16, contract 8.87.1).**
+  PATCH. The first release with a third version number, for small fixes between minor releases.
+  - *The second reviewer runs as itself.* `relay.py review --role reviewer2` used reviewer2's
+    model but launched with the role name "reviewer", so on OpenCode it loaded the first
+    reviewer's agent file. It now launches with the role it was given.
+  - *`setup extras` changes the worktree it runs in.* Run from a worktree, it wrote the main
+    checkout's `project.json` and said it had worked. It now writes the worktree it runs in.
+  - *The setup check knows Baton's own hooks folder by its full path.* A hooks path written in
+    full was called "another hook manager". It now counts as Baton's own; `--fix` rewrites it
+    to the short form, so each worktree runs its own copy. A real other manager still warns.
+  - *A stopped implementer can't go unnoticed.* A relay that halted mid-ticket left its ticket
+    claimed, so `next` counted it as work in progress and the routine loop waited out its time
+    limit. Now `next` names any halt first, as the orchestrator's job; a relay whose process died
+    without saying so counts as halted; the loop exits on a halt, which wakes the orchestrator
+    that started it; and with work in flight and nothing moving for `stall_minutes` (default 60)
+    the loop stops with a note. These are plain checks of files and the board, no model reads
+    anything, and the orchestrator gets one line. `relay.py stop` clears a halt that shouldn't restart.
+  - *Three-part versions.* Setup and `merge` read `a.b.c`; a patch sync merges as routine.
+    Projects still on 8.87 or earlier run the old reader once: their sync to 8.87.1 needs the
+    owner's go-ahead to merge, and their `setup check` won't flag it as available.
+
 - **Baton 8.87: clear stages, and plain talk with the owner (2026-12-15, contract 8.87).**
   MINOR. Nothing about how the work runs changes; this is about knowing where you are.
   - *Stages.* Work runs in three stages: think, plan, and build one spec. Each now says
