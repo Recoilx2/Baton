@@ -51,7 +51,7 @@ After the survey, send **one proposal**: a line per item with its reason, inferr
 3. **Roles:** orchestrator, implementer and reviewer, each with harness, model and effort, from the harnesses installed. Recommend a strong model for orchestrator and reviewer, and a capable coding model at high effort for the implementer. Put the reviewer on a different model from the implementer, a different family where available. `default` is fine where effort is unknown. One reviewer, `roles.reviewer`: a sub-agent on the orchestrator's harness, else one headless run there per review (`relay.py review`; needs a `harness_commands` entry and a passing reviewer smoke, step 6). Optional second reviewer, `roles.reviewer2` (same shape, another model family): a batch or ship PR then needs an approval from each (the second recorded with `review <pr> approved --second`); leave it unset unless the owner asks. Say which, and that roles, models and effort can change later in `docs/agents/project.json`.
 4. **CI:** recommend it if there is none (step 6).
 5. **Notifications:** recommend a command, so the owner hears when the orchestrator's session ends with work still going.
-6. **Extras:** Context7, DeepWiki or Playwright, for which roles? Recommend none.
+6. **Extras:** Context7 or DeepWiki, for which roles? Recommend none.
 7. **Other tools:** for an existing project (`setup_mode` existing), ask whether agents must run or test with any other tool, engine, testing setup or service, so setup adds it to the allowlist and verify command; none is a fine answer.
 
 ## 3. Install

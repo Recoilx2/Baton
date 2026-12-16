@@ -76,27 +76,6 @@ def survey_items(os_release_path: str = "/etc/os-release") -> list[tuple[str, st
                  "unset": "not set; works with lower limits; set it in your shell profile (never in the repo)"}[key]))
     out.append(("OK", "DeepWiki extra", "needs nothing"))
 
-    node, npx = which("node"), which("npx")
-    item(node and npx, "Playwright extra (node and npx)", f"{node}, {npx}",
-         "missing " + " and ".join(n for n, f in (("node", node), ("npx", npx)) if not f) + "; "
-         + hint("nodejs npm", brew="node"))
-    system = [b for b in ("chromium", "chromium-browser") if which(b)]
-    if musl:
-        if system:
-            out.append(("OK", "Playwright extra (browser)", f"musl: use the system {system[0]}: pass "
-                        f"--executable-path {which(system[0])} --headless --no-sandbox (--no-sandbox is needed as root; "
-                        "Playwright's own downloads are glibc builds; verified on Alpine with Chromium 156)"))
-        else:
-            out.append(("MISSING", "Playwright extra (browser)", "musl: Playwright's downloaded browsers are glibc "
-                        "builds and can't run; " + hint("chromium")))
-    else:
-        cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
-        roots = [Path(cache)] if cache else [home / ".cache/ms-playwright", home / "Library/Caches/ms-playwright"]
-        pw = next((str(r) for r in roots if r.is_dir() and any(r.glob("chromium*"))), None)
-        chrome = next((which(b) for b in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser") if which(b)), None)
-        found = pw or chrome
-        item(found, "Playwright extra (browser)", f"{found}", "no Playwright browser or system Chrome; install: "
-             "npx playwright install chromium")
     return out
 
 

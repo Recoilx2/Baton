@@ -54,7 +54,7 @@ in each sub-agent brief instead; leave `agent_file` unset in `project.json`. -->
 globally), one `- <Extra> [role, role]: <session-start line>` per extra and role set, written by
 `python3 tools/agents/setup extras enable <Extra>`. Read your role's lines at session start
 (bt-work Session start). The method never depends on an extra: with none enabled, nothing
-changes. Rule: Playwright is for exploring, tests are the proof. -->
+changes. -->
 
 ## Smoke test results
 
