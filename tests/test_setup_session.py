@@ -763,6 +763,16 @@ class SmokeExtras(SmokeBase):
         setup.check_extras(self.proj, rep)
         self.assertTrue(any("listed in project.md Extras" in m for l, m in rep.lines))
 
+    def test_reviewer2_gets_the_reviewers_extra_line_and_check_flags_a_role_left_out(self):
+        self.py("extras", "enable", "Playwright", "--roles", "implementer,reviewer,reviewer2")
+        md = (self.proj / "docs/agents/project.md").read_text()
+        self.assertIn("- Playwright [implementer, reviewer, reviewer2]:", md)
+        self.assertEqual(len(setup.extras_lines(self.proj, "reviewer2")), 1)
+        (self.proj / "docs/agents/project.md").write_text(md.replace("reviewer, reviewer2]", "reviewer]"))
+        rep = setup.Report()
+        setup.check_extras(self.proj, rep)
+        self.assertTrue(any(l == "WARN" and "enabled for reviewer2" in m for l, m in rep.lines), rep.lines)
+
     def test_context7_key_checked_by_name_never_by_value(self):
         self.set_config(extras={"Context7": ["orchestrator"]})
         rep = setup.Report()

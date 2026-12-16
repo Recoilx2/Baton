@@ -222,8 +222,9 @@ def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None, cl
     specs = [(i, spec_stage(ctx, i, issues, prs)) for i in issues if "spec" in label_names(i["labels"])]
     busy = any(s["stage"] in ("building", "ship", "ship-review", "cleanup", "ready") for _, s in specs)
     since = started_at(ctx.root, session_identity(ctx, "orchestrator"))
-    live = [i for i in [*issues, *closed] if "spec" in label_names(i["labels"]) and since
-            and any(c["createdAt"] >= since for c in keyword_comments(i["comments"], KW_SHIPPED))]
+    shipped = lambda i: max((c["createdAt"] for c in keyword_comments(i["comments"], KW_SHIPPED)), default="")
+    live = sorted((i for i in [*issues, *closed] if "spec" in label_names(i["labels"]) and since
+                   and shipped(i) >= since), key=shipped)          # live[-1]: the latest to ship
     for spec, s in specs:
         if s["stage"] == "batch" and s["job"]:
             if busy:

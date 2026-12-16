@@ -2,6 +2,18 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.87.3: four small fixes (2026-12-16, contract 8.87.3).**
+  PATCH.
+  - *reviewer2 gets the extras the first reviewer gets.* `setup extras enable Playwright --roles
+    implementer,reviewer,reviewer2` stored reviewer2 but left it out of the Extras section that
+    sessions read, so the second reviewer never got the line. It now does, and `setup check` warns
+    when a role chosen for an extra is missing from that section.
+  - *A bad `stall_minutes` can't break the loop.* An empty or non-number value now means the
+    default 60, and a negative one means off.
+  - *The stage-boundary message names the spec that shipped last,* not the highest-numbered one,
+    when two ship in one session.
+  - *`setup progress` reads all three parts of a version,* finishing the switch 8.87.1 started.
+
 - **Baton 8.87.2: setup no longer suggests Playwright (2026-12-16, contract 8.87.2).**
   PATCH. The owner's decision. Setup's extras question now offers Context7 or DeepWiki only,
   the machine survey no longer checks for node, npx or a browser for Playwright, and the

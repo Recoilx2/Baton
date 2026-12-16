@@ -812,7 +812,10 @@ def cmd_loop(ctx, a, factory) -> int:
     stop = []
     old = {s: signal.signal(s, lambda *_: stop.append(1)) for s in (signal.SIGINT, signal.SIGTERM)}
     last, moved, since = None, None, time.time()
-    stall = 60 * float(ctx.project.get("stall_minutes", 60))   # 0: never
+    try:
+        stall = 60 * max(0.0, float(ctx.project.get("stall_minutes", 60)))   # 0: never
+    except (TypeError, ValueError):
+        stall = 3600.0
     try:
         say(f"loop {sig} running (pid {os.getpid()}); it prints the job it stops on")
         while True:

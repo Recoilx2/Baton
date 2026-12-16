@@ -389,8 +389,11 @@ class NextWalksASpec(Planning):
         self.assertEqual(self.job(), "", "no batch starts while another spec builds")
         root = self.tmp / "workspace" / "demo"
         ticket.marker(root, "orchestrator").write_text(f"{self.g.now.timestamp():.3f}\n")   # this session began before the ship
-        for kw in ("Shipped", "Housekeeping", "Retro"):
-            self.cc("note", "1", "--keyword", kw, "--file", self.file(kw))
+        self.cc("new", "--title", "Earlier spec", "--file", self.file(SPEC))
+        early = str(max(self.g.items))                     # a higher number that shipped first in this session
+        for n in (early, "1"):
+            for kw in ("Shipped", "Housekeeping", "Retro"):
+                self.cc("note", n, "--keyword", kw, "--file", self.file(kw))
         job = self.job()
         self.assertTrue(job.startswith("End of a stage: spec #1 (Chapters from units) shipped in this session"), job)
         self.assertIn(f"Start the batch on spec #{two}", job)
