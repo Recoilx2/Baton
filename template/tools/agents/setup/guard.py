@@ -20,8 +20,12 @@ def ensure_hooks(root: Path, rep: Report, fix: bool):
     code, hooks_dir = run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks"], cwd=root)
     own = Path(hooks_dir) if code == 0 else None
     existing = [f for f in own.iterdir() if f.is_file() and f.suffix != ".sample"] if own and own.is_dir() else []
-    if path == HOOKS:
-        rep.ok(f"git hooks enabled (core.hooksPath={HOOKS})")
+    ours = bool(path) and Path(path).parts[-3:] == tuple(HOOKS.split("/"))   # Baton's folder, however it's written
+    if ours and path != HOOKS and fix:
+        run(["git", "config", "core.hooksPath", HOOKS], cwd=root)    # the relative form: each worktree runs its own copy
+        rep.fixed(f"git hooks path rewritten to {HOOKS}")
+    elif ours:
+        rep.ok(f"git hooks enabled (core.hooksPath={path})")
     elif path or existing:
         rep.warn(f"another hook manager owns git hooks ({path or hooks_dir}); call {HOOKS}/pre-push, "
                  "pre-commit and prepare-commit-msg from it")

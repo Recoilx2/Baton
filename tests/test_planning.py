@@ -550,8 +550,23 @@ class TwoHarnesses(Planning):
         state = root / ".git" / "baton" / "relay"
         state.mkdir(parents=True)
         (state / "implementer#1.state").write_text(json.dumps({"state": "halted", "result": "session ended without progress"}))
-        (state / "implementer#2.state").write_text(json.dumps({"state": "running"}))
-        self.assertEqual(session.halted_relays(SimpleNamespace(root=root)), [("implementer#1", "session ended without progress")])
+        (state / "implementer#2.state").write_text(json.dumps({"state": "running", "last": "session 3: exit 0, progress"}))
+        (state / "implementer#3.state").write_text(json.dumps({"state": "stopped"}))
+        (state / "orchestrator#loop.state").write_text(json.dumps({"state": "idle"}))
+        self.assertEqual(session.halted_relays(SimpleNamespace(root=root)),
+                         [("implementer#1", "session ended without progress"),
+                          ("implementer#2", "its process died (session 3: exit 0, progress)")], "no pid: not running")
+
+    def test_a_halt_is_named_even_while_its_ticket_is_claimed(self):
+        nj = sys.modules["ticketlib.nextjob"]
+        orig_next, orig_halted = nj.next_job, nj.halted_relays
+        nj.next_job = lambda ctx, role, *a, **k: "" if role == "implementer" else orig_next(ctx, role, *a, **k)
+        nj.halted_relays = lambda ctx: [("implementer#1", "its process died (no session finished)")]
+        try:
+            job = self.job()
+        finally:
+            nj.next_job, nj.halted_relays = orig_next, orig_halted
+        self.assertIn("implementer#1 halted: its process died", job, "no new implementer job: the halt still comes first")
 
 
 class OneHarness(Planning):

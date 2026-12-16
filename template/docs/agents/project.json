@@ -18,6 +18,7 @@
   "notify_command": "",
   "resume_command": "",
   "watch_stale_minutes": 30,
+  "stall_minutes": 60,
   "small_fixes_spec": null,
   "harness_commands": {},
   "roles": {},

@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import io
 import json
+from types import SimpleNamespace
 import os
 import re
 import signal
@@ -1574,7 +1575,7 @@ class RelayReview(RelayBase):
                                   "reviewer": {"harness": "Fake", "model": "m", "effort": "high", "model_args": ["-m", "one"]},
                                   "reviewer2": {"harness": "Fake", "model": "m2", "effort": "high", "model_args": ["-m", "two"]}})
         cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
-        cfg["harness_commands"]["Fake"] = [sys.executable, str(script), str(argv_file), "{model_args}", "{prompt}"]
+        cfg["harness_commands"]["Fake"] = [sys.executable, str(script), str(argv_file), "{role}", "{model_args}", "{prompt}"]
         (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
         self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: ok\n- Fake reviewer2 verified 2026-12-04: ok")
         self.plan()
@@ -1584,8 +1585,9 @@ class RelayReview(RelayBase):
                             runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
         self.assertEqual(rc, 0)
         got = json.loads(argv_file.read_text())
-        self.assertEqual(got[1:3], ["-m", "two"], "reviewer2's model, not the first reviewer's")
-        self.assertIn("approved --second --head", got[3])
+        self.assertEqual(got[1], "reviewer2", "its own agent file (OpenCode's --agent {role}), not the first reviewer's")
+        self.assertEqual(got[2:4], ["-m", "two"], "reviewer2's model, not the first reviewer's")
+        self.assertIn("approved --second --head", got[4])
         self.assertTrue((self.proj / ".work/relay/reviewer#2/001.log").exists(), "a second identity, so two approvals can differ")
 
     def test_the_orchestrators_own_harness_is_refused(self):
@@ -1734,6 +1736,31 @@ class RoutineLoop(RelayBase):
         self.assertEqual(rc, 0)
         self.assertNotIn("Nothing for the orchestrator", out)
         self.assertEqual(self.loop_notes(), [])
+
+    def halted_state(self, ident="implementer#1", **st):
+        d = relay.job.state_dir(self.proj, "relay", per_worktree=False)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{ident}.state").write_text(json.dumps(st or {"state": "halted", "result": "3 sessions in a row failed"}))
+
+    def test_a_halted_relay_stops_it_with_the_diagnosis_job_even_mid_ticket(self):
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "implementer": {"harness": "Fake"}})
+        self.plan()
+        self.claim_and_pr(2, handoff_now=False)
+        self.halted_state()
+        rc, out = self.loop("--limit", "5")
+        self.assertEqual(rc, relay.HALTED, out)
+        self.assertIn("Relay implementer#1 halted: 3 sessions in a row failed", out)
+        relay.main(["stop", "--as", "implementer#1"])
+        self.assertNotIn("implementer#1", [w for w, _ in ticket.halted_relays(SimpleNamespace(root=self.proj))], "stop clears it")
+
+    def test_nothing_moving_for_stall_minutes_stops_it_with_a_note(self):
+        self.write_project(stall_minutes=0.002)
+        self.plan()
+        self.claim_and_pr(2, handoff_now=False)
+        rc, out = self.loop("--limit", "5")
+        self.assertEqual(rc, relay.HALTED, out)
+        self.assertIn("Nothing has moved for", out)
+        self.assertEqual(len(self.loop_notes()), 1, "recorded where a retro reads it")
 
     def test_a_second_loop_is_refused(self):
         self.plan()

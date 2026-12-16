@@ -937,10 +937,10 @@ class SetupPRs(Sim):
         self.g.contract_versions["setup/sync-9.9"] = "9.7"
         with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
             self.cc("merge", str(pr))                            # backwards is never routine
-        self.g.contract_versions["setup/sync-9.9"] = "9.9"
-        self.cc("merge", str(pr))
+        self.g.contract_versions["setup/sync-9.9"] = "9.8.1"
+        self.cc("merge", str(pr))                                # a patch release is routine too
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
-        self.assertIn("MINOR contract sync 9.8 → 9.9", self.last_output)
+        self.assertIn("MINOR contract sync 9.8 → 9.8.1", self.last_output)
 
     def resume_sync(self, before: str, after: str, go_ahead=None):
         """A sync PR merged on GitHub; the bookkeeping stopped. Both branch tips now show the new version."""

@@ -356,7 +356,7 @@ MUTATIONS = [
     ("review launches a reviewer on the orchestrator's harness", R, '    if isinstance(orch, dict) and harness.lower() == str(orch.get("harness") or "").lower():', "    if False:"),
     ("review needs no reviewer smoke line", R, '    smoke_line_needed(ctx.root, harness, role)\n', ""),
     ("the implementer's relay accepts any role's smoke line", R, 'def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):', 'def smoke_line_needed(root: Path, harness: str, role: str = ""):'),
-    ("review runs as the implementer", R, 'str(prompt_file), margs, "reviewer")', 'str(prompt_file), margs, "implementer")'),
+    ("review runs as the implementer", R, 'str(prompt_file), margs, role)', 'str(prompt_file), margs, "implementer")'),
     ("a failing review run exits 0", R, "    return STOPPED if rc == 0 else HALTED\n\n\ndef relay_files", "    return STOPPED\n\n\ndef relay_files"),
 
     # Setup: the harness allowlist, permissions and smoke
@@ -463,6 +463,15 @@ MUTATIONS = [
     ("smoke never judges the plugin", S_SMOKE, '("ok" if fired else "fail"),', '("ok"),'),
     ("smoke trusts an old hook marker", S_SMOKE, "    if opencode:\n        marker.unlink(missing_ok=True)\n", "    if opencode:\n        pass\n"),
     ("smoke loses the Claude hook's marker", S_SMOKE, "        if had_marker and not fired:\n            marker.touch()\n", "        pass\n"),
+    ("reviewer2 launches as the first reviewer", "template/tools/agents/relay.py", 'str(prompt_file), margs, role)', 'str(prompt_file), margs, "reviewer")'),
+    ("extras writes the main checkout from a worktree", SETUP + "extras.py", "find_project_root(prefer_here=True)", "find_project_root()"),
+    ("Baton's hooks folder by full path is foreign", S_GUARD, '    elif ours:\n', '    elif False:\n'),
+    ("a halt waits behind a new implementer job", TL + "nextjob.py", "    halted = halted_relays(ctx)                  # first", "    halted = next_job(ctx, \"implementer\", relay=True) and halted_relays(ctx)  # first"),
+    ("a dead relay isn't a halt", TL + "session.py", '            elif st.get("state") in ("running", "idle"):', "            elif False:"),
+    ("the loop doesn't wake the orchestrator on a halt", R, "return HALTED if ticket.halted_relays(ctx) else STOPPED", "return STOPPED"),
+    ("the loop never notices a stall", R, "elif stall and time.time() - since >= stall:", "elif False:"),
+    ("stop leaves a halted relay named", R, 'f.update(state="stopped", result="cleared by stop")', "pass"),
+    ("a patch sync needs the owner", TL + "merge.py", r"(\d+(?:\.\d+)?)\s*$", r"(\d+)\s*$"),
 ]
 
 
