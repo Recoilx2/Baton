@@ -153,7 +153,10 @@ def pr_files(ctx, pr: dict) -> list[str]:
 
 def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
     """Owner-review files and whether the head is approved for them. Used by
-    merge and by `next`, so a PR the merge would refuse is never offered."""
+    merge and by `next`, so a PR the merge would refuse is never offered. Only a PR into main is gated: the owner
+    clears the rest at the start (the spec's `## Owner clearances`) or at the ship."""
+    if pr.get("baseRefName", ctx.main) != ctx.main:
+        return [], [], True
     matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
     if not (matched or manifests):
         return matched, manifests, True

@@ -18,8 +18,8 @@ everything else and tell them afterwards, never once per ticket: tell, don't ask
 **Talking to the owner.** Write for someone who knows the product and the specs but has
 never seen the code or the board: every word must mean something to them. Work runs in
 stages (think, plan, build one spec): open each with what it does, what it won't and what
-follows; close it with what's done and how to start the next, which you never start
-yourself. When it's done or only they can unblock it: what's done, what needs them
+follows; close it, and any stop, with `ticket.py card` exactly as printed; never start the
+next stage yourself. When it's done or only they can unblock it: what's done, what needs them
 (numbered, each with the exact action and a recommendation "yes" accepts), and what
 follows. Until then, stay silent. Questions go at the end of your last message, and asking
 ends your turn; repeat any still unanswered there in full. If they check in, answer, then

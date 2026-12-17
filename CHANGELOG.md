@@ -2,6 +2,34 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.89: the status card (2026-12-17, contract 8.89).**
+  MINOR. Released together with 8.88. The owner's request: every start and end should be as
+  plain as a program's, and they should never need to remember a skill name.
+  - *`ticket.py card`.* A few fixed lines worked out from the board: Done (specs shipped this
+    session, tickets landed), Left (each spec as "spec k of N" with where it is), Waiting on you
+    (numbered), Stopped (only when a relay has), and Next (the exact thing to do or type, such as
+    `/bt-resume` in a new session, carrying on here, or `/bt-think` when nothing is left).
+  - *Where it shows.* Every stage's end and every stop closes with the card exactly as printed
+    (AGENTS.md), and `/bt-status` now shows it. The agent's own explanation stays above it.
+
+- **Baton 8.88: the owner is asked at the start and the end, not the middle (2026-12-17, contract 8.88).**
+  MINOR.
+  - *No owner approvals mid-build.* A PR into a spec's integration branch no longer waits for the owner
+    when it touches owner-review files or dependency manifests: it merges after the reviewer's Approved.
+    PRs into main are gated as before.
+  - *Clearances at the start.* Before the owner says go, the spec lists what the build would need them
+    for (new dependencies, owner-review paths, money, one-way choices) in `## Owner clearances`, with
+    `Dependencies:` and `Paths:` lines naming what is cleared. Approving the spec covers them.
+  - *The ship lists the rest.* The ship question names the owner-review files and new dependencies the
+    spec did not clear, and the owner's go-ahead to ship covers them.
+  - *Owner-gated PRs get reviewed.* `next` skipped a PR that touched owner-review files, so it never got
+    its review (issue #21). It is now offered for review like any other.
+  - *Minor findings carried forward.* Minor-only findings never block an approval and never become a fix
+    ticket; they go to the final branch review (issue #23).
+  - *Survey after each ship.* The architecture survey is due once a spec has shipped, after the retro,
+    and names that spec (issue #25). `survey_every_merged_tickets` is opt-in, default 0.
+  - Declined: a fallback provider (issue #24).
+
 - **Baton 8.87.3: four small fixes (2026-12-16, contract 8.87.3).**
   PATCH.
   - *reviewer2 gets the extras the first reviewer gets.* `setup extras enable Playwright --roles

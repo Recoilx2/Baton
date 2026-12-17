@@ -252,6 +252,19 @@ class Sim(unittest.TestCase):
             self.oc("handoff", str(n), "--file", self.file(self.done(pr)))
         return pr
 
+    def gated_pr(self, files=("src/engine.py",)) -> int:
+        """A reviewer-approved setup PR into main that changes `files`: the owner gate applies to a PR into main."""
+        self.g.commit("setup/sync-9.9")
+        pr = self.g.open_pr("Sync Baton contract 9.9", "Syncs 9.8 to 9.9.\n\n— " + (ticket.identity_of(SIG_OC) or SIG_OC),
+                            "setup/sync-9.9", "main")
+        self.g.items[pr]["files"] = list(files)
+        self.receipt(self.g.heads["setup/sync-9.9"])
+        self.approve(pr)
+        return pr
+
+    def go(self, pr: int):
+        self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+
     def receipt(self, sha: str, exit: int = 0, dirty: bool = False,
                 last_line: str = "pytest -q: 41 passed"):
         """The verify receipt job.py would have left for a clean, passing run at sha."""
@@ -2275,9 +2288,10 @@ class Survey(Sim):
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=project)
         self.assertNotIn("survey", self.last_output.lower())
 
-    def test_survey_default_is_ten_and_zero_turns_it_off(self):
+    def test_survey_by_count_is_off_by_default(self):
         self.plan()
         self.land(2)
+        self.land(3)
         self.run_as(SIG_CC, "next", "--role", "orchestrator")
         self.assertNotIn("survey", self.last_output.lower())
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, survey_every_merged_tickets=1))
@@ -2837,16 +2851,13 @@ class RealRunFindings(Sim):
 
     def test_the_resume_path_keeps_the_owner_gate(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.approve(pr)
+        pr = self.gated_pr()
         self.half_land(pr)
         with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
-            self.cc("merge", str(pr))
+            self.go(pr)
         self.g.raw_comment(pr, "Approved")
-        self.cc("merge", str(pr))
-        self.assertEqual(self.status(2), ["landed-on-integration"])
+        self.go(pr)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_P1_a_pr_closed_without_merging_is_still_refused(self):
         self.plan()
@@ -3905,57 +3916,25 @@ class DecisionDoorsAndReports(Sim):
 
     def test_a_second_review_of_the_same_head_keeps_the_owners_approval(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.approve(pr)
+        pr = self.gated_pr()
         self.g.raw_comment(pr, "Approved")
         self.approve(pr)                                 # another review round on the same head
-        self.cc("merge", str(pr))
-        self.assertEqual(self.status(2), ["landed-on-integration"])
-
-    def test_the_owner_approves_a_batch_ticket_pr_that_gets_no_review(self):
-        self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        self.batch_start("2")
-        target = self.last_output.strip()
-        pr = self.claim_and_pr(2)                        # the done handoff names the head
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        with self.assertRaisesRegex(ticket.ContractError, "done handoff"):
-            self.oc("merge", str(pr), "--batch")
-        self.g.raw_comment(pr, "Approved")
-        self.g.commit(self.g.items[pr]["headRefName"])   # a push: no note names the new head
-        self.g.items[pr]["headRefOid"] = self.g.heads[self.g.items[pr]["headRefName"]]
-        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
-            self.oc("merge", str(pr), "--batch")
-
-    def test_an_owner_comment_after_the_batch_handoff_counts(self):
-        self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        self.batch_start("2")
-        pr = self.claim_and_pr(2, handoff_now=False)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.g.raw_comment(pr, "Approved")               # before the handoff names the head
-        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
-        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
-            self.oc("merge", str(pr), "--batch")
-        self.g.raw_comment(pr, "Approved")
-        self.oc("merge", str(pr), "--batch")
-        self.assertEqual(self.status(2), ["landed-on-integration"])
+        self.go(pr)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_an_owner_comment_before_any_note_names_the_head_does_not_count(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2, handoff_now=False)
+        self.g.commit("setup/sync-9.9")
+        pr = self.g.open_pr("Sync Baton contract 9.9", "Syncs 9.8 to 9.9.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC),
+                            "setup/sync-9.9", "main")
         self.g.items[pr]["files"] = ["src/engine.py"]
-        self.g.raw_comment(pr, "Approved")              # before the handoff or the review names this head
-        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.g.raw_comment(pr, "Approved")              # before the review names this head
         self.approve(pr)
         self.g.commit_time[self.head_of(pr)] = "2000-01-01T00:00:00Z"   # a committer can backdate this
         with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
-            self.cc("merge", str(pr))
-        self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after both notes
-        self.cc("merge", str(pr))
+            self.go(pr)
+        self.g.raw_comment(pr, "Approved")              # GitHub's clock puts this after the review
+        self.go(pr)
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_only_a_quoted_owner_line_or_an_approved_comment_approves_a_paid_run(self):
@@ -4002,38 +3981,19 @@ class DecisionDoorsAndReports(Sim):
 
     def test_owner_review_path_blocks_merge_then_owner_approves(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.approve(pr)
+        pr = self.gated_pr()
         with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(src/engine.py\\)"):
-            self.cc("merge", str(pr))
+            self.go(pr)
         self.assertEqual(self.g.items[pr]["state"], "OPEN")
         with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
-            self.cc("merge", str(pr))
+            self.go(pr)
         self.g.raw_comment(pr, "Approved: checked the engine change")   # a variant is not enough
         with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
-            self.cc("merge", str(pr))
+            self.go(pr)
         self.g.raw_comment(pr, "APPROVED.\n\nI checked the engine change myself.")
-        self.cc("merge", str(pr))
+        self.go(pr)
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assert_clean()
-
-    def test_owner_approval_via_review_owner_words(self):
-        self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.approve(pr)
-        with self.assertRaisesRegex(ticket.ContractError, "owner-review files"):
-            self.cc("merge", str(pr))
-        self.run_as(SIG_CC, "review", str(pr), "approved", "--head", self.head_of(pr),
-                    "--file", self.file("Ran it on my own inputs.\nRevert check: new tests red on the base source."),
-                    "--owner", "the owner said ship the engine change")
-        note = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]["body"]
-        self.assertIn('Owner: "the owner said ship the engine change"', note)
-        self.cc("merge", str(pr))
-        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_an_approval_needs_a_revert_check(self):
         # Pilots: a reviewer approved tests that passed without the fix, and a "reproduction" that mocked the fault.
@@ -4089,62 +4049,50 @@ class DecisionDoorsAndReports(Sim):
         pr = self.claim_and_pr(2)
         self.g.items[pr]["files"] = ["src/engine.py"]
         self.approve(pr)
-        decision = self.file_decision("two-way")
-        job = self.next_for(SIG_CC, "orchestrator")
-        self.assertIn(f"Decide #{decision}", job)
-        self.assertNotIn(f"Merge PR #{pr}", job)
+        self.assertIn(f"Merge PR #{pr}", self.next_for(SIG_CC, "orchestrator"))   # not gated: it is into the spec's branch
+
+    def test_a_pr_that_touches_owner_review_files_is_offered_for_review(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["files"] = ["src/engine.py"]
+        self.assertIn(f"Review PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
 
     def test_a_gated_pr_is_listed_as_waiting_on_the_owner(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.approve(pr)
+        pr = self.gated_pr()
         err = StringIO()
         with redirect_stderr(err):
-            self.cc("next", "--role", "orchestrator")
-        self.assertIn(f"PR #{pr}", err.getvalue())
+            self.cc("report")
+        self.assertIn(f"PR #{pr}", self.last_output)
 
     def test_owner_gate_refusal_says_only_the_owner_posts_the_comment(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["src/engine.py"]
-        self.approve(pr)
+        pr = self.gated_pr()
         with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub") as cm:
-            self.cc("merge", str(pr))
+            self.go(pr)
         msg = str(cm.exception)
         self.assertIn("a comment `Approved` on the PR page", msg)
         self.assertIn("as the orchestrator", msg)
         self.assertNotIn("unsigned comment starting", msg)
 
-    def test_owner_review_path_applies_in_a_batch(self):
+    def test_owner_review_path_does_not_gate_a_batch_pr(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         self.plan()
         self.batch_start("2")
-        target = self.last_output.strip()
         pr = self.claim_and_pr(2)
-        self.g.items[pr]["baseRefName"] = target
         self.g.items[pr]["files"] = ["src/engine.py"]
-        with self.assertRaisesRegex(ticket.ContractError, "ask the owner to approve it on GitHub"):
-            self.oc("merge", str(pr), "--batch")
-        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+        self.oc("merge", str(pr), "--batch")
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_manifest_pr_needs_dependencies_and_owner_approval(self):
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.items[pr]["files"] = ["web/package.json"]
-        self.approve(pr)
-        with self.assertRaisesRegex(ticket.ContractError, "PR body doesn't match the contract"):
-            self.cc("merge", str(pr))
-        self.assertIn("## Dependencies", self.last_output)
-        body = self.g.items[pr]["body"] + "\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n"
+        pr = self.gated_pr(["web/package.json"])
+        body = self.g.items[pr]["body"].replace("\n\n— ", "\n\n## Dependencies\n- widget — https://registry.npmjs.org/widget\n\n— ")
         self.g.items[pr]["body"] = body
-        self.assertEqual(ticket.lint_pr(body, files=["web/package.json"]), [])
         with self.assertRaisesRegex(ticket.ContractError, "owner-review files \\(web/package.json\\)"):
-            self.cc("merge", str(pr))
+            self.go(pr)
         self.g.raw_comment(pr, "Approved.\n\nWidget exists and is maintained.")
-        self.cc("merge", str(pr))
+        self.go(pr)
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assert_clean()
 

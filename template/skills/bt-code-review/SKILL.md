@@ -10,7 +10,7 @@ Review the diff between `HEAD` and a fixed point in four separate sections, so o
 
 ## Severity and citing
 
-**Critical**: broken functionality, a missing requirement, a security hole, data loss. **Important**: wrong edge-case behaviour, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern. **Minor**: naming, style, small leftovers. Not everything is Critical.
+**Critical**: broken functionality, a missing requirement, a security hole, data loss. **Important**: wrong edge-case behaviour, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern. **Minor**: naming, style, small leftovers. Not everything is Critical. Minor findings never block an approval and never become a fix ticket: a fix ticket is for a Critical or Important finding.
 
 A finding counts only if it cites a rule (file and rule), a spec line, or a reproduced failure (the exact command and its output). Smells are advisory.
 

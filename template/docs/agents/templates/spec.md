@@ -26,6 +26,9 @@ Blocked by: none or #<n>, #<n>
 ## Testing Decisions
 <!-- The agreed seams: where behaviour is tested. Prefer existing seams and the highest one; fewer is better, one is ideal. Say what makes a good test (external behaviour, not internals), which modules are tested, prior art, and the verify command: the one command that proves the work (a new project names the one it will use). -->
 
+## Owner clearances
+<!-- What the build needs the owner for, each with its recommendation and their answer. Two machine-read lines: `Dependencies: <cleared names>` and `Paths: <cleared owner-review paths>`; `none` if nothing. What isn't cleared here reaches the owner at the ship. -->
+
 ## Children
 <!-- Write exactly: Pending to-tickets. GitHub's sub-issue list then holds the children; nobody edits this section later. -->
 

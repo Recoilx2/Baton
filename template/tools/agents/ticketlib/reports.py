@@ -18,7 +18,7 @@ from .model import (
 )
 from .approval import owner_gate
 from .claims import batch_active, cmd_release
-from .nextjob import comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered, wait_message
+from .nextjob import card, comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered, wait_message
 from .session import fresh_session_offer, loop_does, running_loop, session_identity, session_start, stamp_session
 
 
@@ -129,6 +129,12 @@ def cmd_next(ctx, a):
         nap(ctx.root, a.role, max(1.0, a.every))
         if a.role != "owner":
             stamp_session(ctx.root, session_identity(ctx, a.role))
+
+
+def cmd_card(ctx, a):
+    """Print the status card (see nextjob.card). Read-only."""
+    print(card(ctx))
+    return 0
 
 
 def cmd_status(ctx, a):

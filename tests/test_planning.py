@@ -392,13 +392,20 @@ class NextWalksASpec(Planning):
         self.cc("new", "--title", "Earlier spec", "--file", self.file(SPEC))
         early = str(max(self.g.items))                     # a higher number that shipped first in this session
         for n in (early, "1"):
-            for kw in ("Shipped", "Housekeeping", "Retro"):
+            for kw in ("Shipped", "Housekeeping", "Retro", "Survey"):
                 self.cc("note", n, "--keyword", kw, "--file", self.file(kw))
         job = self.job()
         self.assertTrue(job.startswith("End of a stage: spec #1 (Chapters from units) shipped in this session"), job)
         self.assertIn(f"Start the batch on spec #{two}", job)
+        self.cc("card")
+        self.assertEqual(self.last_output.splitlines(), [
+            "Done: spec 1 of 3 (Earlier spec) shipped; spec 2 of 3 (Chapters from units) shipped.",
+            "Left: spec 3 of 3 (Second spec, not started).", "Waiting on you: nothing.",
+            "Next: carry on here with spec 3 of 3 (Second spec), or start a new session and type `/bt-resume`."])
         ticket.marker(root, "orchestrator").write_text(f"{self.g.now.timestamp() + 60:.3f}\n")   # a new session
         self.assertTrue(self.job().startswith(f"Start the batch on spec #{two}"))
+        self.cc("card")
+        self.assertIn("Next: start a new session and type `/bt-resume`; it builds spec 1 of 1 (Second spec).", self.last_output)
 
     def test_a_ticket_filed_after_the_verdict_sends_the_breakdown_back_to_review(self):
         self.spec()
@@ -434,6 +441,45 @@ class NextWalksASpec(Planning):
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
         self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("survey: none"))
+        self.assertEqual(self.job(), "")
+
+    def test_the_card_names_what_waits_on_the_owner_and_says_bt_think_when_nothing_is_left(self):
+        self.cc("card")
+        self.assertIn("Left: nothing.", self.last_output)
+        self.assertIn("Next: type `/bt-think` for new work.", self.last_output)
+        self.spec()
+        self.housekeep()
+        self.cc("card")
+        self.assertIn("Waiting on you: 1. spec #1 Chapters from units (approval).", self.last_output)
+        self.assertIn("Next: answer what waits on you", self.last_output)
+
+    def test_the_ship_question_lists_what_the_spec_did_not_clear(self):
+        self.project = dict(NOTIFY, owner_review_paths=["src/**"])
+        self.landed_spec()
+        deps = "\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n- gadget \u2014 https://registry.npmjs.org/gadget\n"
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC) + deps, SPEC_BRANCH, "main")
+        self.g.items[ship]["files"] = ["src/engine.py", "web/package.json"]
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        _, err = self.err_of()
+        self.assertIn("owner-review files src/engine.py", err)
+        self.assertIn("new dependencies widget, gadget", err)
+        self.g.items[1]["body"] += "\n## Owner clearances\nDependencies: widget\nPaths: src/**\n"
+        self.g.raw_comment(1, "Note\n\nunrelated activity")     # the copy re-reads the spec
+        _, err = self.err_of()
+        self.assertNotIn("owner-review files", err)
+        self.assertIn("new dependencies gadget,", err)
+        self.assertNotIn("widget", err)
+
+    def test_a_shipped_spec_makes_the_survey_due_and_names_it(self):
+        self.landed_spec()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
+        self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
+        self.assertTrue(self.job().startswith("Retro due"), "the retro comes first")
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.assertIn("survey due: spec #1 (Chapters from units) shipped", self.job())
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("survey: none"))
         self.assertEqual(self.job(), "")
 
     def test_a_stuck_breakdown_waits_on_the_owner_with_no_job(self):

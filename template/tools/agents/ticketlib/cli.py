@@ -30,7 +30,7 @@ from .tickets import (
     cmd_block, cmd_check, cmd_labels, cmd_lint, cmd_lint_event, cmd_new, cmd_note, cmd_quick,
     cmd_sync, cmd_worktree,
 )
-from .reports import cmd_inflight, cmd_next, cmd_report, cmd_stale, cmd_status
+from .reports import cmd_card, cmd_inflight, cmd_next, cmd_report, cmd_stale, cmd_status
 from .audit import cmd_audit
 from .housekeep import cmd_housekeep
 from .planning import cmd_approve_spec, cmd_breakdown
@@ -166,6 +166,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--note"); s.set_defaults(fn=cmd_batch)
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("card", help="the status card: done, left, waiting on the owner, next step; read-only")
+    s.set_defaults(fn=cmd_card)
 
     s = sub.add_parser("report", help="print the factual part of a report from GitHub")
     s.add_argument("--spec", type=int, help="limit to one spec's tickets and PRs")

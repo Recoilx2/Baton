@@ -14,7 +14,7 @@ from .model import (
     lint_ticket, live_claims, parent_of, parse_signature, role_of, status_of, strip_comments,
     ticket_type,
 )
-from .approval import owner_gate, valid_approval, wants_second
+from .approval import valid_approval, wants_second
 from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
 from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, two_harness
@@ -171,14 +171,6 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             continue                                    # main waits for "ship it"; batch/* is the implementer's
         if not (is_aggregate(p["headRefName"]) or ready_for_review(p)):
             continue
-        try:
-            _, _, approved = owner_gate(ctx, p)
-        except ContractError:                       # an unreadable gate is not a merge job
-            approved = False
-        if not approved:
-            if info is not None:
-                info["owner"] = sorted(set(info["owner"] + [numbered(p, "PR ")]))
-            continue                                 # only the owner can approve it; do the next job
         second = wants_second(ctx, p)
         if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n], second):
             if red := red_checks(ctx, p["number"]):         # merge would refuse it: don't offer it again and again
@@ -540,7 +532,8 @@ def idle_note(info: dict, last_wait: str = "") -> str:
     ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
                    f'it does and how it was proved. Ship it?" Before the question, say how they can try it themselves: what to '
                    f'run or open, in plain words (the project records no run command). Merge with `job.py merge {s["pr"]} --owner-go-ahead '
-                   f'"<their words>"` once they say yes.' for s in info.get("ship", []))
+                   f'"<their words>"` once they say yes.' + (f" Say that this ship also brings {'; '.join(s['uncleared'])}, which the spec's "
+                   f"Owner clearances did not cover; their go-ahead covers them." if s.get("uncleared") else "") for s in info.get("ship", []))
     due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
            if info.get("unreported") else "")
     red = (f" CI is red on approved {listed(info['red'])}: `gh run view <run> --log-failed` says why. If the code broke it, fix "
@@ -562,26 +555,33 @@ def idle_note(info: dict, last_wait: str = "") -> str:
 
 
 def survey_due(ctx) -> str | None:
-    """Architecture survey due once survey_every_merged_tickets ticket PRs (not
-    spec/batch merges) have merged since the last signed Survey note. 0 turns it off."""
-    every = int(ctx.project.get("survey_every_merged_tickets", 10))
+    """Architecture survey due once a spec has shipped (a Shipped note) after the last signed Survey note; it names
+    that spec. `survey_every_merged_tickets` above 0 also triggers it after that many merged ticket PRs."""
+    every = int(ctx.project.get("survey_every_merged_tickets", 0))
+    # The note can be on any spec, not just one a merged PR happens to name.
+    rows = ctx.mirror_or_gh(lambda m: m.issues("all", label="spec", limit=100),
+                            ["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
+                             "--json", "number,title,comments"])
+    notes = [c for row in rows for c in keyword_comments(row.get("comments"), KW_SURVEY, by=ctx.orch)]
+    last = max((c["createdAt"] for c in notes), default="")
+    how = ("post its `Survey` note (`ticket.py note <spec> --keyword Survey --file <report>`) to reset it.")
+    ships = sorted((c["createdAt"], row) for row in rows for c in keyword_comments(row.get("comments"), KW_SHIPPED)
+                   if c["createdAt"] > last)
+    if ships:
+        row = ships[-1][1]
+        return (f"Architecture survey due: spec #{row['number']} ({row.get('title', '')}) shipped since the last Survey note. "
+                f"Propose it to the owner: bt-improve-codebase-architecture on the areas that spec changed, delivered as a report, "
+                f"not an interruption; {how}")
     if every < 1:
         return None
     prs = ctx.mirror_or_gh(lambda m: m.prs("merged", limit=300),
                            ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
                             "number,body,headRefName,mergedAt"])
-    # The note can be on any spec, not just one a merged PR happens to name.
-    rows = ctx.mirror_or_gh(lambda m: m.issues("all", label="spec", limit=100),
-                            ["gh", "issue", "list", "--label", "spec", "--state", "all", "--limit", "100",
-                             "--json", "number,comments"])
-    notes = [c for row in rows for c in keyword_comments(row.get("comments"), KW_SURVEY, by=ctx.orch)]
-    last = max((c["createdAt"] for c in notes), default="")
     merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
     if len(merged) >= every:
         return (f"Architecture survey due: {len(merged)} ticket PRs merged since the last Survey note "
                 f"(every {every}). Propose it to the owner: bt-improve-codebase-architecture "
-                f"on the areas the last specs touched, delivered as a report, not an interruption; post its `Survey` note "
-                f"(`ticket.py note <spec> --keyword Survey --file <report>`) to reset the count.")
+                f"on the areas the last specs touched, delivered as a report, not an interruption; {how}")
     return None
 
 
@@ -598,3 +598,57 @@ def latest_update(ctx):
         print(f"note: tracker probe failed ({e}); checking in full", file=sys.stderr)
         ctx.refresh_tracker()              # a failed probe must never reuse an old snapshot
         return None
+
+
+STAGE_WORDS = {"approval": "waits on your approval", "breakdown": "being planned", "review": "being planned",
+               "revise": "being planned", "stuck": "stuck on its breakdown", "batch": "not started", "building": "being built",
+               "ship": "in final review", "ship-review": "in final review", "cleanup": "in final review", "ready": "ready to ship"}
+
+
+def card(ctx) -> str:
+    """The status card: the same lines at every stage's end, at any stop and for `/bt-status`, worked out from the
+    board so the counts and the next step are exact. Done, Left, Waiting on you, Stopped (only when a relay has), Next."""
+    issues, _ = load_issues(ctx)
+    prs = load_prs(ctx)
+    since = started_at(ctx.root, session_identity(ctx, "orchestrator"))
+    when = lambda i: max((c["createdAt"] for c in keyword_comments(i["comments"], KW_SHIPPED)), default="")
+    shipped = sorted((i for i in issues + agent_closed_specs(ctx) if "spec" in label_names(i["labels"]) and since
+                      and when(i) >= since), key=when)
+    left = [(i, s) for i in issues if "spec" in label_names(i["labels"])
+            for s in [spec_stage(ctx, i, issues, prs)] if s["stage"] in STAGE_WORDS]
+    total = len(shipped) + len(left)
+    pos = {i["number"]: k for k, (i, _) in enumerate(left, len(shipped) + 1)}
+
+    def spec(i, words=""):
+        return f"spec {pos.get(i['number'], '?')} of {total} ({short_title(i)}{', ' + words if words else ''})"
+
+    done = [f"spec {k} of {total} ({short_title(i)}) shipped" for k, i in enumerate(shipped, 1)]
+    for i, s in left:
+        kids = [c for c in issues if parent_of(c.get("body") or "") == i["number"]]
+        landed = [c for c in kids if "landed-on-integration" in label_names(c["labels"])]
+        if s["stage"] == "building" and kids:
+            done.append(f"{len(landed)} of {len(kids)} tickets of {spec(i)} landed")
+    owner = sorted(set(classify_flight(ctx, issues, prs)[1] + [s["owner"] for _, s in left if s["owner"]]))
+    halted = halted_relays(ctx)
+    busy = [i for i, s in left if s["stage"] in ("building", "ship", "ship-review", "cleanup")]
+    planning = [i for i, s in left if s["stage"] in ("breakdown", "review", "revise")]
+    resumed = resumed_at(ctx.root)
+    if owner:
+        nxt = "answer what waits on you, above; the work carries on once you do."
+    elif halted:
+        nxt = "nothing for you: the orchestrator is finding out why it stopped."
+    elif not left:
+        nxt = "type `/bt-think` for new work."
+    elif busy or planning:
+        nxt = "nothing for you: the work carries on and stops when it needs you."
+    elif shipped:
+        nxt = f"carry on here with {spec(left[0][0])}, or start a new session and type `/bt-resume`."
+    elif resumed and since and resumed >= since:
+        nxt = f"nothing for you: this session builds {spec(left[0][0])} now."
+    else:
+        nxt = f"start a new session and type `/bt-resume`; it builds {spec(left[0][0])}."
+    lines = [f"Done: {'; '.join(done) or 'nothing yet in this session'}.",
+             f"Left: {'; '.join(spec(i, STAGE_WORDS[s['stage']]) for i, s in left) or 'nothing'}.",
+             f"Waiting on you: {'; '.join(f'{k}. {o}' for k, o in enumerate(owner, 1)) or 'nothing'}."]
+    lines += [f"Stopped: relay {who} halted: {why}." for who, why in halted]
+    return "\n".join(lines + [f"Next: {nxt}"])

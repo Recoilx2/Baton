@@ -9,9 +9,9 @@ import re
 from .model import (
     ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
     active_batch, blocked_by_line, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
-    status_of, strip_comments, ticket_type, touch_clashes,
+    parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
 )
-from .approval import valid_approval, wants_second
+from .approval import pr_files, valid_approval, wants_second
 from .claims import batch_frontier
 
 BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
@@ -208,6 +208,23 @@ def ship_pr_of(ctx, spec: dict, prs: list[dict]) -> dict | None:
     return None
 
 
+def uncleared(ctx, spec: dict, ship: dict) -> list[str]:
+    """What the ship PR changes that the spec's `## Owner clearances` (`Dependencies:` and `Paths:` lines) did not
+    clear: owner-review files, and dependencies named in the PR's `## Dependencies`. The owner meets these at the ship."""
+    given = parse_body(spec.get("body") or "")["sections"].get("owner clearances", "")
+    cleared = {}
+    for k, v in re.findall(r"^\s*(Dependencies|Paths):(.*)$", given, re.M | re.I):
+        cleared.setdefault(k.lower(), []).extend(x.strip("`").lower() for x in re.split(r"[,\s]+", v) if x)
+    matched, _ = review_file_groups(ctx, pr_files(ctx, ship))
+    files = [f for f in matched if not any(path_matches(f, g) for g in cleared.get("paths", []))]
+    deps = []
+    for line in parse_body(ship.get("body") or "")["sections"].get("dependencies", "").splitlines():
+        name = (line.strip().lstrip("-*").split() or [""])[0].strip("`").lower()
+        if name and name not in cleared.get("dependencies", []):
+            deps.append(name)
+    return [f"{what} {', '.join(names)}" for what, names in (("owner-review files", files), ("new dependencies", deps)) if names]
+
+
 def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
     """Where an open spec is: {stage, job, owner, ship}. `job` is what the orchestrator does now (None when it
     waits on someone else); `owner` is a short label when only the owner can move it."""
@@ -270,7 +287,7 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
                 f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "
                 f"`ticket.py note {n} --keyword Cleanup --file <the tickets filed, or 'none found'>`; merge refuses without it."}
     return {**done, "stage": "ready", "owner": f"spec #{n} {title[:60]} (ship PR #{ship['number']})",
-            "ship": {"spec": n, "pr": ship["number"], "title": title}}
+            "ship": {"spec": n, "pr": ship["number"], "title": title, "uncleared": uncleared(ctx, spec, ship)}}
 
 
 def source_pr(ticket: dict, prs: list[dict]) -> int | None:
