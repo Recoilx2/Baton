@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 
 from .model import (
-    ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED, SETUP_PREFIX, active_batch, closing_refs,
-    is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, strip_comments,
+    DEPENDENCY_MANIFESTS, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED, SETUP_PREFIX, active_batch, closing_refs,
+    is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, path_matches, strip_comments,
 )
 from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval, wants_second
 from .github import report
@@ -94,11 +94,17 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         if before != after:
             raise ContractError(f"After merging '{base}', PR #{n}'s own change is no longer the approved diff "
                                 f"(patch-id {before} → {after}); it needs a new review")
+        install = (ctx.project.get("install_command") or "").strip()
+        deps = [f for f in r.run(["git", "-C", str(wt), "diff", "--name-only", r.run(["git", "rev-parse", "HEAD"]).strip(), new]).split()
+                if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
         try:
+            if install and deps:     # the scratch tree has no packages of its own
+                r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {install}"])
             r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])
         except ContractError as e:
-            raise ContractError(f"Verify fails on '{head}' with '{base}' merged in; not merged: "
-                                f"{str(e)[-500:]}\n{verify_hint()}")
+            more = "; set install_command in project.json so the scratch tree gets the PR's dependencies" if deps and not install else ""
+            raise ContractError(f"Verify failed in a scratch worktree of '{head}' with '{base}' merged in; not merged: "
+                                f"{str(e)[-500:]}{more}\n{verify_hint()}")
         r.run(["git", "-C", str(wt), "push", "origin", f"HEAD:refs/heads/{head}"], write=True)
         write_receipt(ctx.root, {"sha": new, "command": verify, "exit": 0, "dirty": False,
                                  "finished": dt.datetime.now(dt.timezone.utc).isoformat(),

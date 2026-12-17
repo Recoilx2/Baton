@@ -15,7 +15,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
-ROLE_NAMES = ("orchestrator", "implementer", "reviewer", "reviewer2")   # the roles in project.json's role table (reviewer2 optional)
+REVIEWER_ROLES = ("reviewer", "reviewer2")
+ROLE_NAMES = ("orchestrator", "implementer", *REVIEWER_ROLES)   # the roles in project.json's role table (reviewer2 optional)
 
 
 def common_dir(root: Path) -> Path:
@@ -79,6 +80,40 @@ def build_command(template, prompt: str, prompt_file: str = "", model_args: list
         else:
             argv.append(w.replace("{prompt_file}", prompt_file).replace("{role}", role).replace("{prompt}", prompt))
     return argv
+
+
+def model_args_of(role: dict) -> list[str]:
+    """A role's model_args as argv words: the old string form is shell-split."""
+    raw = (role or {}).get("model_args") or []
+    return shlex.split(raw) if isinstance(raw, str) else list(raw)
+
+
+def command_template(project: dict, harness: str, model_args: list[str] | None = None) -> list[str]:
+    """The harness_commands entry for `harness` as words; ValueError says what is wrong with it."""
+    cmds = project.get("harness_commands") or {}
+    key = harness if harness in cmds else next((k for k in cmds if k.lower() == harness.lower()), None)
+    if not key or not cmds[key]:
+        raise ValueError(f"project.json harness_commands has no command for '{harness}'")
+    try:
+        words = command_words(cmds[key])
+    except ValueError as e:
+        raise ValueError(f"harness_commands['{key}'] {e}")
+    if model_args and not any(w == "{model_args}" for w in words):
+        raise ValueError(f"harness_commands['{key}'] needs a whole {{model_args}} word: "
+                         "roles.implementer.model_args is set")
+    return words
+
+
+def role_command(project: dict, role_name: str, prompt: str, prompt_file: str = "", model_args: list[str] | None = None,
+                 harness: str = "", template=None) -> list[str]:
+    """The one way a role is launched: its harness's command (or `template`), its model_args (or `model_args`,
+    e.g. a hard ticket's) and its name filled in. `harness` stands in when the role table names none."""
+    role = (project.get("roles") or {}).get(role_name)
+    role = role if isinstance(role, dict) else {}
+    if model_args is None:
+        model_args = model_args_of(role)
+    words = template if template is not None else command_template(project, harness or role.get("harness", ""), model_args)
+    return build_command(words, prompt, prompt_file, model_args, role_name)
 
 
 def section_body(text: str, heading: str) -> str:

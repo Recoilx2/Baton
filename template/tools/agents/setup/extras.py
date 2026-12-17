@@ -107,7 +107,7 @@ def write_context7_opencode(root: Path) -> list[str]:
 
 
 def cmd_extras(a) -> int:
-    root = find_project_root(prefer_here=True)
+    root = find_project_root()
     pj = root / "docs/agents/project.json"
     cfg = json.loads(pj.read_text())
     chosen = dict(cfg.get("extras") or {})

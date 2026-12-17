@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .base import worktree_folder
+from .base import main_checkout, worktree_folder
 from .report import Report
 
 IGNORED_DIRS = {".work": "Agent scratch (baton)",
@@ -65,6 +65,8 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True, created: dict | No
     elif fix:
         (work / "tmp").mkdir(parents=True, exist_ok=True)
         rep.fixed(".work/ created")
+    elif root != main_checkout(root):
+        rep.ok(".work/ is made in a linked worktree when it is first used")
     else:
         rep.fail(".work/ missing")
     for d, why in IGNORED_DIRS.items():

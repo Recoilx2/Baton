@@ -297,6 +297,8 @@ class FakeGitHubRunner(ticket.Runner):
                 return "".join(f"{sha}\trefs/heads/{b}\n" for b, s in g.branches.items() for sha in list(s)[:1])
             if args[1] == "log":
                 return ""
+            if args[1:] == ["rev-parse", "HEAD"]:
+                return "maincommit\n"
             if args[1:] == ["rev-parse", "--show-toplevel"]:
                 return "/nonexistent/demo\n"             # `tidy` asks which checkout it runs in
             if args[1:3] == ["rev-parse", "--verify"]:

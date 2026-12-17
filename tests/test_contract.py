@@ -1784,7 +1784,7 @@ class BaseMergeWithRealGit(unittest.TestCase):
     def test_failing_verify_is_refused_and_nothing_pushed(self):
         self.base_moves("b.txt", "b\n", "bb\n")
         head = self.remote_head()
-        with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
+        with self.assertRaisesRegex(ticket.ContractError, "Verify failed in a scratch worktree"):
             self.merge(verify="false")
         self.assertEqual(self.remote_head(), head)
 

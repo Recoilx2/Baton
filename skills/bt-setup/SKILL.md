@@ -124,7 +124,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
   `{prompt}` and `{model_args}` as separate words (and `{role}` for OpenCode's `--agent {role}`) and a narrow allowlist.
 - `docs/agents/project.md`: one Harness locations line per harness (rules,
   hooks, logs, guard on PATH, signature), and one `Model proof` line per role
-  quoting the evidence. Add the verify command, `notify_command` (empty
+  quoting the evidence. Add the verify command, `install_command` (the project's dependency install, empty if none), `notify_command` (empty
   means none) and fact 11 as `resume_command` to `project.json`.
 
 ## 6. Smoke-test, then finish the install

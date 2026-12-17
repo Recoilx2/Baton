@@ -412,7 +412,7 @@ class RelayLoop(RelayBase):
             self.assertEqual(self.relay()[0], 2)
             self.assertIn("placeholder", self.relay_err)
             with self.assertRaises(ValueError):
-                relay.build_command(cmd, "do it")
+                relay.role_command({"harness_commands": {"X": cmd}}, "implementer", "do it", harness="X")
 
     def test_a_session_past_its_limit_is_killed_logged_and_counted_failed(self):
         self.plan()
@@ -605,7 +605,8 @@ class RelayLoop(RelayBase):
     def test_the_relay_and_setup_share_one_extras_parser_and_one_command_rule(self):
         src = (TPL / "tools/agents/relay.py").read_text()
         self.assertIn("extras_lines(files.root", src)
-        self.assertIn("build_command(", src)
+        self.assertIn("role_command(", src)
+        self.assertNotIn("build_command", src, "one way to launch a role: harness.role_command")
         self.assertNotIn("def parse_extras", src)
         self.assertNotIn('"{prompt}" in', src, "the placeholder rule lives in harness.py")
 

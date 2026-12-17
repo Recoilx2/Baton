@@ -356,7 +356,7 @@ MUTATIONS = [
     ("review launches a reviewer on the orchestrator's harness", R, '    if isinstance(orch, dict) and harness.lower() == str(orch.get("harness") or "").lower():', "    if False:"),
     ("review needs no reviewer smoke line", R, '    smoke_line_needed(ctx.root, harness, role)\n', ""),
     ("the implementer's relay accepts any role's smoke line", R, 'def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):', 'def smoke_line_needed(root: Path, harness: str, role: str = ""):'),
-    ("review runs as the implementer", R, 'str(prompt_file), margs, role)', 'str(prompt_file), margs, "implementer")'),
+    ("review runs as the implementer", R, 'launch(ctx, role, prompt_file.read_text()', 'launch(ctx, "implementer", prompt_file.read_text()'),
     ("a failing review run exits 0", R, "    return STOPPED if rc == 0 else HALTED\n\n\ndef relay_files", "    return STOPPED\n\n\ndef relay_files"),
 
     # Setup: the harness allowlist, permissions and smoke
@@ -463,8 +463,7 @@ MUTATIONS = [
     ("smoke never judges the plugin", S_SMOKE, '("ok" if fired else "fail"),', '("ok"),'),
     ("smoke trusts an old hook marker", S_SMOKE, "    if opencode:\n        marker.unlink(missing_ok=True)\n", "    if opencode:\n        pass\n"),
     ("smoke loses the Claude hook's marker", S_SMOKE, "        if had_marker and not fired:\n            marker.touch()\n", "        pass\n"),
-    ("reviewer2 launches as the first reviewer", "template/tools/agents/relay.py", 'str(prompt_file), margs, role)', 'str(prompt_file), margs, "reviewer")'),
-    ("extras writes the main checkout from a worktree", SETUP + "extras.py", "find_project_root(prefer_here=True)", "find_project_root()"),
+    ("reviewer2 launches as the first reviewer", R, 'launch(ctx, role, prompt_file.read_text()', 'launch(ctx, "reviewer", prompt_file.read_text()'),
     ("Baton's hooks folder by full path is foreign", S_GUARD, '    elif ours:\n', '    elif False:\n'),
     ("a halt waits behind a new implementer job", TL + "nextjob.py", "    halted = halted_relays(ctx)                  # first", "    halted = next_job(ctx, \"implementer\", relay=True) and halted_relays(ctx)  # first"),
     ("a dead relay isn't a halt", TL + "session.py", '            elif st.get("state") in ("running", "idle"):', "            elif False:"),
@@ -489,6 +488,11 @@ MUTATIONS = [
     ("the survey ignores a shipped spec", TL + "nextjob.py", "    if ships:\n        row", "    if False:\n        row"),
     ("the survey count is on by default", TL + "nextjob.py",
      'project.get("survey_every_merged_tickets", 0)', 'project.get("survey_every_merged_tickets", 1)'),
+    ("a role is launched under the wrong name", HR, "return build_command(words, prompt, prompt_file, model_args, role_name)", 'return build_command(words, prompt, prompt_file, model_args, "implementer")'),
+    ("smoke builds its own role name", S_SMOKE, 'role_command(cfg, role_name or "implementer",', 'role_command(cfg, "implementer",'),
+    ("find the project ignores the worktree you are in", SETUP + "base.py", "    if (Path(top) / MANIFEST).exists():", "    if False:"),
+    ("the base merge installs without a dependency change", TL + "merge.py", "            if install and deps:", "            if install:"),
+    ("the base merge never installs", TL + "merge.py", "            if install and deps:", "            if False:"),
 ]
 
 

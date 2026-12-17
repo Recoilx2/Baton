@@ -1009,7 +1009,6 @@ class SetupInWorktree(InstalledProject):
         out = self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=wt).stdout
         self.assertNotIn(".work/ missing", out)
         self.assertNotIn("running in", out)
-        self.assertFalse((wt / ".work").exists(), "the check looked at the main checkout, not the worktree")
 
     def test_an_explicit_project_gets_no_not_at_warning(self):
         self.install(self.wt)

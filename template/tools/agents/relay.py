@@ -52,7 +52,6 @@ import io
 import json
 import os
 import re
-import shlex
 
 import shutil
 import signal
@@ -63,7 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
-from harness import build_command, command_words, extras_lines, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
+from harness import REVIEWER_ROLES, extras_lines, model_args_of, role_command, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
 import ticket   # noqa: E402
 from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
 
@@ -196,12 +195,6 @@ def harness_of(ctx) -> str:
     return role_config(ctx).get("harness", "")
 
 
-def model_args_of(role: dict) -> list[str]:
-    """A role's model_args as argv words: the old string form is shell-split."""
-    raw = (role or {}).get("model_args") or []
-    return shlex.split(raw) if isinstance(raw, str) else list(raw)
-
-
 def hard_config(role: dict) -> dict:
     """The optional stronger role for a ticket that has climbed the ladder."""
     hard = (role or {}).get("hard") or {}
@@ -251,19 +244,12 @@ def child_env(root: Path, sig: str, base: dict | None = None, harness: str | Non
     return env
 
 
-def command_template(ctx, harness: str, model_args: list[str] | None = None) -> list[str]:
-    cmds = ctx.project.get("harness_commands") or {}
-    key = harness if harness in cmds else next((k for k in cmds if k.lower() == harness.lower()), None)
-    if not key or not cmds[key]:
-        raise Refused(f"project.json harness_commands has no command for '{harness}'")
+def launch(ctx, role_name: str, prompt: str = "", prompt_file: str = "", model_args=None, harness: str = "") -> list[str]:
+    """harness.role_command, with its complaints as Refused."""
     try:
-        words = command_words(cmds[key])
+        return role_command(ctx.project, role_name, prompt, prompt_file, model_args, harness)
     except ValueError as e:
-        raise Refused(f"harness_commands['{key}'] {e}")
-    if model_args and not any(w == "{model_args}" for w in words):
-        raise Refused(f"harness_commands['{key}'] needs a whole {{model_args}} word: "
-                      "roles.implementer.model_args is set")
-    return words
+        raise Refused(str(e))
 
 
 def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):
@@ -473,8 +459,7 @@ class Relay:
                     f"effort {hard.get('effort', '?')}")
             else:
                 model_args = model_args_of(self.role)
-            argv = build_command(command_template(ctx, self.role.get("harness", ""), model_args),
-                                               prompt_file.read_text(), str(prompt_file), model_args)
+            argv = launch(ctx, "implementer", prompt_file.read_text(), str(prompt_file), model_args, self.role.get("harness", ""))
             files.update(state="running", job=job.clip(job_text, 80), seq=seq, started=time.time(), log=files.rel(log))
             say(f"session {seq}: {job.clip(job_text, 100)}")
             sessions += 1
@@ -524,7 +509,7 @@ def preflight(ctx, sig: str | None, harness: str | None = None) -> tuple[str, Fi
     harness = (harness or "").strip() or harness_of(ctx)
     if not harness:
         raise Refused(NO_HARNESS)
-    argv = command_template(ctx, harness, model_args_of(role) or model_args_of(hard_config(role)))
+    argv = launch(ctx, "implementer", model_args=model_args_of(role) or model_args_of(hard_config(role)), harness=harness)
     smoke_line_needed(ctx.root, harness)
     path = child_env(ctx.root, sig)["PATH"]
     if not shutil.which(argv[0], path=path):
@@ -622,11 +607,10 @@ def cmd_review(ctx, a) -> int:
     brief = pr_brief(ctx, a.pr, sig, role == "reviewer2") if a.pr else Path(a.brief)
     if not brief.is_file():
         raise Refused(f"no brief file at {a.brief}")
-    margs = model_args_of(rev)
-    template = command_template(ctx, harness, margs)
+    argv = launch(ctx, role)
     smoke_line_needed(ctx.root, harness, role)
-    if not shutil.which(template[0], path=child_env(ctx.root, sig)["PATH"]):
-        raise Refused(f"'{template[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
+    if not shutil.which(argv[0], path=child_env(ctx.root, sig)["PATH"]):
+        raise Refused(f"'{argv[0]}' (the {harness} command) isn't on PATH; fix harness_commands or install it")
     files = Files(ctx.root, ticket.identity_of(sig))
     if files.holder():
         raise Refused(f"{files.ident} is already running (pid {files.holder()}); wait for it, or review as another identity (reviewer#2)")
@@ -638,7 +622,7 @@ def cmd_review(ctx, a) -> int:
                                "skill. Record your verdict yourself: `ticket.py review <pr> start`, then `approved" + (" --second" if role == "reviewer2" else "") + " --head <sha> --file <findings>` "
                                "or `changes --file <findings>`; change no files except your findings file. " + SHELL_RULE + "\n\n"
                                + brief.read_text())
-        argv = build_command(template, prompt_file.read_text(), str(prompt_file), margs, role)
+        argv = launch(ctx, role, prompt_file.read_text(), str(prompt_file))
         rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
         rc = rl.run_child(argv, log, harness)
     finally:
@@ -883,7 +867,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--brief", help="file holding the review brief (the diff file, ticket or spec, base ref, findings path)")
     g.add_argument("--pr", type=int, help="write the brief for this PR under .work/reviews/<n>/ and review it")
-    s.add_argument("--role", choices=("reviewer", "reviewer2"), default="reviewer", help="whose harness and model run it (reviewer2 records --second); default reviewer")
+    s.add_argument("--role", choices=REVIEWER_ROLES, default="reviewer", help="whose harness and model run it (reviewer2 records --second); default reviewer")
     s.add_argument("--limit", default="1h", help="safety timeout for the run (90s, 30m, 8h); default 1h")
     s = sub.add_parser("loop", help="the orchestrator's routine steps, until one needs judgement")
     s.add_argument("--as", dest="sig", help=f"identity (default {LOOP_ID})")
