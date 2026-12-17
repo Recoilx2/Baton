@@ -475,6 +475,8 @@ MUTATIONS = [
     ("check passes a role the Extras section leaves out", SETUP + "extras.py", 'rep.warn(f"extra {name} is enabled for', 'rep.ok(f"extra {name} is enabled for'),
     ("a bad stall_minutes breaks the loop", R, "    except (TypeError, ValueError):\n        stall = 3600.0", "    except ZeroDivisionError:\n        stall = 3600.0"),
     ("the stage boundary names an older ship", TL + "nextjob.py", "key=shipped)", "key=lambda i: 0)"),
+    ("the card hides what waits on the owner", TL + "nextjob.py", "    if owner:\n        nxt = ", "    if False:\n        nxt = "),
+    ("the card forgets a ship is a stage boundary", TL + "nextjob.py", "    elif shipped:\n        nxt = ", "    elif False:\n        nxt = "),
     ("a patch sync needs the owner", TL + "merge.py", r"(\d+(?:\.\d+)?)\s*$", r"(\d+)\s*$"),
     ("a non-main PR is owner-gated", TL + "approval.py",
      '    if pr.get("baseRefName", ctx.main) != ctx.main:\n        return [], [], True\n', ""),

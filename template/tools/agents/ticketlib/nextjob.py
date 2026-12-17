@@ -598,3 +598,57 @@ def latest_update(ctx):
         print(f"note: tracker probe failed ({e}); checking in full", file=sys.stderr)
         ctx.refresh_tracker()              # a failed probe must never reuse an old snapshot
         return None
+
+
+STAGE_WORDS = {"approval": "waits on your approval", "breakdown": "being planned", "review": "being planned",
+               "revise": "being planned", "stuck": "stuck on its breakdown", "batch": "not started", "building": "being built",
+               "ship": "in final review", "ship-review": "in final review", "cleanup": "in final review", "ready": "ready to ship"}
+
+
+def card(ctx) -> str:
+    """The status card: the same lines at every stage's end, at any stop and for `/bt-status`, worked out from the
+    board so the counts and the next step are exact. Done, Left, Waiting on you, Stopped (only when a relay has), Next."""
+    issues, _ = load_issues(ctx)
+    prs = load_prs(ctx)
+    since = started_at(ctx.root, session_identity(ctx, "orchestrator"))
+    when = lambda i: max((c["createdAt"] for c in keyword_comments(i["comments"], KW_SHIPPED)), default="")
+    shipped = sorted((i for i in issues + agent_closed_specs(ctx) if "spec" in label_names(i["labels"]) and since
+                      and when(i) >= since), key=when)
+    left = [(i, s) for i in issues if "spec" in label_names(i["labels"])
+            for s in [spec_stage(ctx, i, issues, prs)] if s["stage"] in STAGE_WORDS]
+    total = len(shipped) + len(left)
+    pos = {i["number"]: k for k, (i, _) in enumerate(left, len(shipped) + 1)}
+
+    def spec(i, words=""):
+        return f"spec {pos.get(i['number'], '?')} of {total} ({short_title(i)}{', ' + words if words else ''})"
+
+    done = [f"spec {k} of {total} ({short_title(i)}) shipped" for k, i in enumerate(shipped, 1)]
+    for i, s in left:
+        kids = [c for c in issues if parent_of(c.get("body") or "") == i["number"]]
+        landed = [c for c in kids if "landed-on-integration" in label_names(c["labels"])]
+        if s["stage"] == "building" and kids:
+            done.append(f"{len(landed)} of {len(kids)} tickets of {spec(i)} landed")
+    owner = sorted(set(classify_flight(ctx, issues, prs)[1] + [s["owner"] for _, s in left if s["owner"]]))
+    halted = halted_relays(ctx)
+    busy = [i for i, s in left if s["stage"] in ("building", "ship", "ship-review", "cleanup")]
+    planning = [i for i, s in left if s["stage"] in ("breakdown", "review", "revise")]
+    resumed = resumed_at(ctx.root)
+    if owner:
+        nxt = "answer what waits on you, above; the work carries on once you do."
+    elif halted:
+        nxt = "nothing for you: the orchestrator is finding out why it stopped."
+    elif not left:
+        nxt = "type `/bt-think` for new work."
+    elif busy or planning:
+        nxt = "nothing for you: the work carries on and stops when it needs you."
+    elif shipped:
+        nxt = f"carry on here with {spec(left[0][0])}, or start a new session and type `/bt-resume`."
+    elif resumed and since and resumed >= since:
+        nxt = f"nothing for you: this session builds {spec(left[0][0])} now."
+    else:
+        nxt = f"start a new session and type `/bt-resume`; it builds {spec(left[0][0])}."
+    lines = [f"Done: {'; '.join(done) or 'nothing yet in this session'}.",
+             f"Left: {'; '.join(spec(i, STAGE_WORDS[s['stage']]) for i, s in left) or 'nothing'}.",
+             f"Waiting on you: {'; '.join(f'{k}. {o}' for k, o in enumerate(owner, 1)) or 'nothing'}."]
+    lines += [f"Stopped: relay {who} halted: {why}." for who, why in halted]
+    return "\n".join(lines + [f"Next: {nxt}"])

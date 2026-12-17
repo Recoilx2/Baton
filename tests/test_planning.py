@@ -397,8 +397,15 @@ class NextWalksASpec(Planning):
         job = self.job()
         self.assertTrue(job.startswith("End of a stage: spec #1 (Chapters from units) shipped in this session"), job)
         self.assertIn(f"Start the batch on spec #{two}", job)
+        self.cc("card")
+        self.assertEqual(self.last_output.splitlines(), [
+            "Done: spec 1 of 3 (Earlier spec) shipped; spec 2 of 3 (Chapters from units) shipped.",
+            "Left: spec 3 of 3 (Second spec, not started).", "Waiting on you: nothing.",
+            "Next: carry on here with spec 3 of 3 (Second spec), or start a new session and type `/bt-resume`."])
         ticket.marker(root, "orchestrator").write_text(f"{self.g.now.timestamp() + 60:.3f}\n")   # a new session
         self.assertTrue(self.job().startswith(f"Start the batch on spec #{two}"))
+        self.cc("card")
+        self.assertIn("Next: start a new session and type `/bt-resume`; it builds spec 1 of 1 (Second spec).", self.last_output)
 
     def test_a_ticket_filed_after_the_verdict_sends_the_breakdown_back_to_review(self):
         self.spec()
@@ -436,6 +443,16 @@ class NextWalksASpec(Planning):
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
         self.cc("note", "1", "--keyword", "Survey", "--file", self.file("survey: none"))
         self.assertEqual(self.job(), "")
+
+    def test_the_card_names_what_waits_on_the_owner_and_says_bt_think_when_nothing_is_left(self):
+        self.cc("card")
+        self.assertIn("Left: nothing.", self.last_output)
+        self.assertIn("Next: type `/bt-think` for new work.", self.last_output)
+        self.spec()
+        self.housekeep()
+        self.cc("card")
+        self.assertIn("Waiting on you: 1. spec #1 Chapters from units (approval).", self.last_output)
+        self.assertIn("Next: answer what waits on you", self.last_output)
 
     def test_the_ship_question_lists_what_the_spec_did_not_clear(self):
         self.project = dict(NOTIFY, owner_review_paths=["src/**"])
