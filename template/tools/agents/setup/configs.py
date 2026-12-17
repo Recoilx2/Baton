@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from harness import harness_commands, roles_config
+from harness import REVIEWER_ROLES, harness_commands, roles_config
 from .base import worktree_folder
 from .report import Report
 
@@ -164,7 +164,7 @@ def opencode_sub_agents(root: Path) -> bool:
     """Do sub-agents run on OpenCode: the orchestrator is on it, and so is the implementer or a reviewer?"""
     norm = lambda r: str(r.get("harness") or "").lower().replace(" ", "") if isinstance(r, dict) else ""
     roles = roles_config(root)
-    return norm(roles.get("orchestrator")) == "opencode" and "opencode" in {norm(roles.get(r)) for r in ("implementer", "reviewer", "reviewer2")}
+    return norm(roles.get("orchestrator")) == "opencode" and "opencode" in {norm(roles.get(r)) for r in ("implementer", *REVIEWER_ROLES)}
 
 
 def check_opencode_permissions(root: Path, rep: Report):

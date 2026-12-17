@@ -1069,7 +1069,7 @@ class AuditFindingsFixed(Sim):
         self.g.commit(SPEC_BRANCH)
         self.g.verify_fails = True
         old = self.g.heads[self.branch_of(2)]
-        with self.assertRaisesRegex(ticket.ContractError, "Verify fails"):
+        with self.assertRaisesRegex(ticket.ContractError, "Verify failed in a scratch worktree"):
             self.cc("merge", str(pr))
         self.assertEqual(self.g.heads[self.branch_of(2)], old)
         self.g.verify_fails = False

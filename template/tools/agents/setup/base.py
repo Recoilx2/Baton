@@ -113,19 +113,16 @@ def read_origin(root: Path) -> tuple[str, str] | str:
     return next((n for n in ("main", "master") if n in names), names[0] if names else "main"), "existing"
 
 
-def find_project_root(project: str | None = None, prefer_here: bool = False) -> Path:
-    """--project's folder; else the main checkout, unless only the cwd's worktree is installed (or prefer_here and it is)."""
+def find_project_root(project: str | None = None) -> Path:
+    """--project's folder; else the worktree you're in when it is installed, else the main checkout."""
     if project:
         return project_top(Path(project))
-    here = Path.cwd().resolve()
-    code, common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here)
+    code, top = run(["git", "rev-parse", "--show-toplevel"])
     if code != 0:
         sys.exit("Not inside a git repo")
-    main_top = Path(common).resolve().parent
-    code, top = run(["git", "rev-parse", "--show-toplevel"], cwd=here)
-    if code == 0 and (prefer_here or not (main_top / MANIFEST).exists()) and (Path(top) / MANIFEST).exists():
+    if (Path(top) / MANIFEST).exists():
         return Path(top).resolve()
-    return main_top
+    return main_checkout(Path(top))
 
 
 PROGRESS_FROM = (7, 7)   # a project set up under an older contract counts as finished: its setup had no later steps to check

@@ -2,6 +2,22 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.90: one place for each rule, the worktree you're in, and end-to-end tests (2026-12-17, contract 8.90).**
+  MINOR. The recent bugs came in families: copies of one rule drifting apart, code assuming the main
+  checkout is the project, and no test walking a real path from start to finish.
+  - How a role is launched is now one function (`harness.role_command`): the relay's implementer
+    sessions, `relay.py review` and `setup smoke` all build their command through it, so a smoke test
+    proves the argv the relay really uses. Role names come from one list.
+  - "Find the project" picks the worktree you're in when it is installed, else the main checkout, as
+    the help always said. The one-off patches in `setup extras` are gone. `setup check` run in a linked
+    worktree no longer fails on a missing `.work/`, which is made there when first used.
+  - New `install_command` in `project.json` (default empty, off): `ticket.py merge` runs it in its scratch
+    worktree before `verify_command` when the PR changes a dependency file, so a PR that adds a package
+    no longer fails verify on the main checkout's old `node_modules` (issue #28). The refusal now says
+    verify failed in a scratch worktree with the base merged in.
+  - `tests/test_end_to_end.py`: real git, only GitHub faked, for a second-reviewer review, setup run from a
+    linked worktree, and a package-adding merge.
+
 - **Baton 8.89.1: the owner's words from chat approve owner-review changes (2026-12-17, contract 8.89.1).**
   PATCH. A PR into main that changes owner-review files (the project's settings, dependency
   manifests, paths the owner listed) waits for the owner's approval. The built-in way to give it

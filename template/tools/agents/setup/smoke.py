@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from harness import build_command, chosen_extras, harness_commands, roles_config, smoke_lines
+from harness import chosen_extras, harness_commands, model_args_of, role_command, roles_config, smoke_lines
 from .base import common_dir, find_project_root
 from .configs import mcp_servers_in
 from .extras import EXTRAS, REMOVED_EXTRAS, removed_extra_note
@@ -143,9 +143,6 @@ def cmd_smoke(a) -> int:
         role = roles_config(root).get(role_name)
         if not isinstance(role, dict):
             sys.exit(f"roles.{role_name} isn't set in docs/agents/project.json; set it in the setup session")
-    model_args = role.get("model_args") or []
-    if isinstance(model_args, str):
-        model_args = shlex.split(model_args)
     workdir = root / ".work" / "smoke" / re.sub(r"\W+", "-", harness.lower())
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
@@ -158,7 +155,7 @@ def cmd_smoke(a) -> int:
     pfile = workdir / "prompt.md"
     pfile.write_text(prompt + "\n")
     try:
-        argv = build_command(template, prompt, str(pfile), model_args, role_name or "implementer")
+        argv = role_command(cfg, role_name or "implementer", prompt, str(pfile), model_args_of(role), harness, template)   # no --role: no model_args
     except ValueError as e:
         sys.exit(f"harness_commands[{harness!r}] {e}")
     env = dict(os.environ, AGENT_SIGNATURE=sig, BATON_SMOKE_MARK=str(workdir / "ticket.marker"), PWD=str(root),
