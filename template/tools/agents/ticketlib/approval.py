@@ -134,7 +134,7 @@ def owner_approval(pr: dict, handoffs: list[dict] | None = None, issues: list[di
                 or (changes and changes[-1]["createdAt"] > c["createdAt"]):
             continue
         return c
-    note = valid_approval(pr, author_may_approve=False, issues=issues)
+    note = valid_approval(pr, author_may_approve=True, issues=issues)   # the orchestrator passing on the owner's words, even on its own PR
     if not note or role_of(parse_signature(note["body"])) != "orchestrator":
         return None
     return note if re.search(r"^Owner:\s*\S", note["body"], re.M | re.I) else None

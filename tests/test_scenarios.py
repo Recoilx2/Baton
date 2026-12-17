@@ -4066,6 +4066,15 @@ class DecisionDoorsAndReports(Sim):
             self.cc("report")
         self.assertIn(f"PR #{pr}", self.last_output)
 
+    def test_the_owners_words_recorded_by_the_orchestrator_approve_its_own_pr(self):
+        self.project = dict(PROJECT, owner_review_paths=["src/**"])
+        pr = self.gated_pr()
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace(ticket.identity_of(SIG_OC) or SIG_OC, ticket.identity_of(SIG_CC) or SIG_CC)
+        head = self.head_of(pr)
+        self.cc("review", str(pr), "approved", "--head", head, "--owner", "ship it", "--file", self.file("The owner approved in chat."))
+        self.go(pr)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
     def test_owner_gate_refusal_says_only_the_owner_posts_the_comment(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
         pr = self.gated_pr()

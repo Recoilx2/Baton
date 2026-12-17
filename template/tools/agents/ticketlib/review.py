@@ -105,11 +105,11 @@ def cmd_review(ctx, a):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
         body = read_file(a.file)
-        if not any(re.match(r"\W*Revert check:\s*\S", plain_line(l), re.I) for l in body.splitlines()):
+        if not owner and not any(re.match(r"\W*Revert check:\s*\S", plain_line(l), re.I) for l in body.splitlines()):   # the owner's words aren't test evidence
             raise ContractError("The approval evidence needs a `Revert check:` line (bt-code-review, Proof): the "
                                 "new or changed tests run against the base's source files and fail, with the command "
                                 "and result; or `Revert check: n/a (<why: no tests, docs only>)`")
-        if any(revert_check_proved_nothing(line) for line in body.splitlines()):
+        if not owner and any(revert_check_proved_nothing(line) for line in body.splitlines()):
             raise ContractError("The `Revert check:` line says the check didn't prove the tests: FAILED, still green, or "
                                 "verify failing on the head or unable to run. Fix that (the tests must fail with the change reverted) "
                                 "and run `ticket.py revert-check` again before approving")
