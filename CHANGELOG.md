@@ -2,6 +2,15 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.89.1: the owner's words from chat approve owner-review changes (2026-12-17, contract 8.89.1).**
+  PATCH. A PR into main that changes owner-review files (the project's settings, dependency
+  manifests, paths the owner listed) waits for the owner's approval. The built-in way to give it
+  from chat, `ticket.py review <pr> approved --owner '<their words>'` recorded by the orchestrator,
+  never worked on a PR the orchestrator opened (every setup PR, and ship PRs before 8.88): `merge`
+  took it for the orchestrator approving its own work, and recording it demanded a `Revert check:`
+  line, which is a reviewer's test evidence. Both are fixed, so only a comment posted on GitHub
+  is no longer the sole way. The owner's words are still required.
+
 - **Baton 8.89: the status card (2026-12-17, contract 8.89).**
   MINOR. Released together with 8.88. The owner's request: every start and end should be as
   plain as a program's, and they should never need to remember a skill name.
