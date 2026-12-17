@@ -158,8 +158,8 @@ MUTATIONS = [
      "        if not valid_approval(pr, author_may_approve=author_may, issues=issues, second=second):",
      "        if not done and not valid_approval(pr, author_may_approve=author_may, issues=issues, second=second):"),
     ("the resume path skips the owner gate", TL + "merge.py",
-     "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved:",
-     "    matched, manifests, approved = owner_gate(ctx, pr)\n    if not approved and not done:"),
+     "    if not approved and not (a.owner_go_ahead and head.startswith(\"spec/\")):",
+     "    if not approved and not done and not (a.owner_go_ahead and head.startswith(\"spec/\")):"),
     ("the resume path skips the receipt", TL + "merge.py",
      "        if not passing_receipt(ctx.root, pr[\"headRefOid\"]):\n            raise ContractError(f\"PR #{a.number} was merged",
      "        if False:\n            raise ContractError(f\"PR #{a.number} was merged"),
@@ -476,6 +476,15 @@ MUTATIONS = [
     ("a bad stall_minutes breaks the loop", R, "    except (TypeError, ValueError):\n        stall = 3600.0", "    except ZeroDivisionError:\n        stall = 3600.0"),
     ("the stage boundary names an older ship", TL + "nextjob.py", "key=shipped)", "key=lambda i: 0)"),
     ("a patch sync needs the owner", TL + "merge.py", r"(\d+(?:\.\d+)?)\s*$", r"(\d+)\s*$"),
+    ("a non-main PR is owner-gated", TL + "approval.py",
+     '    if pr.get("baseRefName", ctx.main) != ctx.main:\n        return [], [], True\n', ""),
+    ("the ship lists no uncleared dependency", TL + "planning.py",
+     'name not in cleared.get("dependencies", [])', "False"),
+    ("the ship ignores the cleared paths", TL + "planning.py",
+     'not any(path_matches(f, g) for g in cleared.get("paths", []))', "True"),
+    ("the survey ignores a shipped spec", TL + "nextjob.py", "    if ships:\n        row", "    if False:\n        row"),
+    ("the survey count is on by default", TL + "nextjob.py",
+     'project.get("survey_every_merged_tickets", 0)', 'project.get("survey_every_merged_tickets", 1)'),
 ]
 
 

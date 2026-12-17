@@ -392,7 +392,7 @@ class NextWalksASpec(Planning):
         self.cc("new", "--title", "Earlier spec", "--file", self.file(SPEC))
         early = str(max(self.g.items))                     # a higher number that shipped first in this session
         for n in (early, "1"):
-            for kw in ("Shipped", "Housekeeping", "Retro"):
+            for kw in ("Shipped", "Housekeeping", "Retro", "Survey"):
                 self.cc("note", n, "--keyword", kw, "--file", self.file(kw))
         job = self.job()
         self.assertTrue(job.startswith("End of a stage: spec #1 (Chapters from units) shipped in this session"), job)
@@ -434,6 +434,35 @@ class NextWalksASpec(Planning):
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
         self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("survey: none"))
+        self.assertEqual(self.job(), "")
+
+    def test_the_ship_question_lists_what_the_spec_did_not_clear(self):
+        self.project = dict(NOTIFY, owner_review_paths=["src/**"])
+        self.landed_spec()
+        deps = "\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n- gadget \u2014 https://registry.npmjs.org/gadget\n"
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC) + deps, SPEC_BRANCH, "main")
+        self.g.items[ship]["files"] = ["src/engine.py", "web/package.json"]
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        _, err = self.err_of()
+        self.assertIn("owner-review files src/engine.py", err)
+        self.assertIn("new dependencies widget, gadget", err)
+        self.g.items[1]["body"] += "\n## Owner clearances\nDependencies: widget\nPaths: src/**\n"
+        self.g.raw_comment(1, "Note\n\nunrelated activity")     # the copy re-reads the spec
+        _, err = self.err_of()
+        self.assertNotIn("owner-review files", err)
+        self.assertIn("new dependencies gadget,", err)
+        self.assertNotIn("widget", err)
+
+    def test_a_shipped_spec_makes_the_survey_due_and_names_it(self):
+        self.landed_spec()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
+        self.cc("note", "1", "--keyword", "Housekeeping", "--file", self.file("done"))
+        self.assertTrue(self.job().startswith("Retro due"), "the retro comes first")
+        self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
+        self.assertIn("survey due: spec #1 (Chapters from units) shipped", self.job())
+        self.cc("note", "1", "--keyword", "Survey", "--file", self.file("survey: none"))
         self.assertEqual(self.job(), "")
 
     def test_a_stuck_breakdown_waits_on_the_owner_with_no_job(self):

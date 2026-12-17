@@ -1561,6 +1561,10 @@ class DocLint(unittest.TestCase):
                         self.assertIn(flag, set(subs[cmd]._option_string_actions) | self.GLOBAL_FLAGS, f"ticket.py {cmd} has no {flag}")
         self.assertTrue(named, "the docs name ticket.py commands")
 
+    def test_minor_findings_never_make_a_fix_ticket(self):
+        self.assertIn("never become a fix ticket", (SKILLS / "bt-code-review/SKILL.md").read_text())
+        self.assertIn("Minor-only findings never get one", (SKILLS / "bt-work/SKILL.md").read_text())
+
     def test_word_budgets(self):
         self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 370, "AGENTS.md")
         for p in sorted(SKILLS.glob("*/SKILL.md")):

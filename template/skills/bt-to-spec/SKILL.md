@@ -14,4 +14,4 @@ Take the current conversation and your understanding of the codebase and produce
 
 3. Write the spec on `docs/agents/templates/spec.md`, keeping its header lines and sections and following its comments. File it: `python3 tools/agents/ticket.py new --title … --file <spec file>`. If `tools/agents/ticket.py` doesn't exist, do the equivalent with local files under `.scratch/<feature>/` and plain git.
 
-4. Ask the owner to approve the spec; their yes is the go-ahead for the breakdown and the whole batch. Record it with their words: `python3 tools/agents/ticket.py approve-spec <n> --owner "<their words>"`.
+4. Before asking, list what the build would otherwise need the owner for: new dependencies (name and registry URL), owner-review paths (`owner_review_paths`), anything that spends money, one-way choices, each with your recommendation. Record their answers in the spec's `## Owner clearances`, with `Dependencies:` and `Paths:` lines naming what is cleared. Ask the owner to approve the spec; their yes is the go-ahead for the breakdown and the whole batch. Record it with their words: `python3 tools/agents/ticket.py approve-spec <n> --owner "<their words>"`.

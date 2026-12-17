@@ -286,7 +286,7 @@ def cmd_merge(ctx, a):
     # The resume path (MERGED) gets every gate that doesn't need an open PR: a PR merged raw
     # on GitHub must not become Landed/Completed without the approval, owner gate and receipt.
     matched, manifests, approved = owner_gate(ctx, pr)
-    if not approved:
+    if not approved and not (a.owner_go_ahead and head.startswith("spec/")):     # the ship's go-ahead covers what the spec didn't clear
         raise ContractError(owner_gate_refusal(a.number, matched, manifests))
     if a.batch:
         if not base.startswith("batch/"):
