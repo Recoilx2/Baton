@@ -492,6 +492,7 @@ MUTATIONS = [
     ("smoke builds its own role name", S_SMOKE, 'role_command(cfg, role_name or "implementer",', 'role_command(cfg, "implementer",'),
     ("find the project ignores the worktree you are in", SETUP + "base.py", "    if (Path(top) / MANIFEST).exists():", "    if False:"),
     ("the base merge installs without a dependency change", TL + "merge.py", "            if install and deps:", "            if install:"),
+    ("a smoke with no role borrows the implementer's model args", S_SMOKE, "model_args_of(role), harness, template)", "None, harness, template)"),
     ("the base merge never installs", TL + "merge.py", "            if install and deps:", "            if False:"),
 ]
 

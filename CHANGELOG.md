@@ -9,7 +9,8 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     sessions, `relay.py review` and `setup smoke` all build their command through it, so a smoke test
     proves the argv the relay really uses. Role names come from one list.
   - "Find the project" picks the worktree you're in when it is installed, else the main checkout, as
-    the help always said. The one-off patches in `setup extras` are gone.
+    the help always said. The one-off patches in `setup extras` are gone. `setup check` run in a linked
+    worktree no longer fails on a missing `.work/`, which is made there when first used.
   - New `install_command` in `project.json` (default empty, off): `ticket.py merge` runs it in its scratch
     worktree before `verify_command` when the PR changes a dependency file, so a PR that adds a package
     no longer fails verify on the main checkout's old `node_modules` (issue #28). The refusal now says

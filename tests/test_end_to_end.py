@@ -40,6 +40,16 @@ class SecondReviewerLaunch(SmokeBase):
         self.assertEqual(relay_argv[:4], ["--agent", "reviewer2", "-m", "two"])
         self.assertEqual(smoke_argv[:4], relay_argv[:4], "the prompts differ; the role and model words are the same")
 
+    def test_a_smoke_with_no_role_borrows_no_model_args(self):
+        script, argv_file = self.tmp / "argv_harness.py", self.tmp / "argv.json"
+        script.write_text(ARGV_SCRIPT)
+        self.set_config(harness_commands={"Fake": [sys.executable, str(script), str(argv_file), "--agent", "{role}",
+                                                   "{model_args}", "{prompt}"]},
+                        roles={"orchestrator": {"harness": "Claude Code"},
+                               "implementer": {"harness": "OpenCode", "model_args": ["-m", "imp"]}})
+        self.py("smoke", "--harness", "Fake", "--timeout", "30")
+        self.assertNotIn("-m", json.loads(argv_file.read_text()), "another harness's model words never reach this one")
+
 
 class SetupInALinkedWorktree(SmokeBase):
     """Setup commands run from an installed linked worktree work on that worktree, never the main checkout."""
