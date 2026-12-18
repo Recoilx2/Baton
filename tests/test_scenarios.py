@@ -1454,6 +1454,46 @@ class ReviewFindingsFixed(Sim):
         self.g.checks[pr] = [{"name": "stack", "bucket": "pass"}]
         self.assertIn(f"Merge PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
 
+    def red_pr(self, *runs):
+        """A PR whose head has these Actions runs, as (id, name, status, conclusion)."""
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.runs[self.g.heads[self.branch_of(2)]] = [
+            {"id": i, "name": n, "status": s, "conclusion": c} for i, n, s, c in runs]
+        return pr
+
+    def test_rerun_runs_each_failed_run_at_the_head_once_and_notes_it(self):
+        pr = self.red_pr((11, "verify", "completed", "failure"), (12, "lint", "completed", "success"),
+                         (13, "docs", "completed", "cancelled"), (14, "deploy", "in_progress", None))
+        self.cc("rerun", str(pr))
+        self.assertEqual(self.g.reruns, ["11", "13"])
+        note = self.g.items[pr]["comments"][-1]["body"]
+        self.assertEqual(note.splitlines()[0], "CI re-run")
+        self.assertIn(f"Head: {self.g.heads[self.branch_of(2)]}", note)
+        self.assertIn("verify, docs", note)
+        self.assertEqual(ticket.parse_signature(note), "orchestrator")
+        with self.assertRaisesRegex(ticket.ContractError, "second failure there is real"):
+            self.cc("rerun", str(pr))
+        self.assertEqual(self.g.reruns, ["11", "13"], "the second failure at the same commit is not run again")
+
+    def test_rerun_is_allowed_again_at_a_new_head(self):
+        pr = self.red_pr((11, "verify", "completed", "failure"))
+        self.cc("rerun", str(pr))
+        self.g.commit(self.branch_of(2))
+        self.g.runs[self.g.heads[self.branch_of(2)]] = [{"id": 21, "name": "verify", "status": "completed", "conclusion": "failure"}]
+        self.cc("rerun", str(pr))
+        self.assertEqual(self.g.reruns, ["11", "21"])
+
+    def test_rerun_with_nothing_failed_or_not_the_orchestrator_is_refused(self):
+        pr = self.red_pr((11, "verify", "completed", "success"), (12, "lint", "in_progress", None))
+        with self.assertRaisesRegex(ticket.ContractError, "no failed CI run"):
+            self.cc("rerun", str(pr))
+        self.g.runs[self.g.heads[self.branch_of(2)]][0]["conclusion"] = "failure"
+        for who in (self.oc, self.rv):
+            with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
+                who("rerun", str(pr))
+        self.assertEqual(self.g.reruns, [])
+
     def test_next_hands_each_role_its_turn(self):
         self.plan()
         self.assertIn("Build #2", self.next_for(SIG_OC, "implementer"))   # #3 is blocked by #2

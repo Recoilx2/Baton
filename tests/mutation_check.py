@@ -124,7 +124,7 @@ MUTATIONS = [
     ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                return 1, f\"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}\"", "            if False:\n                return 1, f\"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}\""),
 
     # Merge
-    ("a fine-grained token's runs read as green", TL + "merge.py", "                  else None if r.get(\"conclusion\") in (\"success\", \"skipped\", \"neutral\") else \"fail\")", "                  else None)"),
+    ("a fine-grained token's runs read as green", TL + "merge.py", "            else None if r.get(\"conclusion\") in (\"success\", \"skipped\", \"neutral\") else \"fail\")", "            else None)"),
     ("an unreadable fallback reads as green", TL + "merge.py", "    if not isinstance(runs, dict) or not isinstance(status, dict):\n        raise", "    if False:\n        raise"),
     ("merge skips the receipt gate", TL + "merge.py",
      "        last_line = verify_for_merge(ctx, pr[\"headRefOid\"])",
@@ -345,6 +345,8 @@ MUTATIONS = [
     ("a batch fix still waits on its batch PR", TL + "tickets.py", '        if waits and not active_batch(issue["comments"], ctx.orch):', '        if waits:'),
     ("next hands out jobs while the loop runs", TL + "reports.py", '    if a.role == "orchestrator" and (loop := running_loop(ctx)):', '    if False and (loop := running_loop(ctx)):'),
     ("relay stop --all refuses when none run", "template/tools/agents/relay.py", "    if not idents and a.all:", "    if False:"),
+    ("rerun runs the same head's CI twice", TL + "merge.py", '    if any(field(c["body"], "Head") == sha for c in keyword_comments(pr["comments"], KW_RERUN)):', "    if False:"),
+    ("the relay's stamp ignores branch heads", R, "else (board, heads)", 'else (board, "")'),
     ("the loop takes no lock", R, "    files.lock()                                    # one loop", "    pass                                    # one loop"),
     ("next never hands over the loop", TL + "reports.py", '                if a.role == "orchestrator" and loop_does(ctx, job):', "                if False:"),
     ("the loop counts as an implementer relay", TL + "nextjob.py", 'any(role_of(i) != "orchestrator" for i in live_relays(ctx))', "live_relays(ctx)"),

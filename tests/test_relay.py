@@ -330,6 +330,20 @@ class RelayLoop(RelayBase):
         self.assertEqual(self.relay()[0], 0)
         self.assertEqual(calls, [2], "one attempt while nothing changed")
 
+    def test_a_board_change_another_process_already_probed_still_reaches_the_relay(self):
+        self.plan()
+        ctx = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), RELAY_SIG)
+        rl = relay.Relay(ctx, relay.Files(self.proj, "implementer#1"), RELAY_SIG, 0.01)
+        job, stamp = rl.wait_for_job({})
+        self.g.tick()
+        self.g.raw_comment(2, "Note\n\nthe board moved\n\n— orchestrator")
+        other = ticket.Ctx(self.proj, FakeGitHubRunner(self.g), OTHER_SIG)       # another agent's `next`, with its own probe
+        ticket.latest_update(other)
+        ticket.next_job(other, "implementer")
+        again, newer = rl.wait_for_job({job: stamp})
+        self.assertEqual(again, job, "a job refused before the change is offered again")
+        self.assertNotEqual(newer, stamp)
+
     def test_a_duplicate_identity_is_refused_with_exit_2(self):
         files = relay.Files(self.proj, "implementer#1")
         files.pid.write_text(str(os.getpid()))                        # a live process holds the lock

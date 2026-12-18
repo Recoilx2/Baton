@@ -113,11 +113,12 @@ KW_BREAKDOWN = "Breakdown review"   # `breakdown`: a fresh reviewer's verdict on
 
 KW_HELD = "Held"                    # `set <n> needs-triage`: the orchestrator holds a ready ticket out of triage
 KW_PAID_RUN = "Paid run"            # ticket.py ran an owner-approved paid run; one per approval
+KW_RERUN = "CI re-run"              # `rerun`: the failed CI jobs at a PR's head were run again; one per head commit
 
 
 # Keywords only ticket.py writes, and who may write the free-form notes.
 RESERVED = {KW_CLAIMED, KW_RELEASED, KW_RETRACTED, KW_HANDOFF, KW_REVIEWING, KW_APPROVED, KW_CHANGES,
-            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, KW_PAID_RUN, "Completed",
+            KW_BATCH, KW_BATCH_END, KW_LANDED, KW_TRIED, KW_INTEGRATION, KW_BASE_MERGED, KW_PAID_RUN, KW_RERUN, "Completed",
             "Closed", "Ready", "Status", "Filed", "Blocked", "Resolved", KW_HELD, KW_SPEC_APPROVED, KW_BREAKDOWN}
 
 
