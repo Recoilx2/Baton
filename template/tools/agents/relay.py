@@ -335,6 +335,7 @@ class Relay:
         self.ctx, self.files, self.sig, self.every, self.limit = ctx, files, sig, every, limit
         self.role = role if role is not None else role_config(ctx)
         self.interrupts, self.child, self.terminated, self.watch = 0, None, False, None
+        self.board = None                               # the board stamp as last read (a 304 repeats it)
 
     # signals ------------------------------------------------------------
     def on_signal(self, signum, frame):
@@ -362,21 +363,30 @@ class Relay:
             time.sleep(min(1.0, max(0.0, end - time.time())))
 
     # waiting for a job --------------------------------------------------
+    def world(self):
+        """What "has anything changed?" compares: the board's newest update and every branch head on origin,
+        because claimability depends on both (a push can clear a refused claim without touching the board).
+        None when either read fails, which means a full check."""
+        board = ticket.latest_update(self.ctx)
+        if board == ticket.mirror.UNCHANGED:
+            board = self.board                  # a 304 means "as at this relay's last read"
+        elif board is not None:
+            self.board = board
+        code, heads, _ = self.ctx.r.run_result(["git", "ls-remote", "--heads", "origin"])
+        return None if board is None or code else (board, heads)
+
     def wait_for_job(self, refused: dict):
-        """The cheap idle probe (one call for the newest-updated item) and a full `next` only
-        when something changed. None when asked to stop."""
+        """The cheap idle probe (one call for the newest-updated item, one `git ls-remote`) and a full
+        `next` only when something changed. None when asked to stop."""
         seen, checked = None, False
         while not self.should_stop():
-            stamp = ticket.latest_update(self.ctx)
-            unchanged = stamp == ticket.mirror.UNCHANGED
-            if not checked or stamp is None or (not unchanged and stamp != seen):
+            stamp = self.world()
+            if not checked or stamp is None or stamp != seen:
                 found = gh_read(ticket.next_job, self.ctx, "implementer", relay=True)
                 seen, checked = stamp, True
-                # A 304 means "same as before": do not retry a job refused at
-                # the earlier stamp just because this wait started a new poll.
+                # Nothing changed since a job was refused: don't retry it just because this wait started a new poll.
                 previous = refused.get(found)
-                if found and not (previous is not None and
-                                  (stamp == previous or stamp == ticket.mirror.UNCHANGED)):
+                if found and not (previous is not None and stamp == previous):
                     return found, stamp
             self.sleep(self.every)
         return None, None

@@ -537,7 +537,8 @@ def idle_note(info: dict, last_wait: str = "") -> str:
     due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
            if info.get("unreported") else "")
     red = (f" CI is red on approved {listed(info['red'])}: `gh run view <run> --log-failed` says why. If the code broke it, fix "
-             "it on the branch; if CI itself failed (an outage), it merges once CI is re-run: say so in the Report."
+             "it on the branch. If CI itself failed (an outage), `ticket.py rerun <pr>` runs its failed jobs again, once per commit: "
+             "a second failure on the same commit is treated as real. Say so in the Report."
              if info.get("red") else "")
     ship += red
     if info["flight"]:
@@ -588,7 +589,8 @@ def survey_due(ctx) -> str | None:
 def latest_update(ctx):
     """(number, updated_at) of the repo's most recently updated issue or PR,
     mirror.UNCHANGED on a 304, or None if the probe can't be read. One conditional
-    request, shared with `sync`'s stored tag, keeps idle polls free of GraphQL."""
+    request, with a tag this process keeps for itself (not `sync`'s stored one, so another
+    agent's sync can't hide a change), keeps idle polls free of GraphQL."""
     try:
         p = mirror.probe(ctx.r, ctx.repo(), root=ctx.root, local=True)
         if p.stamp != mirror.UNCHANGED:

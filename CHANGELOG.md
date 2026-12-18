@@ -2,6 +2,23 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.90.1: re-running a flaky CI job, and a relay that wakes on a push (2026-12-18, contract 8.90.1).**
+  PATCH. Two faults from real runs.
+  - New `ticket.py rerun <pr>` (orchestrator only). `next` told the orchestrator that a PR whose CI itself
+    failed "merges once CI is re-run", but no agent could re-run CI: the gh guard refuses `gh run rerun`.
+    The command runs only the failed jobs of the workflow runs at the PR's current head commit, through the
+    contract path. It works once per head commit: it posts a signed `CI re-run` note naming the commit and
+    the workflows, and a second call at the same commit is refused, because a second failure there is real.
+    With nothing failed it refuses. The PR comment is the only record (Fixes #30).
+  - An implementer relay could sit idle with a ready ticket (issue #31). It ran a full `next`, and retried
+    a refused claim, only when the board's newest-updated issue or PR changed. A claim can be refused for a
+    reason that clears with no board change at all: "the spec branch is behind main" clears when main is
+    merged into it and pushed. The relay's "has anything changed?" stamp now also holds the heads of origin's
+    branches (one `git ls-remote`, no GitHub API budget), so a push anywhere counts as a change, both for a
+    full check and for retrying a refused claim. The issue's guess, a probe tag shared with other processes,
+    was not the cause: the relay keeps its own tag. `latest_update`'s docstring said otherwise and is fixed
+    (Fixes #31).
+
 - **Baton 8.90: one place for each rule, the worktree you're in, and end-to-end tests (2026-12-17, contract 8.90).**
   MINOR. The recent bugs came in families: copies of one rule drifting apart, code assuming the main
   checkout is the project, and no test walking a real path from start to finish.

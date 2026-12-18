@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 
 from .model import (
-    DEPENDENCY_MANIFESTS, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED, SETUP_PREFIX, active_batch, closing_refs,
-    is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, path_matches, strip_comments,
+    DEPENDENCY_MANIFESTS, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_RERUN, KW_SHIPPED, SETUP_PREFIX, active_batch,
+    closing_refs, field, is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, path_matches, strip_comments,
 )
 from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval, wants_second
 from .github import report
@@ -508,32 +508,67 @@ def failing_checks(ctx, n: int) -> list[str]:
     raise ContractError(f"couldn't read CI checks for PR #{n}: {reason}. Fix gh auth or the network, then rerun.")
 
 
+def read_json(ctx, args: list[str]):
+    """A gh read's JSON, or None when the call failed or its output isn't JSON."""
+    code, out, err = ctx.r.run_result(args)
+    try:
+        return json.loads(out) if not code else None
+    except ValueError:
+        return None
+
+
+def head_runs(ctx, sha: str):
+    """The GitHub Actions runs on a commit ({"workflow_runs": [...]}), or None if they can't be read."""
+    return read_json(ctx, ["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100"])
+
+
+def run_bucket(r: dict) -> str | None:
+    """How `failing_checks` names a workflow run: pending, cancel or fail; None when it is fine."""
+    return ("pending" if r.get("status") != "completed" else "cancel" if r.get("conclusion") == "cancelled"
+            else None if r.get("conclusion") in ("success", "skipped", "neutral") else "fail")
+
+
 def failing_runs(ctx, n: int) -> list[str]:
     """`failing_checks` for a fine-grained token, which can't be given the Checks API: the PR head's GitHub Actions
     runs and commit statuses, read the same way (failed, cancelled or still running). Check runs from other apps
     aren't seen."""
-    def read(args):
-        code, out, err = ctx.r.run_result(args)
-        try:
-            return json.loads(out) if not code else None
-        except ValueError:
-            return None
-    pr = read(["gh", "pr", "view", str(n), "--json", "headRefOid"]) or {}
+    pr = read_json(ctx, ["gh", "pr", "view", str(n), "--json", "headRefOid"]) or {}
     sha = pr.get("headRefOid") if isinstance(pr, dict) else None
-    runs = sha and read(["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100"])
-    status = sha and read(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status"])
+    runs = sha and head_runs(ctx, sha)
+    status = sha and read_json(ctx, ["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status"])
     if not isinstance(runs, dict) or not isinstance(status, dict):
         raise ContractError(f"couldn't read CI checks for PR #{n}: the token can't read the Checks API, and reading "
                             "Actions runs and commit statuses failed too. Give the token Actions: Read-only and "
                             "Commit statuses: Read-only, then rerun.")
     out = []
     for r in runs.get("workflow_runs") or []:
-        bucket = ("pending" if r.get("status") != "completed" else "cancel" if r.get("conclusion") == "cancelled"
-                  else None if r.get("conclusion") in ("success", "skipped", "neutral") else "fail")
-        if bucket:
+        if bucket := run_bucket(r):
             out.append(f"{r.get('name')} ({bucket})")
     for s in status.get("statuses") or []:
         bucket = {"pending": "pending", "failure": "fail", "error": "fail"}.get(s.get("state"))
         if bucket:
             out.append(f"{s.get('context')} ({bucket})")
     return out
+
+
+def cmd_rerun(ctx, a):
+    """Run the failed CI jobs at a PR's head again (orchestrator), once per head commit: a second failure at
+    the same commit is real. The signed note on the PR is the only record."""
+    ctx.need_role("orchestrator", "re-run CI")
+    pr = ctx.pr(a.number)
+    sha = pr["headRefOid"]
+    if any(field(c["body"], "Head") == sha for c in keyword_comments(pr["comments"], KW_RERUN)):
+        raise ContractError(f"PR #{a.number}: CI was already re-run at {sha[:7]}, so a second failure there is real: "
+                            "read it (`gh run view <run> --log-failed`) and fix it on the branch")
+    runs = head_runs(ctx, sha)
+    if not isinstance(runs, dict):
+        raise ContractError(f"couldn't read the Actions runs at {sha[:7]} on PR #{a.number}: fix gh auth or the network "
+                            "(a fine-grained token needs Actions: Read-only), then rerun")
+    failed = [r for r in runs.get("workflow_runs") or [] if run_bucket(r) in ("fail", "cancel")]
+    if not failed:
+        raise ContractError(f"PR #{a.number}: no failed CI run at {sha[:7]} to re-run")
+    for r in failed:
+        ctx.r.run(["gh", "run", "rerun", str(r["id"]), "--failed"], write=True)
+    names = ", ".join(r.get("name") or str(r["id"]) for r in failed)
+    ctx.comment("pr", a.number, KW_RERUN, f"Head: {sha}\nRe-ran the failed jobs of: {names}")
+    print(f"re-ran the failed jobs of {names} on PR #{a.number} at {sha[:7]}")

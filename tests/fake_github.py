@@ -52,6 +52,8 @@ class FakeGitHub:
         self.contract_versions: dict[str, str] = {}   # branch → Contract-Version, for `git show`
         self.last_env: dict[str, str] = {}        # the env the last non-dry command would run with
         self.fetch_fails = False                  # make `git fetch origin <base> <head>` fail
+        self.runs: dict[str, list[dict]] = {}     # commit → its Actions runs (id, name, status, conclusion)
+        self.reruns: list[str] = []               # run ids `gh run rerun <id> --failed` was called for
 
     # clock -----------------------------------------------------------------
     def iso(self) -> str:
@@ -323,6 +325,10 @@ class FakeGitHubRunner(ticket.Runner):
                 g.labels[rest[0]] = {"name": rest[0], "color": _opt(rest, "--color"),
                                      "description": _opt(rest, "--description")}
                 return ""
+        if group == "run" and verb == "rerun":
+            assert rest[1:] == ["--failed"], args       # only the failed jobs are ever run again
+            g.reruns.append(rest[0])
+            return ""
         if group == "api":
             return self._api(args[2:])
         raise AssertionError(f"unexpected gh call: {args}")
@@ -497,6 +503,8 @@ class FakeGitHubRunner(ticket.Runner):
                     return f"HTTP/2.0 304 Not Modified\nEtag: {g.etag()}\n\n"
                 return f"HTTP/2.0 200 OK\nEtag: {g.etag()}\nContent-Type: application/json\n\n{body}"
             return body
+        if "/actions/runs?" in url:
+            return json.dumps({"workflow_runs": g.runs.get(params["head_sha"], [])})
         if "/issues/comments?" in url:
             rows = [g.rest_comment(n, c) for n, i in g.items.items() for c in i["comments"]]
             rows = [r for r in rows if not since or r["updated_at"] >= since]
