@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from harness import REVIEWER_ROLES, harness_commands, roles_config
+from harness import REVIEWER_ROLES, glob_match, harness_commands, opencode_allowlist, opencode_effect, roles_config
 from .base import worktree_folder
 from .report import Report
 
@@ -41,23 +41,6 @@ def check_opencode_plugin(root: Path, rep: Report):
                  "guard hook; run `tools/agents/setup sync`")
 
 
-def opencode_glob(pattern: str, text: str) -> bool:
-    """OpenCode's `*`: any characters, `/` included; a pattern ending in ` *` also matches the bare command."""
-    rx = lambda s: "".join(".*" if c == "*" else re.escape(c) for c in s)
-    if pattern.endswith(" *"):
-        return re.fullmatch(rx(pattern[:-2]) + "(?: .*)?", text, re.S) is not None
-    return re.fullmatch(rx(pattern), text, re.S) is not None
-
-
-def opencode_effect(rules: list[dict], command: str, default: str = "ask", action: str = "shell") -> str:
-    """OpenCode's effect for a command: the last matching rule wins, `*` matches `/` too, no match asks."""
-    effect = default
-    for p in rules:
-        if opencode_glob(str(p.get("action", "")), action) and opencode_glob(str(p.get("resource", "")), command):
-            effect = str(p.get("effect", "ask"))
-    return effect
-
-
 PERMS = 'opencode.json "permissions"'
 PR_NOTE = "in a setup PR (harnesses/opencode.md, Permission allowlist)"
 SETUP_SAMPLES = ["python3 tools/agents/setup sync --master /x", "python3 /home/u/.agents/skills/bt-setup/home.py",
@@ -70,19 +53,6 @@ CHECK_SAMPLE = "python3 tools/agents/setup check --quick"
 GH_SAMPLE = "gh issue view 1"
 
 JOB_RUN_SAMPLE = "python3 tools/agents/job.py run --name x -- sh -c id"
-
-
-def opencode_allowlist(root: Path) -> list[dict] | None:
-    """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
-    try:
-        perms = json.loads((root / "opencode.json").read_text()).get("permissions", [])
-    except (OSError, ValueError, AttributeError):
-        return None
-    if not isinstance(perms, list):
-        return None
-    rules = [p for p in perms if isinstance(p, dict)]
-    denied = any(opencode_glob(str(p.get("action", "")), "shell") and p.get("effect") == "deny" for p in rules)
-    return rules if denied else None
 
 
 def check_opencode_gh_reads(root: Path, rep: Report):
@@ -142,7 +112,7 @@ def opencode_allows_any(rules: list[dict], action: str) -> bool:
     """Does any rule allow `action` for some resource? Only a later deny of `*` cancels a narrower allow."""
     allowed = False
     for p in rules:
-        if opencode_glob(str(p.get("action", "")), action):
+        if glob_match(str(p.get("action", "")), action):
             if str(p.get("resource", "")) == "*":
                 allowed = p.get("effect") == "allow"
             elif p.get("effect") == "allow":

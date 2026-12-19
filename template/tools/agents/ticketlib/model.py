@@ -315,6 +315,16 @@ def touch_clashes(tickets: dict[int, str]) -> list[tuple[int, int, set[str]]]:
             if touches[a] & touches[b] and not gated(a, b) and not gated(b, a)]
 
 
+def verify_commands(text: str) -> list[str]:
+    """The commands a ticket's `## Verify` names: each code line of a fenced block and each inline code span
+    of more than one word. Prose and bare file names are no commands."""
+    body = parse_body(text)["sections"].get("verify", "")
+    fenced = [l for block in re.findall(r"```[^\n]*\n(.*?)```", body, re.S) for l in block.splitlines()]
+    spans = re.findall(r"`([^`\n]+)`", re.sub(r"```.*?```", "", body, flags=re.S))
+    cmds = (re.sub(r"^\$\s+", "", c.strip()) for c in fenced + spans)
+    return [c for c in cmds if len(c.split()) > 1 and not c.startswith("#")]
+
+
 def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template.
 

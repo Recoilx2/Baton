@@ -1082,6 +1082,18 @@ class DocsNameRealScripts(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
+    def test_every_ticket_and_job_command_the_skills_name_is_allowed_by_the_opencode_sample(self):
+        """A skill that sends a headless role to a command the sample allowlist refuses is a dead end (issue #35)."""
+        doc = (MASTER / "harnesses/opencode.md").read_text()
+        block = re.search(r"```jsonc\n(.*?)```", doc, re.S).group(1)
+        rules = json.loads(re.sub(r"(?m)\s//[^\"\n]*$", "", block))["permissions"]
+        spans = {s for f in (TPL / "skills").glob("*/SKILL.md") for s in re.findall(r"`([^`\n]+)`", f.read_text())}
+        cmds = sorted({re.sub(r"^(?:python3 tools/agents/)?(?=(?:ticket|job)\.py\b)", "python3 tools/agents/", s)
+                       for s in spans if re.match(r"(?:python3 tools/agents/)?(?:ticket|job)\.py \S", s)})
+        self.assertTrue(cmds, "the skills name ticket.py and job.py commands")
+        self.assertEqual([c for c in cmds if setup.opencode_effect(rules, c, "") != "allow"], [])
+
+
 class LocalMirror(unittest.TestCase):
     """The disposable copy: REST deltas from the fake, gh-shaped reads for ticket.py."""
 
@@ -1473,6 +1485,7 @@ COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
 def frontmatter(text):
     m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     return dict(re.findall(r"^(\w[\w-]*):\s*(.*)$", m.group(1), re.M)) if m else {}
+
 
 
 class Skills(unittest.TestCase):
