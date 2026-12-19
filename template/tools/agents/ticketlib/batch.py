@@ -195,8 +195,9 @@ def cmd_batch(ctx, a):
         if not integ:
             integ = make_integration(ctx, a.spec, spec)
             print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
+        prs = load_prs(ctx)
         for i in fresh:
-            promote_issue(ctx, i, [spec], load_prs(ctx))
+            promote_issue(ctx, i, [spec], prs)
         target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
         ctx.create_branch(target, integ)
         listing = ", ".join(f"#{n}" for n in nums)

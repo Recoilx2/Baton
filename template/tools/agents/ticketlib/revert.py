@@ -149,7 +149,7 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
             code, out = run_verify_in(r, wt, verify)
             tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
             if code in CANT_RUN:
-                return 1, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}", tail
+                return 0, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}", tail
             if code == 0 and fallback:                   # nothing at the tip can change that old tree: n/a
                 passed_there.append(where)
                 continue
@@ -214,7 +214,7 @@ def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str
         code, out = run_verify_in(r, wt, verify)
     tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
     if code in CANT_RUN:
-        return 1, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code})", tail
+        return 0, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code})", tail
     if code == 0:
         return 1, "Revert check: FAILED: verify passes with the change reverted", []
     if bad := didnt_build(out):

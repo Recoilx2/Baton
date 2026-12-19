@@ -68,8 +68,9 @@ def cmd_claim(ctx, a):
     base = ctx.spec_branch(issue)
     small = ctx.project.get("small_fixes_spec")
     if small and base != ctx.main and parent_of(issue["body"]) == small:
-        from .merge import merge_base_into_branch          # merge imports this module through planning
-        merge_base_into_branch(ctx, base, ctx.main, None)  # the merge after the last ship may not have reached it
+        from . import merge, nextjob                       # both import this module
+        ship = next((p for p in nextjob.load_prs(ctx) if p["headRefName"] == base), None)    # an open PR keeps its approval
+        merge.merge_base_into_branch(ctx, base, ctx.main, ship)    # the merge after the last ship may not have reached it
         if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{ctx.main}", f"origin/{base}"]):
             raise ContractError(f"{base} is still behind {ctx.main} (see the line above); resolve that, then claim again")
     claim_id = secrets.token_hex(4)

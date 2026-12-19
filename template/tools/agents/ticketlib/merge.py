@@ -169,6 +169,8 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             yield B("body", "PR body doesn't match the contract: " + "; ".join(problems))
         if kind.main_only and base != ctx.main:
             yield B("body", f"A setup/* PR merges into {ctx.main} only, not '{base}'")
+        yield from (B("body", f"PR #{n} would close spec #{i['number']}; use 'Part of', never 'Closes', for a spec")
+                    for i in issues if "spec" in label_names(i["labels"]))
         if base == ctx.main and not go_ahead and not minor_sync(ctx, pr):
             yield B("owner", "Merging into main needs --owner-go-ahead '<the owner's words>' "
                              "(only a MINOR contract sync, setup/sync-*, merges without it)")
@@ -189,8 +191,6 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
                     + ("" if kind.own_verdict else ", from a different role than the author")
                     + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
         for issue in issues:
-            if "spec" in label_names(issue["labels"]):
-                yield B("body", f"PR #{n} would close spec #{issue['number']}; use 'Part of', never 'Closes', for a spec")
             if not kind.aggregate and base != (expected := ctx.spec_branch(issue)):
                 yield B("base", f"PR #{n} targets '{base}', but #{issue['number']}'s base is '{expected}' "
                                 "(the Base line `claim` printed); retarget the PR")

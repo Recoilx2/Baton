@@ -81,12 +81,19 @@ class RealRepo(unittest.TestCase):
         return git("worktree", "list", cwd=self.clone).splitlines()
 
 
+def exits_one_when_failed(outcome):
+    """The writers' (code, line, tail): the exit code and the result word say one thing."""
+    code, line, _ = outcome
+    assert (code == 1) == (ticket.revert_result(line) == "failed"), outcome
+    return outcome
+
+
 class RevertCheck(RealRepo):
     FIX = {"src/app.py": "VALUE = 2\n", "tests/test_app.py": "new test\n"}
 
     def check(self, branch="ticket/1-x", **project):
-        return ticket.revert_check(self.ctx(dict({"verify_command": "grep -q 'VALUE = 2' src/app.py"}, **project)),
-                                   self.pr(branch))
+        return exits_one_when_failed(ticket.revert_check(
+            self.ctx(dict({"verify_command": "grep -q 'VALUE = 2' src/app.py"}, **project)), self.pr(branch)))
 
     def test_verify_failing_with_the_change_reverted_is_the_proof(self):
         self.push_branch("ticket/1-x", self.FIX)
@@ -139,7 +146,7 @@ class RevertCheck(RealRepo):
         self.push_branch("ticket/1-x", self.FIX)
         verify = "grep -q 'VALUE = 2' src/app.py && exit 0; exit 127"
         code, line, _ = ticket.revert_check(self.ctx({"verify_command": verify}), self.pr("ticket/1-x"))
-        self.assertEqual((code, line), (1, "Revert check: inconclusive (verify can't run with the change reverted: exit 127)"))
+        self.assertEqual((code, line), (0, "Revert check: inconclusive (verify can't run with the change reverted: exit 127)"))
         self.assertEqual(ticket.revert_result(line), "inconclusive")
 
     def test_a_path_with_pathspec_characters_is_restored_literally(self):
@@ -517,7 +524,7 @@ class Aggregate(RealRepo):
         git("merge", "-q", "--no-ff", "-m", f"Merge ticket {n}", f"ticket/{n}", cwd=self.clone)
 
     def check(self, verify=VERIFY):
-        return ticket.revert_check_refs(self.ctx({"verify_command": verify}), "main", self.agg, "agg")
+        return exits_one_when_failed(ticket.revert_check_refs(self.ctx({"verify_command": verify}), "main", self.agg, "agg"))
 
 
 class PerMergedTicket(Aggregate):
@@ -667,7 +674,7 @@ class PerMergedTicket(Aggregate):
         self.merge_ticket(1, PROVING)
         sha = git("rev-parse", "--short=7", "HEAD", cwd=self.clone)
         code, line, _ = self.check(verify="grep -q 'VALUE = 2' src/app.py || exit 127")
-        self.assertEqual((code, line), (1, f"Revert check: inconclusive (verify can't run with the change reverted: exit 127) (merge {sha}: Merge ticket 1)"))
+        self.assertEqual((code, line), (0, f"Revert check: inconclusive (verify can't run with the change reverted: exit 127) (merge {sha}: Merge ticket 1)"))
         self.assertEqual(ticket.revert_result(line), "inconclusive")
 
     def test_a_revert_of_a_ticket_is_refused_not_passed(self):

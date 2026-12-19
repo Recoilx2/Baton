@@ -120,7 +120,7 @@ MUTATIONS = [
     ("revert-check skips verify where a ticket merged", RVP, "                if run_verify_in(r, wt, verify)[0] or not", "                if not"),
     ("revert-check calls an aggregate with no checkable ticket verified", RVP, "    if (unreversed or passed_there) and not proved:", "    if False:"),
     ("revert-check passes a ticket whose tests stay green", RVP, '            if code == 0:\n                return 1, f"Revert check: FAILED', '            if code != 0:\n                return 1, f"Revert check: FAILED'),
-    ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                return 1, f\"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}\"", "            if False:\n                return 1, f\"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}\""),
+    ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                return 0, f\"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}\"", "            if False:\n                return 0, f\"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}\""),
 
     # Merge
     ("a fine-grained token's runs read as green", TL + "merge.py", "            else None if r.get(\"conclusion\") in (\"success\", \"skipped\", \"neutral\") else \"fail\")", "            else None)"),
@@ -130,8 +130,7 @@ MUTATIONS = [
      "        last_line = \"\""),
     ("merge skips needs-review check", TL + "merge.py", "            if have != \"needs-review\" and not already", "            if False"),
     ("merge into main without go-ahead", TL + "merge.py", "        if base == ctx.main and not go_ahead and not minor_sync(ctx, pr):", "        if False:"),
-    ("PR may close a spec", TL + "merge.py", "            if \"spec\" in label_names(issue[\"labels\"]):\n                yield B(\"body\", f\"PR #",
-     "            if False:\n                yield B(\"body\", f\"PR #"),
+    ("PR may close a spec", TL + "merge.py", "for i in issues if \"spec\" in label_names(i[\"labels\"]))", "for i in [] if \"spec\" in label_names(i[\"labels\"]))"),
     ("merge ignores the PR's base", TL + "merge.py", "            if not kind.aggregate and base != (expected := ctx.spec_branch(issue)):", "            if False:"),
     ("merge ignores CI", TL + "merge.py", "        if failing:\n            raise ContractError(ci_refusal(", "        if False:\n            raise ContractError(ci_refusal("),
     ("merge without --match-head-commit", TL + "merge.py", ", \"--match-head-commit\", pr[\"headRefOid\"]]", "]"),
@@ -260,7 +259,7 @@ MUTATIONS = [
     ('8.0 ticket an approving verdict skips the batch checks', TL + 'planning.py', '        problems = breakdown_problems(mine, ctx.project.get("ticket_limits"))\n        if problems:', '        problems = []\n        if problems:'),
     ('8.0 ticket the breakdown is reviewed before the spec is approved', TL + 'planning.py', '    require_spec_approved(ctx, spec, "the breakdown")\n', ''),
     ('8.0 ticket batch start does not make the integration branch', TL + 'batch.py', '        if not integ:\n            integ = make_integration(ctx, a.spec, spec)', '        if False:\n            integ = make_integration(ctx, a.spec, spec)'),
-    ('8.0 ticket batch start does not make the tickets ready', TL + 'batch.py', '        for i in fresh:\n            promote_issue(ctx, i, [spec], load_prs(ctx))', '        for i in []:\n            promote_issue(ctx, i, [spec], load_prs(ctx))'),
+    ('8.0 ticket batch start does not make the tickets ready', TL + 'batch.py', '        for i in fresh:\n            promote_issue(ctx, i, [spec], prs)', '        for i in []:\n            promote_issue(ctx, i, [spec], prs)'),
     ('8.0 ticket the claim cap reads the tracker copy', TL + "claims.py",
      'issues = ctx.r.json(["gh", "issue", "list", "--state", "open"',
      'issues = ctx.mirror_or_gh(lambda m: m.issues("open", limit=300), ["gh", "issue", "list", "--state", "open"'),

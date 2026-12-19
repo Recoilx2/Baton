@@ -298,6 +298,8 @@ class FakeGitHubRunner(ticket.Runner):
                 return ""
             if args[1:] == ["rev-parse", "HEAD"]:
                 return "maincommit\n"
+            if args[1] == "rev-parse" and args[2].startswith("origin/") and args[2][7:] in g.heads:
+                return g.heads[args[2][7:]] + "\n"      # a branch's tip on origin
             if args[1:] == ["rev-parse", "--show-toplevel"]:
                 return "/nonexistent/demo\n"             # `tidy` asks which checkout it runs in
             if args[1:3] == ["rev-parse", "--verify"]:

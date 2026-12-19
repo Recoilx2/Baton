@@ -1351,6 +1351,13 @@ class AuditFindingsFixed(Sim):
                 with self.assertRaisesRegex(ticket.ContractError, "would close spec"):
                     self.cc("merge", str(pr), "--owner-go-ahead", "ok")
 
+    def test_a_pr_closing_a_spec_is_refused_for_its_body_before_it_is_reviewed(self):
+        self.plan()
+        self.claim_and_pr(2)
+        pr = self.g.open_pr("x", pr_body(1, 1), self.branch_of(2), "main")      # no review, no go-ahead
+        with self.assertRaisesRegex(ticket.ContractError, "would close spec"):
+            self.cc("merge", str(pr))
+
     def test_orchestrator_cannot_review_its_own_ticket_pr(self):
         self.plan()
         self.cc("claim", "2")
@@ -1914,6 +1921,20 @@ class QuickAndWait(Sim):
         self.oc("claim", str(n))
         self.assertIn(f"Base: {SPEC_BRANCH}", self.last_output)
         self.assertLessEqual(self.g.branches["main"], self.g.branches[SPEC_BRANCH], "main is in the branch now")
+
+    def test_claim_bringing_main_into_a_small_fixes_branch_keeps_its_open_ship_pr_approved(self):
+        self.plan()
+        self.project = dict(PROJECT, small_fixes_spec=1)
+        self.quick(SIG_CC)
+        n = max(self.g.items)
+        self.g.commit(SPEC_BRANCH)
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        old = self.head_of(ship)
+        self.g.commit("main")
+        self.oc("claim", str(n))
+        self.assertNotEqual(self.head_of(ship), old, "main went into the ship PR's branch")
+        self.assertTrue(ticket.valid_approval(self.g.pr_view(ship), False), "and the approval still holds")
 
     def test_a_small_fixes_ticket_stays_unclaimed_when_main_conflicts_with_its_branch(self):
         self.plan()
