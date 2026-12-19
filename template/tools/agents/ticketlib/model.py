@@ -279,6 +279,16 @@ def blocked_by_line(text: str) -> list[int]:
     return [int(n) for n in re.findall(r"#(\d+)", parse_body(text)["header"].get("blocked by") or "")]
 
 
+def blocker_done(dependant: dict, blocker: dict) -> bool:
+    """A blocker no longer holds its dependant back when it is closed, or landed on the integration branch
+    of the dependant's own spec. A landed ticket stays open until the ship, and under another spec its
+    code isn't on the dependant's base yet."""
+    if blocker["state"] != "OPEN":
+        return True
+    return ("landed-on-integration" in label_names(blocker["labels"])
+            and parent_of(blocker["body"]) == parent_of(dependant["body"]))
+
+
 def door_field(text: str) -> str:
     """The decision's stated door: 'one-way' (owner) or 'two-way' (orchestrator)."""
     return (parse_body(text)["header"].get("door") or "").strip().lower()

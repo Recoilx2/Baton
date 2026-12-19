@@ -95,7 +95,7 @@ Things that used to be rules for an agent to remember are now steps the code tak
 
 - **Session start.** The first `next` of a session runs the quick setup check, starts the watcher for the orchestrator, and prints the role line (model and effort, which the agent tells the owner), the latest checkpoint report, the project's own rules and the role's extras. Later calls print nothing extra.
 - **Ship bookkeeping.** Merging to `main` posts `Shipped` itself, tidies merged worktrees and closed tickets' scratch, and stops the relays.
-- **`ticket.py housekeep`.** One sweep: rebuild the local copy, release stale claims, promote tickets whose blockers landed, list raw issues for triage, tidy, count audit violations, clear blocker edges onto landed tickets, close finished prototype and research branches and shipped specs left open. `next` offers it when it is due.
+- **`ticket.py housekeep`.** One sweep: rebuild the local copy, release stale claims, promote tickets whose blockers landed, list raw issues for triage, tidy, count audit violations, close finished prototype and research branches and shipped specs left open. `next` offers it when it is due.
 
 ## Harness profiles
 

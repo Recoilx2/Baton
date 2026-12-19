@@ -165,9 +165,6 @@ class FakeGitHub:
                 "created_at": p["createdAt"], "updated_at": self.updated_at(p),
                 "draft": False}
 
-    def open_blockers(self, n: int) -> int:
-        return sum(1 for b in self.items[n]["blocked_by"] if self.items[b]["state"] == "OPEN")
-
 
 def _opt(args: list[str], name: str, default=None):
     return args[args.index(name) + 1] if name in args else default
@@ -539,11 +536,6 @@ class FakeGitHubRunner(ticket.Runner):
             branch = rest[2].split("/git/refs/heads/", 1)[1]
             g.deleted_remote.append(branch)
             return ""
-        if rest[0] == "--method" and rest[1] == "DELETE":
-            parts = rest[2].split("/")  # repos/o/demo/issues/<child>/dependencies/blocked_by/<id>
-            child, blocker = int(parts[4]), int(parts[7]) - 1000
-            g.items[child]["blocked_by"].discard(blocker)
-            return ""
         if "/commits/" in rest[0] and ".commit.committer.date" in _opt(rest, "--jq", ""):
             sha = rest[0].split("/commits/", 1)[1]
             return g.commit_time.get(sha, g.iso())
@@ -559,8 +551,4 @@ class FakeGitHubRunner(ticket.Runner):
         jq = _opt(rest, "--jq", "")
         if jq == ".pull_request != null":
             return "true" if g.items[n]["kind"] == "pr" else "false"
-        if "issue_dependencies_summary" in jq:
-            return str(g.open_blockers(n))
-        if "{id: .id}" in jq:
-            return json.dumps({"id": 1000 + n})
         raise AssertionError(f"unexpected gh api {rest}")

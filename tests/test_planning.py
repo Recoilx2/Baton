@@ -609,6 +609,8 @@ class TwoHarnesses(Planning):
         self.assertFalse(self.job().startswith("Start the implementer relay"))
 
     def test_a_reported_batch_needs_no_relay(self):
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[3]["labels"] = {"needs-info"}             # handed off stuck: nothing is left to claim
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed 2 and 3."))
         self.assertTrue(self.job().startswith("End batch on spec #1"))
     def test_a_halted_relay_is_diagnosed_before_it_is_restarted(self):
@@ -686,6 +688,8 @@ class OneHarness(Planning):
         self.assertTrue(self.job().startswith("Dispatch the batch on spec #1"))
 
     def test_a_reported_batch_is_ended_not_dispatched(self):
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[3]["labels"] = {"needs-info"}             # handed off stuck: nothing is left to claim
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed 2 and 3."))
         self.assertTrue(self.job().startswith("End batch on spec #1"))
 

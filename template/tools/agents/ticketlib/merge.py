@@ -21,7 +21,7 @@ from .planning import spec_children
 from .session import run_tool
 from .tidy import cmd_tidy
 from .decisions import (
-    close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under, unblock_dependants,
+    close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under,
 )
 
 CHECKS_POLL = 30        # seconds between looks at CI checks that are still pending
@@ -449,7 +449,6 @@ def cmd_merge(ctx, a):
             ctx.comment("issue", issue["number"], "Completed", f"Completed in {sha} on {ctx.main}. {note}")
         else:
             ctx.transition(issue, "landed-on-integration", KW_LANDED, note)
-            unblock_dependants(ctx, issue["number"])
     shipped = False
     if base == ctx.main:
         close_landed(ctx)

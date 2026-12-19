@@ -409,8 +409,9 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info:
 
 def batch_runs(ctx, issues: list[dict], by_n: dict) -> list[dict]:
     """Active batches (an orchestrator `Batch` start with no `Batch ended` after it), by target:
-    {target, spec, members (open tickets), reported (an implementer `Batch report` on the spec
-    after the start), open (not reported, and some member is neither landed nor waiting on
+    {target, spec, members (open tickets), reported (an implementer `Batch report` on the spec after
+    the start, and no member can be claimed now: a report posted while work is still claimable
+    doesn't end the batch), open (not reported, and some member is neither landed nor waiting on
     the owner, and something can be claimed or is already under way: there is work for a batch session)}."""
     batches: dict[str, list[dict]] = {}
     for i in issues:
@@ -423,11 +424,12 @@ def batch_runs(ctx, issues: list[dict], by_n: dict) -> list[dict]:
         started = max(c["createdAt"] for i in members
                       for c in keyword_comments(i["comments"], KW_BATCH, by=ctx.orch) if field(c["body"], "Target") == target)
         reports = keyword_comments(by_n.get(spec, {}).get("comments", []), "Batch report", by="implementer")
-        reported = any(c["createdAt"] > started for c in reports)
         todo = [i for i in members if (status_of(i["labels"], ctx.labels) or [""])[0]
                 not in ({"landed-on-integration"} | OWNER_STATES)]
+        claimable = batch_frontier(ctx, todo)
+        reported = any(c["createdAt"] > started for c in reports) and not claimable
         stuck = all(status_of(i["labels"], ctx.labels) == ["ready-for-agent"] for i in todo) \
-            and not batch_frontier(ctx, todo)           # everything left is blocked: no session can claim anything
+            and not claimable                           # everything left is blocked: no session can claim anything
         out.append({"target": target, "spec": spec, "members": members, "reported": reported,
                     "open": spec is not None and not reported and bool(todo) and not stuck})
     return out

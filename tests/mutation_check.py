@@ -119,7 +119,7 @@ MUTATIONS = [
     ("revert-check skips verify on the tip", RVP, "        if on_tip:\n", "        if False:\n"),
     ("revert-check doesn't reverse a ticket where it merged", RVP, "                if run_verify_in(r, wt, verify)[0] or not reversed_at(r, wt, m, patches):", "                if run_verify_in(r, wt, verify)[0]:"),
     ("revert-check skips verify where a ticket merged", RVP, "                if run_verify_in(r, wt, verify)[0] or not", "                if not"),
-    ("revert-check calls an aggregate with no checkable ticket verified", RVP, "    if unreversed and not proved:", "    if False:"),
+    ("revert-check calls an aggregate with no checkable ticket verified", RVP, "    if (unreversed or passed_there) and not proved:", "    if False:"),
     ("revert-check passes a ticket whose tests stay green", RVP, '            if code == 0:\n                return 1, f"Revert check: FAILED', '            if code != 0:\n                return 1, f"Revert check: FAILED'),
     ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                return 1, f\"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}\"", "            if False:\n                return 1, f\"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}\""),
 
@@ -545,6 +545,26 @@ MUTATIONS = [
      '        if "owner" in steps and "ci" not in steps:', '        if "owner" in steps:'),
     ("8.92 red CI ends the orchestrator's turn", TL + "nextjob.py",
      '    if info.get("red"):                             # the orchestrator\'s to act on, never a reason to stop', "    if False:"),
+    # 8.92.2: a landed blocker holds nothing back under its own spec; a report ends a batch only when nothing is claimable
+    ("8.92.2 a landed blocker still holds back a ticket of its own spec", TL + "model.py",
+     '    return ("landed-on-integration" in label_names(blocker["labels"])\n            and parent_of(blocker["body"]) == parent_of(dependant["body"]))',
+     '    return False'),
+    ("8.92.2 a landed blocker frees a ticket of another spec", TL + "model.py",
+     '            and parent_of(blocker["body"]) == parent_of(dependant["body"]))', '            and True)'),
+    ("8.92.2 a closed blocker still holds its dependant back", TL + "model.py",
+     '    if blocker["state"] != "OPEN":\n        return True', '    if False:\n        return True'),
+    ("8.92.2 claim ignores a native blocked-by edge", TL + "github.py",
+     "        return sum(1 for b in nums if not blocker_done(issue, self.issue(b)))", "        return 0"),
+    ("8.92.2 claim reads only the body's Blocked by line", TL + "github.py",
+     "            nums = [int(e[\"number\"]) for e in edges if str(e.get(\"state\", \"\")).lower() != \"closed\"]",
+     "            nums = blocked_by_line(issue[\"body\"])"),
+    ("8.92.2 a mid-batch report ends the batch", TL + "nextjob.py",
+     "reported = any(c[\"createdAt\"] > started for c in reports) and not claimable",
+     "reported = any(c[\"createdAt\"] > started for c in reports)"),
+    ("8.92.2 a ticket that passes verify where it merged fails the revert check", RVP,
+     "            if code == 0 and fallback:", "            if False:"),
+    ("8.92.2 a ticket reversible at the tip may pass verify reverted", RVP,
+     "            if code == 0 and fallback:", "            if code == 0:\n                continue\n            if False:"),
 ]
 
 
