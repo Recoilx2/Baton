@@ -938,6 +938,7 @@ class SetupPRs(Sim):
 
     def test_the_card_lists_a_major_sync_as_waiting_on_the_owner_and_a_minor_one_not(self):
         pr = self.open_setup()
+        self.approve(pr)
         for new, waits in (("9.9", False), ("10.0", True)):
             self.sync_versions("9.8", new)
             self.run_as(SIG_CC, "card")
@@ -1051,12 +1052,25 @@ class AuditFindingsFixed(Sim):
             self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "OPEN", "nothing was merged")
 
+    def test_next_offers_no_merge_that_merge_refuses_for_the_body_and_says_what_merge_says(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
+        self.g.items[pr]["body"] = "Closes #2"                  # edited after the review: no longer a PR body the contract takes
+        self.g.raw_comment(pr, "Note\n\nunrelated activity")      # the copy re-reads the PR
+        with self.assertRaisesRegex(ticket.ContractError, "doesn.t match the contract") as refused:
+            self.cc("merge", str(pr))
+        job = self.next_for(SIG_CC, "orchestrator")
+        self.assertFalse(job.startswith("Merge PR"))
+        self.assertIn(str(refused.exception), job, "the job carries merge's own refusal")
+
     def test_C1_changes_after_approval_block_merge(self):
         self.plan()
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.rv("review", str(pr), "changes", "--file", self.file("- Late finding (rule 1)."))
-        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+        with self.assertRaisesRegex(ticket.ContractError, "not needs-review"):     # the changes verdict sent the ticket back
             self.cc("merge", str(pr))
 
     def test_M4_approval_is_for_one_commit(self):
@@ -1892,17 +1906,26 @@ class QuickAndWait(Sim):
         self.cc("merge", str(pr))
         self.assertEqual(self.status(n), ["landed-on-integration"])
 
-    def test_a_small_fixes_ticket_is_not_claimed_while_its_branch_is_behind_main(self):
+    def test_a_small_fixes_ticket_is_claimed_once_claim_brings_main_into_its_branch(self):
         self.plan()
         self.project = dict(PROJECT, small_fixes_spec=1)
         self.quick(SIG_CC)
         n = max(self.g.items)
         self.g.commit("main")                                   # a ship whose merge into Small fixes didn't happen
-        with self.assertRaisesRegex(ticket.ContractError, "behind main"):
-            self.oc("claim", str(n))
-        self.g.merge_in(SPEC_BRANCH, "main")
         self.oc("claim", str(n))
         self.assertIn(f"Base: {SPEC_BRANCH}", self.last_output)
+        self.assertLessEqual(self.g.branches["main"], self.g.branches[SPEC_BRANCH], "main is in the branch now")
+
+    def test_a_small_fixes_ticket_stays_unclaimed_when_main_conflicts_with_its_branch(self):
+        self.plan()
+        self.project = dict(PROJECT, small_fixes_spec=1)
+        self.quick(SIG_CC)
+        n = max(self.g.items)
+        self.g.commit("main")
+        self.g.merge_conflict = True
+        with self.assertRaisesRegex(ticket.ContractError, "still behind main"):
+            self.oc("claim", str(n))
+        self.assertEqual(self.status(n), ["ready-for-agent"])
 
     def test_quick_refuses_bad_verify(self):
         for bad in ("", "a `b`"):
@@ -2232,7 +2255,10 @@ class NextLoops(Sim):
 
     def test_pr_into_main_waits_on_the_owner_not_in_flight(self):
         self.plan()
-        self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.commit(SPEC_BRANCH)
+        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(pr)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))   # reviewed and closed out: only the go-ahead is left
         _, err = self.next_err(SIG_CC, "orchestrator")
         self.assertIn("Only the owner can unblock what is left: PR #4 spec/1: chapters (into main)", err)
 
@@ -2260,7 +2286,7 @@ class NextLoops(Sim):
         self.g.branches["spec/other"] = {"c0"}
         for k in range(31):
             self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
-        self.assertIn(f"Review PR #{ship}", self.next_for(SIG_CC, "orchestrator"))
+        self.assertRegex(self.next_for(SIG_CC, "orchestrator"), rf"Review (ship )?PR #{ship}\b")
 
     # idle checks: one cheap call per poll, a full check only when the repo changed
     def waiting(self, on_sleep=None, wait="90s", role="implementer"):
@@ -2302,7 +2328,7 @@ class NextLoops(Sim):
         for k in range(31):
             self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
         self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, mirror=False))
-        self.assertIn(f"Review PR #{ship}", self.last_output)
+        self.assertRegex(self.last_output, rf"Review (ship )?PR #{ship}\b")
 
     def test_second_next_uses_no_graphql_lists_and_one_conditional_probe(self):
         self.spec_only()

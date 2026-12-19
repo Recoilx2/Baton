@@ -56,7 +56,7 @@ class RelayAfterAPush(Sim):
 
     def merge_main_into_the_spec_branch(self):
         run_git("checkout", "-q", "-b", SPEC_BRANCH, f"origin/{SPEC_BRANCH}", cwd=self.root)
-        run_git("merge", "-q", "--no-edit", "main", cwd=self.root)
+        run_git("merge", "-q", "--no-edit", "-X", "ours", "main", cwd=self.root)
         run_git("push", "-q", "origin", SPEC_BRANCH, cwd=self.root)
         run_git("checkout", "-q", "main", cwd=self.root)
 
@@ -64,11 +64,18 @@ class RelayAfterAPush(Sim):
         with contextlib.redirect_stdout(io.StringIO()):
             ticket.cmd_claim(self.ctx, argparse.Namespace(number=2))
 
-    def test_a_claim_refused_as_behind_main_is_retried_once_main_is_merged_in(self):
+    def test_a_claim_refused_over_a_conflict_with_main_is_retried_once_it_is_resolved(self):
+        run_git("checkout", "-q", "-b", SPEC_BRANCH, f"origin/{SPEC_BRANCH}", cwd=self.root)
+        (self.root / "n.txt").write_text("the spec branch's own")   # main's n.txt can't merge in cleanly
+        run_git("add", "n.txt", cwd=self.root)
+        run_git("commit", "-q", "-m", "spec side", cwd=self.root)
+        run_git("push", "-q", "origin", SPEC_BRANCH, cwd=self.root)
+        run_git("checkout", "-q", "main", cwd=self.root)
+        run_git("branch", "-q", "-D", SPEC_BRANCH, cwd=self.root)
         refused = {}
         job, stamp = self.relay.wait_for_job(refused)
         self.assertIn("Build #2", job)
-        with self.assertRaisesRegex(ticket.ContractError, "is behind main"):
+        with self.assertRaisesRegex(ticket.ContractError, "still behind main"):
             self.claim()
         refused[job] = stamp
         polls = []
@@ -146,11 +153,13 @@ class SetupInALinkedWorktree(SmokeBase):
 class PackageAddingMerge(RealRepo):
     """merge_base_in with a PR that adds a package: the scratch tree has none until install_command runs."""
 
-    def merge(self, branch_files, install):
+    def merge(self, branch_files, install, detached=False):
         self.push_branch("ticket/1-x", branch_files)
         self.write("notes.md", "main moves\n")
         self.commit("base moves")
         git("push", "-q", "origin", "main", cwd=self.clone)
+        if detached:                                             # the caller's checkout is on the PR's own head
+            git("checkout", "-q", "--detach", "origin/ticket/1-x", cwd=self.clone)
         project = {"verify_command": "test ! -f package.json || test -d node_modules/newpkg"}
         if install:
             project["install_command"] = f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"
@@ -158,6 +167,10 @@ class PackageAddingMerge(RealRepo):
 
     def test_a_dependency_change_runs_the_install_before_verify(self):
         self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True)
+        self.assertTrue((self.tmp / "installed").exists())
+
+    def test_the_install_is_judged_by_the_scratch_tree_not_the_callers_checkout(self):
+        self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True, detached=True)
         self.assertTrue((self.tmp / "installed").exists())
 
     def test_without_an_install_command_it_is_refused_and_says_so(self):

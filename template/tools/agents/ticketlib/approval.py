@@ -151,13 +151,12 @@ def pr_files(ctx, pr: dict) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
-    """Owner-review files and whether the head is approved for them. Used by
-    merge and by `next`, so a PR the merge would refuse is never offered. Only a PR into main is gated: the owner
+def owner_gate(ctx, pr: dict, files: list[str] | None = None) -> tuple[list[str], list[str], bool]:
+    """Owner-review files and whether the head is approved for them. Only a PR into main is gated: the owner
     clears the rest at the start (the spec's `## Owner clearances`) or at the ship."""
     if pr.get("baseRefName", ctx.main) != ctx.main:
         return [], [], True
-    matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
+    matched, manifests = review_file_groups(ctx, pr_files(ctx, pr) if files is None else files)
     if not (matched or manifests):
         return matched, manifests, True
     issues = closing_issues(ctx, pr)                    # a ticket that can't be read: its anchor is simply missing

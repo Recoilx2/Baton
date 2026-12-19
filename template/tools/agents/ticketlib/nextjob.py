@@ -7,16 +7,14 @@ import sys
 import mirror
 
 from .model import (
-    BATCH, COMMENT_URL, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
-    KW_HANDOFF, KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES,
-    SETUP, TICKET, UNCLAIMABLE, active_batch, active_claim, closing_refs, door_field, field, first_line,
-    handoff_fields, identity_of, is_wayfinder, keyword_comments, label_names,
-    lint_ticket, live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments,
-    ticket_type,
+    BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
+    KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
+    closing_refs, door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
+    live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
 )
-from .approval import wants_second
-from .claims import batch_frontier
-from .planning import planning_pending, spec_stage
+from .claims import batch_frontier, claim_blockers
+from .planning import promote_blockers, spec_stage
+from .rules import FIXES, fix_job, owner_only, to_fix
 from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, two_harness
 
 
@@ -110,13 +108,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         waiting = [f"#{i['number']} waits on you ({st(i)}): {i['title']}" for i in issues if st(i) in OWNER_STATES]
         return "\n".join(waiting + planning_owner_lines(ctx, issues, prs)) or None
 
-    def ready_for_review(p):
-        refs = closing_refs(p["body"])
-        return bool(refs) and all(st(by_n.get(r, {})) == "needs-review" for r in refs)
-
-    def handed_off_done(issue):
-        notes = keyword_comments(issue.get("comments"), KW_HANDOFF)
-        return bool(notes) and handoff_fields(notes[-1]["body"]).get("Status", "").lower() == "done"
+    from .merge import merge_blockers                   # merge imports this module through decisions
+    closing = lambda p: [by_n[r] for r in closing_refs(p["body"]) if r in by_n]     # the open tickets a PR closes
 
     if role == "implementer":
         me = ctx.identity() if role_of(ctx.sig) == "implementer" and IDENTITY.match(identity_of(ctx.sig)) else "implementer"
@@ -138,22 +131,16 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             if c and identity_of(parse_signature(c["body"])) == me:
                 return f"Resume #{i['number']} ({i['title']}): you hold its claim. Run bt-implement."
         def mine(p):                                    # merge your own ticket's PR, never another implementer's
-            refs = closing_refs(p["body"])
-            held = [live_claims(by_n.get(r, {}).get("comments")) for r in refs]
-            return bool(refs) and all(c and identity_of(parse_signature(c[-1]["body"])) == me for c in held)
+            held = [live_claims(i["comments"]) for i in closing(p)]
+            return bool(held) and all(c and identity_of(parse_signature(c[-1]["body"])) == me for c in held)
 
         for p in prs:                                   # batch run: the implementer merges into batch/*
-            if pr_kind(p["baseRefName"]) is BATCH and ready_for_review(p) and mine(p) \
-                    and all(handed_off_done(by_n.get(r, {})) for r in closing_refs(p["body"])):
+            if pr_kind(p["baseRefName"]) is BATCH and mine(p) and not merge_blockers(ctx, p, closing(p), batch=True):
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: `job.py merge {p['number']} --batch` (bt-implement-spec)."
         if batch_job:                                   # interactive: after your own resume and merge
             return batch_job
-        for i in issues:
-            if i["number"] in in_batch:                 # the batch session builds these
-                continue
-            if st(i) != "ready-for-agent" or is_wayfinder(i["labels"]) or ticket_type(i["body"]) in UNCLAIMABLE:
-                continue
-            if not ctx.open_blockers(i):
+        for i in issues:                                # the batch session builds its own tickets
+            if i["number"] not in in_batch and not is_wayfinder(i["labels"]) and not claim_blockers(ctx, i, issues):
                 return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then run bt-implement."
         return None
     if info is not None:
@@ -166,25 +153,17 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     job = batch_end_job(ctx, issues, by_n)
     if job:                                             # ends the batch, which opens the PR to review
         return job
-    from .merge import merge_blockers                   # merge imports this module through decisions
     for p in prs:                                       # orchestrator
-        kind = pr_kind(p["headRefName"])
-        if pr_kind(p["baseRefName"]) is BATCH or (p["baseRefName"] == ctx.main and kind is not SETUP):
-            continue                                    # batch/* is the implementer's; a ship PR is planning's, a ticket PR into main the owner's
-        if kind is TICKET and not ready_for_review(p):
-            continue
-        blockers = {b.step: b for b in merge_blockers(ctx, p, [by_n[r] for r in closing_refs(p["body"]) if r in by_n])}
-        if "verdict" not in blockers:
-            if "ci" in blockers:                            # merge would refuse it: don't offer it again and again
-                if info is not None:
-                    info.setdefault("red", []).append(blockers["ci"].red)
-            elif "owner" not in blockers:                   # else it waits for the owner's go-ahead (see classify_flight)
-                return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
-            continue
-        second = wants_second(ctx, p)
-        return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh reviewer#<n> (sub-agent or "
-                f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`."
-                + (" roles.reviewer2 is set: a second reviewer also records `approved --second`." if second else ""))
+        if pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main:
+            continue                                    # the ship PR is planning's (spec_stage)
+        blockers = merge_blockers(ctx, p, closing(p), batch=pr_kind(p["baseRefName"]) is BATCH)
+        if not blockers and pr_kind(p["baseRefName"]) is not BATCH:     # a ticket PR into batch/* is its implementer's to merge
+            return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
+        if b := to_fix(blockers):
+            if FIXES[b.code].role == "orchestrator":
+                return fix_job(b)
+            if b.red and info is not None:                  # red CI: merge would refuse it, so don't offer it again and again
+                info.setdefault("red", []).append(b.red)
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
             return (f"Decide #{i['number']} ({i['title']}): it is a two-way door, so choose the recommended option and "
@@ -200,10 +179,11 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             continue                                 # held on purpose: neither triaged nor promoted
         if "needs-triage" in names:
             return f"Triage #{i['number']} ({i['title']}): run bt-triage."
-        if not st(i) and "spec" not in names and "baton" not in names and not is_wayfinder(names) and ticket_type(i["body"]) \
-                and not lint_ticket(i["body"], ctx.project.get("ticket_limits")) \
-                and not planning_pending(ctx, i, issues, prs):
+        blockers = promote_blockers(ctx, i, issues, prs)
+        if not blockers:
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
+        if FIXES[blockers[0].code].role == "orchestrator":
+            return fix_job(blockers[0])
     chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info) \
         or survey_due(ctx)                   # the survey is a proposal: it never hides a retro or checkpoint
     return chore or planning_job(ctx, issues, prs, info, closed_specs) or relay_job(ctx) \
@@ -453,32 +433,25 @@ def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
 
 def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tuple[dict, str]], list[str]]:
     """(in flight as (issue, status or ""), owner items): the one place that says which is which."""
-    into_main: set[int] = set()
-    for p in prs:
-        if p["baseRefName"] == ctx.main:
-            into_main |= set(closing_refs(p["body"]))
-    flight, owner = [], []
+    from .merge import merge_blockers                   # merge imports this module through decisions
+    by_n, flight, owner, asked = {i["number"]: i for i in issues}, [], [], set()
+    for p in prs:                                       # a PR into main waits on the owner when only the owner can clear it
+        refs = closing_refs(p["body"])
+        if p["baseRefName"] == ctx.main and owner_only(merge_blockers(ctx, p, [by_n[r] for r in refs if r in by_n])):
+            owner.append(f"{numbered(p, 'PR ')} (into {ctx.main})")
+            asked |= set(refs)
     for i in issues:
         names = label_names(i["labels"])
         s = status_of(names, ctx.labels)
         s = s[0] if len(s) == 1 else ""
         if "spec" in names:
             continue
-        if s in OWNER_STATES or (s == "needs-review" and i["number"] in into_main):
+        if s in OWNER_STATES or (s == "needs-review" and i["number"] in asked):
             owner.append(numbered(i))
         elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
             flight.append((i, s))
-    for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
             owner.append(numbered(i))
-    from .merge import merge_blockers                   # merge imports this module through decisions
-    by_n = {i["number"]: i for i in issues}
-    for p in prs:
-        if p["baseRefName"] != ctx.main:
-            continue
-        steps = [b.step for b in merge_blockers(ctx, p, [by_n[r] for r in closing_refs(p["body"]) if r in by_n])]
-        if "owner" in steps and "ci" not in steps:      # needs the go-ahead; red CI is the orchestrator's to act on first
-            owner.append(f"{numbered(p, 'PR ')} (into {ctx.main})")
     return flight, sorted(set(owner))
 
 

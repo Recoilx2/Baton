@@ -6,18 +6,19 @@ import json
 import re
 import shlex
 import time
+from contextlib import suppress
+from functools import partial
 from pathlib import Path
-from typing import NamedTuple
 
 from .model import (
     BATCH, DEPENDENCY_MANIFESTS, SETUP, SHIP, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_RERUN, KW_SHIPPED,
     active_batch, closing_refs, field, keyword_comments, label_names, lint_pr, parse_duration, path_matches, pr_kind, strip_comments,
 )
 from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval, wants_second
-from .github import report
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .planning import spec_children
+from .rules import FIXES, Blocker
 from .session import run_tool
 from .tidy import cmd_tidy
 from .decisions import (
@@ -96,7 +97,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
             raise ContractError(f"After merging '{base}', PR #{n}'s own change is no longer the approved diff "
                                 f"(patch-id {before} → {after}); it needs a new review")
         install = (ctx.project.get("install_command") or "").strip()
-        deps = [f for f in r.run(["git", "-C", str(wt), "diff", "--name-only", r.run(["git", "rev-parse", "HEAD"]).strip(), new]).split()
+        deps = [f for f in r.run(["git", "-C", str(wt), "diff", "--name-only", f"origin/{base}", new]).split()
                 if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
         try:
             if install and deps:     # the scratch tree has no packages of its own
@@ -136,51 +137,78 @@ def minor_sync(ctx, pr: dict) -> str:
     return f"{bs} → {hs}" if hM == bM and hm > bm else ""
 
 
-def owner_blocker(ctx, pr: dict, go_ahead: str = "", sync: str | None = None) -> str:
-    """Why the owner's go-ahead is missing, or ''. Merging into main needs it, except a MINOR contract sync."""
-    if pr["baseRefName"] != ctx.main or go_ahead:
-        return ""
-    if sync is None:
-        sync = minor_sync(ctx, pr)
-    return "" if sync else ("Merging into main needs --owner-go-ahead '<the owner's words>' "
-                            "(only a MINOR contract sync, setup/sync-*, merges without it)")
-
-
-def verdict_blocker(ctx, pr: dict, issues: list[dict]) -> str:
-    """Why the PR has no valid verdict, or '': the author rule and second reviewer of its kind (see Kind)."""
-    author_may, second = pr_kind(pr["headRefName"]).own_verdict, wants_second(ctx, pr)
-    if valid_approval(pr, author_may, issues, second):
-        return ""
-    return ("No valid Approved: it must be the latest review, after any Changes requested, "
-            "for the PR's current head commit"
-            + ("" if author_may else ", from a different role than the author")
-            + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
-
-
 def ci_refusal(n: int, failing: list[str]) -> str:
     return f"PR #{n} has checks that aren't green: {', '.join(failing)}"
 
 
-class Blocker(NamedTuple):
-    step: str       # "owner", "verdict" or "ci"
-    why: str        # merge's own refusal
-    red: str = ""   # "ci": the red-CI line's name for it, "PR #n (check (fail))"
+def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch: bool = False, done: bool = False) -> list[Blocker]:
+    """What stops `merge <pr>` that can be read without changing anything, in the order `merge` refuses it, up to the first one
+    an agent clears. `issues`: the tickets the PR closes; `batch`: `merge --batch`; `done`: a resume of a merged PR. A pending
+    check is `merge`'s to wait for."""
+    n, base, head = pr["number"], pr["baseRefName"], pr["headRefName"]
+    kind = pr_kind(head)
+    spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
+    second = " roles.reviewer2 is set: a second reviewer also records `approved --second`." if wants_second(ctx, pr) else ""
+    B = partial(Blocker, fields={"pr": n, "title": pr.get("title", ""), "spec": spec.group(1) if spec else "", "second": second,
+                                 "ticket": issues[0]["number"] if issues else "<n>"})
 
+    def checks():
+        if not (ctx.project.get("verify_command") or "").strip():
+            yield B("config", "set verify_command in docs/agents/project.json; merge needs it to prove the head")
+        if kind.body == "closes" and not closing_refs(pr["body"]):    # a ticket PR names its ticket before it is anyone's to merge
+            yield B("status", "A ticket PR must say 'Closes #<n>'")
+        for issue in issues:
+            have = ctx.status(issue)    # resuming, the ticket may already be where this merge leaves it
+            already = done and (issue["state"] == "CLOSED" if base == ctx.main else have == "landed-on-integration")
+            if have != "needs-review" and not already and "spec" not in label_names(issue["labels"]):    # a spec is for the body rules
+                yield B("status", f"#{issue['number']} is '{have or 'no status'}', not needs-review; "
+                                  "finish the handoff (or review round) first")
+        files = pr_files(ctx, pr)
+        problems = [] if done else lint_pr(pr["body"], head, files, base, ctx.main, ctx.project)
+        if problems:
+            yield B("body", "PR body doesn't match the contract: " + "; ".join(problems))
+        if kind.main_only and base != ctx.main:
+            yield B("body", f"A setup/* PR merges into {ctx.main} only, not '{base}'")
+        if base == ctx.main and not go_ahead and not minor_sync(ctx, pr):
+            yield B("owner", "Merging into main needs --owner-go-ahead '<the owner's words>' "
+                             "(only a MINOR contract sync, setup/sync-*, merges without it)")
+        matched, manifests, approved = owner_gate(ctx, pr, files)
+        if not approved and not (go_ahead and kind is SHIP):     # the ship's go-ahead covers what the spec didn't clear
+            yield B("owner-files", owner_gate_refusal(n, matched, manifests))
+        if batch:
+            targets = {active_batch(i["comments"], ctx.orch) for i in issues}
+            if pr_kind(base) is not BATCH:
+                yield B("batch-target", f"Batch merges go into a batch/* branch only, not '{base}'")
+            if not issues or targets != {base}:
+                yield B("batch-target", f"Batch merge only into the batch's target; PR base is '{base}', "
+                                        f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
+        elif not valid_approval(pr, kind.own_verdict, issues, bool(second)):
+            yield B("ship-verdict" if kind is SHIP else "verdict",
+                    "No valid Approved: it must be the latest review, after any Changes requested, "
+                    "for the PR's current head commit"
+                    + ("" if kind.own_verdict else ", from a different role than the author")
+                    + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
+        for issue in issues:
+            if "spec" in label_names(issue["labels"]):
+                yield B("body", f"PR #{n} would close spec #{issue['number']}; use 'Part of', never 'Closes', for a spec")
+            if not kind.aggregate and base != (expected := ctx.spec_branch(issue)):
+                yield B("base", f"PR #{n} targets '{base}', but #{issue['number']}'s base is '{expected}' "
+                                "(the Base line `claim` printed); retarget the PR")
+        if base == ctx.main and kind is SHIP and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
+            yield B("cleanup", f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
+                               "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
+                               "tickets filed, or 'none found'")
+        with suppress(ContractError):                   # an unreadable CI read is left for `merge` to explain
+            red = [] if done else [c for c in failing_checks(ctx, n) if not c.endswith("(pending)")]
+            if red:
+                yield B("ci", ci_refusal(n, red), f"PR #{n} ({', '.join(red)})")
 
-def merge_blockers(ctx, pr: dict, issues: list[dict]) -> list[Blocker]:
-    """What stops `merge <pr>` that can be read without changing anything: the owner's go-ahead, a valid verdict, and
-    CI (a failed or cancelled check, read once the verdict is valid; a pending one is waited for by `merge`, and an
-    unreadable read is left for `merge` to explain). `next` offers "Merge PR" only when this is empty."""
     out = []
-    if why := owner_blocker(ctx, pr):
-        out.append(Blocker("owner", why))
-    if why := verdict_blocker(ctx, pr, issues):
-        return out + [Blocker("verdict", why)]
-    try:
-        red = [c for c in failing_checks(ctx, pr["number"]) if not c.endswith("(pending)")]
-    except ContractError:
-        red = []
-    return out + ([Blocker("ci", ci_refusal(pr["number"], red), f"PR #{pr['number']} ({', '.join(red)})")] if red else [])
+    for b in checks():
+        out.append(b)
+        if FIXES[b.code].role != "owner":
+            break
+    return out
 
 
 def open_integration_branches(ctx) -> list[str]:
@@ -303,79 +331,29 @@ def main_into_open_branches(ctx):
 
 def cmd_merge(ctx, a):
     pr = ctx.pr(a.number)
-    if not (ctx.project.get("verify_command") or "").strip():
-        raise ContractError("set verify_command in docs/agents/project.json; merge needs it to prove the head")
     if pr["state"] not in ("OPEN", "MERGED"):
         raise ContractError(f"PR #{a.number} isn't open: it was closed without merging")
     # MERGED: an earlier run merged on GitHub but stopped before the bookkeeping.
     done = pr["state"] == "MERGED"
     base_merged = ""
     base, head = pr["baseRefName"], pr["headRefName"]
-    files = pr_files(ctx, pr)
-    if not done:
-        problems = lint_pr(pr["body"], head, files, base, ctx.main, ctx.project)
-        if problems:
-            report(problems, f"PR #{a.number}")
-            raise ContractError("PR body doesn't match the contract")
     refs = closing_refs(pr["body"])
     issues = [ctx.issue(n) for n in refs]
     kind = pr_kind(head)
     if kind is SETUP:   # a sync may close the Baton faults it fixes; they aren't its tickets
         issues = [i for i in issues if "baton" not in label_names(i["labels"])]
-    # A spec/* head may merge into an integration branch, not just main: bind it
-    # before the base-specific rules so the later bookkeeping can always use it.
     spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
-    for issue in issues:
-        if "spec" in label_names(issue["labels"]):
-            raise ContractError(f"PR #{a.number} would close spec #{issue['number']}; use 'Part of', never 'Closes', for a spec")
-    if base == ctx.main:
-        ctx.need_role("orchestrator", "merge into main")
-        sync = "" if a.owner_go_ahead else minor_sync(ctx, pr)
-        if why := owner_blocker(ctx, pr, a.owner_go_ahead, sync):
-            raise ContractError(why)
-        if kind is SHIP and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
-            raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
-                                "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
-                                "tickets filed, or 'none found'")
-    # The resume path (MERGED) gets every gate that doesn't need an open PR: a PR merged raw
-    # on GitHub must not become Landed/Completed without the approval, owner gate and receipt.
-    matched, manifests, approved = owner_gate(ctx, pr)
-    if not approved and not (a.owner_go_ahead and kind is SHIP):     # the ship's go-ahead covers what the spec didn't clear
-        raise ContractError(owner_gate_refusal(a.number, matched, manifests))
-    if a.batch:
-        if pr_kind(base) is not BATCH:
-            raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
-        targets = {active_batch(i["comments"], ctx.orch) for i in issues}
-        if not issues or targets != {base}:
-            raise ContractError(f"Batch merge only into the batch's target; PR base is '{base}', "
-                                f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
-    else:
-        ctx.need_role("orchestrator", "merge outside a batch run")
-        if why := verdict_blocker(ctx, pr, issues):
-            raise ContractError(why)
-    if kind.main_only and base != ctx.main:
-        raise ContractError(f"A setup/* PR merges into {ctx.main} only, not '{base}'")
-    if kind.body == "closes" and not refs:
-        raise ContractError("A ticket PR must say 'Closes #<n>'")
+    if base == ctx.main or not a.batch:
+        ctx.need_role("orchestrator", "merge into main" if base == ctx.main else "merge outside a batch run")
     if done:
         issues = [i for i in issues if not landing_recorded(i, a.number)]
         if not issues and base != ctx.main:
             raise ContractError(f"PR #{a.number} is already merged and its tickets are recorded; nothing to do")
-    for issue in issues:
-        # Resuming, the ticket may already be where this merge leaves it: transition moves the label
-        # before it posts Landed, and GitHub closes a ticket merged into main. Only ticket.py moves
-        # status labels, so that state can't be set by hand to skip the review.
-        already = done and (issue["state"] == "CLOSED" if base == ctx.main
-                            else ctx.status(issue) == "landed-on-integration")
-        if ctx.status(issue) != "needs-review" and not already:
-            raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
-                                "finish the handoff (or review round) first")
-        expected = ctx.spec_branch(issue)
-        if not kind.aggregate and base != expected:
-            raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
-                                "(the Base line `claim` printed); retarget the PR")
-        if base != ctx.main:
-            ctx.check_move(issue, "landed-on-integration")
+    if blockers := merge_blockers(ctx, pr, issues, a.owner_go_ahead, a.batch, done):
+        raise ContractError(blockers[0].why)
+    sync = minor_sync(ctx, pr) if base == ctx.main and not a.owner_go_ahead else ""    # what let it in without the go-ahead
+    for issue in [] if base == ctx.main else issues:
+        ctx.check_move(issue, "landed-on-integration")
     if done:
         if not passing_receipt(ctx.root, pr["headRefOid"]):
             raise ContractError(f"PR #{a.number} was merged without verify passing on its head "
@@ -414,7 +392,7 @@ def cmd_merge(ctx, a):
     # verify never passed on this machine: run it now, or refuse. The Probes line
     # is only a PR field, never a gate.
     verify_note = ""
-    if not done and (ctx.project.get("verify_command") or "").strip():
+    if not done:
         last_line = verify_for_merge(ctx, pr["headRefOid"])
         verify_note = f" Verify: pass on {pr['headRefOid'][:7]} ({last_line})"
     m = re.search(r"^\s*Probes:.*$", pr["body"] or "", re.M | re.I)

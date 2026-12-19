@@ -436,6 +436,18 @@ class NextWalksASpec(Planning):
         self.g.open_pr("late fix", "no closing line", "junk/late", SPEC_BRANCH)
         self.assertEqual(self.job(), "")
 
+    def test_a_reviewed_ship_pr_with_no_cleanup_note_is_the_close_out_job_not_a_question_for_the_owner(self):
+        self.landed_spec()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.assertTrue(self.job().startswith("Close out the final review of spec #1"))
+        self.cc("card")
+        self.assertNotIn(f"PR #{ship}", self.last_output.split("Waiting on you:")[1], "merge would refuse it: not the owner's yet")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.assertEqual(self.job(), "")
+        self.cc("card")
+        self.assertIn("ship PR", self.last_output.split("Waiting on you:")[1])
+
     def test_a_shipped_spec_is_never_shipped_again(self):
         self.landed_spec()
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))

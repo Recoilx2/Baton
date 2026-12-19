@@ -7,12 +7,13 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
+    ContractError, KW_BATCH, KW_BREAKDOWN, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
     active_batch, blocked_by_line, dependency_entries, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
 )
-from .approval import pr_files, wants_second
+from .approval import pr_files
 from .claims import batch_frontier
+from .rules import Blocker, fix_job, to_fix
 
 BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
 OWNER_WORDS = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)
@@ -276,22 +277,13 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
                 f"Ship spec #{n} ({title}): every ticket has landed on {integ}. Run bt-ship: bring {ctx.main} in, a fresh "
                 f"final review of the whole branch, the demo and its PR to {ctx.main} (`Part of #{n}`)."}
     from .merge import merge_blockers                               # merge imports this module
-    blockers = {b.step: b for b in merge_blockers(ctx, ship, [])}                  # the ship PR is `merge`'s too: ask the same gate
-    second = wants_second(ctx, ship)
-    if "verdict" in blockers:
-        return {**done, "stage": "ship-review", "job":
-                f"Review ship PR #{ship['number']} of spec #{n}: bt-ship's final review (bt-code-review in a fresh sub-agent "
-                f"over the whole branch) as reviewer#<n>, which records its verdict: `ticket.py review {ship['number']} start`, then "
-                f"`approved --head <sha> --file <review>`."
-                + (" roles.reviewer2 is set: a second reviewer also records `approved --second`." if second else "")}
-    if not keyword_comments(comments, KW_CLEANUP):
-        return {**done, "stage": "cleanup", "job":
-                f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "
-                f"`ticket.py note {n} --keyword Cleanup --file <the tickets filed, or 'none found'>`; merge refuses without it."}
-    if "ci" in blockers:                                            # the owner's yes would meet a refusal: `rerun` first
-        return {**done, "stage": "ship-review", "red": blockers["ci"].red}
-    return {**done, "stage": "ready", "owner": f"spec #{n} {title[:60]} (ship PR #{ship['number']})",
-            "ship": {"spec": n, "pr": ship["number"], "title": title, "uncleared": uncleared(ctx, spec, ship)}}
+    b = to_fix(merge_blockers(ctx, ship, []))                       # the ship PR is `merge`'s too: ask the same gate
+    if not b:                                                       # only the owner's yes is left
+        return {**done, "stage": "ready", "owner": f"spec #{n} {title[:60]} (ship PR #{ship['number']})",
+                "ship": {"spec": n, "pr": ship["number"], "title": title, "uncleared": uncleared(ctx, spec, ship)}}
+    if b.code == "ci":                                              # the owner's yes would meet a refusal: `rerun` first
+        return {**done, "stage": "ship-review", "red": b.red}
+    return {**done, "stage": "cleanup" if b.code == "cleanup" else "ship-review", "job": fix_job(b)}
 
 
 def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
@@ -307,15 +299,29 @@ def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
     return None
 
 
-def planning_pending(ctx, ticket: dict, issues: list[dict], prs: list[dict]) -> bool:
-    """Is this ticket one of a spec still being planned? Its tickets become ready when `batch start` starts them
-    (after the owner approved the spec and a fresh reviewer approved the breakdown), never one by one."""
-    parent = parent_of(ticket["body"])
-    if ticket_type(ticket["body"]) in UNCLAIMABLE:          # a decision waits on the owner whatever stage the spec is at
-        return False
-    if source_pr(ctx, ticket, prs):                         # filed from an open PR, built after it
-        return True
-    spec = next((i for i in issues if i["number"] == parent and "spec" in label_names(i["labels"])), None)
-    if not spec:
-        return False
-    return spec_stage(ctx, spec, issues, prs)["stage"] in ("approval", "breakdown", "review", "revise", "stuck", "batch")
+def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], staged: bool = True) -> list[Blocker]:
+    """What stops `check --promote`; `staged` (for `next`) also waits while its spec is in planning: `batch start` readies those."""
+    n, names, typ = ticket["number"], label_names(ticket["labels"]), ticket_type(ticket["body"])
+    never = ("A spec is never promoted; it carries 'spec' only" if typ == "spec" or "spec" in names else
+             f"#{n} is a Baton fault, for the owner to report upstream; it is never promoted" if "baton" in names else
+             f"#{n} already has status '{ctx.status(ticket)}'" if ctx.status(ticket) else
+             f"#{n} is not a ticket an implementer builds" if is_wayfinder(names) or not typ else "")
+    if never:
+        return [Blocker("never", never)]
+    if problems := lint_ticket(ticket["body"], ctx.project.get("ticket_limits")):
+        return [Blocker("lint", f"#{n} doesn't match its template: " + "; ".join(problems), fields={"ticket": n})]
+    if typ in UNCLAIMABLE:                                  # a decision waits on the owner whatever stage the spec is at
+        return []
+    if waits := source_pr(ctx, ticket, prs):
+        return [Blocker("source", f"#{n} was filed from #{waits}, which is still open; its code isn't on the branch this "
+                            f"ticket builds on. Promote it after #{waits} merges")]
+    spec = next((i for i in issues if i["number"] == parent_of(ticket["body"]) and "spec" in label_names(i["labels"])), None)
+    try:
+        if spec:
+            require_spec_approved(ctx, spec, "making its tickets ready")
+    except ContractError as e:
+        return [Blocker("unapproved", str(e))]
+    if spec and staged and spec_stage(ctx, spec, issues, prs)["stage"] in ("breakdown", "review", "revise", "stuck", "batch"):
+        return [Blocker("planning", f"#{n} is one of spec #{spec['number']}'s tickets, which `batch start` makes ready once its "
+                              "breakdown is approved; it is never promoted one by one")]
+    return []

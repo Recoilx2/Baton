@@ -12,6 +12,7 @@ from .model import (
 )
 from .github import file_ticket, report
 from .claims import batch_active, batch_frontier
+from .nextjob import load_prs
 from .planning import breakdown_problems, require_breakdown_approved, require_spec_approved
 from .tickets import check_problems, promote_issue
 
@@ -195,7 +196,7 @@ def cmd_batch(ctx, a):
             integ = make_integration(ctx, a.spec, spec)
             print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
         for i in fresh:
-            promote_issue(ctx, i)
+            promote_issue(ctx, i, [spec], load_prs(ctx))
         target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
         ctx.create_branch(target, integ)
         listing = ", ".join(f"#{n}" for n in nums)

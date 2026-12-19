@@ -1794,7 +1794,7 @@ class RoutineLoop(RelayBase):
         self.assertEqual((rc, out), (relay.REFUSED, ""), "nothing ran")
 
     def test_every_job_it_does_is_still_a_line_next_prints(self):
-        source = (TPL / "tools/agents/ticketlib/nextjob.py").read_text()
+        source = "".join((TPL / f"tools/agents/ticketlib/{m}.py").read_text() for m in ("nextjob", "rules"))
         for prefix in relay.LOOP_JOBS:
             self.assertIn(prefix, source)
 

@@ -17,7 +17,7 @@ from .model import (
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
-from .planning import require_spec_approved, source_pr
+from .planning import promote_blockers
 
 
 def current_branch() -> str | None:
@@ -180,27 +180,11 @@ def check_problems(ctx, issue: dict) -> list[str]:
     return problems
 
 
-def promote_issue(ctx, issue: dict):
-    """Give a checked ticket its first status. A ticket under a spec waits for the owner's approval of that spec."""
+def promote_issue(ctx, issue: dict, issues: list[dict], prs: list[dict]):
+    """Give a checked ticket its first status (`issues` and `prs` are the open ones, for `promote_blockers`)."""
     ctx.need_role("orchestrator", "promote a ticket to ready-for-agent")
-    if ticket_type(issue["body"]) == "spec":
-        raise ContractError("A spec is never promoted; it carries 'spec' only")
-    if "baton" in label_names(issue["labels"]):
-        raise ContractError(f"#{issue['number']} is a Baton fault, for the owner to report upstream; it is never promoted")
-    if ctx.status(issue):
-        raise ContractError(f"#{issue['number']} already has status '{ctx.status(issue)}'")
-    if ticket_type(issue["body"]) != "decision":
-        waits = source_pr(ctx, issue, ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
-                                                       ["gh", "pr", "list", "--state", "open", "--limit", "300",
-                                                        "--json", "number,comments,headRefName"]))
-        if waits:
-            raise ContractError(f"#{issue['number']} was filed from #{waits}, which is still open; its code isn't "
-                                f"on the branch this ticket builds on. Promote it after #{waits} merges")
-    parent = parent_of(issue["body"])
-    if parent and ticket_type(issue["body"]) != "decision":
-        under = ctx.issue(parent)
-        if "spec" in label_names(under["labels"]):
-            require_spec_approved(ctx, under, "making its tickets ready")
+    if blockers := promote_blockers(ctx, issue, issues, prs, staged=False):
+        raise ContractError(blockers[0].why)
     if ticket_type(issue["body"]) == "decision":
         # Agents never claim a decision; it waits on the owner.
         ctx.transition(issue, "needs-info", "Ready", "Matches its template; waiting on the owner's decision.")
@@ -214,7 +198,8 @@ def cmd_check(ctx, a):
     report(problems, f"#{a.number}")
     if problems or not a.promote:
         return 1 if problems else 0
-    promote_issue(ctx, issue)
+    from .nextjob import load_issues, load_prs               # nextjob imports this module
+    promote_issue(ctx, issue, load_issues(ctx)[0], load_prs(ctx))
     return 0
 
 
