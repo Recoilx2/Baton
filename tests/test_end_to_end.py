@@ -169,6 +169,17 @@ class PackageAddingMerge(RealRepo):
         self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True, detached=True)
         self.assertTrue((self.tmp / "installed").exists())
 
+    def test_a_dependency_the_base_gained_is_installed_when_the_callers_checkout_lacks_it(self):
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})        # the PR adds no package
+        self.write("package.json", '{"dependencies": {"newpkg": "1"}}\n')
+        self.commit("base gains a dependency")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+        git("reset", "-q", "--hard", "HEAD~1", cwd=self.clone)               # the orchestrator's checkout is still without it
+        project = {"verify_command": "test ! -f package.json || test -d node_modules/newpkg",
+                   "install_command": f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"}
+        ticket.merge_base_in(self.ctx(project), self.pr("ticket/1-x"))
+        self.assertTrue((self.tmp / "installed").exists())
+
     def test_without_an_install_command_it_is_refused_and_says_so(self):
         with self.assertRaisesRegex(ticket.ContractError, "scratch worktree.*install_command"):
             self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=False)

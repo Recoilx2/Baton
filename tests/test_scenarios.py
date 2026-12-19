@@ -959,6 +959,52 @@ class SetupPRs(Sim):
         self.cc("merge", str(pr), "--owner-go-ahead", "land the sync")
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
+    def test_next_reviews_and_then_merges_a_sync_that_fixes_a_baton_fault(self):
+        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")),
+                "--label", "baton")
+        fault = max(self.g.items)
+        self.sync_versions("9.8", "9.9")
+        self.g.commit("setup/sync-9.9")
+        pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9 (fixes #{fault}).\n\n\u2014 "
+                            + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", "main")
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "), "the fault has no status to wait on")
+        self.approve(pr)
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
+
+    def test_the_body_job_offers_sending_a_ticket_back_only_for_a_pr_that_closes_one(self):
+        pr = self.open_setup(base=SPEC_BRANCH)                   # a setup PR merges into main only: a body problem, no ticket
+        self.approve(pr)
+        self.assertNotIn("ready-for-agent", self.next_for(SIG_CC, "orchestrator"))
+
+    def counted(self, count, run):
+        """The gh calls (their first four words) `run()` makes."""
+        seen, real = [], FakeGitHubRunner.run
+
+        def counting(runner, args, *a, **k):
+            seen.append(tuple(args[:count]))
+            return real(runner, args, *a, **k)
+        FakeGitHubRunner.run = counting
+        try:
+            run()
+        finally:
+            FakeGitHubRunner.run = real
+        return seen
+
+    def test_next_reads_a_prs_files_once_though_the_idle_note_asks_about_it_again(self):
+        self.sync_versions("9.8", "10.0")                         # a MAJOR sync: only the owner's yes is left, which the note names
+        pr = self.open_setup()
+        self.approve(pr)
+        seen = self.counted(4, lambda: self.next_err(SIG_CC, "orchestrator"))
+        self.assertEqual(seen.count(("gh", "pr", "diff", str(pr))), 1)
+
+    def test_a_specs_branch_is_read_once_per_process_however_many_of_its_tickets_ask(self):
+        self.plan()
+        ctx = ticket.Ctx.__new__(ticket.Ctx)
+        ctx.root, ctx.sig, ctx.r, ctx.labels, ctx.project = self.tmp / "workspace" / "demo", SIG_CC, FakeGitHubRunner(self.g), LABELS, self.project
+        tickets = [ctx.issue(2), ctx.issue(3)]
+        seen = self.counted(4, lambda: [ctx.spec_branch(t) for t in tickets * 2])
+        self.assertEqual(seen.count(("gh", "issue", "view", "1")), 1)
+
     def test_the_other_role_may_still_review_it(self):
         pr = self.open_setup()
         self.approve(pr)
@@ -1063,6 +1109,16 @@ class AuditFindingsFixed(Sim):
         job = self.next_for(SIG_CC, "orchestrator")
         self.assertFalse(job.startswith("Merge PR"))
         self.assertIn(str(refused.exception), job, "the job carries merge's own refusal")
+
+    def test_a_stale_pr_into_an_ended_batch_neither_repeats_a_job_nor_hides_another_prs_review(self):
+        self.plan()
+        stale = self.claim_and_pr(2)
+        self.g.items[stale]["baseRefName"] = "batch/1-20260101"   # its batch ended; the ticket is no longer in one
+        self.cc("new", "--title", "Fourth", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        fourth = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
+        self.cc("check", str(fourth), "--promote")
+        pr = self.claim_and_pr(fourth)
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "))
 
     def test_C1_changes_after_approval_block_merge(self):
         self.plan()
@@ -1422,7 +1478,7 @@ class ReviewFindingsFixed(Sim):
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.g.items[pr]["baseRefName"] = "main"
-        with self.assertRaisesRegex(ticket.ContractError, "retarget the PR"):
+        with self.assertRaisesRegex(ticket.ContractError, "targets .main., but #2.s base"):
             self.cc("merge", str(pr), "--owner-go-ahead", "go")
         self.g.items[pr]["baseRefName"] = SPEC_BRANCH
         self.g.checks[pr] = [{"name": "agents-contract", "bucket": "fail"}]
@@ -1921,6 +1977,7 @@ class QuickAndWait(Sim):
         self.oc("claim", str(n))
         self.assertIn(f"Base: {SPEC_BRANCH}", self.last_output)
         self.assertLessEqual(self.g.branches["main"], self.g.branches[SPEC_BRANCH], "main is in the branch now")
+        self.assertIn("merged main and pushed", self.last_output, "claim shows what it did to the branch")
 
     def test_claim_bringing_main_into_a_small_fixes_branch_keeps_its_open_ship_pr_approved(self):
         self.plan()
@@ -1943,8 +2000,8 @@ class QuickAndWait(Sim):
         n = max(self.g.items)
         self.g.commit("main")
         self.g.merge_conflict = True
-        with self.assertRaisesRegex(ticket.ContractError, "still behind main"):
-            self.oc("claim", str(n))
+        with self.assertRaisesRegex(ticket.ContractError, r"(?s)still behind main.*CONFLICT merging main.*orchestrator merges main into"):
+            self.oc("claim", str(n))                              # the refusal carries the merge's own line: a relay drops stdout
         self.assertEqual(self.status(n), ["ready-for-agent"])
 
     def test_quick_refuses_bad_verify(self):
@@ -2837,6 +2894,19 @@ class AbandonedTickets(Sim):
         other = self.g.open_pr(f"ticket/{t}-third", pr_body(t, 1), f"ticket/{t}-third", SPEC_BRANCH)
         self.cc("close", str(t), "--reason", "wontfix", "--note", "no")
         self.assertEqual(self.g.items[other]["state"], "CLOSED")
+
+    def test_a_duplicates_open_pr_is_no_job_but_an_owner_item_and_merge_says_the_ticket_is_closed(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.cc("close", "2", "--reason", "duplicate", "--note", "same as #3")
+        for approved in (False, True):                            # reviewed or not, nobody but the owner can clear it
+            if approved:
+                self.approve(pr)
+            out, err = self.next_err(SIG_CC, "orchestrator")
+            self.assertNotIn(f"PR #{pr}", out, "neither its review nor its merge is offered")
+            self.assertRegex(err, rf"Only the owner can unblock what is left: .*PR #{pr} [^;]*its ticket is closed")
+        with self.assertRaisesRegex(ticket.ContractError, "#2 is closed"):
+            self.cc("merge", str(pr))
 
     def test_closing_a_ticket_with_no_pr_still_works(self):
         self.plan()

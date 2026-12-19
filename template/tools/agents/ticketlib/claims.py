@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 import secrets
 
@@ -70,9 +72,13 @@ def cmd_claim(ctx, a):
     if small and base != ctx.main and parent_of(issue["body"]) == small:
         from . import merge, nextjob                       # both import this module
         ship = next((p for p in nextjob.load_prs(ctx) if p["headRefName"] == base), None)    # an open PR keeps its approval
-        merge.merge_base_into_branch(ctx, base, ctx.main, ship)    # the merge after the last ship may not have reached it
+        said = io.StringIO()                                       # its result line goes in the refusal: a relay drops stdout
+        with contextlib.redirect_stdout(said):
+            merge.merge_base_into_branch(ctx, base, ctx.main, ship)    # the merge after the last ship may not have reached it
         if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{ctx.main}", f"origin/{base}"]):
-            raise ContractError(f"{base} is still behind {ctx.main} (see the line above); resolve that, then claim again")
+            raise ContractError(f"{base} is still behind {ctx.main}: {said.getvalue().strip()}\n"
+                                f"The orchestrator merges {ctx.main} into {base} by hand; then claim again")
+        print(said.getvalue(), end="")
     claim_id = secrets.token_hex(4)
     lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}",
              f"Claim-Id: {claim_id}"]

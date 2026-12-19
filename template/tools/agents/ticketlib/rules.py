@@ -20,12 +20,11 @@ class Fix(NamedTuple):
 
 BACK = "send the ticket back so its implementer fixes it: `ticket.py set {ticket} ready-for-agent --note \"<why>\"`"
 FIXES = {
-    **{code: Fix("owner") for code in ("owner", "owner-files")},
+    **{code: Fix("owner") for code in ("owner", "owner-files", "closed")},   # closed: the PR's ticket is; agents can't reopen it or close the PR
     **{code: Fix("wait") for code in ("status", "source", "unapproved", "planning", "claimed", "not-ready", "open-blockers", "cap")},
     "never": Fix("none"), "ci": Fix("note"),
     "config": Fix("orchestrator", "Merging needs verify_command, which docs/agents/project.json lacks: set it through bt-setup, then `next` again."),
-    "body": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. Fix its body with `gh pr edit {pr} --body-file <file>`, or, "
-                                "if its implementer must fix it, " + BACK + "."),
+    "body": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. Fix its body with `gh pr edit {pr} --body-file <file>`{back}."),
     "base": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. A PR can't be retargeted, so " + BACK + "."),
     "batch-target": Fix("orchestrator", "PR #{pr} ({title}) can't merge into its batch: {why}. Next, " + BACK + "."),
     "cleanup": Fix("orchestrator", "Close out the final review of spec #{spec}: file its findings as cleanup tickets (bt-ship), then "

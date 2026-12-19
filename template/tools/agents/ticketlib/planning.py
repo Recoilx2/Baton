@@ -308,10 +308,10 @@ def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], sta
              f"#{n} is not a ticket an implementer builds" if is_wayfinder(names) or not typ else "")
     if never:
         return [Blocker("never", never)]
-    if problems := lint_ticket(ticket["body"], ctx.project.get("ticket_limits")):
-        return [Blocker("lint", f"#{n} doesn't match its template: " + "; ".join(problems), fields={"ticket": n})]
+    problems = lint_ticket(ticket["body"], ctx.project.get("ticket_limits"))
+    lint = [Blocker("lint", f"#{n} doesn't match its template: " + "; ".join(problems), fields={"ticket": n})] if problems else []
     if typ in UNCLAIMABLE:                                  # a decision waits on the owner whatever stage the spec is at
-        return []
+        return lint
     if waits := source_pr(ctx, ticket, prs):
         return [Blocker("source", f"#{n} was filed from #{waits}, which is still open; its code isn't on the branch this "
                             f"ticket builds on. Promote it after #{waits} merges")]
@@ -324,4 +324,4 @@ def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], sta
     if spec and staged and spec_stage(ctx, spec, issues, prs)["stage"] in ("breakdown", "review", "revise", "stuck", "batch"):
         return [Blocker("planning", f"#{n} is one of spec #{spec['number']}'s tickets, which `batch start` makes ready once its "
                               "breakdown is approved; it is never promoted one by one")]
-    return []
+    return lint            # a wait comes first: the fix to the template can't promote a ticket that is still waiting

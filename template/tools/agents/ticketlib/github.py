@@ -233,9 +233,10 @@ class Ctx:
             return batch
         p = parent_of(issue.get("body", ""))
         if p:
-            branch = integration_branch(self.issue(p)["comments"])
-            if branch:
-                return branch
+            known = self.__dict__.setdefault("_integration", {})     # once set, a spec's branch stays: one read a process
+            known[p] = known.get(p) or integration_branch(self.issue(p)["comments"])
+            if known[p]:
+                return known[p]
         return self.main
 
     # git ------------------------------------------------------------------

@@ -10,7 +10,7 @@ from test_contract import TPL, ticket  # noqa: E402,F401  (importing ticket.py p
 from ticketlib import rules  # noqa: E402
 
 ROLES = {"orchestrator", "note", "owner", "wait", "none"}
-STANDARD_FIELDS = ("pr", "title", "spec", "ticket", "branch", "why", "second", "source")
+STANDARD_FIELDS = ("pr", "title", "spec", "ticket", "branch", "why", "second", "source", "back")
 
 
 def codes_used() -> set[str]:

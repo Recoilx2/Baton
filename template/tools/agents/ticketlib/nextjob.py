@@ -9,9 +9,10 @@ import mirror
 from .model import (
     BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
     KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
-    closing_refs, door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
+    door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
     live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
 )
+from .approval import closing_issues
 from .claims import batch_frontier, claim_blockers
 from .planning import promote_blockers, spec_stage
 from .rules import FIXES, fix_job, owner_only, to_fix
@@ -109,7 +110,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
         return "\n".join(waiting + planning_owner_lines(ctx, issues, prs)) or None
 
     from .merge import merge_blockers                   # merge imports this module through decisions
-    closing = lambda p: [by_n[r] for r in closing_refs(p["body"]) if r in by_n]     # the open tickets a PR closes
+    closing = lambda p: closing_issues(ctx, p, by_n)    # the tickets a PR closes, closed ones too
 
     if role == "implementer":
         me = ctx.identity() if role_of(ctx.sig) == "implementer" and IDENTITY.match(identity_of(ctx.sig)) else "implementer"
@@ -154,10 +155,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     if job:                                             # ends the batch, which opens the PR to review
         return job
     for p in prs:                                       # orchestrator
-        if pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main:
-            continue                                    # the ship PR is planning's (spec_stage)
-        blockers = merge_blockers(ctx, p, closing(p), batch=pr_kind(p["baseRefName"]) is BATCH)
-        if not blockers and pr_kind(p["baseRefName"]) is not BATCH:     # a ticket PR into batch/* is its implementer's to merge
+        if pr_kind(p["baseRefName"]) is BATCH or (pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main):
+            continue                                    # batch/* is the implementer's; a ship PR is planning's (spec_stage)
+        blockers = merge_blockers(ctx, p, closing(p))
+        if not blockers:
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
         if b := to_fix(blockers):
             if FIXES[b.code].role == "orchestrator":
@@ -438,10 +439,12 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
     from .merge import merge_blockers                   # merge imports this module through decisions
     by_n, flight, owner, asked = {i["number"]: i for i in issues}, [], [], set()
     for p in prs:                                       # a PR into main waits on the owner when only the owner can clear it
-        refs = closing_refs(p["body"])
-        if p["baseRefName"] == ctx.main and owner_only(merge_blockers(ctx, p, [by_n[r] for r in refs if r in by_n])):
-            owner.append(f"{numbered(p, 'PR ')} (into {ctx.main})")
-            asked |= set(refs)
+        tickets = closing_issues(ctx, p, by_n)
+        if p["baseRefName"] == ctx.main or any(i["state"] != "OPEN" for i in tickets):
+            blockers = merge_blockers(ctx, p, tickets)
+            if owner_only(blockers):
+                owner.append(f"{numbered(p, 'PR ')} ({'its ticket is closed: reopen it, or close the PR' if blockers[0].code == 'closed' else 'into ' + p['baseRefName']})")
+                asked |= {i["number"] for i in tickets}
     for i in issues:
         names = label_names(i["labels"])
         s = status_of(names, ctx.labels)

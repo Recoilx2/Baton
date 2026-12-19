@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 
 from .model import (
-    TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
-    closing_refs, field, first_line, handoff_fields, identity_of, keyword_comments, live_claims, parse_signature,
+    SETUP, TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
+    closing_refs, field, first_line, handoff_fields, identity_of, keyword_comments, label_names, live_claims, parse_signature,
     pr_kind, review_file_groups, role_of,
 )
 
@@ -24,15 +24,16 @@ def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
     return role_of(parse_signature(pr.get("body", "")))
 
 
-def closing_issues(ctx, pr: dict) -> list[dict]:
-    """The tickets the PR closes that can be read (a missing one is skipped)."""
+def closing_issues(ctx, pr: dict, known: dict | None = None) -> list[dict]:
+    """The tickets the PR closes, open or closed (`known`: already-loaded open ones by number; one that can't be
+    read is skipped). A setup PR's Baton faults aren't its tickets: it may close them but they never go through a review."""
     out = []
     for n in closing_refs(pr.get("body") or ""):
         try:
-            out.append(ctx.issue(n))
+            out.append((known or {}).get(n) or ctx.issue(n))
         except ContractError:
             pass
-    return out
+    return [i for i in out if "baton" not in label_names(i["labels"]) or pr_kind(pr.get("headRefName") or "") is not SETUP]
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:
@@ -143,12 +144,15 @@ def owner_approval(pr: dict, handoffs: list[dict] | None = None, issues: list[di
 def pr_files(ctx, pr: dict) -> list[str]:
     """Every changed path: `gh pr diff --name-only` has no 100-file cap, unlike
     `pr view`'s files field, which can hide an owner-review file."""
-    try:
-        out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
-    except ContractError:            # GitHub refuses a diff past 20,000 lines or 300 files; the files list pages instead
-        out = ctx.r.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
-                         "--jq", ".[].filename"])
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    key = (pr["number"], pr.get("headRefOid"))             # read once per process: `next` asks for every PR more than once
+    if key not in (seen := ctx.__dict__.setdefault("_pr_files", {})):
+        try:
+            out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
+        except ContractError:        # GitHub refuses a diff past 20,000 lines or 300 files; the files list pages instead
+            out = ctx.r.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
+                             "--jq", ".[].filename"])
+        seen[key] = [line.strip() for line in out.splitlines() if line.strip()]
+    return seen[key]
 
 
 def owner_gate(ctx, pr: dict, files: list[str] | None = None) -> tuple[list[str], list[str], bool]:

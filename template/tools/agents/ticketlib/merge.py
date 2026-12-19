@@ -14,11 +14,11 @@ from .model import (
     BATCH, DEPENDENCY_MANIFESTS, SETUP, SHIP, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_RERUN, KW_SHIPPED,
     active_batch, closing_refs, field, keyword_comments, label_names, lint_pr, parse_duration, path_matches, pr_kind, strip_comments,
 )
-from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval, wants_second
+from .approval import closing_issues, owner_gate, owner_gate_refusal, pr_files, valid_approval, wants_second
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .planning import spec_children
-from .rules import FIXES, Blocker
+from .rules import BACK, FIXES, Blocker
 from .session import run_tool
 from .tidy import cmd_tidy
 from .decisions import (
@@ -97,7 +97,8 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
             raise ContractError(f"After merging '{base}', PR #{n}'s own change is no longer the approved diff "
                                 f"(patch-id {before} → {after}); it needs a new review")
         install = (ctx.project.get("install_command") or "").strip()
-        deps = [f for f in r.run(["git", "-C", str(wt), "diff", "--name-only", f"origin/{base}", new]).split()
+        deps = [f for ref in (f"origin/{base}", r.run(["git", "rev-parse", "HEAD"]).strip())   # the scratch tree borrows the caller's packages
+                for f in r.run(["git", "-C", str(wt), "diff", "--name-only", ref, new]).split()
                 if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
         try:
             if install and deps:     # the scratch tree has no packages of its own
@@ -150,7 +151,8 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
     spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
     second = " roles.reviewer2 is set: a second reviewer also records `approved --second`." if wants_second(ctx, pr) else ""
     B = partial(Blocker, fields={"pr": n, "title": pr.get("title", ""), "spec": spec.group(1) if spec else "", "second": second,
-                                 "ticket": issues[0]["number"] if issues else "<n>"})
+                                 "ticket": issues[0]["number"] if issues else "<n>",
+                                 "back": f", or, if its implementer must fix it, {BACK.format(ticket=issues[0]['number'])}" if issues else ""})
 
     def checks():
         if not (ctx.project.get("verify_command") or "").strip():
@@ -160,7 +162,12 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
         for issue in issues:
             have = ctx.status(issue)    # resuming, the ticket may already be where this merge leaves it
             already = done and (issue["state"] == "CLOSED" if base == ctx.main else have == "landed-on-integration")
-            if have != "needs-review" and not already and "spec" not in label_names(issue["labels"]):    # a spec is for the body rules
+            if "spec" in label_names(issue["labels"]) or already:    # a spec is for the body rules
+                continue
+            if issue["state"] != "OPEN" and not done:
+                yield B("closed", f"#{issue['number']} is closed; a PR can't land a closed ticket")
+                return                          # nothing else matters: only the owner can reopen the ticket or close the PR
+            elif have != "needs-review":
                 yield B("status", f"#{issue['number']} is '{have or 'no status'}', not needs-review; "
                                   "finish the handoff (or review round) first")
         files = pr_files(ctx, pr)
@@ -193,7 +200,7 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
         for issue in issues:
             if not kind.aggregate and base != (expected := ctx.spec_branch(issue)):
                 yield B("base", f"PR #{n} targets '{base}', but #{issue['number']}'s base is '{expected}' "
-                                "(the Base line `claim` printed); retarget the PR")
+                                "(the Base line `claim` printed)")
         if base == ctx.main and kind is SHIP and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             yield B("cleanup", f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
@@ -337,11 +344,8 @@ def cmd_merge(ctx, a):
     done = pr["state"] == "MERGED"
     base_merged = ""
     base, head = pr["baseRefName"], pr["headRefName"]
-    refs = closing_refs(pr["body"])
-    issues = [ctx.issue(n) for n in refs]
+    refs, issues = closing_refs(pr["body"]), closing_issues(ctx, pr)    # a setup PR may close the Baton faults it fixes: no tickets of its own
     kind = pr_kind(head)
-    if kind is SETUP:   # a sync may close the Baton faults it fixes; they aren't its tickets
-        issues = [i for i in issues if "baton" not in label_names(i["labels"])]
     spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
     if base == ctx.main or not a.batch:
         ctx.need_role("orchestrator", "merge into main" if base == ctx.main else "merge outside a batch run")

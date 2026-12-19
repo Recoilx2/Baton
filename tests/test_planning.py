@@ -69,6 +69,16 @@ class SpecApproval(Planning):
         self.cc("integration", "--spec", "1")
         self.assertIn(SPEC_BRANCH, self.g.branches)
 
+    def test_a_ticket_of_a_spec_in_its_breakdown_is_not_sent_to_a_template_fix_that_would_promote_it(self):
+        self.spec()
+        self.cc("approve-spec", "1", "--owner", "go")
+        self.tickets(blocked_two=False)
+        self.g.items[2]["body"] = self.g.items[2]["body"].replace("## Verify", "## Check")      # a ticket the template rejects
+        self.g.raw_comment(2, "Note\n\nunrelated activity")           # the tracker copy re-reads the ticket
+        self.housekeep()
+        self.assertNotRegex(self.job(), r"^Fix #")
+        self.assertEqual(self.status(2), [])
+
     def test_promote_refuses_a_spec_ticket_until_approved_but_not_decisions_or_loose_tickets(self):
         self.spec()
         self.tickets()
