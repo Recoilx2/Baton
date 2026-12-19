@@ -513,10 +513,13 @@ MUTATIONS = [
     ("housekeep can't find the spec next named after the last ship", TL + "housekeep.py",
      "housekeeping_target(ctx, with_shipped(ctx, issues))", "housekeeping_target(ctx, issues)"),
     ("a batch PR lists none of its tickets' dependencies", TL + "batch.py",
-     r'+ (f"## Dependencies\n{deps}\n\n" if deps else "")', '+ ""'),
+     "+ dependencies_section(deps) + f", '+ "" + f'),
     ("a PR's signature line counts as a dependency", TL + "model.py",
      "    return [l.strip() for l in deps.splitlines() if l.strip() and not SIG_LINE.match(l)]",
      "    return [l.strip() for l in deps.splitlines() if l.strip()]"),
+    # 8.92.1: a late fix's dependency reaches the batch PR it joined
+    ("8.92.1 a rerun of batch end leaves the batch PR's Dependencies as first written", TL + "batch.py",
+     "        refresh_batch_dependencies(ctx, target)\n", "        pass\n"),
     # 8.92: `next` asks the gate `merge` asks (merge_blockers), and PR kinds are named in one table
     ("8.92 next offers a merge over red CI", TL + "merge.py",
      '        red = [c for c in failing_checks(ctx, pr["number"]) if not c.endswith("(pending)")]', "        red = []"),

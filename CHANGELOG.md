@@ -2,6 +2,16 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.92.1: a late fix that adds a dependency no longer leaves the batch PR unmergeable (2026-12-19, contract 8.92.1).**
+  PATCH. A dead end. A finding on the open batch PR is filed as a fix that joins the batch. If that fix added a
+  dependency, the batch PR's diff then changed a manifest, but its body listed none of the new dependency, so
+  `merge` refused the batch PR ("needs a filled-in `## Dependencies` section") and nothing said who should fix
+  the body. The cause: `batch end` wrote the batch PR's body once, with the dependencies of the tickets merged
+  by then, and on a rerun it only said "already exists; reusing it" and never touched the body. The rerun is
+  real, since `next` offers `batch end` again once the fix has landed. Now that path calls one helper,
+  `refresh_batch_dependencies`, which sets the open batch PR's `## Dependencies` section to what the merged
+  tickets list (the rest of the body and the signature line stay as they were) and edits the PR only when the
+  section changed.
 - **Baton 8.92: one answer to "what kind of PR is this?", and `next` asks the gate `merge` asks (2026-12-19, contract 8.92).**
   MINOR. Two dead ends the 8.91 walker found: `next` asked the owner "ready to ship?" while the ship PR's CI was
   red, so `merge` refused after their yes and nothing pointed at `ticket.py rerun`; and `next` never offered a

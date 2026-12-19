@@ -430,6 +430,9 @@ class FakeGitHubRunner(ticket.Runner):
                           "state": "OPEN", "headRefName": head, "baseRefName": base,
                           "comments": [], "mergeCommit": None, "mergedAt": None, "createdAt": g.iso()}
             return f"https://github.com/o/demo/pull/{n}\n"
+        if verb == "edit":
+            g.tick(); g.items[int(rest[0])]["body"] = input
+            return ""
         if verb == "close":
             g.tick(); g.items[int(rest[0])]["state"] = "CLOSED"
             return ""
