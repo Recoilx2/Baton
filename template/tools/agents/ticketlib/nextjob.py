@@ -244,8 +244,8 @@ def relay_job(ctx) -> str | None:
     halted = halted_relays(ctx)                  # first, even with its ticket still claimed: nothing else will move it
     if halted:
         who, why = halted[0]
-        return (f"Relay {who} halted: {why}. Diagnose before restarting: dispatch a fresh sub-agent with bt-diagnosing-bugs "
-                f"to read `relay.py log --as {who} --tail 100` and name the cause; fix what the team can, tell the owner "
+        return (f"Relay {who} halted: {why}. If that doesn't already name the cause, dispatch a fresh sub-agent with bt-diagnosing-bugs "
+                f"to read `relay.py log --as {who} --tail 100` and name it; fix what the team can, tell the owner "
                 f"what stopped, then restart with `python3 tools/agents/relay.py start --detach --as {who}` "
                 f"(or clear it with `relay.py stop --as {who}` if it shouldn't run again).")
     if not next_job(ctx, "implementer", relay=True):

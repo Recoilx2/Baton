@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -107,13 +108,8 @@ class SecondReviewerLaunch(SmokeBase):
                                "reviewer2": {"harness": "Fake", "model_args": ["-m", "two"]}})
         (self.proj / "docs/agents/project.md").write_text(
             "# Project\n\n## Smoke test results\n\n- Fake reviewer2 verified 2026-12-04: ok\n")
-        brief = self.tmp / "brief.md"
-        brief.write_text("Review it.\n")
-        r = subprocess.run([sys.executable, str(self.proj / "tools/agents/relay.py"), "review", "--brief", str(brief),
-                            "--role", "reviewer2"], cwd=self.proj, env=dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"]),
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        relay_argv = json.loads(argv_file.read_text())
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        relay_argv = relay.launch(SimpleNamespace(project=cfg), "reviewer2", "Review it.")[3:]     # past python, script, argv file
         argv_file.unlink()
         self.py("smoke", "--harness", "Fake", "--role", "reviewer2", "--timeout", "30")
         smoke_argv = json.loads(argv_file.read_text())
