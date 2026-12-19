@@ -677,6 +677,15 @@ class PerMergedTicket(Aggregate):
         self.assertEqual((code, line), (0, f"Revert check: inconclusive (verify can't run with the change reverted: exit 127) (merge {sha}: Merge ticket 1)"))
         self.assertEqual(ticket.revert_result(line), "inconclusive")
 
+    def test_a_ticket_that_cannot_run_does_not_hide_a_later_one_that_fails(self):
+        self.start()
+        self.merge_ticket(1, PROVING)
+        self.merge_ticket(2, SOURCE_AND_TEST)            # verify never looks at these: green with them reverted
+        sha = git("rev-parse", "--short=7", "HEAD", cwd=self.clone)
+        code, line, _ = self.check(verify="grep -q 'VALUE = 2' src/app.py || exit 127")
+        self.assertEqual((code, line), (1, f"Revert check: FAILED: verify passes with the change reverted (merge {sha}: Merge ticket 2)"))
+        self.assertEqual(ticket.revert_result(line), "failed")
+
     def test_a_revert_of_a_ticket_is_refused_not_passed(self):
         self.start()
         self.merge_ticket(1, PROVING)
