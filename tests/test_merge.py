@@ -633,13 +633,13 @@ class PerMergedTicket(Aggregate):
         code, line, _ = self.check(verify=verify)
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 2 proved, 0 n/a)"))
 
-    def test_a_ticket_whose_tests_pass_without_it_where_it_merged_still_fails(self):
+    def test_a_ticket_a_later_one_overwrote_whose_tests_pass_without_it_where_it_merged_is_inconclusive_not_failed(self):
         self.start()
         self.merge_ticket(1, {"src/app.py": "VALUE = 2\n", "tests/test_one.py": "one\n"})
-        self.merge_ticket(2, {"src/app.py": "VALUE = 3\n", "tests/test_two.py": "two\n"})
-        sha = git("rev-parse", "--short=7", "HEAD~1", cwd=self.clone)
-        code, line, _ = self.check(verify="{ [ ! -e tests/test_two.py ] || grep -q 'VALUE = 3' src/app.py; }")
-        self.assertEqual((code, line), (1, f"Revert check: FAILED: verify passes with the change reverted (merge {sha}: Merge ticket 1)"))
+        self.merge_ticket(2, {"src/app.py": "VALUE = 3\n"})
+        code, line, _ = self.check(verify="true")
+        self.assertEqual(code, 0, "it won't reverse at the tip, and nothing at the tip can change that old tree")
+        self.assertTrue(line.startswith("Revert check: inconclusive"), line)
 
     def test_a_ticket_that_cannot_be_checked_where_it_merged_is_na_and_the_gate_takes_the_line(self):
         self.start()

@@ -324,7 +324,6 @@ class MainLoop(Sim):
         self.approve(pr)
         self.cc("merge", str(pr))
         self.assertEqual(self.status(2), ["landed-on-integration"])
-        self.assertEqual(self.g.items[3]["blocked_by"], set(), "landed blocker's edge removed")
 
         # Ticket 3: hits the review limit, the owner decides, it resumes.
         pr3 = self.claim_and_pr(3)
@@ -1955,22 +1954,41 @@ class NextLoops(Sim):
         self.plan()
         self.start_batch()
         self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[3]["labels"] = {"needs-info"}             # handed off stuck: nothing is left to claim
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Landed #2; #3 stuck."))
         job = self.next_for(SIG_CC, "orchestrator")
         self.assertIn("`ticket.py batch end --tickets 2,3 --spec 1", job)
-        self.oc("claim", "2")                           # #2 is claimed and #3 blocked: the implementer has no job
-        self.assertEqual(self.next_for("implementer#2 · Claude Code · Sonnet 5.5", "implementer"), "")
+        self.assertEqual(self.next_for(SIG_OC, "implementer"), "")
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 41/41")
         self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_a_report_posted_while_work_is_still_claimable_does_not_end_the_batch(self):
+        self.plan()
+        self.start_batch()
+        self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Midway: #2 built."))
+        self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+        self.assertIn("Run the batch on spec #1", self.next_for(SIG_OC, "implementer"))
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[2]["touched"] = self.g.iso()
+        self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"), "#3 is claimable now that #2 landed")
+        self.g.tick()
+        self.g.items[3]["labels"] = {"needs-info"}
+        self.g.items[3]["touched"] = self.g.iso()
+        self.assertIn("End batch", self.next_for(SIG_CC, "orchestrator"))
 
     def test_batch_end_waits_for_a_report_after_the_start(self):
         self.plan()
         self.start_batch()
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[3]["labels"] = {"needs-info"}             # handed off stuck: nothing is left to claim
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("First run."))
         self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/1")
         self.housekeep()                                # clear the duty the batch end raised
+        self.g.items[2]["labels"] = {"ready-for-agent"}
         self.start_batch("2")                           # a second run: the old report doesn't count
         self.assertNotIn("End batch", self.next_for(SIG_CC, "orchestrator"))
+        self.g.items[2]["labels"] = {"needs-info"}      # the second run ends too
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Second run."))
         self.assertIn("--tickets 2 --spec 1", self.next_for(SIG_CC, "orchestrator"))
 
@@ -1978,6 +1996,7 @@ class NextLoops(Sim):
         self.plan()
         self.start_batch()
         self.g.items[3]["state"] = "CLOSED"             # no longer in the open list, still in the batch
+        self.g.items[2]["labels"] = {"landed-on-integration"}
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.assertIn("--tickets 2,3 --spec 1", self.next_for(SIG_CC, "orchestrator"))
 
@@ -1993,6 +2012,8 @@ class NextLoops(Sim):
         self.start_batch()
         for _ in range(101):                                      # the Batch note is no longer in the last 100
             self.g.raw_comment(2, "Note\n\nunrelated activity")
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[3]["labels"] = {"needs-info"}             # handed off stuck: nothing is left to claim
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.assertIn("End batch", self.next_for(SIG_CC, "orchestrator"))
 
@@ -2078,6 +2099,8 @@ class NextLoops(Sim):
         self.plan()
         self.start_batch()
         self.cc("new", "--title", "Loose", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.g.items[2]["labels"] = {"landed-on-integration"}
+        self.g.items[3]["labels"] = {"needs-info"}             # handed off stuck: nothing is left to claim
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.g.raw_label(4, "needs-triage")
         self.assertIn("End batch", self.next_for(SIG_CC, "orchestrator"))
@@ -2882,7 +2905,6 @@ class RealRunFindings(Sim):
         self.cc("merge", str(pr))
         self.assertIn("note: couldn't delete the remote branch", self.last_output)
         self.assertEqual(self.status(2), ["landed-on-integration"])
-        self.assertEqual(self.g.items[3]["blocked_by"], set())
 
     def test_a_ticket_blocked_by_an_open_spec_is_not_offered_until_the_spec_closes(self):
         self.plan()
@@ -2895,14 +2917,27 @@ class RealRunFindings(Sim):
         self.g.items[1]["state"] = "CLOSED"
         self.assertIn("Build #4", self.next_for(SIG_OC, "implementer"))
 
-    def test_landing_keeps_the_edge_onto_a_ticket_of_another_spec(self):
+    def test_a_landed_blocker_no_longer_blocks_its_own_spec_even_for_an_edge_added_after_landing(self):
+        self.plan()
+        self.g.items[3]["blocked_by"].clear()
+        self.batch_start("2,3")
+        self.oc("merge", str(self.ready_pr()), "--batch")
+        self.g.items[3]["blocked_by"].add(2)                 # an edge GitHub gained after #2 landed
+        self.oc("batch", "next", "1")
+        self.assertIn("#3", self.last_output)
+        self.oc("claim", "3")
+        self.assertEqual(self.status(3), ["in-progress"])
+
+    def test_a_landed_blocker_still_blocks_a_ticket_of_another_spec(self):
         self.plan()
         self.cc("new", "--title", "Other spec", "--file", self.file(SPEC))                     # #4
+        self.approve_spec(4)
         self.cc("new", "--title", "Other slice", "--file", self.file(SLICE.replace("#10", "#4")), "--parent", "4")   # #5
+        self.cc("check", "5", "--promote")
         self.g.items[5]["blocked_by"].add(2)
         self.cc("merge", str(self.ready_pr()))
-        self.assertEqual(self.g.items[3]["blocked_by"], set(), "same spec: the landed code is on its base")
-        self.assertEqual(self.g.items[5]["blocked_by"], {2}, "other spec: it isn't until the ship")
+        with self.assertRaisesRegex(ticket.ContractError, "open blocker"):
+            self.oc("claim", "5")
 
     def half_land(self, pr: int):
         """GitHub merged the PR; ticket.py stopped before the bookkeeping."""
@@ -2921,7 +2956,6 @@ class RealRunFindings(Sim):
         self.assertEqual(self.status(2), ["landed-on-integration"])
         landed = ticket.keyword_comments(self.g.items[2]["comments"], ticket.KW_LANDED)
         self.assertIn(f"as {sha}", landed[-1]["body"])
-        self.assertEqual(self.g.items[3]["blocked_by"], set())
         with self.assertRaisesRegex(ticket.ContractError, "already merged and its tickets are recorded"):
             self.cc("merge", str(pr))
 
@@ -3748,15 +3782,15 @@ class VerifyReceiptsAndCounters(Sim):
         self.oc("batch", "next", "--spec", "1")
         self.assertIn("free slots: 2", self.last_output)
 
-    def test_batch_end_computes_the_landed_count_into_its_note(self):
+    def test_batch_end_keeps_the_probes_text_as_given_and_notes_the_landed_count(self):
         self.plan()
         self.batch_start("2")
         pr = self.claim_and_pr(2)
         self.oc("merge", str(pr), "--batch")
-        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 99/99")
-        self.assertIn("Probes count is now computed by ticket.py: 1/1", self.last_output)
+        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green TESTS 1906/1906")
         bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
-        self.assertIn("Probes: pytest -q green 1/1", self.g.items[bpr]["body"])
+        self.assertIn("Probes: pytest -q green TESTS 1906/1906\n", self.g.items[bpr]["body"])
+        self.assertIn("landed 1/1", self.g.items[bpr]["body"])
         note = [c for c in self.g.items[2]["comments"] if c["body"].startswith("Batch ended")][-1]["body"]
         self.assertIn("Landed 1/1.", note)
 

@@ -7,7 +7,7 @@ import io
 from .model import (
     ContractError, KW_HOUSEKEEPING, is_held, is_wayfinder, label_names, lint_ticket, status_of, ticket_type,
 )
-from .decisions import cmd_close, spec_state, unblock_dependants
+from .decisions import cmd_close, spec_state
 from .merge import delete_remote_head
 from .nextjob import housekeeping_target, load_issues, load_prs, next_job, with_shipped
 from .planning import planning_pending
@@ -62,14 +62,6 @@ def promote_step(ctx, issues, prs) -> list[str]:
 def triage_step(ctx, issues) -> list[str]:
     return [f"#{i['number']} {i['title']}: run bt-triage" for i in issues
             if "needs-triage" in label_names(i["labels"]) and not is_held(label_names(i["labels"]), i["comments"])]
-
-
-def landed_edges_step(ctx, issues) -> list[str]:
-    """A landed ticket stays open, so the blocking edges it holds onto other tickets are removed."""
-    landed = [i for i in issues if "landed-on-integration" in label_names(i["labels"])]
-    for i in landed:
-        unblock_dependants(ctx, i["number"])
-    return [f"cleared the blocking edges held by landed " + ", ".join(f"#{i['number']}" for i in landed)] if landed else []
 
 
 def unlanded_findings(ctx, b: str) -> list[str]:
@@ -142,7 +134,6 @@ def cmd_housekeep(ctx, a):
     prs = load_prs(ctx)
     step(ctx, lines, "promote", lambda: promote_step(ctx, issues, prs))
     step(ctx, lines, "triage", lambda: triage_step(ctx, issues))
-    step(ctx, lines, "blocker edges on landed tickets", lambda: landed_edges_step(ctx, issues))
     step(ctx, lines, "tidy", lambda: quiet(cmd_tidy, ctx, argparse.Namespace(tidy_dry=False)))
     step(ctx, lines, "prototype and research branches", lambda: side_branches_step(ctx))
     step(ctx, lines, "shipped specs left open", lambda: shipped_specs_step(ctx, issues))
