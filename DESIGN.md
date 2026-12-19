@@ -58,12 +58,14 @@ The test for any rule is whether a failure would be silent. If it would, it belo
 
 Every refusal says what to do instead, and reads GitHub directly, not the local copy. An agent that sees REFUSED follows the message and never reaches the same result another way.
 
+Each step `next` can offer has one readiness function, and the step's command refuses with that function's first blocker, so `next` never offers what the command would refuse. Each blocker has a code, and one table, `FIXES` in `ticketlib/rules.py`, says who clears it: a job `next` gives the orchestrator, an owner item, a note to act on and check again, or a wait for work already in flight. A refusal found only by acting, such as a merge conflict or a verify that fails in the scratch tree, stays in the command and says what to do. How to fix a fault without breaking this is in [MAINTAINING.md](MAINTAINING.md).
+
 ## Module map
 
 All of it is standard-library Python, installed into `tools/agents/` in each project.
 
 - **`ticket.py` and `ticketlib/`.** `ticket.py` is the entry point; it re-exports the `ticketlib/` package so callers say `ticket.X`. The modules build on each other in layers:
-  - `model.py` (constants, keywords, parsing, signatures, lint, labels), `approval.py` (approval and owner-gate checks), `github.py` (the runner and `gh` access), `verify.py` (verify receipts and the merge proof);
+  - `model.py` (constants, keywords, parsing, signatures, lint, labels), `rules.py` (blocker codes and who clears each), `approval.py` (approval and owner-gate checks), `github.py` (the runner and `gh` access), `verify.py` (verify receipts and the merge proof);
   - `claims.py` (claim, handoff, release), `planning.py` (spec approval, breakdown verdicts, spec stage), `batch.py` (batches, integration branches, the Small fixes spec), `nextjob.py` (what `next` offers), `session.py` (session start and relay facts);
   - `decisions.py` (set, close, decide, paid runs), `review.py`, `merge.py` (merge, base merge, failing checks), `revert.py` (revert check);
   - `tickets.py` (lint, new, quick, check, block, note, worktree), `tidy.py`, `housekeep.py`, `reports.py`, `audit.py`, and `cli.py` (the parser and `main`).

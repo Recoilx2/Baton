@@ -1582,6 +1582,17 @@ class DocLint(unittest.TestCase):
                     self.assertLessEqual(len(p.read_text().split()), 1200)
 
 
+class CodeBudget(unittest.TestCase):
+    """Fixes take code away: the runtime code stays inside its line budget (MAINTAINING.md, How to fix Baton)."""
+
+    def test_runtime_lines(self):
+        tools = TPL / "tools"
+        lines = sum(len(p.read_text().splitlines()) for p in tools.rglob("*.py")
+                    if "setup" not in p.relative_to(tools).parts)
+        self.assertLessEqual(lines, 8836, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
+                                          "code to make room, or raise the budget with the reason in the changelog entry")
+
+
 
 # ---------------------------------------------------------------- setup
 
