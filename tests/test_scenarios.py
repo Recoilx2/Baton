@@ -3079,6 +3079,20 @@ class RealRunFindings(Sim):
         self.cc("check", str(fix), "--promote")
         self.assertEqual(self.status(fix), ["ready-for-agent"])
 
+    def test_a_fix_filed_from_an_open_ship_pr_is_promotable_at_once(self):
+        self.plan()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.cc("new", "--title", "Fix from final review", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(ship))
+        fix = max(self.g.items)
+        self.cc("housekeep")                                 # the ship PR's head is the branch the fix builds on
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+        self.cc("new", "--title", "Second fix", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(ship))
+        again = max(self.g.items)
+        self.cc("check", str(again), "--promote")            # no waiting for the ship that reviewers asked it to fix
+        self.assertEqual(self.status(again), ["ready-for-agent"])
+
     def test_P3_block_keeps_existing_entries_and_ignores_comments_and_sections(self):
         body = "<!-- Blocked by: none -->\nType: slice\nBlocked by: #4\n\n## What\nBlocked by: none\n"
         self.assertEqual(ticket.add_blocker_line(body, 7),

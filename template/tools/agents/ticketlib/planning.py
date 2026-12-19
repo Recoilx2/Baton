@@ -290,11 +290,17 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
             "ship": {"spec": n, "pr": ship["number"], "title": title, "uncleared": uncleared(ctx, spec, ship)}}
 
 
-def source_pr(ticket: dict, prs: list[dict]) -> int | None:
-    """The open PR this ticket was filed from (`new --from`; the PR holds a Filed note naming it). Its base
-    branch lacks that PR's code until it merges, so the ticket can't be built before."""
-    return next((p["number"] for p in prs if any(re.match(rf"Filed\s+#{ticket['number']}:", c.get("body") or "")
-                                                 for c in p.get("comments") or [])), None)
+def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
+    """The open PR this ticket was filed from (`new --from`; the PR holds a Filed note naming it), unless that
+    PR is the branch the ticket builds on: its code is already there. Otherwise the base branch lacks that PR's
+    code until it merges, so the ticket can't be built before."""
+    base = None
+    for p in prs:
+        if any(re.match(rf"Filed\s+#{ticket['number']}:", c.get("body") or "") for c in p.get("comments") or []):
+            base = base or ctx.spec_branch(ticket)
+            if p.get("headRefName") != base:
+                return p["number"]
+    return None
 
 
 def planning_pending(ctx, ticket: dict, issues: list[dict], prs: list[dict]) -> bool:
@@ -303,7 +309,7 @@ def planning_pending(ctx, ticket: dict, issues: list[dict], prs: list[dict]) -> 
     parent = parent_of(ticket["body"])
     if ticket_type(ticket["body"]) in UNCLAIMABLE:          # a decision waits on the owner whatever stage the spec is at
         return False
-    if source_pr(ticket, prs) and not active_batch(ticket["comments"], ctx.orch):   # filed from an open PR, built after it
+    if source_pr(ctx, ticket, prs):                         # filed from an open PR, built after it
         return True
     spec = next((i for i in issues if i["number"] == parent and "spec" in label_names(i["labels"])), None)
     if not spec:
