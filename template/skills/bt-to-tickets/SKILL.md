@@ -18,6 +18,7 @@ Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI,
 - `ticket.py lint` enforces size; also one seam and one verify command, not a context window.
 - Write any "nothing else changed" criterion as `git diff <base>...HEAD` (three dots), so files a base merge brought in don't count.
 - Avoid file paths and code snippets: they go stale. **Touches** names modules or shared files. A prototype snippet that encodes a decision prose can't (a state machine, schema, type shape) may go in, trimmed, noted as from a prototype.
+- A ticket that deletes or moves something other code reads (an export, a shared value, a start-up step) names every reader in **Touches**, tests included, and its criteria drive each reader through its real entry point.
 
 A **wide refactor** (one mechanical change whose blast radius fans across the codebase, so no vertical slice lands green) is the exception: sequence it as expand, migrate in batches by blast radius, contract. Expand adds the new form beside the old; each migrate ticket is blocked by the expand; the contract ticket deleting the old form is blocked by every migrate ticket.
 
@@ -35,6 +36,8 @@ Show the breakdown as a numbered list for a reader who has never seen the board:
 
 Then file one issue per ticket, blockers first: `ticket.py new --title ... --file <file> --parent <spec> --blocked-by N,M`. It fills in the spec's Children list, the only edit a parent gets; don't close it or change anything else.
 
+Then check the open tickets from before the spec, and their PRs. Settle each one that touches what the spec deletes, renames or reworks now: rewrite it to match, block it on the ticket that changes its ground (`ticket.py block <n> --by <m>`), or close it (`ticket.py close`).
+
 ## 4. Fresh review
 
 `breakdown approve` needs filed tickets, so a fresh sub-agent, never you, now reviews them. Brief it with the spec body, the filed tickets and a scratch path for findings under `.work/reviews/`, and ask it to check:
@@ -44,6 +47,7 @@ Then file one issue per ticket, blockers first: `ticket.py new --title ... --fil
 - unattended: a verify command, no human, no paid calls;
 - no ticket holds an open owner question;
 - no two unblocked tickets collide on the same files;
+- a ticket that deletes or moves something names every reader it leaves without a source, and its criteria cover each;
 - too coarse is the main failure: when in doubt, split along the feature; flag a thin ticket only when it can't be verified alone;
 - every place the breakdown interprets something the spec leaves open, listed one line each.
 
