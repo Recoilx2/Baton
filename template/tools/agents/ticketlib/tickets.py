@@ -12,7 +12,7 @@ from harness import refused_commands
 from .model import (
     parent_of,
     BATCH, CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
-    blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
+    blocked_by_line, blocker_done, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
     label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, status_of, ticket_type, verify_commands, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
@@ -133,7 +133,7 @@ def cmd_quick(ctx, a):
 def blocked_mismatch(ctx, issue: dict) -> list[str]:
     """Native blocked-by edges the body's `Blocked by:` line doesn't name, and
     open blockers the body names that have no edge. Empty if the API can't say.
-    (An edge is removed when its blocker lands, so a landed blocker isn't a mismatch.)"""
+    (A blocker that is done, as `blocker_done` says, isn't a mismatch.)"""
     n = issue["number"]
     try:
         edges = {int(d["number"]) for d in
@@ -147,8 +147,7 @@ def blocked_mismatch(ctx, issue: dict) -> list[str]:
                    ", but the body's 'Blocked by:' line doesn't name it; `ticket.py block` updates both")
     stale = []
     for b in sorted(body - edges):
-        other = ctx.issue(b)
-        if other["state"] == "OPEN" and "landed-on-integration" not in label_names(other["labels"]):
+        if not blocker_done(issue, ctx.issue(b)):
             stale.append(b)
     if stale:
         out.append("the body's 'Blocked by:' names " + ", ".join(f"#{b}" for b in stale) +

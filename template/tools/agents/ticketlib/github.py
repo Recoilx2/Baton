@@ -12,7 +12,7 @@ from pathlib import Path
 import mirror
 
 from .model import (
-    ContractError, IDENTITY, OWNER_STATES, active_batch, add_child_line, allowed, blocked_by_line,
+    ContractError, IDENTITY, OWNER_STATES, active_batch, add_child_line, allowed, blocked_by_line, blocker_done,
     format_comment, identity_of, integration_branch, label_names, parent_of, role_of, status_of,
     ticket_type,
 )
@@ -216,16 +216,14 @@ class Ctx:
             print(f"note: notify_command failed ({e}); the owner wasn't notified")
 
     def open_blockers(self, issue: dict) -> int:
-        """Open native blockers; if the API can't say, the Blocked by line decides."""
-        n = issue["number"]
+        """Blockers still holding the ticket back (see `blocker_done`), from its native edges; if the API
+        can't say, the Blocked by line decides."""
         try:
-            out = self.r.run(["gh", "api", f"repos/{self.repo()}/issues/{n}",
-                              "--jq", ".issue_dependencies_summary.blocked_by // empty"])
-            if out.strip():
-                return int(out.strip())
-        except (ContractError, ValueError):
-            pass
-        return sum(1 for b in blocked_by_line(issue["body"]) if self.issue(b)["state"] == "OPEN")
+            edges = self.r.json(["gh", "api", f"repos/{self.repo()}/issues/{issue['number']}/dependencies/blocked_by"]) or []
+            nums = [int(e["number"]) for e in edges if str(e.get("state", "")).lower() != "closed"]
+        except (ContractError, TypeError, KeyError, ValueError):
+            nums = blocked_by_line(issue["body"])
+        return sum(1 for b in nums if not blocker_done(issue, self.issue(b)))
 
     def spec_branch(self, issue: dict) -> str:
         """The branch a ticket is cut from: its active batch's branch, else its

@@ -889,6 +889,7 @@ class RunTheBatchJob(RelayBase):
         self.three()
         self.start("2")
         self.assertTrue(self.relay_job().startswith("Run the batch"))
+        self.g.items[2]["labels"] = {"needs-info"}                 # handed off stuck: the batch is over
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.assertNotIn("#2", self.relay_job() or "", "reported: no batch job, and #2 is not a 'Build' job for a relay")
         self.assertNotIn("Run the batch", self.relay_job() or "")
@@ -896,6 +897,7 @@ class RunTheBatchJob(RelayBase):
     def test_a_relay_still_gets_build_jobs_outside_the_batch(self):
         self.three()
         self.start("2")                                            # #4 is not in the batch
+        self.g.items[2]["labels"] = {"needs-info"}                 # handed off stuck: the batch is over
         self.oc("note", "1", "--keyword", "Batch report", "--file", self.file("Done."))
         self.assertIn("Build #4", self.relay_job())
 
@@ -912,7 +914,7 @@ class RunTheBatchJob(RelayBase):
         self.start()
         for n, label in ((2, "landed-on-integration"), (4, "needs-info")):
             self.g.items[n]["labels"] = {label}
-        self.assertIsNone(self.relay_job())
+        self.assertNotIn("Run the batch", self.relay_job() or "")
 
     def test_no_batch_job_after_the_batch_ends(self):
         self.three()
