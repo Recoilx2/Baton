@@ -28,10 +28,10 @@ Faults come in families that share a cause. Patching only the case that failed l
    - *Leaning on one harness:* deciding what happened from a harness's exit code, output or settings.
 
    A fault that fits none of these starts a new family; name it in the changelog entry.
-3. **Fix the cause, by deleting where you can.** Every step `next` can offer has one `<step>_blockers` function; the command reads it, and so does everything that offers the step or asks the owner about it. A new precondition goes into that function, with a `FIXES` entry in `ticketlib/rules.py` naming who clears it, never into the command alone or `next` alone. A fact has one writer and one reader, or is computed from its source. Where clearing a blocker is mechanical and can be undone, the step does it instead of refusing.
+3. **Fix the cause, by deleting where you can.** `merge`, `claim` and `check --promote` each have one `<step>_blockers` function; the command reads it, and so does everything that offers the step or asks the owner about it. Another step gets one before a second place checks it. A new precondition goes into that function, with a `FIXES` entry in `ticketlib/rules.py` naming who clears it, never into the command alone or `next` alone. A fact has one writer and one reader, or is computed from its source. Where clearing a blocker is mechanical and can be undone, the step does it instead of refusing.
 4. **Fix it for every harness, or for none.** Tool knowledge lives only in setup and the harness profiles. A fault that only one harness shows is fixed where every harness meets Baton (`ticket.py`, the guards, the git hooks), and a run's outcome is read from what `ticket.py` recorded. What can't be fixed there is that harness's limit, not a Baton fault: say so on the ticket and close it.
 5. **Judgment faults stay prose.** Change the sentence where it lives, and add no rule that another sentence already covers.
-6. **Keep the code from growing.** A test caps the runtime code (`template/tools`, `setup/` excluded) beside the skills' word budgets. A fix that has to grow it raises the cap in the same commit and says why in its changelog entry.
+6. **Keep the code from growing.** A test caps the runtime code (`template/tools`, `setup/` excluded) beside the skills' word budgets. Stay under it by deleting code, never by packing it tighter. A fix that has to grow it raises the cap in the same commit and says why in its changelog entry.
 
 ## How to release
 

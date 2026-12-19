@@ -58,7 +58,7 @@ The test for any rule is whether a failure would be silent. If it would, it belo
 
 Every refusal says what to do instead, and reads GitHub directly, not the local copy. An agent that sees REFUSED follows the message and never reaches the same result another way.
 
-Each step `next` can offer has one readiness function, and the step's command refuses with that function's first blocker, so `next` never offers what the command would refuse. Each blocker has a code, and one table, `FIXES` in `ticketlib/rules.py`, says who clears it: a job `next` gives the orchestrator, an owner item, a note to act on and check again, or a wait for work already in flight. A refusal found only by acting, such as a merge conflict or a verify that fails in the scratch tree, stays in the command and says what to do. How to fix a fault without breaking this is in [MAINTAINING.md](MAINTAINING.md).
+`merge`, `claim` and `check --promote` each have one readiness function: the command refuses with its first blocker, and `next`, the ship stage and the owner list offer the step only when it finds none, so `next` never offers one of them that the command would refuse. Another step gets a readiness function of its own before a second place checks it. Each blocker has a code, and one table, `FIXES` in `ticketlib/rules.py`, says who clears it: a job `next` gives the orchestrator, an owner item, a note to act on and check again, or a wait for work already in flight. A refusal found only by acting, such as a merge conflict or a verify that fails in the scratch tree, stays in the command and says what to do. How to fix a fault without breaking this is in [MAINTAINING.md](MAINTAINING.md).
 
 ## Module map
 
