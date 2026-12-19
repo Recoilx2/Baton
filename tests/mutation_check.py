@@ -120,7 +120,7 @@ MUTATIONS = [
     ("revert-check skips verify where a ticket merged", RVP, "                if run_verify_in(r, wt, verify)[0] or not", "                if not"),
     ("revert-check calls an aggregate with no checkable ticket verified", RVP, "    if (unreversed or passed_there) and not proved:", "    if False:"),
     ("revert-check passes a ticket whose tests stay green", RVP, '            if code == 0:\n                return 1, f"Revert check: FAILED', '            if code != 0:\n                return 1, f"Revert check: FAILED'),
-    ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                return 0, f\"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}\"", "            if False:\n                return 0, f\"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}\""),
+    ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                cant_run.append(", "            if False:\n                cant_run.append("),
 
     # Merge
     ("a fine-grained token's runs read as green", TL + "merge.py", "            else None if r.get(\"conclusion\") in (\"success\", \"skipped\", \"neutral\") else \"fail\")", "            else None)"),
