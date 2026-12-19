@@ -5,10 +5,10 @@ import json
 import re
 
 from .model import (
-    CLOSE_ON_MAIN, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_BATCH, KW_CHANGES, NOTE_KEYWORDS,
-    RESERVED, SETUP_PREFIX, active_claim, batch_target_before, closing_refs, field, first_line,
-    is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now, orchestrator_may_post_own_verdict,
-    children_of, parent_of, parse_signature, role_of, status_of, ticket_type, to_time,
+    BATCH, CLOSE_ON_MAIN, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_BATCH, KW_CHANGES, NOTE_KEYWORDS,
+    RESERVED, SETUP, active_claim, batch_target_before, closing_refs, field, first_line,
+    is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now,
+    children_of, parent_of, parse_signature, pr_kind, role_of, status_of, ticket_type, to_time,
 )
 from .approval import approved_heads, pr_author_role
 from .merge import own_change_ids
@@ -122,7 +122,7 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     out, n = [], pr["number"]
     merged = bool(pr.get("mergedAt"))
     head = pr.get("headRefName")
-    if (head or "").startswith(SETUP_PREFIX):       # no ticket; merge gates checked by `merge` itself
+    if pr_kind(head) is SETUP:       # no ticket; merge gates checked by `merge` itself
         return out
     if pr.get("state", "").upper() == "OPEN" or merged:
         problems = lint_pr(pr.get("body", ""), head, base=pr.get("baseRefName"), main=main_branch)
@@ -134,13 +134,13 @@ def audit_pr(pr: dict, issues_by_number: dict, main_branch: str = "main",
     if merged:
         # Judge the merge by the rule that applied when it happened (cmd_merge).
         author = pr_author_role(pr, [issues_by_number[r] for r in closing_refs(pr.get("body", "")) if r in issues_by_number])
-        author_may = orchestrator_may_post_own_verdict(head, author)
+        author_may = pr_kind(head).own_verdict
         approvals = [c for c in keyword_comments(pr.get("comments"), KW_APPROVED)
                      if c["createdAt"] <= pr["mergedAt"]]
         changes = [c for c in keyword_comments(pr.get("comments"), KW_CHANGES) if c["createdAt"] <= pr["mergedAt"]]
         good = bool(approvals) and not (changes and changes[-1]["createdAt"] > approvals[-1]["createdAt"]) \
             and (author_may or role_of(parse_signature(approvals[-1]["body"])) != author)
-        batch = pr.get("baseRefName", "").startswith("batch/") and any(
+        batch = pr_kind(pr.get("baseRefName")) is BATCH and any(
             pr.get("baseRefName") in batch_target_before((issues_by_number.get(r) or {}).get("comments", []),
                                                          orchestrator, pr["mergedAt"])
             for r in closing_refs(pr.get("body", "")))

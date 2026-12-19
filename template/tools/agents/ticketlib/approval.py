@@ -3,20 +3,20 @@ from __future__ import annotations
 import re
 
 from .model import (
-    AGGREGATE_PREFIXES, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF, SETUP_PREFIX,
-    closing_refs, field, first_line, handoff_fields, identity_of, is_aggregate, keyword_comments, live_claims, parse_signature,
-    review_file_groups, role_of,
+    TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
+    closing_refs, field, first_line, handoff_fields, identity_of, keyword_comments, live_claims, parse_signature,
+    pr_kind, review_file_groups, role_of,
 )
 
 
 def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
-    """Who opened the PR: the orchestrator for a spec/*, batch/* or setup/* head; for a ticket/* head, the role
-    of the latest live claim on the tickets it closes (`issues`); else the body's signature line, which anyone
-    can edit, so it only decides when there is no claim to read."""
+    """Who opened the PR: its kind's author (the orchestrator for a spec/*, batch/* or setup/* head); for a ticket/*
+    head, the role of the latest live claim on the tickets it closes (`issues`); else the body's signature line,
+    which anyone can edit, so it only decides when there is no claim to read."""
     head = pr.get("headRefName") or ""
-    if head.startswith(AGGREGATE_PREFIXES + (SETUP_PREFIX,)):
-        return "orchestrator"
-    if head.startswith("ticket/"):
+    if author := pr_kind(head).author:
+        return author
+    if head.startswith(TICKET.prefix):
         for issue in issues or []:
             claims = live_claims(issue["comments"])
             if claims:
@@ -47,10 +47,10 @@ def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | Non
 
 
 def wants_second(ctx, pr: dict) -> bool:
-    """A batch or ship PR (spec/* or batch/* head) needs a second reviewer's approval when project.json sets
-    `roles.reviewer2`: there one review is the only gate. Ticket and setup PRs never do."""
+    """A PR whose kind takes a second reviewer (a batch or ship PR: there one review is the only gate) needs that
+    approval when project.json sets `roles.reviewer2`."""
     roles = ctx.project.get("roles")
-    return isinstance(roles, dict) and bool(roles.get("reviewer2")) and is_aggregate(pr.get("headRefName"))
+    return isinstance(roles, dict) and bool(roles.get("reviewer2")) and pr_kind(pr.get("headRefName")).second
 
 
 def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None = None,

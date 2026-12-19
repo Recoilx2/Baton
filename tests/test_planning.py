@@ -483,6 +483,29 @@ class NextWalksASpec(Planning):
         self.assertIn("is ready to ship", err)
         self.assertNotIn("also brings", err)
 
+    def test_next_does_not_ask_the_owner_to_ship_while_the_ship_prs_ci_is_red(self):
+        self.landed_spec()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.g.checks[ship] = [{"name": "verify", "bucket": "fail"}]
+        _, err = self.err_of()
+        self.assertIn(f"CI is red on approved PR #{ship} (verify (fail))", err)
+        self.assertIn("`ticket.py rerun <pr>`", err)
+        self.assertNotIn("is ready to ship", err)
+        self.assertNotIn("Only the owner can unblock", err, "red CI is the orchestrator's to act on")
+        self.assertIn("run `ticket.py next --role orchestrator` again", err, "and no reason to stop")
+        self.run_as(SIG_CC, "card")
+        self.assertIn("Waiting on you: nothing", self.last_output, "the ship PR doesn't wait on the owner while its CI is red")
+        self.run_as(SIG_CC, "next", "--role", "owner")
+        self.assertEqual(self.last_output.strip(), "", "the owner is not asked while merge would refuse")
+        with self.assertRaisesRegex(ticket.ContractError, "aren't green: verify"):
+            self.cc("merge", str(ship), "--owner-go-ahead", "Ship it")
+        self.g.checks[ship] = [{"name": "verify", "bucket": "pass"}]
+        _, err = self.err_of()
+        self.assertIn("is ready to ship", err)
+        self.assertNotIn("CI is red", err)
+
     def test_a_shipped_spec_makes_the_survey_due_and_names_it(self):
         self.landed_spec()
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))

@@ -7,14 +7,14 @@ import sys
 import mirror
 
 from .model import (
-    COMMENT_URL, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
+    BATCH, COMMENT_URL, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
     KW_HANDOFF, KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES,
-    UNCLAIMABLE, active_batch, active_claim, closing_refs, door_field, field, first_line,
-    handoff_fields, identity_of, is_aggregate, is_wayfinder, keyword_comments, label_names,
-    lint_ticket, live_claims, parent_of, parse_signature, role_of, status_of, strip_comments,
+    SETUP, TICKET, UNCLAIMABLE, active_batch, active_claim, closing_refs, door_field, field, first_line,
+    handoff_fields, identity_of, is_wayfinder, keyword_comments, label_names,
+    lint_ticket, live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments,
     ticket_type,
 )
-from .approval import valid_approval, wants_second
+from .approval import wants_second
 from .claims import batch_frontier
 from .planning import planning_pending, spec_stage
 from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, two_harness
@@ -143,7 +143,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             return bool(refs) and all(c and identity_of(parse_signature(c[-1]["body"])) == me for c in held)
 
         for p in prs:                                   # batch run: the implementer merges into batch/*
-            if p["baseRefName"].startswith("batch/") and ready_for_review(p) and mine(p) \
+            if pr_kind(p["baseRefName"]) is BATCH and ready_for_review(p) and mine(p) \
                     and all(handed_off_done(by_n.get(r, {})) for r in closing_refs(p["body"])):
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: `job.py merge {p['number']} --batch` (bt-implement-spec)."
         if batch_job:                                   # interactive: after your own resume and merge
@@ -166,18 +166,22 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     job = batch_end_job(ctx, issues, by_n)
     if job:                                             # ends the batch, which opens the PR to review
         return job
+    from .merge import merge_blockers                   # merge imports this module through decisions
     for p in prs:                                       # orchestrator
-        if p["baseRefName"] == ctx.main or p["baseRefName"].startswith("batch/"):
-            continue                                    # main waits for "ship it"; batch/* is the implementer's
-        if not (is_aggregate(p["headRefName"]) or ready_for_review(p)):
+        kind = pr_kind(p["headRefName"])
+        if pr_kind(p["baseRefName"]) is BATCH or (p["baseRefName"] == ctx.main and kind is not SETUP):
+            continue                                    # batch/* is the implementer's; a ship PR is planning's, a ticket PR into main the owner's
+        if kind is TICKET and not ready_for_review(p):
+            continue
+        blockers = {b.step: b for b in merge_blockers(ctx, p, [by_n[r] for r in closing_refs(p["body"]) if r in by_n])}
+        if "verdict" not in blockers:
+            if "ci" in blockers:                            # merge would refuse it: don't offer it again and again
+                if info is not None:
+                    info.setdefault("red", []).append(blockers["ci"].red)
+            elif "owner" not in blockers:                   # else it waits for the owner's go-ahead (see classify_flight)
+                return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
             continue
         second = wants_second(ctx, p)
-        if valid_approval(p, is_aggregate(p["headRefName"]), [by_n[r] for r in closing_refs(p["body"]) if r in by_n], second):
-            if red := red_checks(ctx, p["number"]):         # merge would refuse it: don't offer it again and again
-                if info is not None:
-                    info.setdefault("red", []).append(f"PR #{p['number']} ({', '.join(red)})")
-                continue
-            return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
         return (f"Review PR #{p['number']} ({p['title']}): run bt-code-review in a fresh reviewer#<n> (sub-agent or "
                 f"`relay.py review`); it records its verdict: `ticket.py review {p['number']} start`, then `approved --head <sha> --file <review>` or `changes --file <findings>`."
                 + (" roles.reviewer2 is set: a second reviewer also records `approved --second`." if second else ""))
@@ -231,6 +235,8 @@ def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None, cl
             info["owner"] = sorted(set(info["owner"] + [s["owner"]]))
         if s["ship"] and info is not None:
             info.setdefault("ship", []).append(s["ship"])
+        if s.get("red") and info is not None:
+            info.setdefault("red", []).append(s["red"])
         if s.get("waits") and info is not None:
             info.setdefault("waits", []).append(s["waits"])
     return None
@@ -388,7 +394,7 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info:
         m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I)
         if not m or int(m.group(1)) not in specs:
             continue
-        if (p.get("mergedAt") or "") > since and not (p.get("baseRefName") or "").startswith("batch/"):
+        if (p.get("mergedAt") or "") > since and pr_kind(p.get("baseRefName")) is not BATCH:
             events.append(p["mergedAt"])            # the orchestrator's merge
         for kw in (KW_APPROVED, KW_CHANGES):
             events += [c["createdAt"] for by in (ctx.orch, "reviewer") for c in keyword_comments(p.get("comments"), kw, by=by)
@@ -465,7 +471,14 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
             owner.append(numbered(i))
-    owner += [f"{numbered(p, 'PR ')} (into {ctx.main})" for p in prs if p["baseRefName"] == ctx.main]
+    from .merge import merge_blockers                   # merge imports this module through decisions
+    by_n = {i["number"]: i for i in issues}
+    for p in prs:
+        if p["baseRefName"] != ctx.main:
+            continue
+        steps = [b.step for b in merge_blockers(ctx, p, [by_n[r] for r in closing_refs(p["body"]) if r in by_n])]
+        if "owner" in steps and "ci" not in steps:      # needs the go-ahead; red CI is the orchestrator's to act on first
+            owner.append(f"{numbered(p, 'PR ')} (into {ctx.main})")
     return flight, sorted(set(owner))
 
 
@@ -522,16 +535,6 @@ def listed(items: list[str]) -> str:
     return "; ".join(items[:FLIGHT_SHOWN] + more)
 
 
-def red_checks(ctx, n: int) -> list[str]:
-    """An approved PR's checks that failed or were cancelled; a pending one isn't red (merge waits for it), and
-    an unreadable read leaves the merge job for `merge` to explain."""
-    from .merge import failing_checks
-    try:
-        return [c for c in failing_checks(ctx, n) if not c.endswith("(pending)")]
-    except ContractError:
-        return []
-
-
 def idle_note(info: dict, last_wait: str = "") -> str:
     """The sentence after "Nothing for the orchestrator": keep going, or stop. `last_wait` is the owner
     message already printed: when it is this one, the owner has it, so it isn't asked for again."""
@@ -555,6 +558,10 @@ def idle_note(info: dict, last_wait: str = "") -> str:
                  f'If you must end your turn to wait, your whole message to the owner is exactly "{wait_message(len(info['owner']))}"')
                 + (f" The owner is also holding up {listed(info['owner'])}: keep that for the Report, don't ask now."
                    if info["owner"] else ""))
+    if info.get("red"):                             # the orchestrator's to act on, never a reason to stop
+        return (f"{red} Act on it, then run `ticket.py next --role orchestrator` again."
+                + (f" The owner is also holding up {listed(info['owner'])}: keep that for the Report, don't ask now."
+                   if info["owner"] else "") + due)
     if info["owner"]:
         return f"{ship} Only the owner can unblock what is left: {listed(info['owner'])}.{due} Report and stop."
     waits = f" Still waiting on blockers outside their spec: {listed(info['waits'])}." if info.get("waits") else ""
@@ -584,7 +591,7 @@ def survey_due(ctx) -> str | None:
     prs = ctx.mirror_or_gh(lambda m: m.prs("merged", limit=300),
                            ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json",
                             "number,body,headRefName,mergedAt"])
-    merged = [p for p in prs if p.get("mergedAt", "") > last and not is_aggregate(p["headRefName"])]
+    merged = [p for p in prs if p.get("mergedAt", "") > last and not pr_kind(p["headRefName"]).aggregate]
     if len(merged) >= every:
         return (f"Architecture survey due: {len(merged)} ticket PRs merged since the last Survey note "
                 f"(every {every}). Propose it to the owner: bt-improve-codebase-architecture "

@@ -2,6 +2,32 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.92: one answer to "what kind of PR is this?", and `next` asks the gate `merge` asks (2026-12-19, contract 8.92).**
+  MINOR. Two dead ends the 8.91 walker found: `next` asked the owner "ready to ship?" while the ship PR's CI was
+  red, so `merge` refused after their yes and nothing pointed at `ticket.py rerun`; and `next` never offered a
+  review or a merge for any PR into main, so a setup or sync PR sat with no job (and the idle note said only the
+  owner could move it, even for a MINOR sync that merges without them). Both had one cause: about 45 checks
+  across `approval`, `merge`, `nextjob`, `planning`, `review`, `tickets`, `audit`, `model` and `relay.py` each
+  answered "what kind of PR is this?" with their own branch-prefix test, and `next` kept its own approximation
+  of `merge`'s gates. Where they disagreed, `next` could offer what `merge` then refused (the orchestrator's
+  own verdict on its setup PR was valid to `merge`, not to `next`).
+  - `model.py` now holds one table, `Kind` and `pr_kind(branch)`: ticket, batch, ship and setup PRs, each with
+    who opens it, whether the orchestrator may post its own verdict, whether a configured second reviewer is
+    needed, what its body carries (`Closes`, `Part of` or only a signature), whether a test change needs a
+    `Red run:`, and whether it merges into main only. Every prefix test reads it; `is_aggregate`,
+    `orchestrator_may_post_own_verdict`, `AGGREGATE_PREFIXES` and `SETUP_PREFIX` are gone.
+  - `merge.py` has the readiness check as one set of functions: `owner_blocker`, `verdict_blocker` and the CI
+    refusal, composed by `merge_blockers`. `merge` raises the same messages at the same steps; `next` and the
+    spec's ship stage read the same blockers. `next` offers "Merge PR" only when nothing blocks it, names a
+    review for a PR with no valid verdict (setup PRs into main included), and puts red CI on the ship PR into
+    its existing red-CI line (`ticket.py rerun <pr>`) before the owner is asked to ship. A PR into main that
+    needs the go-ahead (a MAJOR sync, a ship PR) is an owner item, unless its CI is red; a MINOR sync never is.
+    Red CI is the orchestrator's to act on, so the idle note says to act on it and check again, and no longer
+    says to stop or that only the owner can move it.
+  - The two walker dead ends are now ordinary passing tests in `tests/test_flows.py`, and a MAJOR sync is
+    walked there too. New regression tests cover the red ship PR, the review and merge of a setup PR (also on the
+    orchestrator's own verdict) and the owner items; mutation entries cover each readiness branch.
+
 - **Baton 8.91: a test that walks whole specs looking for dead ends, and commands cleared at planning (2026-12-19, contract 8.91).**
   MINOR. Most recent bugs were dead ends: Baton told a role to do a step and another part of Baton refused
   it, or nothing could do it. Each part was right alone; nothing checked that what Baton asks for is accepted.

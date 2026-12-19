@@ -232,6 +232,12 @@ class Sim(unittest.TestCase):
         self.run_as(sig, "next", "--role", role)
         return self.last_output.strip()
 
+    def next_err(self, sig, role, *extra):
+        err = StringIO()
+        with redirect_stderr(err):
+            self.run_as(sig, "next", "--role", role, *extra)
+        return self.last_output.strip(), err.getvalue()
+
     def branch_of(self, n: int) -> str:
         return f"ticket/{n}-{ticket.slug(self.g.items[n]['title'])}"
 
@@ -901,6 +907,42 @@ class SetupPRs(Sim):
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assertIn('Owner go-ahead: "land the sync"', self.last_output)
 
+    def sync_versions(self, old: str, new: str):
+        self.g.contract_versions.update({"main": old, "setup/sync-9.9": new})
+
+    def test_next_offers_a_review_of_an_unreviewed_setup_pr_and_then_its_merge_when_the_sync_is_minor(self):
+        self.sync_versions("9.8", "9.9")
+        pr = self.open_setup()
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "))
+        self.approve(pr)
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_next_offers_the_merge_of_a_minor_sync_the_orchestrator_approved_on_its_own_pr(self):
+        self.sync_versions("9.8", "9.9")
+        pr = self.open_setup()
+        self.approve_with_owner_words(pr)                       # the orchestrator's own verdict, from the owner's words
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_a_major_sync_is_reviewed_and_then_waits_on_the_owner_not_in_a_merge_job(self):
+        self.sync_versions("9.8", "10.0")
+        pr = self.open_setup()
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "))
+        self.approve(pr)
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertEqual(out, "")
+        self.assertIn(f"Only the owner can unblock what is left: PR #{pr} Sync Baton contract 9.9 (into main)", err)
+
+    def test_the_card_lists_a_major_sync_as_waiting_on_the_owner_and_a_minor_one_not(self):
+        pr = self.open_setup()
+        for new, waits in (("9.9", False), ("10.0", True)):
+            self.sync_versions("9.8", new)
+            self.run_as(SIG_CC, "card")
+            self.assertEqual(f"PR #{pr} Sync Baton contract 9.9 (into main)" in self.last_output, waits, self.last_output)
+
     def test_a_sync_that_fixes_a_baton_fault_merges_and_next_never_promotes_the_fault(self):
         self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")),
                 "--label", "baton")
@@ -1399,6 +1441,15 @@ class ReviewFindingsFixed(Sim):
         self.assertEqual(slept.call_count, 1)
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
+    def test_next_still_offers_the_merge_while_checks_are_pending(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.checks[pr] = [{"name": "static", "bucket": "pending"}]
+        out, err = self.next_err(SIG_CC, "orchestrator")
+        self.assertTrue(out.startswith(f"Merge PR #{pr}:"), out)
+        self.assertNotIn("CI is red", err)
+
     def test_owner_is_notified_by_whichever_harness_moves(self):
         project = dict(PROJECT, notify_command="notify-test {message}")
         self.plan()
@@ -1895,12 +1946,6 @@ class QuickAndWait(Sim):
 
 class NextLoops(Sim):
     """`next` for the orchestrator: batch end, in-flight work, the list limit, cheap idle checks."""
-
-    def next_err(self, sig, role, *extra):
-        err = StringIO()
-        with redirect_stderr(err):
-            self.run_as(sig, "next", "--role", role, *extra)
-        return self.last_output.strip(), err.getvalue()
 
     def start_batch(self, tickets="2,3"):
         self.batch_start(tickets)

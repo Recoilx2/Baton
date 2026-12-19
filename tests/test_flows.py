@@ -291,7 +291,7 @@ class Flow(Sim):
             self.followed = True
             self.cc("new", "--title", "Follow-up", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
         self.rv("review", pr, "approved", "--head", sha, "--file", self.file(EVIDENCE))
-        if "roles" in self.project and ticket.is_aggregate(head):
+        if "roles" in self.project and ticket.pr_kind(head).second:
             self.run_as(SECOND, "review", pr, "approved", "--second", "--head", sha, "--file", self.file(EVIDENCE))
         if any(head.startswith(k) for k in self.policy.ci_fails_once) and n not in self.had_red:
             self.had_red.add(n)
@@ -395,8 +395,6 @@ class Specs(Flow):
         self.walk(Policy(ci_fails_once=("batch/",)))
         self.assertEqual(self.g.reruns, ["106"], "the failed run of the batch PR was run again, once")
 
-    # next says "ready to ship" over a red ship PR (only PRs into a branch get the re-run line), and merge then refuses.
-    @unittest.expectedFailure
     def test_a_ci_failure_outside_the_code_on_the_ship_pr_is_re_run_and_the_spec_ships(self):
         self.walk(Policy(ci_fails_once=("spec/",)))
 
@@ -431,14 +429,18 @@ class OwnerClearances(Flow):
 
 
 class SetupPr(Flow):
-    """A setup/sync PR the orchestrator opened: no spec, no ticket, into main."""
+    """A MINOR setup/sync PR the orchestrator opened: no spec, no ticket, into main. A fresh reviewer's verdict, then
+    the orchestrator merges it without the owner."""
     idle = []
+    versions = ("9.8", "9.9")
 
     def start(self):
-        self.g.commit("setup/sync-9.9")
-        self.g.contract_versions = {"main": "9.8", "setup/sync-9.9": "9.9"}
-        self.pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9.\n\n\u2014 {ticket.identity_of(SIG_CC) or SIG_CC}",
-                                 "setup/sync-9.9", "main")
+        old, new = self.versions
+        head = f"setup/sync-{new}"
+        self.g.commit(head)
+        self.g.contract_versions = {"main": old, head: new}
+        self.pr = self.g.open_pr(f"Sync Baton contract {new}", f"Syncs {old} to {new}.\n\n\u2014 {ticket.identity_of(SIG_CC) or SIG_CC}",
+                                 head, "main")
 
     def finished(self) -> bool:
         return self.g.items[self.pr]["state"] == "MERGED"
@@ -446,14 +448,14 @@ class SetupPr(Flow):
     def finish(self):
         self.assertTrue(self.finished())
 
-    # `next` offers no review of it: a PR into main waits for the owner, and nothing tells the owner about a setup PR.
-    @unittest.expectedFailure
     def test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges(self):
         self.walk()
 
 
 class SetupPrOwnerWords(SetupPr):
-    """The idle note names the PR as the owner's; their words, recorded by the orchestrator, are accepted."""
+    """A MAJOR sync is reviewed like any, then the idle note names the PR as the owner's; their words, recorded by the
+    orchestrator, are accepted."""
+    versions = ("9.8", "10.0")
     idle = [(r"Only the owner can unblock what is left: .*PR #\d+ [^;]*\(into main\)", "owner_words_on_the_setup_pr")]
 
     def owner_words_on_the_setup_pr(self, note):

@@ -375,17 +375,15 @@ class SetupVerdict(Sim):
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     # the helper and the audit
-    def test_the_helper_says_who_may_post_the_verdict(self):
-        f = ticket.orchestrator_may_post_own_verdict
-        self.assertTrue(f("setup/sync-9.9", "orchestrator"))
-        self.assertTrue(f("setup/baton", "orchestrator"))
-        self.assertFalse(f("setup/sync-9.9", "implementer"))
-        self.assertFalse(f("setup/sync-9.9", None))
-        self.assertTrue(f("spec/x", "orchestrator"))
-        self.assertTrue(f("batch/x-1", "orchestrator"))
-        self.assertFalse(f("ticket/9-x", "orchestrator"))
-        self.assertFalse(f("setup-notes", "orchestrator"))
-        self.assertFalse(f(None, "orchestrator"))
+    def test_the_kind_says_who_may_post_the_verdict(self):
+        f = lambda head: ticket.pr_kind(head).own_verdict
+        self.assertTrue(f("setup/sync-9.9"))
+        self.assertTrue(f("setup/baton"))
+        self.assertTrue(f("spec/x"))
+        self.assertTrue(f("batch/x-1"))
+        self.assertFalse(f("ticket/9-x"))
+        self.assertFalse(f("setup-notes"))
+        self.assertFalse(f(None))
 
     def test_the_audit_counts_neither_setup_pr_as_a_violation(self):
         for sig in (SIG_CC, SIG_OC):

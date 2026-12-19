@@ -7,12 +7,13 @@ import re
 import shlex
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from .model import (
-    DEPENDENCY_MANIFESTS, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_RERUN, KW_SHIPPED, SETUP_PREFIX, active_batch,
-    closing_refs, field, is_aggregate, keyword_comments, label_names, lint_pr, orchestrator_may_post_own_verdict, parse_duration, path_matches, strip_comments,
+    BATCH, DEPENDENCY_MANIFESTS, SETUP, SHIP, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_RERUN, KW_SHIPPED,
+    active_batch, closing_refs, field, keyword_comments, label_names, lint_pr, parse_duration, path_matches, pr_kind, strip_comments,
 )
-from .approval import owner_gate, owner_gate_refusal, pr_author_role, pr_files, valid_approval, wants_second
+from .approval import owner_gate, owner_gate_refusal, pr_files, valid_approval, wants_second
 from .github import report
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
@@ -86,7 +87,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         if not r.ok(["git", "-C", str(wt), "merge", "--no-edit", f"origin/{base}"]):
             r.run(["git", "-C", str(wt), "merge", "--abort"], check=False)
             how = (f"merge origin/{base} into {head} in its worktree, fix the conflicts, verify, push, then get a fresh review"
-                   if is_aggregate(head) else
+                   if pr_kind(head).aggregate else
                    "send the ticket back so its implementer merges it in: `ticket.py set <n> ready-for-agent --note ...`")
             raise ContractError(f"Merging '{base}' into '{head}' conflicts; {how}")
         new = r.run(["git", "-C", str(wt), "rev-parse", "HEAD"]).strip()
@@ -119,11 +120,11 @@ def minor_sync(ctx, pr: dict) -> str:
     read from both branches' contract.md on origin (a merged PR: its merge commit and that commit's first parent); '' otherwise, or if anything can't be read.
     A MINOR sync is routine (one line in the next report); a MAJOR one needs the owner."""
     head, base = pr["headRefName"], pr["baseRefName"]
-    if not head.startswith(SETUP_PREFIX + "sync-"):
+    if not head.startswith(SETUP.prefix + "sync-"):
         return ""
     if ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])[0]:
         return ""
-    sha = (pr.get("mergeCommit") or {}).get("oid") if pr["state"] == "MERGED" else None   # after the merge the tips agree
+    sha = (pr.get("mergeCommit") or {}).get("oid") if pr.get("state") == "MERGED" else None   # after the merge the tips agree
     vers = []
     for ref in ((f"{sha}^1", sha) if sha else (f"origin/{base}", f"origin/{head}")):
         code, out, _ = ctx.r.run_result(["git", "show", f"{ref}:docs/agents/contract.md"])
@@ -135,11 +136,58 @@ def minor_sync(ctx, pr: dict) -> str:
     return f"{bs} → {hs}" if hM == bM and hm > bm else ""
 
 
+def owner_blocker(ctx, pr: dict, go_ahead: str = "", sync: str | None = None) -> str:
+    """Why the owner's go-ahead is missing, or ''. Merging into main needs it, except a MINOR contract sync."""
+    if pr["baseRefName"] != ctx.main or go_ahead:
+        return ""
+    if sync is None:
+        sync = minor_sync(ctx, pr)
+    return "" if sync else ("Merging into main needs --owner-go-ahead '<the owner's words>' "
+                            "(only a MINOR contract sync, setup/sync-*, merges without it)")
+
+
+def verdict_blocker(ctx, pr: dict, issues: list[dict]) -> str:
+    """Why the PR has no valid verdict, or '': the author rule and second reviewer of its kind (see Kind)."""
+    author_may, second = pr_kind(pr["headRefName"]).own_verdict, wants_second(ctx, pr)
+    if valid_approval(pr, author_may, issues, second):
+        return ""
+    return ("No valid Approved: it must be the latest review, after any Changes requested, "
+            "for the PR's current head commit"
+            + ("" if author_may else ", from a different role than the author")
+            + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
+
+
+def ci_refusal(n: int, failing: list[str]) -> str:
+    return f"PR #{n} has checks that aren't green: {', '.join(failing)}"
+
+
+class Blocker(NamedTuple):
+    step: str       # "owner", "verdict" or "ci"
+    why: str        # merge's own refusal
+    red: str = ""   # "ci": the red-CI line's name for it, "PR #n (check (fail))"
+
+
+def merge_blockers(ctx, pr: dict, issues: list[dict]) -> list[Blocker]:
+    """What stops `merge <pr>` that can be read without changing anything: the owner's go-ahead, a valid verdict, and
+    CI (a failed or cancelled check, read once the verdict is valid; a pending one is waited for by `merge`, and an
+    unreadable read is left for `merge` to explain). `next` offers "Merge PR" only when this is empty."""
+    out = []
+    if why := owner_blocker(ctx, pr):
+        out.append(Blocker("owner", why))
+    if why := verdict_blocker(ctx, pr, issues):
+        return out + [Blocker("verdict", why)]
+    try:
+        red = [c for c in failing_checks(ctx, pr["number"]) if not c.endswith("(pending)")]
+    except ContractError:
+        red = []
+    return out + ([Blocker("ci", ci_refusal(pr["number"], red), f"PR #{pr['number']} ({', '.join(red)})")] if red else [])
+
+
 def open_integration_branches(ctx) -> list[str]:
     """Every spec/* and batch/* branch that exists on origin."""
     out = ctx.r.run(["git", "ls-remote", "--heads", "origin", "spec/*", "batch/*"])
     names = [line.split("\trefs/heads/", 1)[1] for line in out.splitlines() if "\trefs/heads/" in line]
-    return sorted(n for n in names if n.startswith(("spec/", "batch/")))
+    return sorted(n for n in names if pr_kind(n) in (SHIP, BATCH))
 
 
 def merge_base_into_branch(ctx, b: str, base: str, pr: dict | None):
@@ -190,7 +238,7 @@ def closed_spec_of(ctx, b: str, pr: dict | None, seen: dict) -> int | None:
     """The number of the closed spec a spec/* or batch/* branch belongs to, else None. A batch's spec is its
     PR's `Part of`, else the number in its name. A spec whose state can't be read counts as open."""
     n = None
-    if b.startswith("batch/") and pr:
+    if pr_kind(b) is BATCH and pr:
         m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr.get("body") or ""), re.M | re.I)
         n = int(m.group(1)) if m else None
     if n is None:
@@ -238,16 +286,16 @@ def main_into_open_branches(ctx):
               f"merge {main} into each spec/* and batch/* branch by hand")
         return
     by_head = {p["headRefName"]: p for p in prs}
-    specs = [b for b in branches if b.startswith("spec/")]
+    specs = [b for b in branches if pr_kind(b) is SHIP]
     closed: dict = {}
-    for b in specs + [b for b in branches if b.startswith("batch/")]:
+    for b in specs + [b for b in branches if pr_kind(b) is BATCH]:
         pr = by_head.get(b)
         n = closed_spec_of(ctx, b, pr, closed)
         if n is not None:
             print(f"{b}: skipped, spec #{n} is closed")
             continue
         base = pr["baseRefName"] if pr else main
-        if not pr and b.startswith("batch/"):
+        if not pr and pr_kind(b) is BATCH:
             mine = [s for s in specs if s.startswith(f"spec/{b.split('/', 1)[1].split('-', 1)[0]}-")]
             base = mine[0] if len(mine) == 1 else main
         merge_base_into_branch(ctx, b, base, pr)
@@ -271,7 +319,8 @@ def cmd_merge(ctx, a):
             raise ContractError("PR body doesn't match the contract")
     refs = closing_refs(pr["body"])
     issues = [ctx.issue(n) for n in refs]
-    if head.startswith(SETUP_PREFIX):   # a sync may close the Baton faults it fixes; they aren't its tickets
+    kind = pr_kind(head)
+    if kind is SETUP:   # a sync may close the Baton faults it fixes; they aren't its tickets
         issues = [i for i in issues if "baton" not in label_names(i["labels"])]
     # A spec/* head may merge into an integration branch, not just main: bind it
     # before the base-specific rules so the later bookkeeping can always use it.
@@ -282,20 +331,19 @@ def cmd_merge(ctx, a):
     if base == ctx.main:
         ctx.need_role("orchestrator", "merge into main")
         sync = "" if a.owner_go_ahead else minor_sync(ctx, pr)
-        if not a.owner_go_ahead and not sync:
-            raise ContractError("Merging into main needs --owner-go-ahead '<the owner's words>' "
-                                "(only a MINOR contract sync, setup/sync-*, merges without it)")
-        if head.startswith("spec/") and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
+        if why := owner_blocker(ctx, pr, a.owner_go_ahead, sync):
+            raise ContractError(why)
+        if kind is SHIP and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             raise ContractError(f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                 "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
                                 "tickets filed, or 'none found'")
     # The resume path (MERGED) gets every gate that doesn't need an open PR: a PR merged raw
     # on GitHub must not become Landed/Completed without the approval, owner gate and receipt.
     matched, manifests, approved = owner_gate(ctx, pr)
-    if not approved and not (a.owner_go_ahead and head.startswith("spec/")):     # the ship's go-ahead covers what the spec didn't clear
+    if not approved and not (a.owner_go_ahead and kind is SHIP):     # the ship's go-ahead covers what the spec didn't clear
         raise ContractError(owner_gate_refusal(a.number, matched, manifests))
     if a.batch:
-        if not base.startswith("batch/"):
+        if pr_kind(base) is not BATCH:
             raise ContractError(f"Batch merges go into a batch/* branch only, not '{base}'")
         targets = {active_batch(i["comments"], ctx.orch) for i in issues}
         if not issues or targets != {base}:
@@ -303,16 +351,11 @@ def cmd_merge(ctx, a):
                                 f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
     else:
         ctx.need_role("orchestrator", "merge outside a batch run")
-        author_may = orchestrator_may_post_own_verdict(head, pr_author_role(pr, issues))
-        second = wants_second(ctx, pr)
-        if not valid_approval(pr, author_may_approve=author_may, issues=issues, second=second):
-            raise ContractError("No valid Approved: it must be the latest review, after any Changes requested, "
-                                "for the PR's current head commit"
-                                + ("" if author_may else ", from a different role than the author")
-                                + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
-    if head.startswith(SETUP_PREFIX) and base != ctx.main:
+        if why := verdict_blocker(ctx, pr, issues):
+            raise ContractError(why)
+    if kind.main_only and base != ctx.main:
         raise ContractError(f"A setup/* PR merges into {ctx.main} only, not '{base}'")
-    if not is_aggregate(head) and not head.startswith(SETUP_PREFIX) and not refs:
+    if kind.body == "closes" and not refs:
         raise ContractError("A ticket PR must say 'Closes #<n>'")
     if done:
         issues = [i for i in issues if not landing_recorded(i, a.number)]
@@ -328,7 +371,7 @@ def cmd_merge(ctx, a):
             raise ContractError(f"#{issue['number']} is '{ctx.status(issue) or 'no status'}', not needs-review; "
                                 "finish the handoff (or review round) first")
         expected = ctx.spec_branch(issue)
-        if not is_aggregate(head) and base != expected:
+        if not kind.aggregate and base != expected:
             raise ContractError(f"PR #{a.number} targets '{base}', but #{issue['number']}'s base is '{expected}' "
                                 "(the Base line `claim` printed); retarget the PR")
         if base != ctx.main:
@@ -347,7 +390,7 @@ def cmd_merge(ctx, a):
             time.sleep(CHECKS_POLL)
             failing = failing_checks(ctx, a.number)
         if failing:
-            raise ContractError(f"PR #{a.number} has checks that aren't green: {', '.join(failing)}")
+            raise ContractError(ci_refusal(a.number, failing))
         code, _, err = ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])
         if code:
             detail = err.strip() or f"git exited {code}"
@@ -363,8 +406,7 @@ def cmd_merge(ctx, a):
                             f"From: {old}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
                 pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
                 pr["headRefOid"] = new                  # GitHub can lag a moment behind the push
-                if (not is_aggregate(head) and not a.batch
-                        and not valid_approval(pr, orchestrator_may_post_own_verdict(head, pr_author_role(pr, issues)), issues)):
+                if not kind.aggregate and not a.batch and not valid_approval(pr, kind.own_verdict, issues):
                     raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
                 base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
                                "verify green.")
@@ -412,24 +454,24 @@ def cmd_merge(ctx, a):
     if base == ctx.main:
         close_landed(ctx)
         close_landed_on_main(ctx, refs, sha)
-        if spec and head.startswith("spec/"):
+        if spec and kind is SHIP:
             post_shipped(ctx, int(spec.group(1)), a.number, sha, a.owner_go_ahead)
             close_spec_if_done(ctx, int(spec.group(1)), pr)
             shipped = True
     if not done:        # after the bookkeeping: landed tickets are closed by now, so they don't hold the branch
         keep = (spec_branch_in_use(ctx, head, int(spec.group(1)) if spec else None)
-                if head.startswith("spec/") else "")
+                if kind is SHIP else "")
         if head == standing_branch(ctx) or keep:
             if keep:
                 print(f"note: kept remote branch '{head}': {keep}")
         else:
             delete_remote_head(ctx, head)
     print(note)
-    if head.startswith("batch/") and base != ctx.main and spec:
+    if kind is BATCH and base != ctx.main and spec:
         batch_merged_cue(ctx, int(spec.group(1)))
     if shipped:
         after_ship(ctx)
-    if shipped or head.startswith(SETUP_PREFIX):
+    if shipped or kind is SETUP:
         main_into_open_branches(ctx)
     return 0
 
