@@ -20,7 +20,7 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     it checks the ticket in its own merge commit, but a green verify there says nothing, because nothing at the
     tip can change that old tree, and it was reported as FAILED. It is now inconclusive (exit 0). A ticket that
     reverses at the tip and still passes verify reverted fails as before.
-  - `batch end` rewrote the test count the orchestrator gave in `--probes` (#71), replacing a trailing `N/M` with
+  - `batch end` rewrote the test count the orchestrator gave in `--probes`, replacing a trailing `N/M` with
     the landed count. It now keeps `--probes` as given on the PR's Probes line; the landed count is in the
     Summary ("landed N/M: ...").
 - **Baton 8.92.1: a late fix that adds a dependency no longer leaves the batch PR unmergeable (2026-12-19, contract 8.92.1).**
