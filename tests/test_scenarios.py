@@ -4015,6 +4015,16 @@ Other stages.
                       self.last_output)
         self.assertIn("## Waiting on you", self.last_output)
 
+    def test_no_red_proof_is_dropped_when_the_branch_has_its_proof(self):
+        n = self.filed(self.BUG, "Chapters regress")
+        pr, _, _ = self.branch_with_test_then_fix(n)
+        self.oc("handoff", str(n), "--file", self.file(self.text(pr)), "--no-red-proof", "second round, same branch")
+        self.assertEqual(self.status(n), ["needs-review"])
+        self.assertIn("already has its failing-test proof", self.last_output)
+        self.assertNotIn("No red proof", self.g.items[n]["comments"][-1]["body"])
+        self.cc("report")
+        self.assertNotIn("handed off without red proof", self.last_output)
+
     def test_no_red_proof_needs_a_reason(self):
         n = self.filed(self.BUG, "Chapters regress")
         pr, _, test_sha = self.branch_with_test_then_fix(n)
@@ -4221,13 +4231,13 @@ class DecisionDoorsAndReports(Sim):
         pr = self.claim_and_pr(2)
         self.rv("review", str(pr), "start")
         for line in ("Revert check: FAILED: verify passes with the change reverted",
-                     "Revert check: n/a (verify fails on the head: exit 2)",
-                     "Revert check: n/a (verify can't run with the change reverted: exit 127)"):
+                     "Revert check: FAILED: verify fails on the head (exit 2)",
+                     "Revert check: n/a (verify fails on the head: exit 2)"):
             with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
                 self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
         for line in ("- **Revert check:** FAILED: verify passes with the change reverted",
                      "Revert check: `FAILED: verify passes with the change reverted`",
-                     "1. _Revert check:_ n/a (verify can’t run with the change reverted: exit 127)",
+                     "1. _Revert check:_ FAILED: verify fails on the head (exit 127)",
                      "* Revert check: `n/a (verify fails on the head: exit 2)`",
                      "Revert check: git checkout origin/spec/1 -- src/; python3 -m unittest → still green",
                      "> **Revert check:** `python3 -m unittest` → Still Green",
@@ -4240,7 +4250,11 @@ class DecisionDoorsAndReports(Sim):
         for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
                      "- **Revert check:** `ticket.py revert-check 12` → 3 failed; the untouched tests still green",
                      "Revert check: n/a (docs only; the other suites are still green)",
-                     "Revert check: verify fails with the change reverted (exit 1)"):
+                     "Revert check: verify fails with the change reverted (exit 1)",
+                     "Revert check: inconclusive (verify can't run with the change reverted: exit 127)",
+                     "Revert check: inconclusive (the reverted code didn't build: error TS2304)",
+                     "Revert check: inconclusive (it won't reverse at the tip, and where it merged verify still passed without it (merge abc1234: x))",
+                     "Revert check: n/a (verify can't run here; the PR's Red run is the proof)"):
             self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
 
     def test_only_the_orchestrator_may_record_the_owners_words(self):
