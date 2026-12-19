@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 from .model import (
-    ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
+    ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, SIG_LINE, UNCLAIMABLE,
     active_batch, blocked_by_line, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
 )
@@ -219,6 +219,8 @@ def uncleared(ctx, spec: dict, ship: dict) -> list[str]:
     files = [f for f in matched if not any(path_matches(f, g) for g in cleared.get("paths", []))]
     deps = []
     for line in parse_body(ship.get("body") or "")["sections"].get("dependencies", "").splitlines():
+        if SIG_LINE.match(line):                    # the PR's last line is its signature, inside this section when it comes last
+            continue
         name = (line.strip().lstrip("-*").split() or [""])[0].strip("`").lower()
         if name and name not in cleared.get("dependencies", []):
             deps.append(name)

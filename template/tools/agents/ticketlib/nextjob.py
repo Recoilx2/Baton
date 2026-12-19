@@ -159,7 +159,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
     closed_specs = agent_closed_specs(ctx)
-    issues_and_shipped = issues + shipped_closed_specs(ctx, issues, closed_specs)     # closing a spec must not lose its duties
+    issues_and_shipped = with_shipped(ctx, issues, closed_specs)     # closing a spec must not lose its duties
     duty = housekeeping_due(ctx, issues_and_shipped)
     if duty:                                        # first: it unblocks stale claims
         return duty
@@ -314,6 +314,12 @@ def shipped_closed_specs(ctx, issues: list[dict], rows: list[dict]) -> list[dict
                         or shipped[-1]["createdAt"] > housekept):
             out.append(r)
     return sorted(out, key=lambda i: i["number"])
+
+
+def with_shipped(ctx, issues: list[dict], closed_specs: list[dict] | None = None) -> list[dict]:
+    """The open issues and the closed specs a duty is still due on. `next` and `housekeep` both name the spec that
+    carries the Housekeeping note from this list, so the note `next` asks for can always be written."""
+    return issues + shipped_closed_specs(ctx, issues, agent_closed_specs(ctx) if closed_specs is None else closed_specs)
 
 
 def housekeeping_target(ctx, issues: list[dict]) -> dict | None:

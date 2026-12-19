@@ -2077,6 +2077,22 @@ class NextLoops(Sim):
         self.assertEqual([sum(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[n]["comments"])
                           for n in (2, 3)], [1, 1])
 
+    def test_the_batch_pr_lists_the_dependencies_its_tickets_added_so_it_can_merge(self):
+        self.plan()
+        self.start_batch()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace(
+            "\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.oc("merge", str(pr), "--batch")
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/2")
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.assertIn("## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n", self.g.items[bpr]["body"])
+        self.g.items[bpr]["files"] = ["web/package.json"]            # the same manifest change is in the batch PR's diff
+        self.approve(bpr)
+        self.cc("merge", str(bpr))                                   # lint wants the Dependencies section
+        self.assertEqual(self.g.items[bpr]["state"], "MERGED")
+
     def test_the_owner_wait_message_is_asked_for_only_when_it_changes(self):
         self.plan()
         self.cc("new", "--title", "Loose slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
@@ -2624,6 +2640,15 @@ class SpecCloses(Sim):
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
         self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_housekeep_records_its_note_on_the_spec_next_named_after_the_last_spec_closed(self):
+        self.ship()
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Housekeeping due"))
+        self.cc("housekeep")                                   # the command next names, not a hand-written note
+        self.assertIn("Housekeeping recorded on spec #1", self.last_output)
+        self.assertFalse(self.next_for(SIG_CC, "orchestrator").startswith("Housekeeping due"))
 
     def test_housekeeping_stays_due_when_the_retro_was_posted_first(self):
         self.ship()
