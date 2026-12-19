@@ -2138,6 +2138,32 @@ class NextLoops(Sim):
         self.cc("merge", str(bpr))                                   # lint wants the Dependencies section
         self.assertEqual(self.g.items[bpr]["state"], "MERGED")
 
+    def test_the_batch_pr_dependencies_follow_a_late_ticket_and_are_edited_only_when_they_change(self):
+        self.plan()
+        self.start_batch()
+        self.oc("merge", str(self.claim_and_pr(2)), "--batch")
+        end = ("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/2")
+        self.cc(*end)
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.cc(*end)
+        self.assertNotIn("Updated the Dependencies", self.last_output, "nothing changed: no edit")
+        self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
+                "--parent", "1", "--from", str(bpr))                  # a finding on the open batch PR joins the batch
+        fix = max(self.g.items)
+        self.cc("check", str(fix), "--promote")
+        late = self.claim_and_pr(fix)
+        self.g.items[late]["body"] = self.g.items[late]["body"].replace(
+            "\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        self.oc("merge", str(late), "--batch")
+        self.cc("batch", "end", "--tickets", str(fix), "--spec", "1", "--probes", "pytest -q green 1/1")
+        self.assertIn("Updated the Dependencies", self.last_output)
+        body = self.g.items[bpr]["body"]
+        self.assertEqual(body.count("## Dependencies"), 1)
+        self.assertTrue(body.endswith("## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 orchestrator"), body)
+        self.assertIn("## Merge Danger\n", body)
+        self.cc("batch", "end", "--tickets", str(fix), "--spec", "1", "--probes", "pytest -q green 1/1")
+        self.assertNotIn("Updated the Dependencies", self.last_output)
+
     def test_the_owner_wait_message_is_asked_for_only_when_it_changes(self):
         self.plan()
         self.cc("new", "--title", "Loose slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")

@@ -388,6 +388,11 @@ class Specs(Flow):
         self.assertEqual(self.g.items[fix]["state"], "CLOSED", "built into the batch and shipped with it")
         self.assertEqual(sorted(self.rounds.values()), [1, 2], "the ship PR once, the batch PR twice")
 
+    def test_a_fix_for_the_batch_pr_that_adds_a_dependency_lets_the_batch_pr_merge(self):
+        self.walk(Policy(changes={"batch/": 1}, fix_from=("batch/",), files={7: ["package.json"]}, deps={7: "gadget"},
+                         clearances="Dependencies: gadget\nPaths: none"))
+        self.assertEqual(self.asked_to_ship, "")
+
     def test_an_important_finding_on_the_ship_pr_is_fixed_before_the_ship_merges(self):
         self.walk(Policy(changes={"spec/": 1}, fix_from=("spec/",)))
 
