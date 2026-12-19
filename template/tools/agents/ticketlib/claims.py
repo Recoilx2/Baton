@@ -147,9 +147,12 @@ def cmd_handoff(ctx, a):
             else:
                 why = f"verify failed on {short}: {rec.get('last_line') or '(no output)'}"
             raise ContractError(f"#{a.number}: {why}.\n{verify_hint()}")
-        if ticket_type(issue["body"]) == "bug" and not no_red:
+        if ticket_type(issue["body"]) == "bug":
             missing = failing_test_proof(ctx, a.number, pr, claim)
-            if missing:
+            if not missing and no_red:
+                print(f"Note: {pr['headRefName']} already has its failing-test proof; --no-red-proof dropped")
+                no_red = None
+            elif missing and not no_red:
                 base = field(claim["body"], "Base") or pr["baseRefName"]
                 raise ContractError(f"#{a.number}: no failing-test proof on {pr['headRefName']} after {base}. "
                                     f"{missing}\n{verify_hint()}")

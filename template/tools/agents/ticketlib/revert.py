@@ -17,6 +17,22 @@ BUILD_ERROR = re.compile(r"error TS\d+|SyntaxError|ImportError|ModuleNotFoundErr
 ASSERTED = re.compile(r"AssertionError|\bassert|\bExpected:|\bexpected\b.*\bto\b|\bFAIL:")
 
 
+def revert_result(line: str) -> str | None:
+    """What a `Revert check:` line says, the one meaning the writers below and the approval gate share: None (not
+    a revert-check line), "failed" (starts FAILED, says verify fails on the head or passes with the change
+    reverted, or its text after the last arrow starts "still green" or "pass"), "n/a", "inconclusive" (the
+    reviewer judges the PR's `Red run:`), else "proved". Judged after markdown markers are stripped, either
+    apostrophe accepted."""
+    text = re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s+", "", line)).replace("’", "'").strip().lower()
+    if not (m := re.match(r"\W*revert check:\s*(\S.*)", text)):
+        return None
+    result = m[1]
+    if (result.startswith("failed") or "verify fails on the head" in result or "passes with the change reverted" in result
+            or (re.search("→|->", result) and re.match(r"(still green|pass)", re.split("→|->", result)[-1].strip()))):
+        return "failed"
+    return next((w for w in ("n/a", "inconclusive") if result.startswith(w)), "proved")
+
+
 def didnt_build(out: str) -> str:
     """The first line showing the reverted tree failed to build (see BUILD_ERROR), or "" when the output has
     none or also shows an assertion failing."""
@@ -120,7 +136,7 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
     with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
         on_tip, _ = run_verify_in(r, wt, verify)
         if on_tip:
-            return 1, f"Revert check: n/a (verify fails on the head: exit {on_tip})", []
+            return 1, f"Revert check: FAILED: verify fails on the head (exit {on_tip})", []
         for m, subject, _, patches in mixed:
             where = f" (merge {m[:7]}: {subject})"
             if not reversed_at(r, wt, tip, patches):
@@ -132,7 +148,7 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
             code, out = run_verify_in(r, wt, verify)
             tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
             if code in CANT_RUN:
-                return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code}){where}", tail
+                return 1, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}", tail
             if code == 0:
                 return 1, f"Revert check: FAILED: verify passes with the change reverted{where}", []
             if bad := didnt_build(out):
@@ -187,12 +203,12 @@ def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str
     with scratch_worktree(ctx, f"revert-check-{name}", oid) as wt:
         on_head, _ = run_verify_in(r, wt, verify)
         if on_head:
-            return 1, f"Revert check: n/a (verify fails on the head: exit {on_head})", []
+            return 1, f"Revert check: FAILED: verify fails on the head (exit {on_head})", []
         restore_base_files(r, wt, fork, source)
         code, out = run_verify_in(r, wt, verify)
     tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
     if code in CANT_RUN:
-        return 1, f"Revert check: n/a (verify can't run with the change reverted: exit {code})", tail
+        return 1, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code})", tail
     if code == 0:
         return 1, "Revert check: FAILED: verify passes with the change reverted", []
     if bad := didnt_build(out):

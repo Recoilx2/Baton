@@ -133,13 +133,14 @@ class RevertCheck(RealRepo):
     def test_verify_failing_on_the_head_is_n_a_and_non_zero(self):
         self.push_branch("ticket/1-x", self.FIX)
         code, line, tail = ticket.revert_check(self.ctx({"verify_command": "exit 4"}), self.pr("ticket/1-x"))
-        self.assertEqual((code, line, tail), (1, "Revert check: n/a (verify fails on the head: exit 4)", []))
+        self.assertEqual((code, line, tail), (1, "Revert check: FAILED: verify fails on the head (exit 4)", []))
 
     def test_a_command_that_cannot_run_proves_nothing(self):
         self.push_branch("ticket/1-x", self.FIX)
         verify = "grep -q 'VALUE = 2' src/app.py && exit 0; exit 127"
         code, line, _ = ticket.revert_check(self.ctx({"verify_command": verify}), self.pr("ticket/1-x"))
-        self.assertEqual((code, line), (1, "Revert check: n/a (verify can't run with the change reverted: exit 127)"))
+        self.assertEqual((code, line), (1, "Revert check: inconclusive (verify can't run with the change reverted: exit 127)"))
+        self.assertEqual(ticket.revert_result(line), "inconclusive")
 
     def test_a_path_with_pathspec_characters_is_restored_literally(self):
         self.write("app/[id].tsx", "A\n")
@@ -529,7 +530,7 @@ class PerMergedTicket(Aggregate):
         self.assertEqual(code, 0)
         self.assertTrue(line.startswith("Revert check: n/a (every merged ticket"), line)
         self.assertEqual(tail, [])
-        self.assertFalse(ticket.revert_check_proved_nothing(line))
+        self.assertEqual(ticket.revert_result(line), "n/a")
 
     def test_the_whole_diff_would_have_failed_this_aggregate(self):
         self.start()
@@ -551,14 +552,14 @@ class PerMergedTicket(Aggregate):
         code, line, _ = self.check()
         self.assertEqual(code, 1)
         self.assertEqual(line, f"Revert check: FAILED: verify passes with the change reverted (merge {sha}: Merge ticket 3)")
-        self.assertTrue(ticket.revert_check_proved_nothing(line))
+        self.assertEqual(ticket.revert_result(line), "failed")
 
     def test_verify_failing_on_the_tip_is_refused_once_and_names_no_ticket(self):
         self.start()
         self.merge_ticket(1, SOURCE_AND_TEST)
         self.merge_ticket(2, PROVING)
         code, line, _ = self.check(verify="test ! -e src/other.py")
-        self.assertEqual((code, line), (1, "Revert check: n/a (verify fails on the head: exit 1)"))
+        self.assertEqual((code, line), (1, "Revert check: FAILED: verify fails on the head (exit 1)"))
 
     def branch_from(self, n, edits):
         """A ticket branch from the aggregate's tip that is not merged yet (so two can run in parallel)."""
@@ -585,7 +586,7 @@ class PerMergedTicket(Aggregate):
         verify = ("! { [ -e src/a.py ] && [ -e src/b.py ]; } && { [ ! -e tests/ta ] || [ -e src/a.py ]; } "
                   "&& { [ ! -e tests/tb ] || [ -e src/b.py ]; }")
         code, line, _ = self.check(verify=verify)
-        self.assertEqual((code, line), (1, "Revert check: n/a (verify fails on the head: exit 1)"))
+        self.assertEqual((code, line), (1, "Revert check: FAILED: verify fails on the head (exit 1)"))
 
     def test_verify_runs_once_on_the_tip_and_once_per_mixed_ticket(self):
         self.start()
@@ -647,7 +648,7 @@ class PerMergedTicket(Aggregate):
         self.merge_ticket(2, {"src/app.py": "VALUE = 3\n", "tests/test_two.py": "two\n"})
         code, line, _ = self.check(verify="[ -e tests/test_two.py ] && grep -q 'VALUE = 3' src/app.py")
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 1 proved, 1 n/a)"))
-        self.assertFalse(ticket.revert_check_proved_nothing(line))
+        self.assertEqual(ticket.revert_result(line), "proved")
 
     def test_no_ticket_that_can_be_checked_is_inconclusive_and_the_gate_takes_the_line(self):
         self.start()
@@ -658,14 +659,15 @@ class PerMergedTicket(Aggregate):
         self.assertEqual(code, 0)
         self.assertTrue(line.startswith("Revert check: inconclusive"), line)
         self.assertIn(f"(merge {sha}: Merge ticket 1)", line)
-        self.assertFalse(ticket.revert_check_proved_nothing(line))
+        self.assertEqual(ticket.revert_result(line), "inconclusive")
 
     def test_a_command_that_cannot_run_with_a_ticket_reverted_proves_nothing(self):
         self.start()
         self.merge_ticket(1, PROVING)
         sha = git("rev-parse", "--short=7", "HEAD", cwd=self.clone)
         code, line, _ = self.check(verify="grep -q 'VALUE = 2' src/app.py || exit 127")
-        self.assertEqual((code, line), (1, f"Revert check: n/a (verify can't run with the change reverted: exit 127) (merge {sha}: Merge ticket 1)"))
+        self.assertEqual((code, line), (1, f"Revert check: inconclusive (verify can't run with the change reverted: exit 127) (merge {sha}: Merge ticket 1)"))
+        self.assertEqual(ticket.revert_result(line), "inconclusive")
 
     def test_a_revert_of_a_ticket_is_refused_not_passed(self):
         self.start()
@@ -677,7 +679,7 @@ class PerMergedTicket(Aggregate):
         git("merge", "-q", "--no-ff", "-m", "Merge revert", "revert-1", cwd=self.clone)
         code, line, _ = self.check(verify="! grep -q 'new test' tests/test_app.py || grep -q 'VALUE = 2' src/app.py")
         self.assertEqual(code, 1)
-        self.assertTrue(ticket.revert_check_proved_nothing(line), line)
+        self.assertEqual(ticket.revert_result(line), "failed", line)
 
     def test_a_rename_is_reversed_as_a_delete_and_an_add_not_proved_by_a_crash(self):
         self.write("src/util.py", "".join(f"line {i}\n" for i in range(20)))
@@ -784,7 +786,7 @@ class PerMergedTicket(Aggregate):
         self.merge_ticket(3, TEST_ONLY)
         code, line, _ = self.check()
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 1 proved, 2 n/a)"))
-        self.assertFalse(ticket.revert_check_proved_nothing(line))
+        self.assertEqual(ticket.revert_result(line), "proved")
 
     def test_two_proving_tickets_are_counted(self):
         self.start()
@@ -835,17 +837,20 @@ class PerMergedTicket(Aggregate):
         code, line, _ = ticket.revert_check_refs(self.ctx({"verify_command": VERIFY}), "main", "origin/ticket/9-x", "t")
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 1)"))
 
-    def test_review_approved_takes_the_new_lines_and_refuses_the_named_failure(self):
-        for line in ("Revert check: n/a (every merged ticket: no test files or no non-test files changed)",
-                     "Revert check: verify fails with the change reverted (per merged ticket: 1 proved, 2 n/a)",
-                     "- **Revert check:** `verify fails with the change reverted (per merged ticket: 3 proved, 0 n/a)`"):
+    def test_revert_result_says_what_each_line_means(self):
+        for line, want in (
+                ("Revert check: n/a (every merged ticket: no test files or no non-test files changed)", "n/a"),
+                ("Revert check: n/a (no test files changed)", "n/a"),
+                ("Revert check: verify fails with the change reverted (per merged ticket: 1 proved, 2 n/a)", "proved"),
+                ("- **Revert check:** `verify fails with the change reverted (per merged ticket: 3 proved, 0 n/a)`", "proved"),
+                ("Revert check: verify fails with the change reverted (exit 1)", "proved"),
+                ("Revert check: inconclusive (the reverted code didn't build: error TS2304)", "inconclusive"),
+                ("Revert check: inconclusive (verify can't run with the change reverted: exit 127) (merge abc1234: x)", "inconclusive"),
+                ("Revert check: FAILED: verify passes with the change reverted (merge abc1234: Merge pull request #4)", "failed"),
+                ("Revert check: FAILED: verify fails on the head (exit 1) (merge abc1234: x)", "failed"),
+                ("Revert check:", None), ("Ran it.", None)):
             with self.subTest(line=line):
-                self.assertFalse(ticket.revert_check_proved_nothing(line))
-        for line in ("Revert check: FAILED: verify passes with the change reverted (merge abc1234: Merge pull request #4)",
-                     "Revert check: n/a (verify fails on the head: exit 1) (merge abc1234: x)",
-                     "Revert check: n/a (verify can't run with the change reverted: exit 127) (merge abc1234: x)"):
-            with self.subTest(line=line):
-                self.assertTrue(ticket.revert_check_proved_nothing(line))
+                self.assertEqual(ticket.revert_result(line), want)
 
 
 if __name__ == "__main__":
