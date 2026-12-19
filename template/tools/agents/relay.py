@@ -800,14 +800,15 @@ def relay_activity(root: Path) -> float:
     return max(times, default=0.0)
 
 
-def loop_failed(ctx, what: str, out: str) -> int:
-    """Stop on something unexpected: say it, and record it where a later retro reads it."""
+def loop_failed(ctx, what: str, out: str, note: str = "") -> int:
+    """Stop on something unexpected: say it, and record it where a later retro reads it. `note` replaces the
+    output in the recorded Note, for a command whose output carries a harness's log text (that stays local)."""
     body = f"Loop stopped: {what}\n" + "\n".join(job.clip(l, 300) for l in out.strip().splitlines()[-LOOP_TAIL:])
     print(body, flush=True)
     with contextlib.suppress(ticket.ContractError):
         target = ticket.housekeeping_target(ctx, ticket.load_issues(ctx)[0])
         if target:
-            ctx.comment("issue", target["number"], "Note", body)
+            ctx.comment("issue", target["number"], "Note", f"Loop stopped: {what}\n{note}" if note else body)
     return HALTED
 
 
@@ -864,7 +865,8 @@ def cmd_loop(ctx, a, factory) -> int:
             last = text
             rc, out = loop_run(argv, factory)
             if rc or "REFUSED" in out:
-                return loop_failed(ctx, " ".join(argv), out or f"exit {rc}")
+                return loop_failed(ctx, " ".join(argv), out or f"exit {rc}",
+                                   "The run's log stays local: `relay.py log --as reviewer#1`." if argv[1] == "review" else "")
             say(f"ran: {job.clip(text, 100)}")
     finally:
         files.unlock()
