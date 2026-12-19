@@ -10,9 +10,9 @@ Review the diff between `HEAD` and a fixed point in four separate sections, so o
 
 ## Severity and citing
 
-**Critical**: broken functionality, a missing requirement, a security hole, data loss. **Important**: wrong edge-case behaviour, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern. **Minor**: naming, style, small leftovers. Not everything is Critical. Minor findings never block an approval and never become a fix ticket: a fix ticket is for a Critical or Important finding.
+**Critical**: broken functionality, a missing requirement, a security hole, data loss. **Important**: wrong edge-case behaviour, a copy of code that already exists, a swallowed error, a test that asserts nothing, a broken pattern. **Minor**: naming, style, small leftovers. Not everything is Critical. Minor findings never block an approval and never become a fix ticket: a fix ticket is for a Critical or Important finding.
 
-A finding counts only if it cites a rule (file and rule), a spec line, or a reproduced failure (the exact command and its output). Smells are advisory.
+A finding counts only if it cites a rule (file and rule), a spec line, a reproduced failure (the exact command and its output), or, in Fit, the existing code (`file:line`). Smells are advisory.
 
 ## Run it
 
@@ -23,7 +23,7 @@ A finding counts only if it cites a rule (file and rule), a spec line, or a repr
 
 ## Standards
 
-Skip what tooling already enforces (linters, type checks, formatters). Cite each violation of `CODING_STANDARDS.md` (a repo rule always wins over the baseline), as `file:line — finding — rule — severity`. Also name any baseline smell you spot, quoting the hunk, as a labelled heuristic ("possible Feature Envy"), always **advisory**: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Message Chains, Middle Man, Refused Bequest (Fowler, _Refactoring_ ch. 3), each with its usual fix.
+Skip what tooling already enforces (linters, type checks, formatters). Cite each violation of `CODING_STANDARDS.md` (a repo rule always wins over the baseline), as `file:line — finding — rule — severity`. Also name any baseline smell you spot, quoting the hunk, as a labelled heuristic ("possible Feature Envy"), always **advisory**: Mysterious Name, Duplicated Code (repeats inside the diff; a copy of existing code is a Fit **Reuse** finding), Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Message Chains, Middle Man, Refused Bequest (Fowler, _Refactoring_ ch. 3), each with its usual fix.
 
 ## Spec
 
