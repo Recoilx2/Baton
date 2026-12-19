@@ -388,8 +388,6 @@ class Specs(Flow):
         self.assertEqual(self.g.items[fix]["state"], "CLOSED", "built into the batch and shipped with it")
         self.assertEqual(sorted(self.rounds.values()), [1, 2], "the ship PR once, the batch PR twice")
 
-    # #34: passes once 8.90.2 is merged in. The ship PR is open, so promoting the fix filed from it is refused.
-    @unittest.expectedFailure
     def test_an_important_finding_on_the_ship_pr_is_fixed_before_the_ship_merges(self):
         self.walk(Policy(changes={"spec/": 1}, fix_from=("spec/",)))
 

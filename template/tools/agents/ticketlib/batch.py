@@ -8,7 +8,7 @@ import sys
 from .model import (
     ContractError, KW_BATCH, KW_BATCH_END, KW_INTEGRATION, active_batch, active_claim,
     batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names,
-    SIG_LINE, blocked_by_line, lint_ticket, now, parent_of, parse_body, slug, touch_clashes,
+    blocked_by_line, dependency_entries, lint_ticket, now, parent_of, slug, touch_clashes,
 )
 from .github import file_ticket, report
 from .claims import batch_active, batch_frontier
@@ -127,9 +127,7 @@ def landed_dependencies(ctx, target: str) -> str:
     manifest change, and merge refuses a manifest change whose PR body lists none."""
     rows = ctx.mirror_or_gh(lambda m: m.prs("merged", limit=300),
                             ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json", "baseRefName,body"])
-    lines = [l.strip() for p in rows if p.get("baseRefName") == target
-             for l in parse_body(p.get("body") or "")["sections"].get("dependencies", "").splitlines()
-             if l.strip() and not SIG_LINE.match(l)]
+    lines = [l for p in rows if p.get("baseRefName") == target for l in dependency_entries(p.get("body"))]
     return "\n".join(dict.fromkeys(lines))
 
 
