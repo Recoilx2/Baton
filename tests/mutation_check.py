@@ -245,6 +245,7 @@ MUTATIONS = [
 
     # 8.0: spec approval, breakdown verdict and batch start (a refusal, read from GitHub live)
     ('8.0 ticket the spec needs no approval', TL + 'planning.py', '    if is_standing(ctx, spec["number"]) or spec_approval(spec["comments"]):\n        return\n    n = spec["number"]\n    raise', '    if True:\n        return\n    n = spec["number"]\n    raise'),
+    ('8.90.2 ticket a fix filed from the ship PR waits for the ship', TL + 'planning.py', '            if p.get("headRefName") != base:\n', '            if True:\n'),
     ('8.0 ticket the standing spec is approved like any other', TL + 'planning.py', '    return ctx.project.get("small_fixes_spec") == number', '    return False'),
     ('8.0 ticket anyone may post the approval note', TL + 'planning.py', 'notes = keyword_comments(comments, KW_SPEC_APPROVED, by="orchestrator")', 'notes = keyword_comments(comments, KW_SPEC_APPROVED)'),
     ('8.0 ticket approve-spec records the approval twice', TL + 'planning.py', '    existing = spec_approval(spec["comments"])\n    if existing:', '    existing = None\n    if existing:'),
@@ -342,7 +343,6 @@ MUTATIONS = [
     ("a claim from before bt-resume still counts as held", TL + "nextjob.py", "        if claims and len(dead) == len(claims):", "        if False:"),
     ("next --fresh doesn't record the resume", TL + "session.py", "    if fresh and role == \"orchestrator\":\n        try:", "    if False:\n        try:"),
     ("a batch PR's fix doesn't join its batch", TL + "tickets.py", '    if state == "OPEN" and (head or "").startswith("batch/")', '    if False'),
-    ("a batch fix still waits on its batch PR", TL + "tickets.py", '        if waits and not active_batch(issue["comments"], ctx.orch):', '        if waits:'),
     ("next hands out jobs while the loop runs", TL + "reports.py", '    if a.role == "orchestrator" and (loop := running_loop(ctx)):', '    if False and (loop := running_loop(ctx)):'),
     ("relay stop --all refuses when none run", "template/tools/agents/relay.py", "    if not idents and a.all:", "    if False:"),
     ("rerun runs the same head's CI twice", TL + "merge.py", '    if any(field(c["body"], "Head") == sha for c in keyword_comments(pr["comments"], KW_RERUN)):', "    if False:"),
