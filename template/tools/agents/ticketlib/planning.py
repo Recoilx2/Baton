@@ -11,7 +11,7 @@ from .model import (
     active_batch, blocked_by_line, dependency_entries, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
 )
-from .approval import pr_files, valid_approval, wants_second
+from .approval import pr_files, wants_second
 from .claims import batch_frontier
 
 BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
@@ -275,8 +275,10 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
         return {**done, "stage": "ship", "job":
                 f"Ship spec #{n} ({title}): every ticket has landed on {integ}. Run bt-ship: bring {ctx.main} in, a fresh "
                 f"final review of the whole branch, the demo and its PR to {ctx.main} (`Part of #{n}`)."}
+    from .merge import merge_blockers                               # merge imports this module
+    blockers = {b.step: b for b in merge_blockers(ctx, ship, [])}                  # the ship PR is `merge`'s too: ask the same gate
     second = wants_second(ctx, ship)
-    if not valid_approval(ship, author_may_approve=True, second=second):
+    if "verdict" in blockers:
         return {**done, "stage": "ship-review", "job":
                 f"Review ship PR #{ship['number']} of spec #{n}: bt-ship's final review (bt-code-review in a fresh sub-agent "
                 f"over the whole branch) as reviewer#<n>, which records its verdict: `ticket.py review {ship['number']} start`, then "
@@ -286,6 +288,8 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
         return {**done, "stage": "cleanup", "job":
                 f"Close out the final review of spec #{n}: file its findings as cleanup tickets (bt-ship), then "
                 f"`ticket.py note {n} --keyword Cleanup --file <the tickets filed, or 'none found'>`; merge refuses without it."}
+    if "ci" in blockers:                                            # the owner's yes would meet a refusal: `rerun` first
+        return {**done, "stage": "ship-review", "red": blockers["ci"].red}
     return {**done, "stage": "ready", "owner": f"spec #{n} {title[:60]} (ship PR #{ship['number']})",
             "ship": {"spec": n, "pr": ship["number"], "title": title, "uncleared": uncleared(ctx, spec, ship)}}
 

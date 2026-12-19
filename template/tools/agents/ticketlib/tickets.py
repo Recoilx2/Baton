@@ -11,9 +11,9 @@ from harness import refused_commands
 
 from .model import (
     parent_of,
-    CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
+    BATCH, CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
-    label_problems, lint_handoff, lint_pr, lint_ticket, role_of, status_of, ticket_type, verify_commands, worktree_path,
+    label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, status_of, ticket_type, verify_commands, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
@@ -89,7 +89,7 @@ def join_batch_pr(ctx, pr: int, n: int):
         head, state = (json.loads(out).get(k) for k in ("headRefName", "state")) if not code else ("", "")
     except (ValueError, AttributeError):
         return
-    if state == "OPEN" and (head or "").startswith("batch/") and role_of(ctx.sig) == "orchestrator":
+    if state == "OPEN" and pr_kind(head) is BATCH and role_of(ctx.sig) == "orchestrator":
         ctx.comment("issue", n, KW_BATCH, f"Target: {head}\nTickets: #{n}")
 
 

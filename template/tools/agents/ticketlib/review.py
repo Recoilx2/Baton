@@ -5,7 +5,7 @@ import re
 
 from .model import (
     ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs,
-    keyword_comments, orchestrator_may_post_own_verdict, parse_signature, role_of,
+    keyword_comments, parse_signature, pr_kind, role_of,
 )
 from .approval import closing_issues, pr_author_role, wants_second
 from .github import read_file
@@ -24,12 +24,11 @@ def last_decided(ctx, refs: list[int]) -> str:
 
 def reviewer_allowed(ctx, pr: dict, issues: list[dict]) -> bool:
     """A different role reviews than opened the PR (its claim and branch, see pr_author_role). The orchestrator
-    may also post the verdict on its own PR when it only aggregates already-handled tickets (spec/* or batch/*)
-    or is a setup/* PR; a fresh reviewer still reviews."""
+    may also post the verdict on its own PR when its kind allows (`Kind.own_verdict`); a fresh reviewer still reviews."""
     me, author = ctx.role(), pr_author_role(pr, issues)
     if author is None:
         raise ContractError(f"PR #{pr['number']} body has no signature line ('— <role>')")
-    return author != me or orchestrator_may_post_own_verdict(pr["headRefName"], author)
+    return author != me or pr_kind(pr["headRefName"]).own_verdict
 
 
 def need_reviewer(ctx, owner_words: bool, second: bool = False):

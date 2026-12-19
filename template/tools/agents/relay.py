@@ -733,7 +733,7 @@ def loop_review(ctx, text: str) -> list[str] | None:
     roles = ctx.project.get("roles") or {}
     harness = [str(r.get("harness") or "").lower() if isinstance(r, dict) else "" for r in (roles.get("reviewer"), roles.get("orchestrator"))]
     head = ctx.pr(int(job_number(text)))["headRefName"]
-    if harness[0] and harness[0] != harness[1] and not ticket.is_aggregate(head) and not head.startswith(ticket.SETUP_PREFIX):
+    if harness[0] and harness[0] != harness[1] and ticket.pr_kind(head) is ticket.TICKET:
         return ["relay", "review", "--pr", job_number(text)]
     return None
 
