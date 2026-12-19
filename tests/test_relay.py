@@ -1793,6 +1793,23 @@ class RoutineLoop(RelayBase):
         self.assertIn("conflicts", notes[0], "the last lines of its output")
         self.assertEqual(ticket.identity_of(ticket.parse_signature(notes[0])), "orchestrator#loop")
 
+    def test_a_review_run_with_no_verdict_stops_it_with_the_last_words_local_and_off_github(self):
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "Fake"}})
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed harness ran")
+        (self.out / "words").write_text("REFUSED: approved needs --head\nI have two questions\n")
+        self.plan()
+        pr = self.claim_and_pr(2)
+        rc, out = self.loop()
+        self.assertEqual(rc, relay.HALTED, out)
+        self.assertIn("relay review --pr", out)
+        self.assertIn("REFUSED: approved needs --head", out, "the last words stay on this machine")
+        self.assertIn("I have two questions", out)
+        notes = self.loop_notes()
+        self.assertEqual(len(notes), 1, out)
+        self.assertIn("relay review --pr", notes[0])
+        self.assertNotIn("approved needs --head", notes[0])
+        self.assertNotIn("two questions", notes[0])
+
     def test_it_waits_while_work_is_in_flight_and_stops_at_its_limit(self):
         self.plan()
         self.claim_and_pr(2, handoff_now=False)
