@@ -2077,6 +2077,22 @@ class NextLoops(Sim):
         self.assertEqual([sum(c["body"].startswith(ticket.KW_BATCH_END) for c in self.g.items[n]["comments"])
                           for n in (2, 3)], [1, 1])
 
+    def test_the_batch_pr_lists_the_dependencies_its_tickets_added_so_it_can_merge(self):
+        self.plan()
+        self.start_batch()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace(
+            "\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.oc("merge", str(pr), "--batch")
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 1/2")
+        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
+        self.assertIn("## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n", self.g.items[bpr]["body"])
+        self.g.items[bpr]["files"] = ["web/package.json"]            # the same manifest change is in the batch PR's diff
+        self.approve(bpr)
+        self.cc("merge", str(bpr))                                   # lint wants the Dependencies section
+        self.assertEqual(self.g.items[bpr]["state"], "MERGED")
+
     def test_the_owner_wait_message_is_asked_for_only_when_it_changes(self):
         self.plan()
         self.cc("new", "--title", "Loose slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
@@ -2624,6 +2640,15 @@ class SpecCloses(Sim):
         self.cc("note", "1", "--keyword", "Retro", "--file", self.file("retro: none"))
         self.assertNotIn("Retro due", self.next_for(SIG_CC, "orchestrator"))
         self.assertNotIn("Housekeeping due", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_housekeep_records_its_note_on_the_spec_next_named_after_the_last_spec_closed(self):
+        self.ship()
+        self.assertEqual(self.g.items[1]["state"], "CLOSED")
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped to main."))
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Housekeeping due"))
+        self.cc("housekeep")                                   # the command next names, not a hand-written note
+        self.assertIn("Housekeeping recorded on spec #1", self.last_output)
+        self.assertFalse(self.next_for(SIG_CC, "orchestrator").startswith("Housekeeping due"))
 
     def test_housekeeping_stays_due_when_the_retro_was_posted_first(self):
         self.ship()
@@ -4211,6 +4236,101 @@ class DecisionDoorsAndReports(Sim):
         with redirect_stderr(StringIO()):
             job = self.next_for(SIG_CC, "orchestrator")
         self.assertIn(f"Decide #{n}", job)
+
+
+class VerifyNeedsAllowedCommands(Sim):
+    """A ticket's Verify must name only commands the headless roles' harnesses let them run (issue #35)."""
+    LOOSE = SLICE.replace("Part of: #10", "Part of: none")
+    GATE = "python3 -m gate.run_gate --seeds 20"
+    RULES = [{"action": "*", "resource": "*", "effect": "deny"},
+             {"action": "shell", "resource": "python3 tools/agents/ticket.py *", "effect": "allow"},
+             {"action": "shell", "resource": "pytest -q *", "effect": "allow"}]
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.tmp / "workspace" / "demo"
+        self.root.mkdir(parents=True)
+        self.project = dict(PROJECT, roles={"orchestrator": {"harness": "Claude Code"}, "implementer": {"harness": "OpenCode"},
+                                            "reviewer": {"harness": "OpenCode"}})
+
+    def body(self, verify):
+        return self.LOOSE.replace("`python3 -m pytest tests/test_chapters.py`", verify)
+
+    def opencode(self, rules):
+        (self.root / "opencode.json").write_text(json.dumps({"permissions": rules}))
+
+    def filed(self, verify):
+        """File a ticket while nothing is allowlisted, as when the allowlist is tightened after planning."""
+        self.cc("new", "--title", "Chapters", "--file", self.file(self.body(verify)))
+        return len(self.g.items)
+
+    def problems(self, n, *argv):
+        rc = self.cc("check", str(n), *argv)
+        return rc, self.last_output
+
+    def test_a_verify_command_the_implementer_cannot_run_is_reported_at_check_and_promote(self):
+        n = self.filed(f"`{self.GATE}`")
+        self.opencode(self.RULES)
+        rc, err = self.problems(n)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"Verify names `{self.GATE}`, which the implementer and reviewer harness (OpenCode) refuses", err)
+        self.assertEqual(self.problems(n, "--promote")[0], 1)
+        self.assertEqual(self.status(n), [])
+
+    def test_a_command_the_allowlist_only_asks_about_is_refused_too(self):
+        n = self.filed(f"`{self.GATE}`")
+        self.opencode(self.RULES + [{"action": "shell", "resource": self.GATE + " *", "effect": "ask"}])    # a headless run rejects an ask
+        self.assertEqual(self.problems(n)[0], 1)
+
+    def test_new_refuses_such_a_ticket(self):
+        self.opencode(self.RULES)
+        with redirect_stderr(StringIO()), self.assertRaisesRegex(ticket.ContractError, "doesn't match its template"):
+            self.filed(f"`{self.GATE}`")
+
+    def test_the_same_ticket_passes_once_the_allowlist_allows_the_command(self):
+        n = self.filed(f"`{self.GATE}`")
+        self.opencode(self.RULES + [{"action": "shell", "resource": self.GATE + " *", "effect": "allow"}])
+        self.assertEqual(self.problems(n, "--promote")[0], 0)
+        self.assertEqual(self.status(n), ["ready-for-agent"])
+
+    def test_the_verify_command_passes_and_each_part_of_a_compound_line_is_judged(self):
+        plain = self.filed("`pytest -q`")                                   # the project's verify command: job.py verify runs it
+        compound = self.filed(f"`python3 tools/agents/ticket.py status && {self.GATE}`")
+        self.opencode(self.RULES[:2])
+        self.assertEqual(self.problems(plain)[0], 0)
+        rc, err = self.problems(compound)
+        self.assertEqual(rc, 1)
+        self.assertIn(self.GATE, err)
+
+    def test_fenced_commands_are_read_and_single_words_are_not_commands(self):
+        fenced = self.filed(f"```\n$ {self.GATE}\n```")
+        word = self.filed("`probe.py` and `pytest`")
+        self.opencode(self.RULES)
+        rc, err = self.problems(fenced)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"`{self.GATE}`", err)
+        self.assertEqual(self.problems(word)[0], 0)
+
+    def test_a_claude_code_role_is_checked_against_its_allowed_tools(self):
+        self.project["roles"]["implementer"] = {"harness": "Claude Code"}
+        n = self.filed(f"`{self.GATE}`")
+        self.project["harness_commands"] = {"Claude Code": ["claude", "-p", "{prompt}", "--allowedTools",
+                                                            "Bash(python3 tools/agents/ticket.py *),Bash(pytest -q *),Read,Edit"]}
+        rc, err = self.problems(n)
+        self.assertEqual(rc, 1)
+        self.assertIn("implementer harness (Claude Code) refuses", err)
+        settings = self.root / ".claude/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"permissions": {"allow": [f"Bash({self.GATE} *)"]}}))
+        self.assertEqual(self.problems(n)[0], 0)
+
+    def test_a_project_with_no_allowlist_is_unaffected(self):
+        n = self.filed(f"`{self.GATE}`")
+        self.assertEqual(self.problems(n)[0], 0)                            # OpenCode roles, no opencode.json
+        self.opencode([{"action": "shell", "resource": "git *", "effect": "allow"}])
+        self.assertEqual(self.problems(n)[0], 0)                            # permissions with no broad deny
+        self.project["roles"] = {"implementer": {"harness": "Claude Code"}}
+        self.assertEqual(self.problems(n)[0], 0)                            # Claude Code with no allowed tools
 
 
 if __name__ == "__main__":

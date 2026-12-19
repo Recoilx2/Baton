@@ -9,7 +9,7 @@ from .model import (
 )
 from .decisions import cmd_close, spec_state, unblock_dependants
 from .merge import delete_remote_head
-from .nextjob import housekeeping_target, load_issues, load_prs, next_job
+from .nextjob import housekeeping_target, load_issues, load_prs, next_job, with_shipped
 from .planning import planning_pending
 from .audit import cmd_audit
 from .reports import cmd_stale
@@ -150,7 +150,7 @@ def cmd_housekeep(ctx, a):
     waiting = next_job(ctx, "owner")
     lines.append("waiting on the owner: " + (waiting.replace("\n", "; ") if waiting else "nothing"))
     print(f"## waiting on the owner\n  {waiting or 'nothing'}")
-    target = housekeeping_target(ctx, issues)
+    target = housekeeping_target(ctx, with_shipped(ctx, issues))     # the spec `next` named, even one just closed by the ship
     if not target:
         print("No open spec to record the Housekeeping note on; nothing else to do.")
         return 0

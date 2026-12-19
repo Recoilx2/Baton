@@ -7,12 +7,13 @@ import time
 from pathlib import Path
 
 import mirror
+from harness import refused_commands
 
 from .model import (
     parent_of,
     CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
-    label_problems, lint_handoff, lint_pr, lint_ticket, role_of, status_of, ticket_type, worktree_path,
+    label_problems, lint_handoff, lint_pr, lint_ticket, role_of, status_of, ticket_type, verify_commands, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
@@ -55,7 +56,7 @@ def cmd_new(ctx, a):
     if a.label and a.label != "baton" and not a.label.startswith("wayfinder:"):
         raise ContractError("--label is only for wayfinder:* labels and baton; statuses come from check --promote")
     mapped = bool(a.label) and a.label != "baton"           # a baton ticket still follows its template
-    problems = [] if mapped else lint_ticket(body, ctx.project.get("ticket_limits"))
+    problems = [] if mapped else ticket_problems(ctx, body)
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
@@ -112,7 +113,7 @@ def cmd_quick(ctx, a):
             f"## What and why\n{a.what.strip()}\n\n## Verify\n`{verify}`\n\n"
             f"## Acceptance criteria\n- [ ] `{verify}` passes\n{criteria}\n"
             f"## Out of scope\n{scope}{touches}")
-    problems = lint_ticket(body, ctx.project.get("ticket_limits"))
+    problems = ticket_problems(ctx, body)
     if problems:
         report(problems, "quick ticket")
         raise ContractError("The quick ticket doesn't match its template; not filed")
@@ -155,6 +156,19 @@ def blocked_mismatch(ctx, issue: dict) -> list[str]:
     return out
 
 
+def ticket_problems(ctx, body: str) -> list[str]:
+    """A ticket body's template problems, then each Verify command an allowlisted headless role's harness refuses.
+    Which commands a role may run is fixed at setup and the Verify written at planning, so this is where they meet."""
+    verify = " ".join(str(ctx.project.get("verify_command") or "").split())
+    problems = lint_ticket(body, ctx.project.get("ticket_limits"))
+    for harness, roles, cmd in refused_commands(ctx.root, [c for c in verify_commands(body) if " ".join(c.split()) != verify]):
+        problems.append(f"Verify names `{cmd}`, which the {' and '.join(roles)} harness ({harness}) refuses under its permission "
+                        "allowlist, so the role can't run it: change the Verify to a command the role may run (`job.py verify` "
+                        "runs the project's verify command), or record the command under the spec's Owner clearances and add "
+                        "its allowlist rule in a setup PR")
+    return problems
+
+
 def check_problems(ctx, issue: dict) -> list[str]:
     """What stops a ticket from being made ready: its template, its blocking edges, its labels."""
     names = label_names(issue["labels"])
@@ -162,7 +176,7 @@ def check_problems(ctx, issue: dict) -> list[str]:
     problems = label_problems(names, ctx.labels, issue["state"], require_status=False)
     exempt = ("needs-triage" in names and not is_held(names, issue["comments"])) or is_wayfinder(names)
     if not exempt:
-        problems = lint_ticket(issue["body"], ctx.project.get("ticket_limits")) + blocked_mismatch(ctx, issue) + problems
+        problems = ticket_problems(ctx, issue["body"]) + blocked_mismatch(ctx, issue) + problems
     return problems
 
 

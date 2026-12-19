@@ -472,6 +472,17 @@ class NextWalksASpec(Planning):
         self.assertIn("new dependencies gadget,", err)
         self.assertNotIn("widget", err)
 
+    def test_a_cleared_dependency_in_a_ship_body_that_ends_with_its_signature_leaves_nothing_uncleared(self):
+        self.landed_spec()
+        self.g.items[1]["body"] += "\n## Owner clearances\nDependencies: widget\nPaths: none\n"
+        body = pr_body(None, 1, SIG_CC).replace("\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        ship = self.g.open_pr("spec/1: chapters", body, SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        _, err = self.err_of()
+        self.assertIn("is ready to ship", err)
+        self.assertNotIn("also brings", err)
+
     def test_a_shipped_spec_makes_the_survey_due_and_names_it(self):
         self.landed_spec()
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))

@@ -2,6 +2,34 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.91: a test that walks whole specs looking for dead ends, and commands cleared at planning (2026-12-19, contract 8.91).**
+  MINOR. Most recent bugs were dead ends: Baton told a role to do a step and another part of Baton refused
+  it, or nothing could do it. Each part was right alone; nothing checked that what Baton asks for is accepted.
+  - New `tests/test_flows.py`: it plays the orchestrator, implementer, reviewers and owner through whole
+    specs against the fake GitHub, doing exactly what `next` says through the real commands. It fails on a
+    refused step, a stall with the spec unshipped, a loop, or the owner being asked anything between approving
+    the spec and the ship question. Flows: a plain spec, changes requested, findings on the batch and the ship
+    PR, CI failing once, a second reviewer, owner-review files and dependencies cleared or not, setup PRs. A
+    job sentence it doesn't know fails the test, so a new kind of job must be taught to it. It caught #34
+    before the 8.90.2 fix, and three dead ends nobody had reported, fixed here:
+    - `housekeep` couldn't record the note `next` asked for once the last spec had shipped and closed, so
+      "Housekeeping due" repeated for ever. Both now name the spec from the same list.
+    - A batch whose tickets changed a dependency manifest could never merge: the batch PR's body listed no
+      dependencies and `merge` refused it. `batch end` now copies its ticket PRs' Dependencies lines.
+    - The ship question counted the PR's signature line as an uncleared dependency when Dependencies was the
+      body's last section. The lint, the ship question and the batch PR now read those lines through one
+      function.
+  - A ticket's Verify is checked when it is filed or made ready (`new`, `quick`, `check`, `check --promote`):
+    each command a headless role's harness allowlist refuses (OpenCode's `permissions`; Claude Code's
+    `--allowedTools` and `permissions.allow`) is reported, naming the role. What a role may run is fixed at
+    setup and the Verify is written at planning; before, they first met mid-build, where neither the
+    implementer nor the reviewer could run the ticket's checks. The way out is a Verify the roles may run, or
+    the command cleared in the spec's Owner clearances (`Commands:`) and its allowlist rule added in a setup
+    PR. The project's verify command is exempt, and `job.py run` stays refused. Setup and `ticket.py` share
+    one permission matcher, moved into `harness.py`. A test checks that every `ticket.py` and `job.py`
+    command the skills name is allowed by the sample OpenCode allowlist (Fixes #35).
+  - Two dead ends the walker found are marked as expected failures until 8.92: the owner is asked to ship
+    while the ship PR's CI is red, and `next` offers no review or merge for setup PRs into main.
 - **Baton 8.90.2: a fix from a ship PR's final review no longer waits for the ship (2026-12-19, contract 8.90.2).**
   PATCH. A fix ticket filed from a ship PR's final review (`new --from <ship pr> --parent <spec>`) could not
   be promoted until the ship PR merged, so the owner's wish to fix review findings before shipping deadlocked:

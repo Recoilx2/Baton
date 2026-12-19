@@ -8,7 +8,7 @@ import re
 
 from .model import (
     ContractError, KW_BATCH, KW_BREAKDOWN, KW_CLEANUP, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
-    active_batch, blocked_by_line, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
+    active_batch, blocked_by_line, dependency_entries, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
 )
 from .approval import pr_files, valid_approval, wants_second
@@ -218,8 +218,8 @@ def uncleared(ctx, spec: dict, ship: dict) -> list[str]:
     matched, _ = review_file_groups(ctx, pr_files(ctx, ship))
     files = [f for f in matched if not any(path_matches(f, g) for g in cleared.get("paths", []))]
     deps = []
-    for line in parse_body(ship.get("body") or "")["sections"].get("dependencies", "").splitlines():
-        name = (line.strip().lstrip("-*").split() or [""])[0].strip("`").lower()
+    for line in dependency_entries(ship.get("body")):
+        name = (line.lstrip("-*").split() or [""])[0].strip("`").lower()
         if name and name not in cleared.get("dependencies", []):
             deps.append(name)
     return [f"{what} {', '.join(names)}" for what, names in (("owner-review files", files), ("new dependencies", deps)) if names]

@@ -315,6 +315,16 @@ def touch_clashes(tickets: dict[int, str]) -> list[tuple[int, int, set[str]]]:
             if touches[a] & touches[b] and not gated(a, b) and not gated(b, a)]
 
 
+def verify_commands(text: str) -> list[str]:
+    """The commands a ticket's `## Verify` names: each code line of a fenced block and each inline code span
+    of more than one word. Prose and bare file names are no commands."""
+    body = parse_body(text)["sections"].get("verify", "")
+    fenced = [l for block in re.findall(r"```[^\n]*\n(.*?)```", body, re.S) for l in block.splitlines()]
+    spans = re.findall(r"`([^`\n]+)`", re.sub(r"```.*?```", "", body, flags=re.S))
+    cmds = (re.sub(r"^\$\s+", "", c.strip()) for c in fenced + spans)
+    return [c for c in cmds if len(c.split()) > 1 and not c.startswith("#")]
+
+
 def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template.
 
@@ -426,6 +436,13 @@ def review_file_groups(ctx, files: list[str]) -> tuple[list[str], list[str]]:
     return sorted(set(matched)), sorted(set(manifests))
 
 
+def dependency_entries(text: str) -> list[str]:
+    """The lines of a PR body's `## Dependencies` section, without the signature line that ends the body when the
+    section comes last."""
+    deps = parse_body(strip_comments(text or ""))["sections"].get("dependencies", "")
+    return [l.strip() for l in deps.splitlines() if l.strip() and not SIG_LINE.match(l)]
+
+
 def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
             base: str | None = None, main: str = "main", project: dict | None = None) -> list[str]:
     """PR body problems. A PR of one ticket must close it; an aggregate
@@ -473,9 +490,7 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
             problems.append("PR changes test files, so the body needs a filled-in 'Red run: <the failing output from "
                             "before the fix>' line, or 'Red run: n/a (<why>)'")
     if any(path_matches(f, p) for f in files or [] for p in DEPENDENCY_MANIFESTS):
-        deps = sections.get("dependencies", "")
-        entries = [l.strip() for l in deps.splitlines()
-                   if l.strip() and not SIG_LINE.match(l)]
+        entries = dependency_entries(text)
         if not entries:
             problems.append("PR body needs a filled-in '## Dependencies' section for a manifest change")
         elif not all(re.search(r"https?://\S+", e) for e in entries):

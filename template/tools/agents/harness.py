@@ -168,3 +168,88 @@ def smoke_verified(root: Path, harness: str, role: str = "") -> bool:
     An older line, or a run with no --role, is the implementer's."""
     return any(state == "verified" and (not role or (got or "implementer") == role)
                for got, state, _ in smoke_lines(root, harness))
+
+
+def glob_match(pattern: str, text: str) -> bool:
+    """A permission pattern's `*` (OpenCode's and Claude Code's): any characters, `/` included; a pattern
+    ending in ` *` also matches the bare command."""
+    rx = lambda s: "".join(".*" if c == "*" else re.escape(c) for c in s)
+    if pattern.endswith(" *"):
+        return re.fullmatch(rx(pattern[:-2]) + "(?: .*)?", text, re.S) is not None
+    return re.fullmatch(rx(pattern), text, re.S) is not None
+
+
+def opencode_effect(rules: list[dict], command: str, default: str = "ask", action: str = "shell") -> str:
+    """OpenCode's effect for a command: the last matching rule wins, `*` matches `/` too, no match asks."""
+    effect = default
+    for p in rules:
+        if glob_match(str(p.get("action", "")), action) and glob_match(str(p.get("resource", "")), command):
+            effect = str(p.get("effect", "ask"))
+    return effect
+
+
+def opencode_allowlist(root: Path) -> list[dict] | None:
+    """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
+    try:
+        perms = json.loads((root / "opencode.json").read_text()).get("permissions", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(perms, list):
+        return None
+    rules = [p for p in perms if isinstance(p, dict)]
+    denied = any(glob_match(str(p.get("action", "")), "shell") and p.get("effect") == "deny" for p in rules)
+    return rules if denied else None
+
+
+def claude_allowlist(root: Path, harness: str) -> list[str] | None:
+    """The shell patterns a Claude Code role may run: `Bash(<pattern>)` entries of `--allowedTools` in the
+    harness command and of `permissions.allow` in .claude/settings*.json. A bare `Bash` allows every command.
+    None when neither lists any tool, so the role isn't allowlisted."""
+    try:
+        words = command_template({"harness_commands": harness_commands(root)}, harness)
+    except ValueError:
+        words = []
+    entries = [e for i, w in enumerate(words) if w.lower() in ("--allowedtools", "--allowed-tools")
+               for v in words[i + 1:i + 2] for e in re.findall(r"[\w*]+(?:\([^)]*\))?", v)]
+    for name in ("settings.json", "settings.local.json"):
+        try:
+            allow = json.loads((root / ".claude" / name).read_text()).get("permissions", {}).get("allow", [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        entries += [e for e in allow if isinstance(e, str)] if isinstance(allow, list) else []
+    if not entries:
+        return None
+    shell = [re.fullmatch(r"Bash(?:\((.*)\))?", e, re.S) for e in entries]
+    return [(m.group(1) or "*").replace(":*", " *") for m in shell if m]
+
+
+def command_parts(command: str) -> list[str]:
+    """The simple commands of a shell line, split at `&&`, `||`, `;`, `|` and newlines outside quotes: both
+    harnesses check each part of a compound command."""
+    masked = re.sub(r"\"[^\"]*\"|'[^']*'", lambda m: "_" * len(m.group()), command)
+    cuts = [0] + [x for m in re.finditer(r"&&|\|\||[;|\n]", masked) for x in (m.start(), m.end())] + [len(command)]
+    return [p for p in (command[a:b].strip() for a, b in zip(cuts[::2], cuts[1::2])) if p]
+
+
+def refused_commands(root: Path, commands: list[str]) -> list[tuple[str, list[str], str]]:
+    """(harness, roles, command) for each command an allowlisted headless role's harness refuses. Roles on one
+    harness share its allowlist; a harness with no allowlist refuses nothing."""
+    roles = roles_config(root)
+    by_harness: dict[str, list[str]] = {}
+    for r in ("implementer", *REVIEWER_ROLES):
+        h = str((roles.get(r) or {}).get("harness") or "") if isinstance(roles.get(r), dict) else ""
+        if h:
+            by_harness.setdefault(h, []).append(r)
+    out = []
+    for h, names in by_harness.items():
+        key = h.lower().replace(" ", "")
+        rules = opencode_allowlist(root) if key == "opencode" else None
+        patterns = claude_allowlist(root, h) if key == "claudecode" else None
+        if rules is not None:
+            allowed = lambda c: opencode_effect(rules, c, "") == "allow"
+        elif patterns is not None:
+            allowed = lambda c: any(glob_match(p, c) for p in patterns)
+        else:
+            continue
+        out += [(h, names, c) for c in commands if not all(allowed(p) for p in command_parts(c))]
+    return out
