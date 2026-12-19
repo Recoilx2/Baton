@@ -10,7 +10,7 @@ import mirror
 
 from .model import (
     parent_of,
-    CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, active_batch, add_blocker_line, is_held,
+    CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
     label_problems, lint_handoff, lint_pr, lint_ticket, role_of, status_of, ticket_type, worktree_path,
 )
@@ -176,10 +176,10 @@ def promote_issue(ctx, issue: dict):
     if ctx.status(issue):
         raise ContractError(f"#{issue['number']} already has status '{ctx.status(issue)}'")
     if ticket_type(issue["body"]) != "decision":
-        waits = source_pr(issue, ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
-                                                  ["gh", "pr", "list", "--state", "open", "--limit", "300",
-                                                   "--json", "number,comments"]))
-        if waits and not active_batch(issue["comments"], ctx.orch):     # a batch PR's fix builds on its batch
+        waits = source_pr(ctx, issue, ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
+                                                       ["gh", "pr", "list", "--state", "open", "--limit", "300",
+                                                        "--json", "number,comments,headRefName"]))
+        if waits:
             raise ContractError(f"#{issue['number']} was filed from #{waits}, which is still open; its code isn't "
                                 f"on the branch this ticket builds on. Promote it after #{waits} merges")
     parent = parent_of(issue["body"])

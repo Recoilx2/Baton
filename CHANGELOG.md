@@ -2,6 +2,17 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.90.2: a fix from a ship PR's final review no longer waits for the ship (2026-12-19, contract 8.90.2).**
+  PATCH. A fix ticket filed from a ship PR's final review (`new --from <ship pr> --parent <spec>`) could not
+  be promoted until the ship PR merged, so the owner's wish to fix review findings before shipping deadlocked:
+  the fix waited for the ship and the ship waited for the fix. The cause is one rule with two callers: a
+  ticket filed from an open PR waits for it, because its base branch lacks that PR's code. But a ship PR's
+  head is the spec's integration branch, the very branch the fix builds on, so its code is already there. 8.8
+  had patched the same fault for batch PRs with a separate exception at each of the two places that ask
+  (`check --promote` and `next`/`housekeep`). Now `source_pr` itself ignores an open PR whose head is the
+  branch the ticket builds on (its batch branch, else its spec's integration branch), so both places agree
+  and the two batch exceptions are gone. A fix filed from a ticket PR still waits for that PR to merge
+  (Fixes #34).
 - **Baton 8.90.1: re-running a flaky CI job, and a relay that wakes on a push (2026-12-18, contract 8.90.1).**
   PATCH. Two faults from real runs.
   - New `ticket.py rerun <pr>` (orchestrator only). `next` told the orchestrator that a PR whose CI itself
