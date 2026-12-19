@@ -159,6 +159,8 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             yield B("config", "set verify_command in docs/agents/project.json; merge needs it to prove the head")
         if kind.body == "closes" and not closing_refs(pr["body"]):    # a ticket PR names its ticket before it is anyone's to merge
             yield B("status", "A ticket PR must say 'Closes #<n>'")
+        if kind.body == "closes" and not done and (lost := sorted(set(closing_refs(pr["body"])) - {i["number"] for i in issues})):
+            yield B("body", f"PR #{n} closes {', '.join(f'#{r}' for r in lost)}, which can't be read")
         for issue in issues:
             have = ctx.status(issue)    # resuming, the ticket may already be where this merge leaves it
             already = done and (issue["state"] == "CLOSED" if base == ctx.main else have == "landed-on-integration")

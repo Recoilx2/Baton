@@ -54,7 +54,6 @@ POLL_SECONDS = 60
 CHECK_TIMEOUT = 180                 # the one `ticket.py inflight` run (a tracker sync and a few reads)
 STOP_WAIT = 5.0
 START_WAIT = 5.0
-NOTICE_CAP = 600
 # What the walk up the process tree passes over: shells, python and wrappers that only run something else.
 SKIP_COMM = {"sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "ash", "env", "timeout", "nohup",
              "setsid", "sudo", "time", "xargs", "stdbuf", "nice", "script",

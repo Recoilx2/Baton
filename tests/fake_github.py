@@ -337,6 +337,8 @@ class FakeGitHubRunner(ticket.Runner):
         g = self.gh
         if verb == "view":
             n = int(rest[0])
+            if n not in g.items:                        # as gh says it
+                raise ticket.ContractError(f"GraphQL: Could not resolve to an issue or pull request with the number of {n}.")
             view = g.issue_view(n)
             if _opt(rest, "--json") == "comments":
                 return json.dumps({"comments": view["comments"]})

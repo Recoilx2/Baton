@@ -26,7 +26,7 @@ def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
 
 def closing_issues(ctx, pr: dict, known: dict | None = None) -> list[dict]:
     """The tickets the PR closes, open or closed (`known`: already-loaded open ones by number; one that can't be
-    read is skipped). A setup PR's Baton faults aren't its tickets: it may close them but they never go through a review."""
+    read is left out, and `merge_blockers` refuses a ticket PR for it). A setup PR's Baton faults aren't its tickets: it may close them but they never go through a review."""
     out = []
     for n in closing_refs(pr.get("body") or ""):
         try:

@@ -1426,6 +1426,16 @@ class AuditFindingsFixed(Sim):
 class ReviewFindingsFixed(Sim):
     """Fixes from the 2026-11-14 gap review."""
 
+    def test_a_ticket_pr_closing_a_ticket_that_cant_be_read_is_a_body_job_and_merge_refuses_it(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace("Closes #2", "Closes #2\nCloses #999")
+        self.assertIn("#999, which can't be read", self.next_for(SIG_CC, "orchestrator"))
+        with self.assertRaisesRegex(ticket.ContractError, "#999, which can't be read"):
+            self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "OPEN")
+
     def test_done_handoff_needs_its_open_pr(self):
         self.plan()
         self.oc("claim", "2")
