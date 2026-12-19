@@ -496,6 +496,14 @@ MUTATIONS = [
     ("the base merge installs without a dependency change", TL + "merge.py", "            if install and deps:", "            if install:"),
     ("a smoke with no role borrows the implementer's model args", S_SMOKE, "model_args_of(role), harness, template)", "None, harness, template)"),
     ("the base merge never installs", TL + "merge.py", "            if install and deps:", "            if False:"),
+    # 8.91: dead ends the no-dead-ends walker found
+    ("housekeep can't find the spec next named after the last ship", TL + "housekeep.py",
+     "housekeeping_target(ctx, with_shipped(ctx, issues))", "housekeeping_target(ctx, issues)"),
+    ("a batch PR lists none of its tickets' dependencies", TL + "batch.py",
+     r'+ (f"## Dependencies\n{deps}\n\n" if deps else "")', '+ ""'),
+    ("a PR's signature line counts as a dependency", TL + "model.py",
+     "    return [l.strip() for l in deps.splitlines() if l.strip() and not SIG_LINE.match(l)]",
+     "    return [l.strip() for l in deps.splitlines() if l.strip()]"),
 ]
 
 
