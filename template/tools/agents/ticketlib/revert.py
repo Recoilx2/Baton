@@ -132,14 +132,15 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
     mixed = [u for u in units if u[2] and u[3]]
     if not mixed:
         return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
-    proved, shown, unbuilt, unreversed = 0, [], [], []
+    proved, shown, unbuilt, unreversed, passed_there = 0, [], [], [], []
     with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
         on_tip, _ = run_verify_in(r, wt, verify)
         if on_tip:
             return 1, f"Revert check: FAILED: verify fails on the head (exit {on_tip})", []
         for m, subject, _, patches in mixed:
             where = f" (merge {m[:7]}: {subject})"
-            if not reversed_at(r, wt, tip, patches):
+            fallback = not reversed_at(r, wt, tip, patches)
+            if fallback:
                 # a later ticket changed the same lines: check this one where it merged, with its own tests
                 reversed_at(r, wt, m, [])
                 if run_verify_in(r, wt, verify)[0] or not reversed_at(r, wt, m, patches):
@@ -149,6 +150,9 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
             tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
             if code in CANT_RUN:
                 return 1, f"Revert check: inconclusive (verify can't run with the change reverted: exit {code}){where}", tail
+            if code == 0 and fallback:                   # nothing at the tip can change that old tree: n/a
+                passed_there.append(where)
+                continue
             if code == 0:
                 return 1, f"Revert check: FAILED: verify passes with the change reverted{where}", []
             if bad := didnt_build(out):
@@ -158,8 +162,10 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
             shown += [f"merge {m[:7]}: {subject}:", *tail]
     if unbuilt and not proved:
         return 0, f"Revert check: inconclusive (the reverted code didn't build: {unbuilt[0]})", shown
-    if unreversed and not proved:
-        return 0, f"Revert check: inconclusive (no ticket's changes reverse cleanly at the tip or where it merged{unreversed[0]})", shown
+    if (unreversed or passed_there) and not proved:
+        why = (f"it won't reverse at the tip, and where it merged verify still passed without it{passed_there[0]}"
+               if passed_there else f"no ticket's changes reverse cleanly at the tip or where it merged{unreversed[0]}")
+        return 0, f"Revert check: inconclusive ({why})", shown
     return (0, f"Revert check: verify fails with the change reverted (per merged ticket: {proved} proved, "
                f"{len(units) - proved} n/a)", shown)
 

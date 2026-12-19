@@ -2,6 +2,27 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.92.2: a landed blocker no longer stalls a batch, a mid-batch report no longer ends it, and two checks stop misreporting (2026-12-19, contract 8.92.2).**
+  PATCH. Four dead ends from real runs.
+  - A batch stalled on a blocker that had already landed, and could not resume after a mid-batch report. A landed
+    ticket stays open until the ship, and `merge` removed the blocking edges it held, but GitHub could gain an
+    edge onto it afterwards, and then `claim`, `batch next` and `batch start` counted it as open. One helper,
+    `blocker_done` in `model.py`, now says when a blocker no longer holds its dependant back: it is closed, or
+    landed on the integration branch of the dependant's own spec (under another spec the code isn't on the
+    dependant's base until the ship, so it still blocks). `open_blockers` reads the native edges and applies it,
+    with the body's `Blocked by:` line as the fallback; the check, the waits lists in `batch` and `next` use the
+    same helper. `unblock_dependants`, its call in `merge` and housekeep's edge-clearing step are deleted: the edges
+    no longer need removing.
+  - An implementer's `Batch report` posted midway (a session ending with work still ready) counted as the end of
+    the batch, so `next` told the orchestrator to end it and offered the implementer nothing. A report now ends a
+    batch only when nothing in it can be claimed; until then the batch job is still offered.
+  - The revert check could never pass for a ticket that a later ticket overwrote. Where it won't reverse at the tip
+    it checks the ticket in its own merge commit, but a green verify there says nothing, because nothing at the
+    tip can change that old tree, and it was reported as FAILED. It is now inconclusive (exit 0). A ticket that
+    reverses at the tip and still passes verify reverted fails as before.
+  - `batch end` rewrote the test count the orchestrator gave in `--probes`, replacing a trailing `N/M` with
+    the landed count. It now keeps `--probes` as given on the PR's Probes line; the landed count is in the
+    Summary ("landed N/M: ...").
 - **Baton 8.92.1: a late fix that adds a dependency no longer leaves the batch PR unmergeable (2026-12-19, contract 8.92.1).**
   PATCH. A dead end. A finding on the open batch PR is filed as a fix that joins the batch. If that fix added a
   dependency, the batch PR's diff then changed a manifest, but its body listed none of the new dependency, so
