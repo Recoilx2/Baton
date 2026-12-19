@@ -327,9 +327,7 @@ MUTATIONS = [
     # The relay and job.py
     ("relay never claims a Build job", R, '            if m := re.match(r"Build #(\\d+)", job_text):\n                try:', '            if False:\n                try:'),
     ("refused claim runs the session anyway", R, '; moving on")\n                    continue', '; moving on")'),
-    ("no progress doesn't halt", R, "            if not progressed:\n                return self.halt(", "            if False:\n                return self.halt("),
-    ("failures never halt", R, "            if failures >= FAILURES_TO_HALT:", "            if False:"),
-    ("one failure halts", R, "FAILURES_TO_HALT = 2", "FAILURES_TO_HALT = 1"),
+    ("no progress doesn't halt", R, "            if not progressed:\n                words", "            if False:\n                words"),
     ("child PATH puts the guard last", R, '    env["PATH"] = os.pathsep.join([guard] + rest)', '    env["PATH"] = os.pathsep.join(rest + [guard])'),
     ("child has no signature", R, '    env["AGENT_SIGNATURE"] = sig\n', "    pass\n"),
     ("stop file ignored", R, "        return self.terminated or self.interrupts > 0 or self.files.stop.exists()", "        return self.terminated or self.interrupts > 0"),
@@ -358,7 +356,7 @@ MUTATIONS = [
     ("review needs no reviewer smoke line", R, '    smoke_line_needed(ctx.root, harness, role)\n', ""),
     ("the implementer's relay accepts any role's smoke line", R, 'def smoke_line_needed(root: Path, harness: str, role: str = "implementer"):', 'def smoke_line_needed(root: Path, harness: str, role: str = ""):'),
     ("review runs as the implementer", R, 'launch(ctx, role, prompt_file.read_text()', 'launch(ctx, "implementer", prompt_file.read_text()'),
-    ("a failing review run exits 0", R, "    return STOPPED if rc == 0 else HALTED\n\n\ndef relay_files", "    return STOPPED\n\n\ndef relay_files"),
+    ("a review run with no verdict exits 0", R, "    if recorded:\n", "    if True:\n"),
 
     # Setup: the harness allowlist, permissions and smoke
     ("ticket allowlist never passes", S_SMOKE, 'allowed = (workdir / "ticket.marker").exists()', "allowed = False"),
