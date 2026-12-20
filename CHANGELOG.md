@@ -59,10 +59,10 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - The relay judges a run by what `ticket.py` recorded, never by the harness's exit code. `relay.py review` exits 0
     only when a new verdict signed by its identity is on the PR; otherwise it exits 3 and shows the run's last words
     (its last `REFUSED:` line and its last line). A halt for no progress carries those words to `next` and the state
-    file, never to GitHub or the owner's notifier (which gets the reason and the log path); when the routine loop stops on a review run, its Note names
-    `relay.py log` instead of copying the run's output. The "2 sessions in a row failed" halt is gone: a session that
-    made progress isn't a failure because its harness exited non-zero. `review --brief` is gone (`--pr` writes the
-    brief).
+    file, never to GitHub or the owner's notifier, which gets the reason and the log's path. When the routine loop
+    stops on a review run, its Note names `relay.py log` instead of copying the run's output. The "2 sessions in a
+    row failed" halt is gone: a session that made progress isn't a failure because its harness exited non-zero.
+    `review --brief` is gone (`--pr` writes the brief).
   - Smaller fixes: `closing_issues` skips only a ticket GitHub can't find, so a failed read no longer turns a valid PR
     into a body job or drops a ticket on `merge`'s resume; the batch revert check no longer reads an arrow in a merged
     PR's title as a result; a changes verdict on a setup PR leaves its Baton fault's status alone.
@@ -75,10 +75,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - MAINTAINING.md has "How to fix Baton": reproduce it, name the family and find every member, fix the cause by
     deleting, fix it for every harness or for none, keep judgment faults in prose, and keep the code from growing.
     `tests/test_contract.py` caps the runtime code (`template/tools`, `setup/` excluded). This release sets the cap at
-    8,899 lines, up from 8,836: the copies of the readiness checks in `next`, `review` and `merge` lost 81 lines,
-    and the table, the relay's verdict read and last words, the closed-ticket owner item, `claim`'s merge of main,
-    and the review fixes (a spec closed without approval, the template check in `check --promote`, one base rule,
-    owner items for PRs nobody else can clear, `closing_issues` raising on a failed read) added 144. A later release that needs room deletes code first.
+    8,899 lines, up from 8,836. `next`, `merge`, `review`, `tickets` and `housekeep` lost 77 lines of copied checks.
+    The new table (53 lines), the relay's verdict read and last words, the revert check's one result word, `claim`'s
+    merge of main, and the review fixes (one base rule, owner items for PRs nobody else can clear, a closed spec's
+    tickets, a failed read never taken for a missing ticket) added 140. A later release that needs room deletes code
+    first.
 - **Baton 8.92.2: a landed blocker no longer stalls a batch, a mid-batch report no longer ends it, and two checks stop misreporting (2026-12-19, contract 8.92.2).**
   PATCH. Four dead ends from real runs.
   - A batch stalled on a blocker that had already landed, and could not resume after a mid-batch report. A landed
