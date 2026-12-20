@@ -232,7 +232,7 @@ class Ctx:
             nums = [int(e["number"]) for e in edges if str(e.get("state", "")).lower() != "closed"]
         except (ContractError, TypeError, KeyError, ValueError):
             nums = blocked_by_line(issue["body"])
-        return sum(1 for b in nums if not blocker_done(issue, self.issue(b)))
+        return sum(1 for b in nums if (found := self.find_issue(b)) and not blocker_done(issue, found))   # a missing one blocks nothing
 
     def spec_branch(self, issue: dict) -> str:
         """The branch a ticket is cut from: its active batch's branch, else its
@@ -243,7 +243,7 @@ class Ctx:
         p = parent_of(issue.get("body", ""))
         if p:
             known = self.__dict__.setdefault("_integration", {})     # once set, a spec's branch stays: one read a process
-            known[p] = known.get(p) or integration_branch(self.issue(p)["comments"])
+            known[p] = known.get(p) or ((found := self.find_issue(p)) and integration_branch(found["comments"]))
             if known[p]:
                 return known[p]
         return self.main

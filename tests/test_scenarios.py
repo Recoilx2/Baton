@@ -1584,6 +1584,15 @@ class BlockersNeverRaiseOnTicketData(Sim):
         self.assertEqual(self.status(2), ["needs-review"])
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
 
+    def test_a_ticket_whose_part_of_names_an_issue_that_does_not_exist_leaves_next_working(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.items[2]["body"] = self.g.items[2]["body"].replace("Part of: #1", "Part of: #999")
+        job = self.next_for(SIG_CC, "orchestrator")             # no raise: its base is main now, so its PR goes back
+        self.assertIn("ticket.py set 2 ready-for-agent", job)
+        self.next_for(SIG_OC, "implementer")
+
     def test_a_blocked_by_line_naming_an_issue_that_does_not_exist_is_a_job_for_that_ticket(self):
         self.cc("new", "--title", "Loose fix", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")))
         loose = max(self.g.items)
