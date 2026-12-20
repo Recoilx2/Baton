@@ -3941,6 +3941,64 @@ class RealRunFindings(Sim):
             self.assertEqual(self.audit() == [], expect_clean, head)
 
 
+class RemovingABlockingEdge(Sim):
+    I1 = "implementer#1 · Claude Code · Sonnet 5.5"
+
+    def share_a_touch(self):
+        for n in (2, 3):
+            self.g.items[n]["body"] = self.g.items[n]["body"].replace("## Verify", "## Touches\nplanner\n\n## Verify")
+
+    def test_removing_an_edge_that_gates_nothing_frees_the_ticket_in_both_places(self):
+        self.plan()
+        with self.assertRaises(ticket.ContractError):
+            self.oc("claim", "3")                            # held back by #2 until the edge goes
+        self.cc("block", "3", "--by", "2", "--remove")
+        self.assertEqual(self.g.items[3]["blocked_by"], set())
+        self.assertIn("Blocked by: none\n", self.g.items[3]["body"])
+        self.assertEqual(self.cc("check", "3"), 0)           # no mismatch between the edge and the body
+        self.oc("claim", "3")
+        self.assertEqual(self.status(3), ["in-progress"])
+
+    def test_removing_an_edge_between_tickets_sharing_a_touch_is_refused_and_changes_nothing(self):
+        self.plan()
+        self.share_a_touch()
+        before = (set(self.g.items[3]["blocked_by"]), self.g.items[3]["body"], len(self.g.items[3]["comments"]))
+        with self.assertRaises(ticket.ContractError) as e:
+            self.cc("block", "3", "--by", "2", "--remove")
+        self.assertIn("planner", str(e.exception))
+        self.assertEqual((set(self.g.items[3]["blocked_by"]), self.g.items[3]["body"], len(self.g.items[3]["comments"])), before)
+
+    def test_a_clash_already_there_does_not_stop_removing_an_unrelated_edge(self):
+        self.plan()
+        self.cc("new", "--title", "Third", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1", "--blocked-by", "2")
+        self.g.items[2]["body"] = self.g.items[2]["body"].replace("## Verify", "## Touches\nplanner\n\n## Verify")
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("## Verify", "## Touches\nplanner\n\n## Verify")
+        self.g.items[3]["body"] = self.g.items[3]["body"].replace("Blocked by: #2", "Blocked by: none")
+        self.g.items[3]["blocked_by"].clear()                # #2 and #3 now clash, before anything is removed
+        self.cc("block", "4", "--by", "2", "--remove")       # #4 shares nothing; #2 and #3 stay gated as they were
+        self.assertEqual(self.g.items[4]["blocked_by"], set())
+
+    def test_an_implementer_cannot_remove_an_edge(self):
+        self.plan()
+        with self.assertRaises(ticket.ContractError):
+            self.run_as(self.I1, "block", "3", "--by", "2", "--remove")
+        self.assertEqual(self.g.items[3]["blocked_by"], {2})
+        self.assertIn("Blocked by: #2\n", self.g.items[3]["body"])
+
+    def test_removing_the_same_edge_twice_changes_nothing_the_second_time(self):
+        self.plan()
+        self.cc("block", "3", "--by", "2", "--remove")
+        after = (self.g.items[3]["body"], len(self.g.items[3]["comments"]), set(self.g.items[3]["blocked_by"]))
+        self.cc("block", "3", "--by", "2", "--remove")
+        self.assertEqual((self.g.items[3]["body"], len(self.g.items[3]["comments"]), set(self.g.items[3]["blocked_by"])), after)
+
+    def test_only_the_named_blocker_leaves_the_body_line(self):
+        body = "Type: slice\nBlocked by: #4, #7, #9\n\n## What\nBlocked by: #7\n"
+        self.assertEqual(ticket.add_blocker_line(body, 7, True), "Type: slice\nBlocked by: #4, #9\n\n## What\nBlocked by: #7\n")
+        self.assertEqual(ticket.add_blocker_line("Blocked by: #7\n", 7, True), "Blocked by: none\n")
+        self.assertEqual(ticket.add_blocker_line("Blocked by: #4\n", 7, True), "Blocked by: #4\n")
+
+
 class TestRunFindings(Sim):
     """Findings from the sandbox and blind runs (contract 3.2)."""
 
