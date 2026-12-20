@@ -29,7 +29,7 @@ FIXES = {
     "base": Fix("orchestrator", "{why}. A PR can't be retargeted: " + BACK +
                                "; its implementer then opens a new PR into that base (`handoff` takes no other)."),
     "labels": Fix("orchestrator", "{why}. Run `ticket.py set {ticket} <the one of them it should keep> --note \"<why>\"`: it drops the others; "
-                                  "dropping needs-info or ready-for-human takes `--owner \"<their words>\"`, and any other move is a `set` after that."),
+                                  "leaving an owner stop (needs-info or ready-for-human) for another status takes `--owner \"<their words>\"`, and any other move is a `set` after that."),
     "config": Fix("orchestrator", "Merging needs verify_command, which docs/agents/project.json lacks: set it through bt-setup, then `next` again."),
     "body": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. Fix its body with `gh pr edit {pr} --body-file <file>`{back}."),
     "batch-target": Fix("orchestrator", "PR #{pr} ({title}) can't merge into its batch: {why}. Next, " + BACK + "."),

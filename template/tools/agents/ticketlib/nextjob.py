@@ -86,7 +86,7 @@ def load_issues(ctx) -> tuple[list[dict], dict]:
 def load_prs(ctx) -> list[dict]:
     return sorted(ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
                                    ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
-                                    "number,title,body,comments,headRefName,headRefOid,baseRefName,state"]),
+                                    "number,title,body,comments,headRefName,headRefOid,baseRefName,state,createdAt"]),
                   key=lambda p: p["number"])
 
 
@@ -445,7 +445,7 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
         tickets = closing_issues(ctx, p, by_n)
         if owner_only(blockers := merge_blockers(ctx, p, tickets)):
             owner.append(f"{numbered(p, 'PR ')} ({fix_job(blockers[0])})")
-            asked |= {i["number"] for i in tickets if own_pr(i, p["number"])}
+            asked |= {i["number"] for i in tickets if own_pr(i, p)}
     for i in issues:
         names = label_names(i["labels"])
         s = status_of(names, ctx.labels)

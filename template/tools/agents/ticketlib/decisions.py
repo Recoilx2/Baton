@@ -5,7 +5,7 @@ import datetime as dt
 import re
 
 from .model import (
-    CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, OWNER_STATES, active_claim, is_held,
+    CLAIM_STATES, CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, OWNER_STATES, active_claim, is_held,
     decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, status_of,
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
@@ -26,11 +26,16 @@ def cmd_set(ctx, a):
         ctx.need_role("orchestrator", "repair a ticket that has more than one status")
         if dst not in have:
             raise ContractError(f"#{a.number} has {', '.join(have)}: keep one of them; any other move is a `set` after that")
+        if dst == "in-progress" and not active_claim(issue["comments"]):
+            raise ContractError(f"#{a.number} has no live claim, so it can't stay in-progress: keep another of "
+                                f"{', '.join(s for s in have if s != dst)}, and it can be claimed again")
         drop = [s for s in have if s != dst]
-        if (owned := OWNER_STATES & set(drop)) and not a.owner:
+        if (owned := OWNER_STATES & set(drop)) and dst not in OWNER_STATES and not a.owner:
             raise ContractError(f"Dropping '{', '.join(sorted(owned))}' needs the owner's answer: --owner \"<their words>\"")
         ctx.r.run(["gh", "issue", "edit", str(a.number), *[x for s in drop for x in ("--remove-label", s)]], write=True)
-        ctx.comment("issue", a.number, "Status", f"→ {dst}: {a.note}\nHad: {', '.join(have)}" + (f"\nOwner: \"{a.owner}\"" if a.owner else ""))
+        # A status note ends a claim; where a claim lives, the repair is a plain note so a live one survives it.
+        ctx.comment("issue", a.number, "Note" if dst in CLAIM_STATES else "Status",
+                    f"→ {dst}: {a.note}\nHad: {', '.join(have)}" + (f"\nOwner: \"{a.owner}\"" if a.owner else ""))
         print(f"#{a.number} → {dst} (had {', '.join(have)})")
         return 0
     if dst in OWN_COMMAND:

@@ -174,7 +174,7 @@ class Ctx:
 
     def pr(self, n: int) -> dict:
         return self.r.json(["gh", "pr", "view", str(n), "--json",
-                            "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit"])
+                            "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit,createdAt"])
 
     def comment(self, kind: str, n: int, keyword: str, body: str = "") -> str:
         """Post a signed keyword comment; returns its URL (gh prints it), or '' in a dry run."""

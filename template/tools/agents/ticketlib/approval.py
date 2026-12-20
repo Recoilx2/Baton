@@ -4,7 +4,7 @@ import re
 
 from .model import (
     SETUP, TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
-    active_claim, closing_refs, field, first_line, handoff_fields, identity_of, keyword_comments, label_names, live_claims, parse_signature,
+    closing_refs, field, first_line, handoff_fields, handoff_pr, identity_of, keyword_comments, label_names, live_claims, parse_signature,
     pr_kind, review_file_groups, role_of,
 )
 
@@ -40,12 +40,12 @@ def base_mismatch(ctx, pr: dict, issue: dict) -> str:
     return f"PR #{pr['number']} targets '{base}', but #{issue['number']}'s base is '{expected}'"
 
 
-def own_pr(issue: dict, n: int) -> bool:
-    """The one answer to "is PR #n the ticket's own?": its latest Handoff's `Did:` names it, or no Handoff names another
-    PR, or the ticket is claimed again since (its next handoff may name any PR). One a later handoff replaced is a stray."""
-    named = [int(m.group(1)) if (m := re.search(r"PR #(\d+)", handoff_fields(c["body"]).get("Did", ""))) else None
-             for c in keyword_comments(issue["comments"], KW_HANDOFF)]
-    return bool(named) and named[-1] == n or all(x in (None, n) for x in named) or active_claim(issue["comments"]) is not None
+def own_pr(issue: dict, pr: dict) -> bool:
+    """The one answer to "is `pr` the ticket's own?": yes, unless a done handoff posted after it opened names another PR
+    (the first `PR #<n>` in its `Did:`, the one `handoff` checked). A PR opened after the latest one is the ticket's own."""
+    return not any(handoff_fields(c["body"]).get("Status", "").lower() == "done" and c["createdAt"] > pr["createdAt"]
+                   and handoff_pr(c["body"]) not in (None, pr["number"])
+                   for c in keyword_comments(issue["comments"], KW_HANDOFF))
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:

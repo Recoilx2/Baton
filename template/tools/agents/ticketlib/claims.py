@@ -6,9 +6,9 @@ import re
 import secrets
 
 from .model import (
-    ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
+    CLAIM_STATES, ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
-    claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, identity_of,
+    claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, handoff_pr, identity_of,
     is_wayfinder, keyword_comments, label_names, lint_handoff, lint_pr, parent_of, parse_signature, slug,
     status_of, ticket_type, worktree_path,
 )
@@ -133,13 +133,12 @@ def cmd_handoff(ctx, a):
     if current == "needs-info" and status != "stuck":
         raise ContractError(f"#{a.number} is waiting on the owner (needs-info); hand off 'stuck', "
                             "or wait for the orchestrator to move it with the owner's answer")
-    if current not in ("in-progress", "needs-info"):
+    if current not in CLAIM_STATES:
         raise ContractError(f"#{a.number} is '{current or 'no status'}', not in-progress; nothing to hand off")
     if status == "done":
         # needs-review means there is something to review: an open PR that closes this ticket.
-        m = re.search(r"PR #(\d+)", handoff_fields(text).get("Did", ""))
         try:
-            pr = ctx.pr(int(m.group(1))) if m else None
+            pr = ctx.pr(named) if (named := handoff_pr(text)) else None
         except ContractError:
             pr = None
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):

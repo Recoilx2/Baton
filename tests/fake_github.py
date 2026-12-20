@@ -171,6 +171,11 @@ def _opt(args: list[str], name: str, default=None):
     return args[args.index(name) + 1] if name in args else default
 
 
+def _fields(view: dict, asked: str | None) -> dict:
+    """Only the fields `--json` names, as gh gives them: a call that doesn't fetch a field its code reads fails here."""
+    return view if asked is None else {k: view[k] for k in asked.split(",")}
+
+
 class FakeGitHubRunner(ticket.Runner):
     def __init__(self, gh: FakeGitHub, dry_run: bool = False):
         super().__init__(Path("/nonexistent/demo"), dry_run)
@@ -415,10 +420,7 @@ class FakeGitHubRunner(ticket.Runner):
             n = int(rest[0])
             if g.items.get(n, {}).get("kind") != "pr":
                 raise ticket.ContractError(f"gh pr view {n}: no pull requests found")
-            view = g.pr_view(n)
-            if _opt(rest, "--json") == "comments":
-                return json.dumps({"comments": view["comments"]})
-            return json.dumps(view)
+            return json.dumps(_fields(g.pr_view(n), _opt(rest, "--json")))
         if verb == "comment":
             g.tick(); g.items[int(rest[0])]["comments"].append(g.new_comment(int(rest[0]), input))
             return g.items[int(rest[0])]["comments"][-1]["url"] + "\n"
@@ -467,7 +469,7 @@ class FakeGitHubRunner(ticket.Runner):
         if verb == "list":
             g.list_calls += 1
             state = _opt(rest, "--state", "open").upper()
-            rows = [g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"
+            rows = [_fields(g.pr_view(i["number"]), _opt(rest, "--json")) for i in g.items.values() if i["kind"] == "pr"
                     and (state == "ALL" or i["state"] == state)]
             return json.dumps(rows[::-1][:int(_opt(rest, "--limit", 30))])   # gh lists 30, newest first, unless told
         raise AssertionError(f"unexpected gh pr {verb}")

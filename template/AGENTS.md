@@ -22,7 +22,8 @@ follows; close it, and any stop, with `ticket.py card` exactly as printed; never
 next stage yourself. When it's done or only they can unblock it: what's done, what needs them
 (numbered, each with the exact action and a recommendation "yes" accepts), and what
 follows. Until then, stay silent. Questions go at the end of your last message, and asking
-ends your turn; repeat any still unanswered there in full. If they check in, answer, then
+ends your turn; repeat any still unanswered there: in full if they've written since you
+asked, else in one line. If they check in, answer, then
 return to the stage's work; their word wins. Hide nothing; never send them to GitHub.
 Numbers come from a command you just ran, or "unmeasured". Fix what you can and mention it
 after; a fault in Baton itself is a `baton` ticket.
