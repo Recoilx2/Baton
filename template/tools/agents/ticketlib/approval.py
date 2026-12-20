@@ -41,11 +41,11 @@ def base_mismatch(ctx, pr: dict, issue: dict) -> str:
 
 
 def own_pr(issue: dict, pr: dict) -> bool:
-    """The one answer to "is `pr` the ticket's own?": yes, unless a done handoff posted after it opened names another PR
-    (the first `PR #<n>` in its `Did:`, the one `handoff` checked). A PR opened after the latest one is the ticket's own."""
-    return not any(handoff_fields(c["body"]).get("Status", "").lower() == "done" and c["createdAt"] > pr["createdAt"]
-                   and handoff_pr(c["body"]) not in (None, pr["number"])
-                   for c in keyword_comments(issue["comments"], KW_HANDOFF))
+    """The one answer to "is `pr` the ticket's own?": yes, unless the latest done handoff posted after it opened names
+    another PR (the first `PR #<n>` in its `Did:`, the one `handoff` checked). A PR opened after it is the ticket's own."""
+    done = [handoff_pr(c["body"]) for c in keyword_comments(issue["comments"], KW_HANDOFF)
+            if handoff_fields(c["body"]).get("Status", "").lower() == "done" and c["createdAt"] > pr["createdAt"]]
+    return not done or done[-1] in (None, pr["number"])
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:

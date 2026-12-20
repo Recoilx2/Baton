@@ -96,18 +96,22 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     **Reuse** finding, where it said both Important and always advisory, and a Fit finding counts by citing the
     existing code. `bt-implement` acts on findings cited as `bt-code-review` defines, and takes the red proof once per
     branch.
+  - `ticket.py block <n> --by <m> --remove` drops a blocking edge that gates nothing, from GitHub's edge and the
+    body's `Blocked by:` line together (orchestrator only). It refuses when that would leave two tickets touching the
+    same file with neither waiting on the other. Nothing could remove an edge before, so a review's finding that
+    one gates nothing couldn't be acted on.
   - AGENTS.md: a question still unanswered is asked again in full at the end of the orchestrator's last message only
     if the owner has written since it was asked; otherwise one line points at it, since it is still the last thing
     the owner read. AGENTS.md grows by 10 words; its budget goes from 370 to 379.
   - MAINTAINING.md has "How to fix Baton": reproduce it, name the family and find every member, fix the cause by
     deleting, fix it for every harness or for none, keep judgment faults in prose, and keep the code from growing.
     `tests/test_contract.py` caps the runtime code (`template/tools`, `setup/` excluded). This release sets the cap at
-    8,956 lines, up from 8,836. `next`, `review`, `tickets`, `housekeep` and `watch` lost 65 lines of copied checks.
+    8,983 lines, up from 8,836. `next`, `review`, `housekeep` and `watch` lost 52 lines of copied checks.
     The new table (57 lines), the relay's verdict read and last words, the revert check's one result word, `claim`'s
     merge of main, and the review fixes (one base rule, who owns a replaced PR, owner items for PRs nobody else can
     clear, a closed spec's tickets, a failed read never taken for a missing ticket, two status labels that keep a live
-    claim, a missing blocker, a PR replaced only by a done handoff) added 185. A later release that needs room
-    deletes code first.
+    claim, a missing blocker, a PR replaced only by a done handoff) and removing a blocking edge added 199. A later
+    release that needs room deletes code first.
 - **Baton 8.92.2: a landed blocker no longer stalls a batch, a mid-batch report no longer ends it, and two checks stop misreporting (2026-12-19, contract 8.92.2).**
   PATCH. Four dead ends from real runs.
   - A batch stalled on a blocker that had already landed, and could not resume after a mid-batch report. A landed

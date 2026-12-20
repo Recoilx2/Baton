@@ -241,7 +241,7 @@ def add_blocker_line(body: str, by: int, remove: bool = False) -> str:
             continue
         if (f"#{by}" in re.findall(r"#\d+\b", m.group(2))) != remove:
             return body
-        kept = [e for e in re.split(r"\s*,\s*", m.group(2)) if e and e.lower() != "none" and e != f"#{by}"]
+        kept = [e for e in re.split(r"\s*,\s*", m.group(2)) if e and e.lower() != "none" and not re.match(rf"#{by}\b", e)]
         return body[:m.start()] + m.group(1) + (", ".join(kept if remove else kept + [f"#{by}"]) or "none") + body[m.end():]
     return body
 

@@ -3997,6 +3997,14 @@ class RemovingABlockingEdge(Sim):
         self.assertEqual(ticket.add_blocker_line(body, 7, True), "Type: slice\nBlocked by: #4, #9\n\n## What\nBlocked by: #7\n")
         self.assertEqual(ticket.add_blocker_line("Blocked by: #7\n", 7, True), "Blocked by: none\n")
         self.assertEqual(ticket.add_blocker_line("Blocked by: #4\n", 7, True), "Blocked by: #4\n")
+        self.assertEqual(ticket.add_blocker_line("Blocked by: #4, #7 (its API)\n", 7, True), "Blocked by: #4\n")
+
+    def test_a_pr_is_replaced_only_by_the_latest_done_handoff_since_it_opened(self):
+        done = lambda pr, t: {"body": f"Handoff\n\n**Status:** done\n**Did:** PR #{pr}\n\n— implementer", "createdAt": t}
+        issue = {"comments": [done(4, "2026-01-03"), done(3, "2026-01-04")]}      # #4 handed off, then #3 again
+        self.assertTrue(ticket.own_pr(issue, {"number": 3, "createdAt": "2026-01-01"}))
+        self.assertFalse(ticket.own_pr(issue, {"number": 4, "createdAt": "2026-01-02"}))
+        self.assertTrue(ticket.own_pr(issue, {"number": 5, "createdAt": "2026-01-05"}))   # opened after both
 
 
 class TestRunFindings(Sim):
