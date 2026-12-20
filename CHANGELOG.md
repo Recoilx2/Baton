@@ -92,6 +92,9 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     **Reuse** finding, where it said both Important and always advisory, and a Fit finding counts by citing the
     existing code. `bt-implement` acts on findings cited as `bt-code-review` defines, and takes the red proof once per
     branch.
+  - AGENTS.md: a question still unanswered is asked again in full at the end of the orchestrator's last message only
+    if the owner has written since it was asked; otherwise one line points at it, since it is still the last thing
+    the owner read. AGENTS.md grows by 10 words; its budget goes from 370 to 379.
   - MAINTAINING.md has "How to fix Baton": reproduce it, name the family and find every member, fix the cause by
     deleting, fix it for every harness or for none, keep judgment faults in prose, and keep the code from growing.
     `tests/test_contract.py` caps the runtime code (`template/tools`, `setup/` excluded). This release sets the cap at
