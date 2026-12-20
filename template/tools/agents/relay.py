@@ -35,8 +35,8 @@ job it ran fails, it prints what happened, records a `Note` ("Loop stopped: ..."
 
 Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refused
 (bad config, or this identity is already running: a pid lock); 3 halted for the
-owner (`notify_command`): a session ended with no progress; the reason carries the log's last words, the
-signed Note on the ticket (stale-claim rule b) never does.
+owner (`notify_command`): a session ended with no progress; the state file and the printed line carry the log's last
+words, the owner's notifier and the signed Note on the ticket (stale-claim rule b) never do.
 The first SIGINT lets the session finish; the second is forwarded to the child.
 A SIGTERM ends the session's whole process group (SIGTERM, then SIGKILL) and stops.
 The relay never releases claims.
@@ -436,15 +436,17 @@ class Relay:
             f.write(f"\nrelay: session killed at its limit ({job.fmt_age(self.limit)})\n")
         return 124
 
-    def halt(self, reason: str, watch: Watch | None = None, log: Path | None = None, note: str | None = None) -> int:
+    def halt(self, reason: str, watch: Watch | None = None, log: Path | None = None, note: str | None = None, words: str = "") -> int:
+        """`words`: the session's last words, harness log text: the state file and the printed line keep them; the notifier doesn't."""
         where = f"; log {self.files.rel(log)}" if log else ""
         w = watch or self.watch                         # a gh error can halt us with no watch to hand in
         if w:
             with contextlib.suppress(ticket.ContractError):
                 post_halt_notes(self.ctx, w, note or f"Relay halted: {reason}.")
-        self.files.update(state="halted", result=reason)
+        shown = f"{reason}; its last words: {words}" if words else reason
+        self.files.update(state="halted", result=shown)
         self.ctx.notify(f"relay {self.files.ident} halted: {reason}{where}")
-        say(f"HALTED: {reason}{where}", 600)
+        say(f"HALTED: {shown}{where}", 600)
         return HALTED
 
     def loop(self, max_jobs: int | None) -> int:
@@ -502,8 +504,7 @@ class Relay:
             files.prune(ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS))
             say(f"session {seq} done: {result}")
             if not progressed:
-                words = last_words(log)
-                return self.halt("session ended without progress" + (f"; its last words: {words}" if words else ""), watch, log,
+                return self.halt("session ended without progress", watch, log, words=last_words(log),
                                  note="Relay session ended without progress: no new signed comment or commit on the "
                                       "ticket or batch branch. The relay halted; the owner is told.")
             self.watch = None                           # progress was made: a later halt mustn't note this ticket

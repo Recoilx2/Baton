@@ -25,15 +25,19 @@ def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
 
 
 def closing_issues(ctx, pr: dict, known: dict | None = None) -> list[dict]:
-    """The tickets the PR closes, open or closed (`known`: already-loaded open ones by number; one that can't be
-    read is left out, and `merge_blockers` refuses a ticket PR for it). A setup PR's Baton faults aren't its tickets: it may close them but they never go through a review."""
-    out = []
-    for n in closing_refs(pr.get("body") or ""):
-        try:
-            out.append((known or {}).get(n) or ctx.issue(n))
-        except ContractError:
-            pass
-    return [i for i in out if "baton" not in label_names(i["labels"]) or pr_kind(pr.get("headRefName") or "") is not SETUP]
+    """The tickets the PR closes, open or closed (`known`: open ones already loaded; one GitHub can't find is left out, and
+    `merge_blockers` refuses a ticket PR for it; any other read failure raises). A setup PR's Baton faults aren't its tickets."""
+    out = [(known or {}).get(n) or ctx.find_issue(n) for n in closing_refs(pr.get("body") or "")]
+    return [i for i in out if i and ("baton" not in label_names(i["labels"]) or pr_kind(pr.get("headRefName") or "") is not SETUP)]
+
+
+def base_mismatch(ctx, pr: dict, issue: dict) -> str:
+    """Why `pr` is aimed at the wrong branch for `issue`, or "": a ticket PR goes into its ticket's base (the Base line
+    `claim` printed), an aggregate PR has none. `handoff` and `merge_blockers` both ask."""
+    base = pr["baseRefName"]
+    if pr_kind(pr["headRefName"]).aggregate or base == (expected := ctx.spec_branch(issue)):
+        return ""
+    return f"PR #{pr['number']} targets '{base}', but #{issue['number']}'s base is '{expected}'"
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:
@@ -163,7 +167,7 @@ def owner_gate(ctx, pr: dict, files: list[str] | None = None) -> tuple[list[str]
     matched, manifests = review_file_groups(ctx, pr_files(ctx, pr) if files is None else files)
     if not (matched or manifests):
         return matched, manifests, True
-    issues = closing_issues(ctx, pr)                    # a ticket that can't be read: its anchor is simply missing
+    issues = closing_issues(ctx, pr)                    # a ticket GitHub can't find: its anchor is simply missing
     handoffs = [c for i in issues for c in i["comments"]]
     return matched, manifests, bool(owner_approval(pr, handoffs, issues))
 

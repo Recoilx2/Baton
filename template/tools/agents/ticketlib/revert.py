@@ -22,11 +22,11 @@ def revert_result(line: str) -> str | None:
     a revert-check line), "failed" (starts FAILED, says verify fails on the head or passes with the change
     reverted, or its text after the last arrow starts "still green" or "pass"), "n/a", "inconclusive" (the
     reviewer judges the PR's `Red run:`), else "proved". Judged after markdown markers are stripped, either
-    apostrophe accepted."""
+    apostrophe accepted, and without the `(merge <sha>: <PR title>)` the batch check ends a line with."""
     text = re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s+", "", line)).replace("’", "'").strip().lower()
     if not (m := re.match(r"\W*revert check:\s*(\S.*)", text)):
         return None
-    result = m[1]
+    result = re.sub(r"\(merge [0-9a-f]{7}:.*", "", m[1])      # the batch check ends its lines with the merge's PR title: never judged
     if (result.startswith("failed") or "verify fails on the head" in result or "passes with the change reverted" in result
             or (re.search("→|->", result) and re.match(r"(still green|pass)", re.split("→|->", result)[-1].strip()))):
         return "failed"

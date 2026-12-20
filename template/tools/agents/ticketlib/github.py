@@ -163,6 +163,15 @@ class Ctx:
         return self.r.json(["gh", "issue", "view", str(n), "--json",
                             "number,title,body,labels,comments,state,stateReason,createdAt"])
 
+    def find_issue(self, n: int) -> dict | None:
+        """#n, or None when GitHub can't find it; any other failure raises, never read as 'not there'."""
+        try:
+            return self.issue(n)
+        except ContractError as e:
+            if "Could not resolve to an issue or pull request" in str(e):
+                return None
+            raise
+
     def pr(self, n: int) -> dict:
         return self.r.json(["gh", "pr", "view", str(n), "--json",
                             "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit"])

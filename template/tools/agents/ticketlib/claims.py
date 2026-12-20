@@ -12,7 +12,7 @@ from .model import (
     is_wayfinder, keyword_comments, label_names, lint_handoff, lint_pr, parent_of, parse_signature, slug,
     ticket_type, worktree_path,
 )
-from .approval import pr_files
+from .approval import base_mismatch, pr_files
 from .rules import Blocker
 from .github import read_file, report
 from .verify import failing_test_proof, passing_receipt, read_receipt, verify_hint
@@ -76,8 +76,8 @@ def cmd_claim(ctx, a):
         with contextlib.redirect_stdout(said):
             merge.merge_base_into_branch(ctx, base, ctx.main, ship)    # the merge after the last ship may not have reached it
         if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{ctx.main}", f"origin/{base}"]):
-            raise ContractError(f"{base} is still behind {ctx.main}: {said.getvalue().strip()}\n"
-                                f"The orchestrator merges {ctx.main} into {base} by hand; then claim again")
+            raise ContractError(f"{base} is still behind {ctx.main}: the orchestrator merges {ctx.main} into {base} by hand, "
+                                f"then claim again\n{said.getvalue().strip()}")
         print(said.getvalue(), end="")
     claim_id = secrets.token_hex(4)
     lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}",
@@ -142,6 +142,8 @@ def cmd_handoff(ctx, a):
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
+        if msg := base_mismatch(ctx, pr, issue):
+            raise ContractError(f"{msg}. Open a PR into that base from the same branch (a PR can't be retargeted), then hand off with it")
         problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main, ctx.project)
         if problems:
             raise ContractError(f"PR #{pr['number']}'s body fails the contract lint, and CI would fail it: "

@@ -258,16 +258,18 @@ class RelayLoop(RelayBase):
         self.assertEqual(len(self.runs()), 4)
         self.assertEqual(self.g.notifications, [])
 
-    def test_a_session_with_no_progress_halts_with_the_logs_last_words_and_keeps_them_off_github(self):
+    def test_a_session_with_no_progress_halts_with_the_logs_last_words_and_keeps_them_off_github_and_the_notifier(self):
         self.plan()
         (self.out / "words").write_text("working on it\nREFUSED: the cause is named here\nmodel unavailable: gone\n")
         rc, out = self.relay("--max-jobs", "2")
         self.assertEqual(rc, 3, out)
         for line in ("REFUSED: the cause is named here", "model unavailable: gone"):
             self.assertIn(line, out)
-            self.assertIn(line, self.g.notifications[0])
             self.assertIn(line, job.read_json(relay.Files(self.proj, "implementer#1").state)["result"])
-        self.assertNotIn("working on it", self.g.notifications[0], "the last words are two lines at most")
+            self.assertNotIn(line, self.g.notifications[0], "harness log text stays on this machine")
+        self.assertIn("halted", self.g.notifications[0])
+        self.assertIn(".log", self.g.notifications[0], "the owner is told where the log is")
+        self.assertNotIn("working on it", out, "the last words are two lines at most")
         self.assertTrue(self.notes_on(2), "the halt is noted on the ticket")
         self.assertFalse(any(w in b for b in self.notes_on(2) for w in ("REFUSED", "model unavailable")),
                          "logs stay off GitHub")
