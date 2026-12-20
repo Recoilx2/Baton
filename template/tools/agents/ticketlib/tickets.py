@@ -147,7 +147,9 @@ def blocked_mismatch(ctx, issue: dict) -> list[str]:
                    ", but the body's 'Blocked by:' line doesn't name it; `ticket.py block` updates both")
     stale = []
     for b in sorted(body - edges):
-        if not blocker_done(issue, ctx.issue(b)):
+        if (found := ctx.find_issue(b)) is None:
+            out.append(f"the body's 'Blocked by:' names #{b}, which GitHub can't find")
+        elif not blocker_done(issue, found):
             stale.append(b)
     if stale:
         out.append("the body's 'Blocked by:' names " + ", ".join(f"#{b}" for b in stale) +

@@ -35,9 +35,17 @@ def base_mismatch(ctx, pr: dict, issue: dict) -> str:
     """Why `pr` is aimed at the wrong branch for `issue`, or "": a ticket PR goes into its ticket's base (the Base line
     `claim` printed), an aggregate PR has none. `handoff` and `merge_blockers` both ask."""
     base = pr["baseRefName"]
-    if pr_kind(pr["headRefName"]).aggregate or base == (expected := ctx.spec_branch(issue)):
+    if pr_kind(pr["headRefName"]).aggregate or "spec" in label_names(issue["labels"]) or base == (expected := ctx.spec_branch(issue)):
         return ""
     return f"PR #{pr['number']} targets '{base}', but #{issue['number']}'s base is '{expected}'"
+
+
+def own_pr(issue: dict, n: int) -> bool:
+    """Is PR #n the ticket's own: its latest Handoff's `Did:` names it, or no Handoff names another PR? One a later handoff
+    replaced is a stray."""
+    named = [int(m.group(1)) if (m := re.search(r"PR #(\d+)", handoff_fields(c["body"]).get("Did", ""))) else None
+             for c in keyword_comments(issue["comments"], KW_HANDOFF)]
+    return bool(named) and named[-1] == n or all(x in (None, n) for x in named)
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:

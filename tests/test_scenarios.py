@@ -1131,7 +1131,10 @@ class AuditFindingsFixed(Sim):
         fourth = max(k for k, v in self.g.items.items() if v["kind"] == "issue")
         self.cc("check", str(fourth), "--promote")
         pr = self.claim_and_pr(fourth)
+        self.assertIn("ticket.py set 2 ready-for-agent", self.next_for(SIG_CC, "orchestrator"), "the stale PR is its ticket's own: sent back")
+        self.cc("set", "2", "ready-for-agent", "--note", "its PR is into an ended batch")
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "))
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "), "and the send-back doesn't come again")
 
     def test_C1_changes_after_approval_block_merge(self):
         self.plan()
@@ -1458,24 +1461,61 @@ class WhoClearsAPr(Sim):
         self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.assertEqual(self.status(2), ["needs-review"])
 
-    def test_a_wrong_base_pr_in_review_is_the_owners_and_never_reviewed_or_sent_back(self):
+    def test_a_wrong_base_pr_that_is_its_tickets_own_is_sent_back_never_reviewed_or_merged(self):
         self.plan()
         pr = self.claim_and_pr(2)
         self.g.items[pr]["baseRefName"] = "main"
         job, note = self.owner_items()
-        self.assertNotIn(f"PR #{pr}", job, "not offered for review or sent back")
-        self.assertIn(f"PR #{pr}", note, "an owner item")
+        self.assertIn("ticket.py set 2 ready-for-agent", job, "a PR can't be retargeted: the ticket goes back")
+        self.assertNotIn(f"PR #{pr}", note, "not an owner item: the orchestrator sends it back")
         with self.assertRaises(ticket.ContractError):
             self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.approve(pr)                                         # a verdict doesn't change whose it is
+        self.assertIn("ticket.py set 2 ready-for-agent", self.owner_items()[0])
+        self.cc("set", "2", "ready-for-agent", "--note", "its PR is into the wrong base")
         job, note = self.owner_items()
-        self.assertNotIn(f"PR #{pr}", job)
-        self.assertEqual(self.status(2), ["needs-review"])
-        branch = self.branch_of(2)                               # the owner can't retarget either; a correct PR beside it is merged
+        self.assertNotIn(f"PR #{pr}", job + note, "sent back once; the PR waits for its ticket's next handoff")
+
+    def test_a_wrong_base_pr_its_ticket_has_since_replaced_is_the_owners_and_the_new_pr_gets_its_jobs(self):
+        self.plan()
+        stray = self.claim_and_pr(2)
+        self.g.items[stray]["baseRefName"] = "main"
+        self.cc("set", "2", "ready-for-agent", "--note", "its PR is into the wrong base")
+        self.oc("claim", "2")
+        branch = self.branch_of(2)
         right = self.g.open_pr(f"{branch}: change", pr_body(2, 1), branch, SPEC_BRANCH)
+        self.oc("handoff", "2", "--file", self.file(self.done(right)))
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{right} "))
+        self.run_as(SIG_CC, "card")
+        self.assertIn(f"PR #{stray}", self.last_output, "the replaced PR waits on the owner to close it")
         self.approve(right)
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{right}:"))
+
+    def test_a_setup_pr_into_a_spec_branch_is_the_owners_not_a_body_job_that_repeats(self):
+        pr = SetupPRs.open_setup(self, base=SPEC_BRANCH)
+        self.approve(pr)
+        for _ in range(2):
+            job, note = self.owner_items()
+            self.assertEqual(job, "", "no edit to its body can change its base")
+            self.assertIn(f"PR #{pr}", note)
+
+    def test_a_ticket_pr_into_its_spec_branch_that_closes_the_spec_gets_the_body_job_not_an_owner_item(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.items[pr]["body"] += "\nFixes #1\n"
+        self.g.raw_comment(pr, "Note\n\nunrelated activity")      # the copy re-reads the PR
+        job, note = self.owner_items()
+        self.assertIn(f"gh pr edit {pr} ", job)
+        self.assertNotIn(f"PR #{pr}", note)
+
+    def test_the_owners_own_branch_is_foreign_whatever_its_body_says(self):
+        self.plan()
+        self.g.commit("owner/tweak")
+        pr = self.g.open_pr("Tweak the readme", "Fixes #3", "owner/tweak", "main")        # #3 is ready-for-agent
+        job, note = self.owner_items()
+        self.assertNotIn(f"PR #{pr}", job)
+        self.assertIn(f"PR #{pr}", note)
 
     def test_the_small_fixes_ship_pr_is_reviewed_cleaned_up_and_then_waits_on_the_owner(self):
         self.plan()
@@ -1505,6 +1545,51 @@ class WhoClearsAPr(Sim):
         self.g.commit("ticket/9-unfinished")                     # a ticket branch's PR still being written is its implementer's
         wip = self.g.open_pr("ticket/9-unfinished: change", "Work in progress.", "ticket/9-unfinished", SPEC_BRANCH)
         self.assertNotIn(f"PR #{wip}", self.owner_items()[1])
+
+
+class BlockersNeverRaiseOnTicketData(Sim):
+    """`next` runs the blockers functions for every open ticket and PR: a ticket's own data comes out as a blocker someone clears."""
+
+    def test_a_ticket_with_two_statuses_is_repaired_by_the_orchestrators_set_and_next_works_meanwhile(self):
+        self.plan()
+        self.g.raw_label(2, "needs-info")                        # added by hand beside ready-for-agent
+        self.assertIn("ticket.py set 2 ", self.next_for(SIG_CC, "orchestrator"))
+        self.next_for(SIG_OC, "implementer")                     # no raise
+        with self.assertRaises(ticket.ContractError):
+            self.oc("set", "2", "ready-for-agent", "--note", "x")
+        with self.assertRaises(ticket.ContractError):
+            self.cc("set", "2", "no-such-status", "--note", "x")
+        self.cc("set", "2", "ready-for-agent", "--note", "a second label was added by hand")
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+        notes = ticket.keyword_comments(self.g.items[2]["comments"], "Status")
+        self.assertIn("needs-info", notes[-1]["body"])
+        self.assertNotIn("ticket.py set 2 ", self.next_for(SIG_CC, "orchestrator"))
+
+    def test_a_batch_ticket_with_two_statuses_does_not_stop_next_for_either_role(self):
+        self.plan()
+        self.batch_start("2,3")
+        self.g.raw_label(2, "in-progress")                       # beside ready-for-agent
+        self.assertIn("ticket.py set 2 ", self.next_for(SIG_CC, "orchestrator"))
+        self.next_for(SIG_OC, "implementer")                     # the batch's frontier and cap count it as no one's to claim
+
+    def test_a_pr_whose_ticket_has_two_statuses_gets_the_set_job_for_that_ticket_and_merge_refuses(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.raw_label(2, "ready-for-agent")                   # beside needs-review
+        self.assertIn("ticket.py set 2 ", self.next_for(SIG_CC, "orchestrator"))
+        with self.assertRaises(ticket.ContractError):
+            self.cc("merge", str(pr))
+        self.cc("set", "2", "needs-review", "--note", "a second label was added by hand")
+        self.assertEqual(self.status(2), ["needs-review"])
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
+
+    def test_a_blocked_by_line_naming_an_issue_that_does_not_exist_is_a_job_for_that_ticket(self):
+        self.cc("new", "--title", "Loose fix", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")))
+        loose = max(self.g.items)
+        self.g.items[loose]["body"] = self.g.items[loose]["body"].replace("Blocked by: none", "Blocked by: #999")
+        self.g.raw_comment(loose, "Note\n\nunrelated activity")   # the copy re-reads the ticket
+        self.assertIn(f"#{loose} ", self.next_for(SIG_CC, "orchestrator"))
 
 
 class ReviewFindingsFixed(Sim):
@@ -3635,6 +3720,19 @@ class SmallFixesAndEvidence(Sim):
     def test_shipping_another_spec_deletes_its_branch(self):
         self.ship(dict(PROJECT, small_fixes_spec=None))
         self.assertIn(SPEC_BRANCH, self.g.deleted_remote)
+
+    def test_each_ship_of_the_standing_spec_is_closed_out_again(self):
+        self.ship(dict(PROJECT, small_fixes_spec=1))
+        self.project = dict(PROJECT, small_fixes_spec=1)
+        self.housekeep()                                           # the first ship's duty, so the close-out is the next job
+        self.g.commit(SPEC_BRANCH)
+        second = self.g.open_pr("spec/1: more fixes", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(second)
+        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Close out the final review of spec #1"))
+        with self.assertRaisesRegex(ticket.ContractError, "Cleanup"):
+            self.cc("merge", str(second), "--owner-go-ahead", "ship it")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.assertFalse(self.next_for(SIG_CC, "orchestrator").startswith("Close out"))
 
 
 class MergeSafety(Sim):

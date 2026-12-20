@@ -6,7 +6,7 @@ import re
 
 from .model import (
     CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, active_claim, is_held,
-    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names,
+    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, status_of,
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
@@ -21,10 +21,19 @@ def cmd_set(ctx, a):
     if not a.note:
         raise ContractError("--note is required: a label change always comes with its reason")
     issue = ctx.issue(a.number)
-    src, dst = ctx.status(issue), a.status
+    have, dst = status_of(issue["labels"], ctx.labels), a.status
     if dst in OWN_COMMAND:
         raise ContractError(f"'{dst}' is set by `ticket.py {OWN_COMMAND[dst]}`, never by `set`")
-    role = ctx.role()
+    if len(have) > 1:                                   # two statuses: no move is checkable, so the orchestrator picks the one it keeps
+        ctx.need_role("orchestrator", "repair a ticket that has more than one status")
+        if dst not in [x["name"] for x in ctx.labels["status"]]:
+            raise ContractError(f"'{dst}' is no status; #{a.number} has {', '.join(have)}: keep one of them or another status")
+        drop = [x for s in have if s != dst for x in ("--remove-label", s)]
+        ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-label", dst, *drop], write=True)
+        ctx.comment("issue", a.number, "Status", f"→ {dst}: {a.note}\nHad: {', '.join(have)}")
+        print(f"#{a.number} → {dst} (had {', '.join(have)})")
+        return 0
+    src, role = ctx.status(issue), ctx.role()
     if dst == "needs-triage" and role != "orchestrator":
         raise ContractError("Only the orchestrator may hold a ticket (`set <n> needs-triage --note <why>`)")
     if dst == "ready-for-agent" and is_held(label_names(issue["labels"]), issue["comments"]):

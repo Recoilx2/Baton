@@ -22,10 +22,13 @@ BACK = "send the ticket back so its implementer fixes it: `ticket.py set {ticket
 FIXES = {
     **{code: Fix("owner", "into {base}") for code in ("owner", "owner-files")},
     "closed": Fix("owner", "its ticket is closed: reopen it, or close the PR"),
-    "base": Fix("owner", "into {base}, not its ticket's base: only you can close it"),
+    "stray": Fix("owner", "{why}: only you can close it"),
     "foreign": Fix("owner", "not a ticket's PR, into {base}: yours to merge or close"),
     **{code: Fix("wait") for code in ("status", "source", "unapproved", "planning", "claimed", "not-ready", "open-blockers", "cap")},
     "never": Fix("none"), "ci": Fix("note"),
+    "base": Fix("orchestrator", "{why}. A PR can't be retargeted: " + BACK +
+                               "; its implementer then opens a new PR into that base (`handoff` takes no other)."),
+    "labels": Fix("orchestrator", "{why}. Run `ticket.py set {ticket} <the status it should have> --note \"<why>\"`: it drops the other status labels."),
     "config": Fix("orchestrator", "Merging needs verify_command, which docs/agents/project.json lacks: set it through bt-setup, then `next` again."),
     "body": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. Fix its body with `gh pr edit {pr} --body-file <file>`{back}."),
     "batch-target": Fix("orchestrator", "PR #{pr} ({title}) can't merge into its batch: {why}. Next, " + BACK + "."),

@@ -157,16 +157,16 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     from .batch import standing_branch                  # batch imports this module
     standing = standing_branch(ctx)
     for p in prs:                                       # orchestrator
-        if pr_kind(p["baseRefName"]) is BATCH or (pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main
-                                                  and p["headRefName"] != standing):
-            continue                                    # batch/* is the implementer's; a spec's ship PR is planning's (spec_stage); the standing spec's isn't
-        blockers = merge_blockers(ctx, p, closing(p))
-        if not blockers:
+        batch = pr_kind(p["baseRefName"]) is BATCH      # its implementer merges it (`merge --batch`): the orchestrator only fixes what blocks it
+        if not batch and pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main and p["headRefName"] != standing:
+            continue                                    # a spec's ship PR is planning's (spec_stage); the standing spec's isn't
+        blockers = merge_blockers(ctx, p, closing(p), batch=batch)
+        if not blockers and not batch:
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
         if b := to_fix(blockers):
             if FIXES[b.code].role == "orchestrator":
                 return fix_job(b)
-            if b.red and info is not None:                  # red CI: merge would refuse it, so don't offer it again and again
+            if b.red and info is not None and not batch:    # red CI: merge would refuse it, so don't offer it again and again
                 info.setdefault("red", []).append(b.red)
     for i in issues:
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "two-way":
