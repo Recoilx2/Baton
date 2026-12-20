@@ -41,6 +41,7 @@ class Policy:
     follow_up: bool = False                                # the first batch review turns up one more ticket under the spec
     owner_words: str = "Yes, ship it"
     owner_may_be_asked: tuple = ()                         # regexes for owner lines this scenario expects (a decision ticket)
+    wrong_base: tuple = ()                                 # tickets whose implementer first opens its PR into the wrong base, and hands off with a second
 
 
 class Flow(Sim):
@@ -52,6 +53,7 @@ class Flow(Sim):
         self.policy = Policy()
         self.log, self.ticks, self.recent, self.approved_at = ["the walk begins"], 0, [], None
         self.rounds, self.red, self.had_red, self.asked_to_ship, self.followed = {}, {}, set(), None, False
+        self.strays, self.owner_closed = set(), []              # PRs a handoff refused, and the ones the owner then closed
 
     # the board ------------------------------------------------------------
     def board(self) -> str:
@@ -209,7 +211,21 @@ class Flow(Sim):
     # ticket PRs ---------------------------------------------------------------
     def pr_of(self, n: int):
         return next((p["number"] for p in self.g.items.values() if p["kind"] == "pr" and p["state"] == "OPEN"
-                     and n in ticket.closing_refs(p["body"])), None)
+                     and p["number"] not in self.strays and n in ticket.closing_refs(p["body"])), None)
+
+    def first_pr_into_the_wrong_base(self, n: int) -> int:
+        """bt-implement with a slip: the PR goes into the spec's branch, not the ticket's own base, and `handoff` refuses it.
+        The implementer then opens the right one from the same branch. Returns the right PR."""
+        self.oc("claim", str(n))
+        base = re.search(r"^Base: (\S+)", self.last_output, re.M).group(1)
+        branch = self.branch_of(n)
+        self.oc("worktree", branch, "--create", "--base", base)
+        self.g.commit(branch, base)
+        stray = self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, self.integration())
+        self.strays.add(stray)
+        with self.assertRaises(ticket.ContractError):
+            self.run_as(SIG_OC, "handoff", str(n), "--file", self.file(self.done(stray)))
+        return self.g.open_pr(f"{branch}: change", pr_body(n, 1), branch, base)
 
     def decorate(self, pr: int, n: int):
         """The dependency a ticket's PR adds is listed under its `## Dependencies`, as bt-pr says."""
@@ -224,7 +240,8 @@ class Flow(Sim):
         (changes were requested) it pushes to the open PR and hands off again."""
         pr = self.pr_of(n)
         if pr is None:
-            pr = self.claim_and_pr(n, handoff_now=False)
+            slip = n in self.policy.wrong_base and not self.strays
+            pr = self.first_pr_into_the_wrong_base(n) if slip else self.claim_and_pr(n, handoff_now=False)
             self.decorate(pr, n)
         else:
             self.oc("claim", str(n))
@@ -338,6 +355,16 @@ class Flow(Sim):
         for pr in re.findall(r"PR #(\d+)", note.split("CI is red on approved", 1)[1].split(":")[0]):
             self.cc("rerun", pr)
 
+    def owner_closes(self, note):
+        """The owner closes each PR the idle note lists as only theirs to close."""
+        items = re.search(r"unblock what is left: (.*?)\.(?: Report| Report due)", note).group(1).split("; ")
+        for item in items:
+            if "only you can close it" in item:
+                pr = int(re.match(r"PR #(\d+)", item).group(1))
+                self.g.items[pr]["state"] = "CLOSED"
+                self.g.raw_comment(pr, "Closed by the owner.")
+                self.owner_closed.append(pr)
+
     def owner_approves(self, waiting):
         self.cc("approve-spec", "1", "--owner", "Yes, build it")
         self.approved_at = self.ticks
@@ -369,6 +396,7 @@ IDLE = [
     (r"CI is red on approved .*`ticket\.py rerun <pr>`", "rerun"),
     (r"Spec #\d+ is ready to ship \(PR #\d+\)", "ask_owner_to_ship"),
     (r"Report due: ", "report"),
+    (r"Only the owner can unblock what is left: .*only you can close it", "owner_closes"),
 ]
 
 
@@ -409,6 +437,12 @@ class Specs(Flow):
         seconds = [p["number"] for p in self.g.items.values() if p["kind"] == "pr"
                    and any("Role: reviewer2" in c["body"] for c in p["comments"])]
         self.assertEqual(len(seconds), 2, "the batch PR and the ship PR each got a second approval")
+
+
+    def test_a_pr_opened_into_the_wrong_base_and_replaced_is_closed_by_the_owner_and_the_spec_ships(self):
+        self.walk(Policy(wrong_base=(2,), owner_may_be_asked=(r"PR #\d+ .*only you can close it",)))
+        self.assertEqual(self.owner_closed, sorted(self.strays), "the owner was asked to close the refused PR, and nothing else")
+        self.assertEqual(self.asked_to_ship, "")
 
 
 class OwnerClearances(Flow):

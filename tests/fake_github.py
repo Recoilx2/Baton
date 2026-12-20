@@ -38,6 +38,7 @@ class FakeGitHub:
         self.notify_env: list[str] = []             # BATON_MESSAGE passed to notify_command
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
         self.delete_fails = False                 # make deleting a remote branch fail
+        self.dependencies_fail = False            # make reading an issue's native blocked-by edges fail
         self.merge_conflict = False               # merging the base into a PR branch conflicts
         self.merge_alters_patch = False           # ... or changes the PR's own diff
         self.verify_fails = False                 # the verify command fails on the merged result
@@ -548,6 +549,8 @@ class FakeGitHubRunner(ticket.Runner):
         if path[5:] == ["timeline"]:
             return json.dumps(g.items[n].get("events", []))
         if path[5:] == ["dependencies", "blocked_by"]:
+            if g.dependencies_fail:
+                raise ticket.ContractError("gh api: HTTP 500")
             return json.dumps([{"number": b} for b in sorted(g.items[n]["blocked_by"])])
         if path[5:] == ["dependencies", "blocking"]:
             return json.dumps([{"number": i["number"]} for i in g.items.values()

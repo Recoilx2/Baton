@@ -172,7 +172,7 @@ MUTATIONS = [
 
     # Close, decide, hold and paid runs
     ("set without a reason", TL + "decisions.py", "    if not a.note:\n        raise ContractError(\"--note is required", "    if False:\n        raise ContractError(\"--note is required"),
-    ("leave needs-info without owner", TL + "decisions.py", "    if src in (\"needs-info\", \"ready-for-human\") and not a.owner:", "    if False:"),
+    ("leave needs-info without owner", TL + "decisions.py", "    if src in OWNER_STATES and not a.owner:", "    if False:"),
     ("implementer may set anything", TL + "decisions.py", "    if role == \"implementer\":\n        claim = active_claim(issue[\"comments\"])", "    if False:\n        claim = active_claim(issue[\"comments\"])"),
     ("close allows a spec with no merged ship PR", TL + "decisions.py", "        if not spec_pr:\n", "        if False:\n"),
     ("close allows a spec with open tickets", TL + "decisions.py", "        if still_open:\n            raise ContractError(", "        if False:\n            raise ContractError("),
@@ -553,7 +553,7 @@ MUTATIONS = [
     ("8.92.2 a closed blocker still holds its dependant back", TL + "model.py",
      '    if blocker["state"] != "OPEN":\n        return True', '    if False:\n        return True'),
     ("8.92.2 claim ignores a native blocked-by edge", TL + "github.py",
-     "        return sum(1 for b in nums if (found := self.find_issue(b)) and not blocker_done(issue, found))", "        return 0"),
+     "        return sorted({b for b in nums if (found := self.find_issue(b)) and not blocker_done(issue, found)})", "        return []"),
     ("8.92.2 claim reads only the body's Blocked by line", TL + "github.py",
      "            nums = [int(e[\"number\"]) for e in edges if str(e.get(\"state\", \"\")).lower() != \"closed\"]",
      "            nums = blocked_by_line(issue[\"body\"])"),

@@ -48,7 +48,7 @@ def claim_blockers(ctx, issue: dict, issues: list[dict] | None = None) -> list[B
     elif not wayfinder and have != ["ready-for-agent"]:
         found = Blocker("not-ready", f"#{n} is '{have[0] if have else 'no status'}', not ready-for-agent")
     elif blocked := ctx.open_blockers(issue):
-        found = Blocker("open-blockers", f"#{n} has {blocked} open blocker(s)")
+        found = Blocker("open-blockers", f"#{n} has open blocker(s) {', '.join(f'#{b}' for b in blocked)}")
     elif batch := active_batch(issue["comments"], ctx.orch):
         cap = int(ctx.project.get("max_parallel_implementers", 3))
         if issues is None:                  # live: the cap is a refusal
@@ -145,6 +145,9 @@ def cmd_handoff(ctx, a):
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
+        if (want := field(claim["body"], "Branch")) and pr["headRefName"] != want:
+            raise ContractError(f"PR #{pr['number']} comes from '{pr['headRefName']}', but #{a.number}'s claim is on '{want}'. "
+                                "Open the PR from that branch, then hand off with it")
         if msg := base_mismatch(ctx, pr, issue):
             raise ContractError(f"{msg}. Open a PR into that base from the same branch (a PR can't be retargeted), then hand off with it")
         problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main, ctx.project)
