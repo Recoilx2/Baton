@@ -13,11 +13,11 @@ from .model import (
     parent_of,
     BATCH, CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, blocker_done, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
-    label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, status_of, ticket_type, verify_commands, worktree_path,
+    label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, status_of, ticket_type, touch_clashes, verify_commands, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
-from .planning import promote_blockers
+from .planning import promote_blockers, spec_children
 
 
 def current_branch() -> str | None:
@@ -205,28 +205,55 @@ def cmd_check(ctx, a):
 
 
 def cmd_block(ctx, a):
-    """Add a native blocking edge after both issues exist: <n> is blocked by --by."""
+    """Add a native blocking edge after both issues exist: <n> is blocked by --by. --remove drops one (orchestrator),
+    from the native edge and the body's `Blocked by:` line alike."""
     ctx.need_sig()
-    try:
-        ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
-    except ContractError:
-        # GitHub's own error is bare: it also means the link exists already, which is fine (the body line
-        # below may be what's missing). Only if it doesn't, spend a call to see whether --by is a PR.
-        have = ctx.r.json(["gh", "api", f"repos/{ctx.repo()}/issues/{a.number}/dependencies/blocked_by"]) or []
-        if a.by not in {int(d["number"]) for d in have}:
-            is_pr = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/issues/{a.by}", "--jq", ".pull_request != null"],
-                              check=False).strip()
-            if is_pr != "true":
-                raise
-            raise ContractError(f"#{a.by} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
-                                f"the ticket with `ticket.py set {a.number} needs-triage --note <why>`")
-    # The Blocked by line is what the Touches clash check reads, so keep it in step.
+    if a.remove:
+        ctx.need_role("orchestrator", "remove a blocking edge")
     body = ctx.issue(a.number)["body"]
-    new = add_blocker_line(body, a.by)
+    new = add_blocker_line(body, a.by, a.remove)
+    edges = f"repos/{ctx.repo()}/issues/{a.number}/dependencies/blocked_by"
+    had = False
+    if a.remove:
+        had = a.by in {int(d["number"]) for d in ctx.r.json(["gh", "api", edges]) or []}     # already gone: nothing to remove
+        if clashes := new_clashes(ctx, a.number, body, new):
+            x, y, shared = clashes[0]
+            raise ContractError(f"#{a.number} would no longer wait on #{a.by}, leaving #{x} and #{y} unblocked and both "
+                                f"touching {', '.join(sorted(shared))}; keep the edge, or change a ticket's Touches")
+        if had:
+            ctx.r.run(["gh", "issue", "edit", str(a.number), "--remove-blocked-by", str(a.by)], write=True)
+    else:
+        try:
+            ctx.r.run(["gh", "issue", "edit", str(a.number), "--add-blocked-by", str(a.by)], write=True)
+        except ContractError:
+            # GitHub's own error is bare: it also means the link exists already, which is fine (the body line
+            # below may be what's missing). Only if it doesn't, spend a call to see whether --by is a PR.
+            if a.by not in {int(d["number"]) for d in ctx.r.json(["gh", "api", edges]) or []}:
+                is_pr = ctx.r.run(["gh", "api", f"repos/{ctx.repo()}/issues/{a.by}", "--jq", ".pull_request != null"],
+                                  check=False).strip()
+                if is_pr != "true":
+                    raise
+                raise ContractError(f"#{a.by} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
+                                    f"the ticket with `ticket.py set {a.number} needs-triage --note <why>`")
+    # The Blocked by line is what the Touches clash check reads, so keep it in step.
     if new != body:
         ctx.r.run(["gh", "issue", "edit", str(a.number), "--body-file", "-"], write=True, input=new)
-    ctx.comment("issue", a.number, "Blocked", f"Blocked by #{a.by}.")
+    if not a.remove:
+        ctx.comment("issue", a.number, "Blocked", f"Blocked by #{a.by}.")
+    elif had or new != body:
+        ctx.comment("issue", a.number, "Blocked", f"No longer waits on #{a.by}.")
     return 0
+
+
+def new_clashes(ctx, n: int, body: str, new: str) -> list:
+    """The Touches clashes among the parent's open tickets that replacing #n's body with `new` creates."""
+    parent = parent_of(body)
+    if not parent:
+        return []
+    mine = {i["number"]: i["body"] for i in spec_children({"number": parent}, ctx.r.json(
+        ["gh", "issue", "list", "--state", "open", "--limit", "300", "--json", "number,body,labels"]) or [])}
+    before = {(a, b) for a, b, _ in touch_clashes({**mine, n: body})}
+    return [c for c in touch_clashes({**mine, n: new}) if c[:2] not in before]
 
 
 def cmd_note(ctx, a):
