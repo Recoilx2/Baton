@@ -10,7 +10,7 @@ from .model import (
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
     claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, identity_of,
     is_wayfinder, keyword_comments, label_names, lint_handoff, lint_pr, parent_of, parse_signature, slug,
-    ticket_type, worktree_path,
+    status_of, ticket_type, worktree_path,
 )
 from .approval import base_mismatch, pr_files
 from .rules import Blocker
@@ -21,12 +21,12 @@ from .verify import failing_test_proof, passing_receipt, read_receipt, verify_hi
 def batch_active(ctx, target: str, issues: list[dict]) -> int:
     """Tickets of `target` in progress under a live claim (the parallel cap's count)."""
     return len([i for i in issues if active_batch(i["comments"], ctx.orch) == target
-                and ctx.status(i) == "in-progress" and active_claim(i["comments"])])
+                and status_of(i["labels"], ctx.labels) == ["in-progress"] and active_claim(i["comments"])])
 
 
 def batch_frontier(ctx, issues: list[dict]) -> list[dict]:
     """Tickets a builder could claim now: new or ready, no open blocker, no live claim."""
-    return [i for i in issues if ctx.status(i) in ("", "ready-for-agent")
+    return [i for i in issues if status_of(i["labels"], ctx.labels) in ([], ["ready-for-agent"])
             and not ctx.open_blockers(i) and not active_claim(i["comments"])]
 
 
@@ -35,15 +35,18 @@ def claim_blockers(ctx, issue: dict, issues: list[dict] | None = None) -> list[B
     n, names, ttype = issue["number"], label_names(issue["labels"]), ticket_type(issue["body"])
     wayfinder = is_wayfinder(names)
     # A claim lasts while the ticket is in-progress; once moved back (a decision, a release), it is over.
-    holder = active_claim(issue["comments"]) if (wayfinder or ctx.status(issue) == "in-progress") else None
+    have = status_of(issue["labels"], ctx.labels)
+    holder = active_claim(issue["comments"]) if (wayfinder or have == ["in-progress"]) else None
     if issue["state"] != "OPEN":
         found = Blocker("never", f"#{n} is closed")
     elif "spec" in names or ttype in UNCLAIMABLE:
         found = Blocker("never", f"A {'spec' if 'spec' in names else ttype} is never claimed")
     elif holder:
         found = Blocker("claimed", f"#{n} is already claimed by {parse_signature(holder['body'])}; back off")
-    elif not wayfinder and ctx.status(issue) != "ready-for-agent":
-        found = Blocker("not-ready", f"#{n} is '{ctx.status(issue) or 'no status'}', not ready-for-agent")
+    elif len(have) > 1:
+        found = Blocker("labels", f"#{n} has more than one status: {have}", fields={"ticket": n})
+    elif not wayfinder and have != ["ready-for-agent"]:
+        found = Blocker("not-ready", f"#{n} is '{have[0] if have else 'no status'}', not ready-for-agent")
     elif blocked := ctx.open_blockers(issue):
         found = Blocker("open-blockers", f"#{n} has {blocked} open blocker(s)")
     elif batch := active_batch(issue["comments"], ctx.orch):

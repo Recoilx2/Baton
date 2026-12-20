@@ -302,12 +302,15 @@ def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
 def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], staged: bool = True) -> list[Blocker]:
     """What stops `check --promote`; `staged` (for `next`) also waits while its spec is in planning: `batch start` readies those."""
     n, names, typ = ticket["number"], label_names(ticket["labels"]), ticket_type(ticket["body"])
+    have = status_of(names, ctx.labels)
     never = ("A spec is never promoted; it carries 'spec' only" if typ == "spec" or "spec" in names else
              f"#{n} is a Baton fault, for the owner to report upstream; it is never promoted" if "baton" in names else
-             f"#{n} already has status '{ctx.status(ticket)}'" if ctx.status(ticket) else
+             f"#{n} already has status '{have[0]}'" if len(have) == 1 else
              f"#{n} is not a ticket an implementer builds" if is_wayfinder(names) or not typ else "")
     if never:
         return [Blocker("never", never)]
+    if len(have) > 1:
+        return [Blocker("labels", f"#{n} has more than one status: {have}", fields={"ticket": n})]
     from .tickets import check_problems                     # tickets imports this module
 
     def lint():                                             # last: it reads GitHub, and a ticket that must wait needs none of it

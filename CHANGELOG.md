@@ -25,20 +25,29 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       implementer, when it closes a ticket), never offered as a merge. A ticket PR whose `Closes` names a ticket that
       can't be read is one of these; `merge` used to stop with a GitHub error there.
     - A PR, into any branch, is an owner item only when only the owner can clear what blocks it, so an unreviewed one
-      gets its review first; the owner list's text comes from the `FIXES` row. A PR into the wrong base, and a PR into
-      main from a branch that isn't a ticket's with no `Closes` (the owner's, or a bot's), are owner items too:
-      agents can't retarget or close a PR, and `handoff` now refuses a PR whose base isn't its ticket's. The Small
-      fixes ship PR gets its review, Cleanup and merge from `merge_blockers` like any PR.
+      gets its review first; the owner list's text comes from the `FIXES` row. A PR from a branch that isn't a
+      ticket's (the owner's, or a bot's), whatever its body says, and a setup PR not into main are owner items: agents
+      can't close them, and no edit to a body changes a base. A ticket PR into the wrong base can't be retargeted
+      either, and `handoff` now refuses one: when it is its ticket's own PR the orchestrator sends the ticket back
+      so its implementer opens a new one, and when a later handoff has replaced it, it is the owner's to close. The
+      Small fixes ship PR gets its review, Cleanup and merge from `merge_blockers` like any PR, and each later ship
+      of that standing spec needs a Cleanup note newer than the spec's last Shipped note.
     - One function, `closing_issues`, lists a PR's tickets for `merge`, `next` and the owner list, closed ones
       included, and a setup PR's Baton faults left out. A setup PR that fixes a Baton fault was neither reviewed nor
       merged, because `next` waited on the fault's status; it now gets its review and merge jobs. A PR whose ticket
       was closed (a duplicate, say) was offered as a merge that `merge` refused; it is now an owner item ("its ticket
       is closed: reopen it, or close the PR"), since agents can do neither.
-    - `next` leaves a ticket PR into a batch/* branch to its implementer, so a stale one from an ended batch no
-      longer comes back as the orchestrator's job.
+    - `next` never offers the orchestrator the merge of a ticket PR into a batch/* branch, which is its
+      implementer's (`merge --batch`), but does give it what blocks such a PR that only it can clear. A stale one from
+      an ended batch is sent back once, and no longer comes back as a job again and again.
   - `claim_blockers` and `promote_blockers` do the same for `claim` and `check --promote`, and `next` offers Build and
     Promote from them. A ticket that fails its template check is now a job for the orchestrator instead of sitting
-    unpromoted with nothing said; a ticket that must still wait is told to wait first.
+    unpromoted with nothing said; a ticket that must still wait is told to wait first. A blockers function never
+    raises on a ticket's own data, since `next` runs them for every open ticket and PR and one raise failed it for
+    every role. A ticket with two status labels, added by hand, raised in all three, and `set` raised on it too, so
+    nothing could repair it; it is now an orchestrator job, and `set` (orchestrator only) keeps the one status it is
+    given, drops the others and records which it had. A `Blocked by:` line naming an issue that doesn't exist is a
+    problem `check` reports, where it raised. A spec named by a closing word is a body job, never a wrong base.
   - A Small fixes ticket whose branch was still behind main after a ship was refused at `claim` with "the
     orchestrator merges main into it", which no step did. `claim` now brings main into that branch itself (an open PR
     on it keeps its approval through a `Base merged` note) and prints what it did; a conflict still refuses, and the
@@ -75,11 +84,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - MAINTAINING.md has "How to fix Baton": reproduce it, name the family and find every member, fix the cause by
     deleting, fix it for every harness or for none, keep judgment faults in prose, and keep the code from growing.
     `tests/test_contract.py` caps the runtime code (`template/tools`, `setup/` excluded). This release sets the cap at
-    8,899 lines, up from 8,836. `next`, `merge`, `review`, `tickets` and `housekeep` lost 77 lines of copied checks.
-    The new table (53 lines), the relay's verdict read and last words, the revert check's one result word, `claim`'s
-    merge of main, and the review fixes (one base rule, owner items for PRs nobody else can clear, a closed spec's
-    tickets, a failed read never taken for a missing ticket) added 140. A later release that needs room deletes code
-    first.
+    8,935 lines, up from 8,836. `next`, `merge`, `review`, `tickets`, `housekeep` and `watch` lost 67 lines of
+    copied checks. The new table (56 lines), the relay's verdict read and last words, the revert check's one result
+    word, `claim`'s merge of main, and the review fixes (one base rule, who clears a wrong base, owner items for PRs
+    nobody else can clear, a closed spec's tickets, a failed read never taken for a missing ticket, two status
+    labels, a missing blocker) added 166. A later release that needs room deletes code first.
 - **Baton 8.92.2: a landed blocker no longer stalls a batch, a mid-batch report no longer ends it, and two checks stop misreporting (2026-12-19, contract 8.92.2).**
   PATCH. Four dead ends from real runs.
   - A batch stalled on a blocker that had already landed, and could not resume after a mid-batch report. A landed

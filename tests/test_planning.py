@@ -76,7 +76,7 @@ class SpecApproval(Planning):
         self.g.items[2]["body"] = self.g.items[2]["body"].replace("## Verify", "## Check")      # a ticket the template rejects
         self.g.raw_comment(2, "Note\n\nunrelated activity")           # the tracker copy re-reads the ticket
         self.housekeep()
-        self.assertNotRegex(self.job(), r"^Fix #")
+        self.assertNotIn("check 2 --promote", self.job(), "the lint's fix ends in the command that would promote it")
         self.assertEqual(self.status(2), [])
 
     def test_promote_refuses_a_spec_ticket_until_approved_but_not_decisions_or_loose_tickets(self):
