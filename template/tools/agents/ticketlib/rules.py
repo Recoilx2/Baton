@@ -14,18 +14,20 @@ class Blocker(NamedTuple):
 
 
 class Fix(NamedTuple):
-    role: str       # orchestrator: `next` gives `how`; note: the idle note names it; owner: an owner item;
-    how: str = ""   # wait: clears by itself; none: never this step's
+    role: str       # orchestrator: `next` gives `how`; note: the idle note names it; owner: an owner item, `how` finishing
+    how: str = ""   # "PR #n <title> (...)"; wait: clears by itself; none: never this step's
 
 
 BACK = "send the ticket back so its implementer fixes it: `ticket.py set {ticket} ready-for-agent --note \"<why>\"`"
 FIXES = {
-    **{code: Fix("owner") for code in ("owner", "owner-files", "closed")},   # closed: the PR's ticket is; agents can't reopen it or close the PR
+    **{code: Fix("owner", "into {base}") for code in ("owner", "owner-files")},
+    "closed": Fix("owner", "its ticket is closed: reopen it, or close the PR"),
+    "base": Fix("owner", "into {base}, not its ticket's base: only you can close it"),
+    "foreign": Fix("owner", "not a ticket's PR, into {base}: yours to merge or close"),
     **{code: Fix("wait") for code in ("status", "source", "unapproved", "planning", "claimed", "not-ready", "open-blockers", "cap")},
     "never": Fix("none"), "ci": Fix("note"),
     "config": Fix("orchestrator", "Merging needs verify_command, which docs/agents/project.json lacks: set it through bt-setup, then `next` again."),
     "body": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. Fix its body with `gh pr edit {pr} --body-file <file>`{back}."),
-    "base": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}. A PR can't be retargeted, so " + BACK + "."),
     "batch-target": Fix("orchestrator", "PR #{pr} ({title}) can't merge into its batch: {why}. Next, " + BACK + "."),
     "cleanup": Fix("orchestrator", "Close out the final review of spec #{spec}: file its findings as cleanup tickets (bt-ship), then "
                                    "`ticket.py note {spec} --keyword Cleanup --file <the tickets filed, or 'none found'>`; merge refuses without it."),
@@ -35,7 +37,7 @@ FIXES = {
     "ship-verdict": Fix("orchestrator", "Review ship PR #{pr} of spec #{spec}: bt-ship's final review (bt-code-review in a fresh sub-agent over "
                                         "the whole branch) as reviewer#<n>, which records its verdict: `ticket.py review {pr} start`, then "
                                         "`approved --head <sha> --file <review>`.{second}"),
-    "lint": Fix("orchestrator", "Fix #{ticket}: {why}. Edit it with `gh issue edit {ticket} --body-file <file>`, then `ticket.py check {ticket} --promote`."),
+    "lint": Fix("orchestrator", "{why}. Fix the ticket as that says, then run `ticket.py check {ticket} --promote`."),
 }
 
 

@@ -104,7 +104,6 @@ def cmd_review(ctx, a):
     rounds = review_rounds(pr, since) + 1
     limit = int(ctx.project.get("review_rounds", 2))
     dst = "needs-info" if rounds >= limit else "ready-for-agent"
-    issues = [ctx.issue(n) for n in refs]
     for issue in issues:
         ctx.check_move(issue, dst)
     ctx.comment("pr", a.number, KW_CHANGES, f"Round {rounds}.\n\n{body}")

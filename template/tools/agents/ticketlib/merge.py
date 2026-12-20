@@ -12,9 +12,9 @@ from pathlib import Path
 
 from .model import (
     BATCH, DEPENDENCY_MANIFESTS, SETUP, SHIP, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_RERUN, KW_SHIPPED,
-    active_batch, closing_refs, field, keyword_comments, label_names, lint_pr, parse_duration, path_matches, pr_kind, strip_comments,
+    TICKET, active_batch, closing_refs, field, keyword_comments, label_names, lint_pr, parse_duration, path_matches, pr_kind, strip_comments,
 )
-from .approval import closing_issues, owner_gate, owner_gate_refusal, pr_files, valid_approval, wants_second
+from .approval import base_mismatch, closing_issues, owner_gate, owner_gate_refusal, pr_files, valid_approval, wants_second
 from .verify import passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .planning import spec_children
@@ -150,7 +150,7 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
     kind = pr_kind(head)
     spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
     second = " roles.reviewer2 is set: a second reviewer also records `approved --second`." if wants_second(ctx, pr) else ""
-    B = partial(Blocker, fields={"pr": n, "title": pr.get("title", ""), "spec": spec.group(1) if spec else "", "second": second,
+    B = partial(Blocker, fields={"pr": n, "base": base, "title": pr.get("title", ""), "spec": spec.group(1) if spec else "", "second": second,
                                  "ticket": issues[0]["number"] if issues else "<n>",
                                  "back": f", or, if its implementer must fix it, {BACK.format(ticket=issues[0]['number'])}" if issues else ""})
 
@@ -158,9 +158,13 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
         if not (ctx.project.get("verify_command") or "").strip():
             yield B("config", "set verify_command in docs/agents/project.json; merge needs it to prove the head")
         if kind.body == "closes" and not closing_refs(pr["body"]):    # a ticket PR names its ticket before it is anyone's to merge
-            yield B("status", "A ticket PR must say 'Closes #<n>'")
+            if head.startswith(TICKET.prefix):
+                yield B("status", "A ticket PR must say 'Closes #<n>'")
+            else:                       # the owner's or a bot's PR: nothing in it for an agent to fix
+                yield B("foreign", f"PR #{n} is no ticket's: its branch isn't {TICKET.prefix}* and it says no 'Closes #<n>'")
+                return
         if kind.body == "closes" and not done and (lost := sorted(set(closing_refs(pr["body"])) - {i["number"] for i in issues})):
-            yield B("body", f"PR #{n} closes {', '.join(f'#{r}' for r in lost)}, which can't be read")
+            yield B("body", f"PR #{n} closes {', '.join(f'#{r}' for r in lost)}, which GitHub can't find")
         for issue in issues:
             have = ctx.status(issue)    # resuming, the ticket may already be where this merge leaves it
             already = done and (issue["state"] == "CLOSED" if base == ctx.main else have == "landed-on-integration")
@@ -172,6 +176,10 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             elif have != "needs-review":
                 yield B("status", f"#{issue['number']} is '{have or 'no status'}', not needs-review; "
                                   "finish the handoff (or review round) first")
+        for issue in issues:
+            if msg := base_mismatch(ctx, pr, issue):
+                yield B("base", msg)
+                return                          # nothing else matters: only the owner can close a PR into the wrong branch
         files = pr_files(ctx, pr)
         problems = [] if done else lint_pr(pr["body"], head, files, base, ctx.main, ctx.project)
         if problems:
@@ -199,10 +207,6 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
                     "for the PR's current head commit"
                     + ("" if kind.own_verdict else ", from a different role than the author")
                     + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
-        for issue in issues:
-            if not kind.aggregate and base != (expected := ctx.spec_branch(issue)):
-                yield B("base", f"PR #{n} targets '{base}', but #{issue['number']}'s base is '{expected}' "
-                                "(the Base line `claim` printed)")
         if base == ctx.main and kind is SHIP and spec and not keyword_comments(ctx.issue(int(spec.group(1)))["comments"], KW_CLEANUP):
             yield B("cleanup", f"Spec #{spec.group(1)} has no Cleanup note: after the final review, "
                                "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "

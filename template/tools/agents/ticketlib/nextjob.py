@@ -154,9 +154,12 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
     job = batch_end_job(ctx, issues, by_n)
     if job:                                             # ends the batch, which opens the PR to review
         return job
+    from .batch import standing_branch                  # batch imports this module
+    standing = standing_branch(ctx)
     for p in prs:                                       # orchestrator
-        if pr_kind(p["baseRefName"]) is BATCH or (pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main):
-            continue                                    # batch/* is the implementer's; a ship PR is planning's (spec_stage)
+        if pr_kind(p["baseRefName"]) is BATCH or (pr_kind(p["headRefName"]) is SHIP and p["baseRefName"] == ctx.main
+                                                  and p["headRefName"] != standing):
+            continue                                    # batch/* is the implementer's; a spec's ship PR is planning's (spec_stage); the standing spec's isn't
         blockers = merge_blockers(ctx, p, closing(p))
         if not blockers:
             return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
@@ -438,13 +441,11 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
     """(in flight as (issue, status or ""), owner items): the one place that says which is which."""
     from .merge import merge_blockers                   # merge imports this module through decisions
     by_n, flight, owner, asked = {i["number"]: i for i in issues}, [], [], set()
-    for p in prs:                                       # a PR into main waits on the owner when only the owner can clear it
+    for p in prs:                                       # a PR waits on the owner when only the owner can clear it
         tickets = closing_issues(ctx, p, by_n)
-        if p["baseRefName"] == ctx.main or any(i["state"] != "OPEN" for i in tickets):
-            blockers = merge_blockers(ctx, p, tickets)
-            if owner_only(blockers):
-                owner.append(f"{numbered(p, 'PR ')} ({'its ticket is closed: reopen it, or close the PR' if blockers[0].code == 'closed' else 'into ' + p['baseRefName']})")
-                asked |= {i["number"] for i in tickets}
+        if owner_only(blockers := merge_blockers(ctx, p, tickets)):
+            owner.append(f"{numbered(p, 'PR ')} ({fix_job(blockers[0])})")
+            asked |= {i["number"] for i in tickets}
     for i in issues:
         names = label_names(i["labels"])
         s = status_of(names, ctx.labels)

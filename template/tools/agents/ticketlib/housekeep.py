@@ -11,7 +11,7 @@ from .nextjob import housekeeping_target, load_issues, load_prs, next_job, with_
 from .planning import promote_blockers
 from .audit import cmd_audit
 from .reports import cmd_stale
-from .tickets import check_problems, cmd_sync, promote_issue
+from .tickets import cmd_sync, promote_issue
 from .tidy import cmd_tidy
 
 
@@ -40,11 +40,11 @@ def promote_step(ctx, issues, prs) -> list[str]:
     start with `batch start`, after the breakdown review, so they are left alone."""
     out = []
     for i in issues:
-        if "needs-triage" in label_names(i["labels"]) or promote_blockers(ctx, i, issues, prs):
+        if "needs-triage" in label_names(i["labels"]):
             continue
-        problems = check_problems(ctx, i)
-        if problems:
-            out.append(f"#{i['number']} not promoted: {problems[0]}")
+        if blockers := promote_blockers(ctx, i, issues, prs):
+            if blockers[0].code == "lint":              # a wait is silent; a ticket that fails its check is reported
+                out.append(blockers[0].why)
             continue
         try:
             promote_issue(ctx, i, issues, prs)

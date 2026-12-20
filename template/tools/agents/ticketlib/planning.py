@@ -308,14 +308,19 @@ def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], sta
              f"#{n} is not a ticket an implementer builds" if is_wayfinder(names) or not typ else "")
     if never:
         return [Blocker("never", never)]
-    problems = lint_ticket(ticket["body"], ctx.project.get("ticket_limits"))
-    lint = [Blocker("lint", f"#{n} doesn't match its template: " + "; ".join(problems), fields={"ticket": n})] if problems else []
+    from .tickets import check_problems                     # tickets imports this module
+
+    def lint():                                             # last: it reads GitHub, and a ticket that must wait needs none of it
+        problems = check_problems(ctx, ticket)
+        return [Blocker("lint", f"#{n} can't be promoted yet: " + "; ".join(problems), fields={"ticket": n})] if problems else []
     if typ in UNCLAIMABLE:                                  # a decision waits on the owner whatever stage the spec is at
-        return lint
+        return lint()
     if waits := source_pr(ctx, ticket, prs):
         return [Blocker("source", f"#{n} was filed from #{waits}, which is still open; its code isn't on the branch this "
                             f"ticket builds on. Promote it after #{waits} merges")]
-    spec = next((i for i in issues if i["number"] == parent_of(ticket["body"]) and "spec" in label_names(i["labels"])), None)
+    parent = parent_of(ticket["body"])
+    spec = next((i for i in issues if i["number"] == parent), None) or (ctx.find_issue(parent) if parent else None)   # closed: not in `issues`
+    spec = spec if spec and "spec" in label_names(spec["labels"]) else None
     try:
         if spec:
             require_spec_approved(ctx, spec, "making its tickets ready")
@@ -324,4 +329,4 @@ def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], sta
     if spec and staged and spec_stage(ctx, spec, issues, prs)["stage"] in ("breakdown", "review", "revise", "stuck", "batch"):
         return [Blocker("planning", f"#{n} is one of spec #{spec['number']}'s tickets, which `batch start` makes ready once its "
                               "breakdown is approved; it is never promoted one by one")]
-    return lint            # a wait comes first: the fix to the template can't promote a ticket that is still waiting
+    return lint()          # a wait comes first: the fix to the template can't promote a ticket that is still waiting

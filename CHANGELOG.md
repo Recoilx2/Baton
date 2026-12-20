@@ -24,8 +24,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - A PR that `merge` would refuse for its body is the orchestrator's job to fix (or to send back to its
       implementer, when it closes a ticket), never offered as a merge. A ticket PR whose `Closes` names a ticket that
       can't be read is one of these; `merge` used to stop with a GitHub error there.
-    - A PR into main is an owner item only when only the owner can clear what blocks it, so an unreviewed one gets
-      its review first.
+    - A PR, into any branch, is an owner item only when only the owner can clear what blocks it, so an unreviewed one
+      gets its review first; the owner list's text comes from the `FIXES` row. A PR into the wrong base, and a PR into
+      main from a branch that isn't a ticket's with no `Closes` (the owner's, or a bot's), are owner items too:
+      agents can't retarget or close a PR, and `handoff` now refuses a PR whose base isn't its ticket's. The Small
+      fixes ship PR gets its review, Cleanup and merge from `merge_blockers` like any PR.
     - One function, `closing_issues`, lists a PR's tickets for `merge`, `next` and the owner list, closed ones
       included, and a setup PR's Baton faults left out. A setup PR that fixes a Baton fault was neither reviewed nor
       merged, because `next` waited on the fault's status; it now gets its review and merge jobs. A PR whose ticket
@@ -39,7 +42,7 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - A Small fixes ticket whose branch was still behind main after a ship was refused at `claim` with "the
     orchestrator merges main into it", which no step did. `claim` now brings main into that branch itself (an open PR
     on it keeps its approval through a `Base merged` note) and prints what it did; a conflict still refuses, and the
-    refusal carries the merge's own line, since a relay keeps only the refusal.
+    refusal says what to do first and then carries the merge's own line, since a relay keeps only a clipped refusal.
   - `merge` decided whether to run `install_command` by comparing the merged result with the caller's checkout
     alone. It now runs it when a dependency manifest differs from the PR's base or from the caller's checkout, whose
     packages the scratch tree borrows.
@@ -55,11 +58,14 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     failing-test commit is dropped with a note, instead of being recorded and shown to the owner as missing proof.
   - The relay judges a run by what `ticket.py` recorded, never by the harness's exit code. `relay.py review` exits 0
     only when a new verdict signed by its identity is on the PR; otherwise it exits 3 and shows the run's last words
-    (its last `REFUSED:` line and its last line). A halt for no progress carries those words to `next`, the state
-    file and the owner's notifier, never to GitHub; when the routine loop stops on a review run, its Note names
+    (its last `REFUSED:` line and its last line). A halt for no progress carries those words to `next` and the state
+    file, never to GitHub or the owner's notifier (which gets the reason and the log path); when the routine loop stops on a review run, its Note names
     `relay.py log` instead of copying the run's output. The "2 sessions in a row failed" halt is gone: a session that
     made progress isn't a failure because its harness exited non-zero. `review --brief` is gone (`--pr` writes the
     brief).
+  - Smaller fixes: `closing_issues` skips only a ticket GitHub can't find, so a failed read no longer turns a valid PR
+    into a body job or drops a ticket on `merge`'s resume; the batch revert check no longer reads an arrow in a merged
+    PR's title as a result; a changes verdict on a setup PR leaves its Baton fault's status alone.
   - Skills: `bt-to-tickets` has a ticket that deletes or moves something name every reader it leaves without a source
     (and the fresh review checks it), and settles open tickets from before the spec that touch what the spec
     deletes, renames or reworks. `bt-code-review` gives a copy of existing code one reading, Important as a Fit
@@ -69,9 +75,10 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - MAINTAINING.md has "How to fix Baton": reproduce it, name the family and find every member, fix the cause by
     deleting, fix it for every harness or for none, keep judgment faults in prose, and keep the code from growing.
     `tests/test_contract.py` caps the runtime code (`template/tools`, `setup/` excluded). This release sets the cap at
-    8,872 lines, up from 8,836: the copies of the readiness checks in `next`, `review` and `merge` lost 81 lines,
-    and the table, the relay's verdict read and last words, the closed-ticket owner item and `claim`'s merge of main
-    added 117. A later release that needs room deletes code first.
+    8,899 lines, up from 8,836: the copies of the readiness checks in `next`, `review` and `merge` lost 81 lines,
+    and the table, the relay's verdict read and last words, the closed-ticket owner item, `claim`'s merge of main,
+    and the review fixes (a spec closed without approval, the template check in `check --promote`, one base rule,
+    owner items for PRs nobody else can clear, `closing_issues` raising on a failed read) added 144. A later release that needs room deletes code first.
 - **Baton 8.92.2: a landed blocker no longer stalls a batch, a mid-batch report no longer ends it, and two checks stop misreporting (2026-12-19, contract 8.92.2).**
   PATCH. Four dead ends from real runs.
   - A batch stalled on a blocker that had already landed, and could not resume after a mid-batch report. A landed

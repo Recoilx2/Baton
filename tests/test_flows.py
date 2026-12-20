@@ -438,13 +438,14 @@ class SetupPr(Flow):
     the orchestrator merges it without the owner."""
     idle = []
     versions = ("9.8", "9.9")
+    fixes = ""                   # what the PR body says it fixes
 
     def start(self):
         old, new = self.versions
         head = f"setup/sync-{new}"
         self.g.commit(head)
         self.g.contract_versions = {"main": old, head: new}
-        self.pr = self.g.open_pr(f"Sync Baton contract {new}", f"Syncs {old} to {new}.\n\n\u2014 {ticket.identity_of(SIG_CC) or SIG_CC}",
+        self.pr = self.g.open_pr(f"Sync Baton contract {new}", f"Syncs {old} to {new}{self.fixes}.\n\n\u2014 {ticket.identity_of(SIG_CC) or SIG_CC}",
                                  head, "main")
 
     def finished(self) -> bool:
@@ -455,6 +456,42 @@ class SetupPr(Flow):
 
     def test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges(self):
         self.walk()
+
+
+class SetupPrFixingABatonFault(SetupPr):
+    """The sync closes a Baton fault. The fault has no status and never goes through a review, but the PR does."""
+    test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges = None
+
+    def start(self):
+        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")), "--label", "baton")
+        self.fixes = f" (fixes #{max(self.g.items)})"
+        super().start()
+
+    def test_the_pr_is_reviewed_and_merged_though_it_closes_a_fault(self):
+        self.walk()
+
+
+class StandingShipPr(SetupPr):
+    """The Small fixes spec ships through a PR of its own, which is reviewed, closed out and then the owner's like any ship."""
+    idle = [(r"Only the owner can unblock what is left: .*PR #\d+ [^;]*\(into main\)", "owner_go_ahead")]
+    test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges = None
+
+    def setUp(self):
+        super().setUp()
+        self.project = dict(PROJECT, small_fixes_spec=1)
+
+    def start(self):
+        self.cc("new", "--title", "Small fixes", "--file", self.file(SPEC))
+        self.cc("integration", "--spec", "1")
+        self.g.commit(self.integration())
+        self.pr = self.g.open_pr("spec/1: small fixes", pr_body(None, 1, SIG_CC), self.integration(), "main")
+
+    def owner_go_ahead(self, note):
+        self.cc("merge", str(self.pr), "--owner-go-ahead", self.policy.owner_words)
+
+    def test_the_ship_pr_gets_its_review_and_cleanup_and_waits_for_the_owner(self):
+        self.walk()
+        self.assertTrue(ticket.keyword_comments(self.g.items[1]["comments"], "Cleanup"))
 
 
 class SetupPrOwnerWords(SetupPr):

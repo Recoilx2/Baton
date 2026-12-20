@@ -677,6 +677,13 @@ class PerMergedTicket(Aggregate):
         self.assertEqual((code, line), (0, f"Revert check: inconclusive (verify can't run with the change reverted: exit 127) (merge {sha}: Merge ticket 1)"))
         self.assertEqual(ticket.revert_result(line), "inconclusive")
 
+    def test_an_arrow_in_a_merged_prs_title_is_not_read_as_a_result(self):
+        title = "(merge abc1234: Move login -> passwordless)"
+        self.assertEqual(ticket.revert_result(f"Revert check: inconclusive (verify can't run with the change reverted: exit 127) {title}"),
+                         "inconclusive")
+        self.assertEqual(ticket.revert_result(f"Revert check: FAILED: verify passes with the change reverted {title}"), "failed")
+        self.assertEqual(ticket.revert_result("Revert check: tests red → green, with it → pass"), "failed", "an arrow in the result still counts")
+
     def test_a_ticket_that_cannot_run_does_not_hide_a_later_one_that_fails(self):
         self.start()
         self.merge_ticket(1, PROVING)
