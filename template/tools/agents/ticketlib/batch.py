@@ -8,7 +8,7 @@ import sys
 from .model import (
     ContractError, KW_BATCH, KW_BATCH_END, KW_INTEGRATION, active_batch, active_claim,
     batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names,
-    SIG_LINE, blocked_by_line, blocker_done, dependency_entries, lint_ticket, now, parent_of, slug, touch_clashes,
+    SIG_LINE, dependency_entries, lint_ticket, now, parent_of, slug, touch_clashes,
 )
 from .github import file_ticket, report
 from .claims import batch_active, batch_frontier
@@ -189,7 +189,7 @@ def cmd_batch(ctx, a):
                 report(problems, f"#{i['number']}")
                 raise ContractError(f"#{i['number']} fails its check; fix it before the batch starts")
         if not batch_frontier(ctx, issues):
-            waits = sorted({b for i in issues for b in blocked_by_line(i["body"]) if not blocker_done(i, ctx.issue(b))})
+            waits = sorted({b for i in issues for b in ctx.open_blockers(i)})
             raise ContractError(f"Nothing in the batch can be claimed yet: every ticket waits on an open "
                                 f"{', '.join(f'#{b}' for b in waits) or 'blocker'}")
         if not integ:

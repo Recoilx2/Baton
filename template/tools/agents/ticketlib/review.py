@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 
 from .model import (
-    ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs,
+    ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING,
     keyword_comments, parse_signature, pr_kind, role_of,
 )
 from .approval import closing_issues, pr_author_role, wants_second
@@ -16,9 +16,8 @@ def review_rounds(pr: dict, since: str = "") -> int:
     return len([c for c in keyword_comments(pr["comments"], KW_CHANGES) if c["createdAt"] > since])
 
 
-def last_decided(ctx, refs: list[int]) -> str:
-    times = [c["createdAt"] for n in refs
-             for c in keyword_comments(ctx.issue(n)["comments"], KW_DECIDED, by=ctx.orch)]
+def last_decided(ctx, issues: list[dict]) -> str:
+    times = [c["createdAt"] for i in issues for c in keyword_comments(i["comments"], KW_DECIDED, by=ctx.orch)]
     return max(times, default="")
 
 
@@ -64,8 +63,7 @@ def cmd_review(ctx, a):
     need_reviewer(ctx, owner, second)
     me = ctx.role()
     reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
-    refs = closing_refs(pr["body"])
-    since = last_decided(ctx, refs)
+    since = last_decided(ctx, issues)
     if a.action == "start":
         others = [c for c in reviewing if role_of(parse_signature(c["body"])) != me]
         if others:

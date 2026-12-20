@@ -171,6 +171,9 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             already = done and (issue["state"] == "CLOSED" if base == ctx.main else have == "landed-on-integration")
             if "spec" in label_names(issue["labels"]) or already:    # a spec is for the body rules
                 continue
+            if not own_pr(issue, n):
+                yield B("stray", f"#{issue['number']}'s latest handoff names another PR, so PR #{n} isn't its own")
+                return                          # nothing else matters: only the owner can close a PR its ticket has replaced
             if issue["state"] != "OPEN" and not done:
                 yield B("closed", f"#{issue['number']} is closed; a PR can't land a closed ticket")
                 return                          # nothing else matters: only the owner can reopen the ticket or close the PR
@@ -185,8 +188,8 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             return                              # nothing else matters: only the owner can close a PR into the wrong branch
         for issue in issues:
             if msg := base_mismatch(ctx, pr, issue):
-                yield Blocker("base" if own_pr(issue, n) else "stray", msg, fields={**fields, "ticket": issue["number"]})
-                return                          # nothing else matters: a PR can't be retargeted, so the ticket goes back or the owner closes the PR
+                yield Blocker("base", msg, fields={**fields, "ticket": issue["number"]})
+                return                          # nothing else matters: a PR can't be retargeted, so the ticket goes back
         files = pr_files(ctx, pr)
         problems = [] if done else lint_pr(pr["body"], head, files, base, ctx.main, ctx.project)
         if problems:
@@ -213,12 +216,15 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
                     + ("" if kind.own_verdict else ", from a different role than the author")
                     + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
         if base == ctx.main and kind is SHIP and spec and not done:      # a spec that ships again (the standing Small fixes) closes out each ship
-            notes = ctx.issue(int(spec.group(1)))["comments"]
-            since = max((c["createdAt"] for c in keyword_comments(notes, KW_SHIPPED)), default="")
-            if not any(c["createdAt"] > since for c in keyword_comments(notes, KW_CLEANUP)):
-                yield B("cleanup", f"Spec #{spec.group(1)} has no Cleanup note{' since its last ship' if since else ''}: after the final review, "
-                                   "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
-                                   "tickets filed, or 'none found'")
+            found = ctx.find_issue(int(spec.group(1)))
+            if not found:
+                yield B("body", f"PR #{n} is part of #{spec.group(1)}, which GitHub can't find")
+            else:
+                since = max((c["createdAt"] for c in keyword_comments(found["comments"], KW_SHIPPED)), default="")
+                if not any(c["createdAt"] > since for c in keyword_comments(found["comments"], KW_CLEANUP)):
+                    yield B("cleanup", f"Spec #{spec.group(1)} has no Cleanup note{' since its last ship' if since else ''}: after the final review, "
+                                       "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
+                                       "tickets filed, or 'none found'")
         with suppress(ContractError):                   # an unreadable CI read is left for `merge` to explain
             red = [] if done else [c for c in failing_checks(ctx, n) if not c.endswith("(pending)")]
             if red:

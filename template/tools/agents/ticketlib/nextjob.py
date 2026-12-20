@@ -12,7 +12,7 @@ from .model import (
     door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
     live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
 )
-from .approval import closing_issues
+from .approval import closing_issues, own_pr
 from .claims import batch_frontier, claim_blockers
 from .planning import promote_blockers, spec_stage
 from .rules import FIXES, fix_job, owner_only, to_fix
@@ -445,7 +445,7 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
         tickets = closing_issues(ctx, p, by_n)
         if owner_only(blockers := merge_blockers(ctx, p, tickets)):
             owner.append(f"{numbered(p, 'PR ')} ({fix_job(blockers[0])})")
-            asked |= {i["number"] for i in tickets}
+            asked |= {i["number"] for i in tickets if own_pr(i, p["number"])}
     for i in issues:
         names = label_names(i["labels"])
         s = status_of(names, ctx.labels)
