@@ -553,7 +553,7 @@ MUTATIONS = [
     ("8.92.2 a closed blocker still holds its dependant back", TL + "model.py",
      '    if blocker["state"] != "OPEN":\n        return True', '    if False:\n        return True'),
     ("8.92.2 claim ignores a native blocked-by edge", TL + "github.py",
-     "        return sum(1 for b in nums if not blocker_done(issue, self.issue(b)))", "        return 0"),
+     "        return sum(1 for b in nums if (found := self.find_issue(b)) and not blocker_done(issue, found))", "        return 0"),
     ("8.92.2 claim reads only the body's Blocked by line", TL + "github.py",
      "            nums = [int(e[\"number\"]) for e in edges if str(e.get(\"state\", \"\")).lower() != \"closed\"]",
      "            nums = blocked_by_line(issue[\"body\"])"),
