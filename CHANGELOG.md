@@ -30,11 +30,12 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       can't close them, and no edit to a body changes a base. A ticket PR into the wrong base can't be retargeted
       either, and `handoff` now refuses one: when it is its ticket's own PR the orchestrator sends the ticket back
       so its implementer opens a new one, and when a later handoff has replaced it, it is the owner's to close.
-      `own_pr` is the one answer to which PR is a ticket's own (its latest handoff names it, no handoff names
-      another, or the ticket is claimed again), and `merge_blockers` asks it before the ticket's status, so a
-      replaced PR stays the owner's to close after its ticket lands, and its ticket is never listed as waiting on
-      the owner for it. A done handoff must also come from the branch its claim names, so every PR `handoff`
-      admits is one `merge` reads as the ticket's. The
+      `own_pr` is the one answer to which PR is a ticket's own: it is, unless a done handoff posted after the PR
+      opened names another (the first `PR #<n>` in its `Did:`, the one `handoff` checked). A stuck or partial
+      handoff, or a claim released before its handoff, no longer changes the answer. `merge_blockers` asks it
+      before the ticket's status, so a replaced PR stays the owner's to close after its ticket lands, and its
+      ticket is never listed as waiting on the owner for it. A done handoff must also come from the branch its
+      claim names, so every PR `handoff` admits is one `merge` reads as the ticket's. The
       Small fixes ship PR gets its review, Cleanup and merge from `merge_blockers` like any PR, and each later ship
       of that standing spec needs a Cleanup note newer than the spec's last Shipped note.
     - One function, `closing_issues`, lists a PR's tickets for `merge`, `next` and the owner list, closed ones
@@ -51,8 +52,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     raises on a ticket's own data, since `next` runs them for every open ticket and PR and one raise failed it for
     every role. A ticket with two status labels, added by hand, raised in all three, and `set` raised on it too, so
     nothing could repair it; it is now an orchestrator job, and `set` (orchestrator only) keeps one of the statuses
-    the ticket has, even `in-progress` or `landed-on-integration`, drops the others and records which it had;
-    dropping needs-info or ready-for-human takes the owner's words, as leaving one does. A `Blocked by:` line naming
+    the ticket has, even `in-progress` or `landed-on-integration`, drops the others and records which it had.
+    Keeping `in-progress` or needs-info records a plain note, so a live claim survives the repair; any other kept
+    status ends the claim, as every orchestrator status change does, and `in-progress` with no live claim can't be
+    kept, since nothing could hand it off. Leaving an owner stop for another status takes the owner's words, as
+    leaving one does; keeping either of two owner stops takes none. A `Blocked by:` line naming
     an issue that doesn't exist blocks nothing, and is a problem `check` reports, where it raised. `open_blockers` is
     the one place a ticket's blockers are resolved: `claim`, the batch frontier, the spec stage's wait list and
     `batch start`'s refusal all read the numbers it returns, where the last two read the body line and raised on a
@@ -98,11 +102,12 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - MAINTAINING.md has "How to fix Baton": reproduce it, name the family and find every member, fix the cause by
     deleting, fix it for every harness or for none, keep judgment faults in prose, and keep the code from growing.
     `tests/test_contract.py` caps the runtime code (`template/tools`, `setup/` excluded). This release sets the cap at
-    8,945 lines, up from 8,836. `next`, `review`, `tickets`, `housekeep` and `watch` lost 65 lines of copied checks.
+    8,956 lines, up from 8,836. `next`, `review`, `tickets`, `housekeep` and `watch` lost 65 lines of copied checks.
     The new table (57 lines), the relay's verdict read and last words, the revert check's one result word, `claim`'s
     merge of main, and the review fixes (one base rule, who owns a replaced PR, owner items for PRs nobody else can
-    clear, a closed spec's tickets, a failed read never taken for a missing ticket, two status labels, a missing
-    blocker) added 174. A later release that needs room deletes code first.
+    clear, a closed spec's tickets, a failed read never taken for a missing ticket, two status labels that keep a live
+    claim, a missing blocker, a PR replaced only by a done handoff) added 185. A later release that needs room
+    deletes code first.
 - **Baton 8.92.2: a landed blocker no longer stalls a batch, a mid-batch report no longer ends it, and two checks stop misreporting (2026-12-19, contract 8.92.2).**
   PATCH. Four dead ends from real runs.
   - A batch stalled on a blocker that had already landed, and could not resume after a mid-batch report. A landed

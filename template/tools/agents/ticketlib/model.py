@@ -158,6 +158,7 @@ def pr_kind(branch: str | None) -> Kind:
 
 
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
+CLAIM_STATES = ("in-progress", "needs-info")      # the statuses a claim lives in: its holder may hand off from either
 
 
 # Dependency manifests are owner-review files even when owner_review_paths is empty.
@@ -525,6 +526,12 @@ def handoff_fields(text: str) -> dict:
     for m in re.finditer(r"^\s*\*\*(?P<k>[A-Za-z ]+):\*\*\s*(?P<v>.*)$", text or "", re.M):
         fields[m.group("k").strip()] = m.group("v").strip()
     return fields
+
+
+def handoff_pr(text: str) -> int | None:
+    """The PR a handoff names: the first `PR #<n>` in its **Did:**, the one a done handoff is checked against."""
+    m = re.search(r"PR #(\d+)", handoff_fields(text).get("Did", ""))
+    return int(m.group(1)) if m else None
 
 
 def lint_handoff(text: str) -> list[str]:

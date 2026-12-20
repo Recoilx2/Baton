@@ -1538,6 +1538,13 @@ class WhoClearsAPr(Sim):
         self.g.raw_comment(stray, "Note\n\nclosed by the owner")
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Ship spec #1"))
 
+    def test_a_replaced_pr_is_read_the_same_when_the_open_prs_come_from_github_not_the_copy(self):
+        self.project = dict(PROJECT, mirror=False)
+        target, stray, right = self.replaced_pr_in_a_batch()
+        waiting = self.waiting_on_you()
+        self.assertIn(f"PR #{stray}", waiting)
+        self.assertNotIn(f"PR #{right}", waiting)
+
     def test_a_pr_its_implementer_opened_after_changes_were_requested_is_not_an_owner_item_before_its_handoff(self):
         self.plan()
         first = self.claim_and_pr(2)
@@ -1553,6 +1560,54 @@ class WhoClearsAPr(Sim):
         self.oc("handoff", "2", "--file", self.file(self.done(second)))
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{second} "))
 
+    def handoff_naming_another_pr_first(self, status: str) -> int:
+        """#2's PR got changes; its implementer claims again and hands off `status` with a Did naming a helper PR first."""
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.rv("review", str(pr), "start")
+        self.rv("review", str(pr), "changes", "--file", self.file("- Fix it (spec line 4)."))
+        self.oc("claim", "2")
+        branch = self.branch_of(2)
+        text = handoff(status, pr, state=f"branch {branch} @ {self.g.heads[branch]}")
+        self.oc("handoff", "2", "--file", self.file(text.replace("**Did:** The change;", "**Did:** Rebased on PR #7's helper;")))
+        return pr
+
+    def test_a_stuck_handoff_naming_another_pr_does_not_make_the_tickets_pr_an_owner_item(self):
+        pr = self.handoff_naming_another_pr_first("stuck")
+        self.assertEqual(self.status(2), ["needs-info"])
+        self.assertNotIn(f"PR #{pr}", self.waiting_on_you())
+        self.cc("set", "2", "ready-for-agent", "--note", "the owner answered", "--owner", "go on")
+        self.assertNotIn(f"PR #{pr}", self.waiting_on_you())
+        self.assertNotIn(f"PR #{pr}", "".join(self.next_err(SIG_CC, "orchestrator")))
+
+    def test_a_partial_handoff_naming_another_pr_does_not_make_the_tickets_pr_an_owner_item(self):
+        pr = self.handoff_naming_another_pr_first("partial")
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+        self.assertNotIn(f"PR #{pr}", self.waiting_on_you())
+        self.assertNotIn(f"PR #{pr}", "".join(self.next_err(SIG_CC, "orchestrator")))
+        self.assertIn("#2", self.next_for(SIG_OC, "implementer"))
+
+    def test_a_pr_replaced_after_its_claim_was_released_is_the_owners_only_once_a_done_handoff_names_the_new_one(self):
+        self.plan()
+        self.batch_start("2,3")
+        old = self.claim_and_pr(2)                               # into the batch target
+        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1")
+        self.cc("set", "2", "ready-for-agent", "--note", "its PR is into an ended batch")
+        self.oc("claim", "2")
+        base = [l.split(": ", 1)[1] for l in self.last_output.splitlines() if l.startswith("Base:")][0]
+        branch = self.branch_of(2)
+        self.g.commit(branch)
+        new = self.g.open_pr(f"{branch}: change", pr_body(2, 1), branch, base)
+        self.cc("release", "2", "--reason", "Stale claim: no activity")
+        for pr in (old, new):
+            self.assertNotIn(f"PR #{pr}", self.waiting_on_you())
+            self.assertNotIn(f"PR #{pr}", "".join(self.next_err(SIG_CC, "orchestrator")))
+        self.oc("claim", "2")
+        self.oc("handoff", "2", "--file", self.file(self.done(new)))
+        waiting = self.waiting_on_you()
+        self.assertIn(f"PR #{old}", waiting)
+        self.assertNotIn(f"PR #{new}", waiting)
+
     def test_a_clean_ticket_pr_into_a_live_batch_is_neither_the_orchestrators_merge_nor_its_review(self):
         self.plan()
         self.batch_start("2,3")
@@ -1562,6 +1617,18 @@ class WhoClearsAPr(Sim):
         with self.assertRaises(ticket.ContractError):
             self.cc("merge", str(pr))                            # the orchestrator may not: it is its implementer's `merge --batch`
         self.assertIn(f"job.py merge {pr} --batch", self.next_for(SIG_OC, "implementer"))
+
+    def test_the_orchestrator_is_not_told_about_red_ci_on_an_implementers_pr_into_a_live_batch(self):
+        self.plan()
+        self.cc("new", "--title", "Third slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.cc("check", "4", "--promote")
+        self.batch_start("2,3,4")
+        pr = self.claim_and_pr(2)                                # into batch/*, handed off, approved
+        self.approve(pr)
+        self.oc("claim", "4")                                    # a live claim in the batch: no dispatch job, so `next` goes idle
+        self.g.checks[pr] = [{"name": "stack", "bucket": "fail"}]
+        job, note = self.next_err(SIG_CC, "orchestrator")
+        self.assertNotIn(f"PR #{pr}", job + note)
 
     def test_a_done_handoff_must_come_from_the_branch_its_claim_names(self):
         self.plan()
@@ -1765,6 +1832,71 @@ class TwoStatusRepair(Sim):
         self.assertEqual(self.status(2), ["in-progress"])
         with self.assertRaises(ticket.ContractError):
             self.cc("set", "2", "in-progress", "--note", "now it has the one status: still claim's alone")
+
+    def test_keeping_in_progress_keeps_the_live_claim_so_the_implementer_resumes_and_hands_off(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.raw_label(2, "ready-for-agent")
+        self.cc("set", "2", "in-progress", "--note", "its claim is live")
+        self.assertIsNotNone(ticket.active_claim(self.g.items[2]["comments"]))
+        self.assertTrue(self.next_for(SIG_OC, "implementer").startswith("Resume #2"))
+        branch = self.branch_of(2)
+        self.oc("worktree", branch, "--create", "--base", SPEC_BRANCH)
+        self.g.commit(branch, SPEC_BRANCH)
+        pr = self.g.open_pr(f"{branch}: change", pr_body(2, 1), branch, SPEC_BRANCH)
+        self.oc("handoff", "2", "--file", self.file(self.done(pr)))
+        self.assertEqual(self.status(2), ["needs-review"])
+
+    def test_keeping_any_other_status_ends_the_claim_as_every_orchestrator_status_change_does(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.g.raw_label(2, "ready-for-agent")
+        self.cc("set", "2", "ready-for-agent", "--note", "send it back")
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+        self.assertIsNone(ticket.active_claim(self.g.items[2]["comments"]))
+        self.oc("claim", "2")
+
+    def test_in_progress_without_a_live_claim_is_not_kept_and_the_other_status_makes_the_ticket_claimable(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.cc("release", "2", "--reason", "Stale claim: no activity")
+        self.g.raw_label(2, "in-progress")                       # by hand: no claim stands behind it
+        self.assertIn("ticket.py set 2 ", self.next_for(SIG_CC, "orchestrator"))
+        with self.assertRaises(ticket.ContractError):
+            self.cc("set", "2", "in-progress", "--note", "keep it")
+        self.assertEqual(sorted(self.status(2)), ["in-progress", "ready-for-agent"])
+        self.cc("set", "2", "ready-for-agent", "--note", "no claim stands behind in-progress")
+        self.assertEqual(self.status(2), ["ready-for-agent"])
+        self.oc("claim", "2")
+        self.assertEqual(self.status(2), ["in-progress"])
+
+    def test_a_stuck_ticket_given_in_progress_by_hand_keeps_its_owner_stop(self):
+        self.plan()
+        self.oc("claim", "2")
+        branch = self.branch_of(2)
+        self.oc("worktree", branch, "--create", "--base", SPEC_BRANCH)
+        self.g.commit(branch, SPEC_BRANCH)
+        self.oc("handoff", "2", "--file", self.file(handoff("stuck", state=f"branch {branch} @ {self.g.heads[branch]}")))
+        self.g.raw_label(2, "in-progress")
+        with self.assertRaises(ticket.ContractError):
+            self.cc("set", "2", "in-progress", "--note", "keep it", "--owner", "go on")     # their words aren't what is missing
+        self.assertEqual(sorted(self.status(2)), ["in-progress", "needs-info"])
+        self.cc("set", "2", "needs-info", "--note", "the handoff's stop stands")
+        self.assertEqual(self.status(2), ["needs-info"])
+        self.assertIn("#2", self.next_for(SIG_CC, "owner"))
+
+    def test_a_ticket_with_both_owner_stops_keeps_either_without_the_owners_words(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.oc("set", "2", "needs-info", "--note", "a question for the owner")
+        for keep in ("needs-info", "ready-for-human"):
+            with self.subTest(keep=keep):
+                self.g.raw_label(2, "needs-info")
+                self.g.raw_label(2, "ready-for-human")           # the owner stops it by hand too
+                self.assertEqual(len(self.status(2)), 2)
+                self.cc("set", "2", keep, "--note", "keep one owner stop")
+                self.assertEqual(self.status(2), [keep])
+                self.assertIn("#2", self.next_for(SIG_CC, "owner"))
 
     def test_a_landed_ticket_keeps_landed_on_integration(self):
         self.plan()

@@ -171,8 +171,8 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             already = done and (issue["state"] == "CLOSED" if base == ctx.main else have == "landed-on-integration")
             if "spec" in label_names(issue["labels"]) or already:    # a spec is for the body rules
                 continue
-            if not own_pr(issue, n):
-                yield B("stray", f"#{issue['number']}'s latest handoff names another PR, so PR #{n} isn't its own")
+            if not own_pr(issue, pr):
+                yield B("stray", f"#{issue['number']} was handed off with another PR after PR #{n} was opened")
                 return                          # nothing else matters: only the owner can close a PR its ticket has replaced
             if issue["state"] != "OPEN" and not done:
                 yield B("closed", f"#{issue['number']} is closed; a PR can't land a closed ticket")
