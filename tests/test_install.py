@@ -1337,7 +1337,7 @@ class HoldReadyTicket(unittest.TestCase):
     def test_block_by_a_pr_is_refused_with_the_way_out(self):
         pr = self.g.open_pr("A PR", "Closes #99", "ticket/9-x", "main")
         with self.assertRaises(ticket.ContractError) as e:
-            ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=pr))
+            ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=pr, remove=False))
         self.assertEqual(str(e.exception), f"#{pr} is a PR, and a PR can't block an issue on GitHub; name an issue, or hold "
                          f"the ticket with `ticket.py set {self.issue} needs-triage --note <why>`")
         self.assertEqual(self.g.items[self.issue]["comments"], [])
@@ -1351,14 +1351,14 @@ class HoldReadyTicket(unittest.TestCase):
             calls.append(args[:3])
             return real(args, **kw)
         self.runner.run = spy
-        ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=blocker))
+        ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=blocker, remove=False))
         self.assertNotIn(["gh", "pr", "view"], calls)
         self.assertFalse([c for c in calls if c[:2] == ["gh", "api"]], calls)
 
     def test_block_by_an_issue_still_works(self):
         self.runner.run(["gh", "issue", "create", "--title", "Blocker", "--body-file", "-"], input=SLICE)
         blocker = self.g.next - 1
-        self.assertEqual(ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=blocker)), 0)
+        self.assertEqual(ticket.cmd_block(self.ctx(SIG_CC), argparse.Namespace(number=self.issue, by=blocker, remove=False)), 0)
         self.assertIn(blocker, self.g.items[self.issue]["blocked_by"])
 
 

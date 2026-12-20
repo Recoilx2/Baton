@@ -69,6 +69,16 @@ class SpecApproval(Planning):
         self.cc("integration", "--spec", "1")
         self.assertIn(SPEC_BRANCH, self.g.branches)
 
+    def test_a_ticket_of_a_spec_in_its_breakdown_is_not_sent_to_a_template_fix_that_would_promote_it(self):
+        self.spec()
+        self.cc("approve-spec", "1", "--owner", "go")
+        self.tickets(blocked_two=False)
+        self.g.items[2]["body"] = self.g.items[2]["body"].replace("## Verify", "## Check")      # a ticket the template rejects
+        self.g.raw_comment(2, "Note\n\nunrelated activity")           # the tracker copy re-reads the ticket
+        self.housekeep()
+        self.assertNotIn("check 2 --promote", self.job(), "the lint's fix ends in the command that would promote it")
+        self.assertEqual(self.status(2), [])
+
     def test_promote_refuses_a_spec_ticket_until_approved_but_not_decisions_or_loose_tickets(self):
         self.spec()
         self.tickets()
@@ -81,6 +91,15 @@ class SpecApproval(Planning):
         self.cc("approve-spec", "1", "--owner", "go")
         self.cc("check", "2", "--promote")
         self.assertEqual(self.status(2), ["ready-for-agent"])
+
+    def test_a_ticket_under_a_spec_closed_without_approval_is_never_promoted(self):
+        self.spec()
+        self.tickets(blocked_two=False)
+        self.g.items[1]["state"] = "CLOSED"                               # the owner closed the spec; nothing approved it
+        with self.assertRaisesRegex(ticket.ContractError, "no recorded approval"):
+            self.cc("check", "2", "--promote")
+        self.assertEqual(self.status(2), [])
+        self.assertFalse(self.job().startswith("Promote"))
 
     def test_batch_start_refuses_without_approval_and_writes_nothing(self):
         self.spec()
@@ -385,7 +404,7 @@ class NextWalksASpec(Planning):
         self.cc("approve-spec", two, "--owner", "Yes")
         self.cc("new", "--title", "Other", "--file", self.file(SLICE.replace("#10", "#" + two)), "--parent", two)
         self.cc("breakdown", two, "approve", "--file", self.file("approve: scope, order and size.\nInterpretations: none"))
-        self.g.open_pr("late fix", "no closing line", "junk/late", SPEC_BRANCH)              # spec #1 is still building
+        self.g.open_pr("late fix", "no closing line", "ticket/late", SPEC_BRANCH)              # spec #1 is still building
         self.assertEqual(self.job(), "", "no batch starts while another spec builds")
         root = self.tmp / "workspace" / "demo"
         ticket.marker(root, "orchestrator").write_text(f"{self.g.now.timestamp():.3f}\n")   # this session began before the ship
@@ -433,8 +452,20 @@ class NextWalksASpec(Planning):
     def test_an_open_pr_into_the_spec_branch_holds_the_ship_job_back(self):
         self.landed_spec()
         self.assertTrue(self.job().startswith("Ship spec #1"))
-        self.g.open_pr("late fix", "no closing line", "junk/late", SPEC_BRANCH)
+        self.g.open_pr("late fix", "no closing line", "ticket/late", SPEC_BRANCH)
         self.assertEqual(self.job(), "")
+
+    def test_a_reviewed_ship_pr_with_no_cleanup_note_is_the_close_out_job_not_a_question_for_the_owner(self):
+        self.landed_spec()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.assertTrue(self.job().startswith("Close out the final review of spec #1"))
+        self.cc("card")
+        self.assertNotIn(f"PR #{ship}", self.last_output.split("Waiting on you:")[1], "merge would refuse it: not the owner's yet")
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        self.assertEqual(self.job(), "")
+        self.cc("card")
+        self.assertIn("ship PR", self.last_output.split("Waiting on you:")[1])
 
     def test_a_shipped_spec_is_never_shipped_again(self):
         self.landed_spec()
@@ -537,6 +568,21 @@ class NextWalksASpec(Planning):
         self.cc("check", "2", "--promote")
         self.cc("check", "3", "--promote")
         self.assertEqual(self.job(), "")
+
+    def test_a_loose_ticket_that_check_would_refuse_is_a_fix_job_never_a_promote_that_loops(self):
+        self.cc("new", "--title", "First", "--file", self.file(SLICE.replace("#10", "none")))
+        self.cc("new", "--title", "Second", "--file", self.file(SLICE.replace("#10", "none").replace("Blocked by: none", "Blocked by: #1")))
+        self.cc("check", "1", "--promote")
+        self.assertEqual(self.g.items[2]["blocked_by"], set(), "its body names a blocker GitHub has no edge for")
+        job = self.job()
+        self.assertFalse(job.startswith("Promote"), job)
+        self.assertIn("#2", job)
+        self.assertEqual(self.cc("check", "2", "--promote"), 1)
+        self.assertEqual(self.status(2), [])
+        self.cc("block", "2", "--by", "1")                                # the fix the job names
+        self.assertTrue(self.job().startswith("Promote #2"))
+        self.cc("check", "2", "--promote")
+        self.assertEqual(self.status(2), ["ready-for-agent"])
 
     def test_loose_tickets_under_a_spec_in_planning_are_not_promoted_one_by_one(self):
         self.spec()

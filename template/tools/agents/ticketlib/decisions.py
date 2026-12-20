@@ -5,8 +5,8 @@ import datetime as dt
 import re
 
 from .model import (
-    CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, active_claim, is_held,
-    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names,
+    CLAIM_STATES, CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, OWNER_STATES, active_claim, is_held,
+    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, status_of,
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
@@ -21,10 +21,26 @@ def cmd_set(ctx, a):
     if not a.note:
         raise ContractError("--note is required: a label change always comes with its reason")
     issue = ctx.issue(a.number)
-    src, dst = ctx.status(issue), a.status
+    have, dst = status_of(issue["labels"], ctx.labels), a.status
+    if len(have) > 1:                                   # two statuses: no move is checkable, so the repair only drops the extras
+        ctx.need_role("orchestrator", "repair a ticket that has more than one status")
+        if dst not in have:
+            raise ContractError(f"#{a.number} has {', '.join(have)}: keep one of them; any other move is a `set` after that")
+        if dst == "in-progress" and not active_claim(issue["comments"]):
+            raise ContractError(f"#{a.number} has no live claim, so it can't stay in-progress: keep another of "
+                                f"{', '.join(s for s in have if s != dst)}, and it can be claimed again")
+        drop = [s for s in have if s != dst]
+        if (owned := OWNER_STATES & set(drop)) and dst not in OWNER_STATES and not a.owner:
+            raise ContractError(f"Dropping '{', '.join(sorted(owned))}' needs the owner's answer: --owner \"<their words>\"")
+        ctx.r.run(["gh", "issue", "edit", str(a.number), *[x for s in drop for x in ("--remove-label", s)]], write=True)
+        # A status note ends a claim; where a claim lives, the repair is a plain note so a live one survives it.
+        ctx.comment("issue", a.number, "Note" if dst in CLAIM_STATES else "Status",
+                    f"→ {dst}: {a.note}\nHad: {', '.join(have)}" + (f"\nOwner: \"{a.owner}\"" if a.owner else ""))
+        print(f"#{a.number} → {dst} (had {', '.join(have)})")
+        return 0
     if dst in OWN_COMMAND:
         raise ContractError(f"'{dst}' is set by `ticket.py {OWN_COMMAND[dst]}`, never by `set`")
-    role = ctx.role()
+    src, role = ctx.status(issue), ctx.role()
     if dst == "needs-triage" and role != "orchestrator":
         raise ContractError("Only the orchestrator may hold a ticket (`set <n> needs-triage --note <why>`)")
     if dst == "ready-for-agent" and is_held(label_names(issue["labels"]), issue["comments"]):
@@ -36,7 +52,7 @@ def cmd_set(ctx, a):
                 and identity_of(parse_signature(claim["body"])) == ctx.identity()):
             raise ContractError("The implementer may only move its own in-progress ticket to needs-info "
                                 "(a question for the owner); other moves are the orchestrator's")
-    if src in ("needs-info", "ready-for-human") and not a.owner:
+    if src in OWNER_STATES and not a.owner:
         raise ContractError(f"Leaving '{src}' needs the owner's answer: --owner \"<their words>\"")
     if dst == "needs-review" and src != "needs-info":
         raise ContractError("needs-review comes from a done handoff; `set` reaches it only when the "

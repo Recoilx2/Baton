@@ -10,9 +10,9 @@ Review the diff between `HEAD` and a fixed point in four separate sections, so o
 
 ## Severity and citing
 
-**Critical**: broken functionality, a missing requirement, a security hole, data loss. **Important**: wrong edge-case behaviour, verbatim duplication, a swallowed error, a test that asserts nothing, a broken pattern. **Minor**: naming, style, small leftovers. Not everything is Critical. Minor findings never block an approval and never become a fix ticket: a fix ticket is for a Critical or Important finding.
+**Critical**: broken functionality, a missing requirement, a security hole, data loss. **Important**: wrong edge-case behaviour, a copy of code that already exists, a swallowed error, a test that asserts nothing, a broken pattern. **Minor**: naming, style, small leftovers. Not everything is Critical. Minor findings never block an approval and never become a fix ticket: a fix ticket is for a Critical or Important finding.
 
-A finding counts only if it cites a rule (file and rule), a spec line, or a reproduced failure (the exact command and its output). Smells are advisory.
+A finding counts only if it cites a rule (file and rule), a spec line, a reproduced failure (the exact command and its output), or, in Fit, the existing code (`file:line`). Smells are advisory.
 
 ## Run it
 
@@ -23,7 +23,7 @@ A finding counts only if it cites a rule (file and rule), a spec line, or a repr
 
 ## Standards
 
-Skip what tooling already enforces (linters, type checks, formatters). Cite each violation of `CODING_STANDARDS.md` (a repo rule always wins over the baseline), as `file:line — finding — rule — severity`. Also name any baseline smell you spot, quoting the hunk, as a labelled heuristic ("possible Feature Envy"), always **advisory**: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Message Chains, Middle Man, Refused Bequest (Fowler, _Refactoring_ ch. 3), each with its usual fix.
+Skip what tooling already enforces (linters, type checks, formatters). Cite each violation of `CODING_STANDARDS.md` (a repo rule always wins over the baseline), as `file:line — finding — rule — severity`. Also name any baseline smell you spot, quoting the hunk, as a labelled heuristic ("possible Feature Envy"), always **advisory**: Mysterious Name, Duplicated Code (repeats inside the diff; a copy of existing code is a Fit **Reuse** finding), Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Message Chains, Middle Man, Refused Bequest (Fowler, _Refactoring_ ch. 3), each with its usual fix.
 
 ## Spec
 
@@ -42,7 +42,7 @@ Inspect code outside the diff only to test a concrete risk you can name.
 
 Run things; don't infer.
 
-- **Revert check.** Run `python3 tools/agents/job.py revert-check <pr>` (no PR yet: `--base origin/<base> --head HEAD`), `job.py wait revert-check --max 100s` (repeat), `job.py tail revert-check -n 40`. It restores the base's changed non-test files, runs verify, prints a `Revert check:` line. Paste it; FAILED is Important; inconclusive (didn't build): check the PR's `Red run:`. By hand: `git checkout origin/<base> -- <source files>`, run the new tests (they must fail), then `git checkout HEAD -- .`. No tests changed: `Revert check: n/a (<why>)`.
+- **Revert check.** Run `python3 tools/agents/job.py revert-check <pr>` (no PR yet: `--base origin/<base> --head HEAD`), `job.py wait revert-check --max 100s` (repeat), `job.py tail revert-check -n 40`. It restores the base's changed non-test files, runs verify, prints a `Revert check:` line. Paste it; FAILED is Important; inconclusive (didn't build or run): check the PR's `Red run:`. By hand: `git checkout origin/<base> -- <source files>`, run the new tests (they must fail), then `git checkout HEAD -- .`. No tests changed: `Revert check: n/a (<why>)`.
 - **Right reason, specific outcome.** A test must fail on its assertion, not a crash or timeout, and the PR's `Red run:` must show an assertion failing, not a build error; one that only checks something happened (any warning, any non-empty result) can pass for the wrong reason: Important.
 - **Entry point.** Each acceptance criterion needs a test through the user's real entry point, not only a unit test of a helper it calls; one without is Important.
 - **Mocks.** Name what each new mock replaces. Replacing the code under test, or asserting on the mock, proves nothing: Important. A bug-fix mock that injects the very fault being cured (a short read, a timeout) proves the hypothesis, not the bug: Critical, "unreproduced".

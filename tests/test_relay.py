@@ -44,6 +44,9 @@ json.dump({"env_sig": os.environ.get("AGENT_SIGNATURE"), "env_harness": os.envir
            "gh_log": os.environ.get("BATON_GH_LOG"),
            "prompt": open(prompt_file).read(), "cwd": os.getcwd()}, open(os.path.join(outdir, f"run-{n}.json"), "w"))
 print("CHILD-STDOUT-MARKER"); print("CHILD-STDERR-MARKER", file=sys.stderr)
+words = os.path.join(outdir, "words")
+if os.path.exists(words):
+    print(open(words).read())
 codes = os.path.join(outdir, "codes")
 if os.path.exists(codes):
     c = open(codes).read().split()
@@ -228,7 +231,7 @@ class RelayLoop(RelayBase):
         self.plan()
         rc, out = self.relay("--max-jobs", "6")
         self.assertEqual(rc, 3, out)
-        self.assertIn("HALTED: session ended without progress; log .work/relay/implementer#1/001.log", out)
+        self.assertRegex(out, r"HALTED: session ended without progress.*log \.work/relay/implementer#1/001\.log")
         self.assertEqual(len(self.g.notifications), 1)
         self.assertIn("halted: session ended without progress", self.g.notifications[0])
         self.assertIn("001.log", self.g.notifications[0])
@@ -246,16 +249,44 @@ class RelayLoop(RelayBase):
         rc, out = self.relay("--once")
         self.assertEqual(rc, 0, out)
 
-    def test_two_failed_sessions_in_a_row_halt(self):
+    def test_sessions_that_progress_but_exit_non_zero_do_not_halt(self):
         self.plan()
-        (self.out / "codes").write_text("1 1 0")
+        (self.out / "codes").write_text("1 1 1 0")
         self.session(lambda n: self.say_progress())
-        rc, out = self.relay("--max-jobs", "5")
+        rc, out = self.relay("--max-jobs", "4")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.runs()), 4)
+        self.assertEqual(self.g.notifications, [])
+
+    def test_a_session_with_no_progress_halts_with_the_logs_last_words_and_keeps_them_off_github_and_the_notifier(self):
+        self.plan()
+        (self.out / "words").write_text("working on it\nREFUSED: the cause is named here\nmodel unavailable: gone\n")
+        rc, out = self.relay("--max-jobs", "2")
         self.assertEqual(rc, 3, out)
-        self.assertEqual(len(self.runs()), 2)
-        self.assertIn("2 sessions in a row failed", out)
-        self.assertIn("2 sessions in a row failed", self.g.notifications[0])
-        self.assertTrue(any("Relay halted: 2 sessions in a row failed" in b for b in self.notes_on(2)))
+        for line in ("REFUSED: the cause is named here", "model unavailable: gone"):
+            self.assertIn(line, out)
+            self.assertIn(line, job.read_json(relay.Files(self.proj, "implementer#1").state)["result"])
+            self.assertNotIn(line, self.g.notifications[0], "harness log text stays on this machine")
+        self.assertIn("halted", self.g.notifications[0])
+        self.assertIn(".log", self.g.notifications[0], "the owner is told where the log is")
+        self.assertNotIn("working on it", out, "the last words are two lines at most")
+        self.assertTrue(self.notes_on(2), "the halt is noted on the ticket")
+        self.assertFalse(any(w in b for b in self.notes_on(2) for w in ("REFUSED", "model unavailable")),
+                         "logs stay off GitHub")
+
+    def test_last_words_are_the_last_refused_line_and_the_last_line_each_clipped(self):
+        log = self.tmp / "x.log"
+        log.write_text("REFUSED: first\nREFUSED: " + "x" * 400 + "\nmid\n\nend line \n\n")
+        got = relay.last_words(log)
+        self.assertIn("end line", got)
+        self.assertNotIn("first", got)
+        self.assertNotIn("mid", got)
+        self.assertLess(len(got), 450)
+        log.write_text("only line\n")
+        self.assertEqual(relay.last_words(log), "only line")
+        log.write_text("")
+        self.assertEqual(relay.last_words(log), "")
+        self.assertEqual(relay.last_words(self.tmp / "missing.log"), "")
 
     def test_one_failure_between_successes_does_not_halt(self):
         self.plan()
@@ -428,16 +459,15 @@ class RelayLoop(RelayBase):
             with self.assertRaises(ValueError):
                 relay.role_command({"harness_commands": {"X": cmd}}, "implementer", "do it", harness="X")
 
-    def test_a_session_past_its_limit_is_killed_logged_and_counted_failed(self):
+    def test_a_session_past_its_limit_is_killed_and_logged_and_progress_decides(self):
         self.plan()
         (self.out / "sleep").write_text("")
         self.session(lambda n: self.say_progress())
         t0 = time.time()
-        rc, out = self.relay("--limit", "1", "--max-jobs", "5")
+        rc, out = self.relay("--limit", "1", "--max-jobs", "2")
         self.assertLess(time.time() - t0, 30)
-        self.assertEqual(rc, 3, out)
+        self.assertEqual(rc, 0, out)
         self.assertEqual(len(self.runs()), 2)
-        self.assertIn("2 sessions in a row failed", out, "two kills with progress are two failures")
         log = (self.proj / ".work/relay/implementer#1/001.log").read_text()
         self.assertIn("session killed at its limit", log)
         self.assertIn("session 001 done: exit 124, progress", out)
@@ -1521,13 +1551,19 @@ class RelayReview(RelayBase):
         self.write_project(roles={"orchestrator": {"harness": "Claude Code", "model": "m", "effort": "high"},
                                   "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
         self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed harness ran")
-        self.brief = self.tmp / "brief.md"
-        self.brief.write_text("Review PR 7. Findings go to .work/reviews/7/findings.md\n")
+        self.plan()
+        self.pr = self.claim_and_pr(2)
+        self.session(lambda n: self.verdict())          # the reviewer does its job unless a test says otherwise
+
+    def verdict(self, keyword="Approved", sig=None):
+        """The verdict the last run's reviewer would have recorded (the child can't reach the fake GitHub)."""
+        sig = sig or (json.loads(self.runs()[-1].read_text())["env_sig"] if self.runs() else "reviewer#1")
+        self.g.raw_comment(self.pr, ticket.format_comment(keyword, "Head: abc", sig))
 
     def review(self, *extra):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = relay.main(["review", "--brief", str(self.brief), *extra],
+            rc = relay.main(["review", "--pr", str(self.pr), *extra],
                             runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
         return rc, out.getvalue(), err.getvalue()
 
@@ -1538,7 +1574,8 @@ class RelayReview(RelayBase):
         self.assertEqual(run["env_sig"], "reviewer#1")
         self.assertEqual(run["env_harness"], "Fake", "ticket.py review checks this against roles.reviewer's harness")
         self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
-        self.assertIn("Review PR 7. Findings go to .work/reviews/7/findings.md", run["prompt"])
+        self.assertIn(f"Review PR #{self.pr}", run["prompt"])
+        self.assertIn(f".work/reviews/{self.pr}/findings-r1.md", run["prompt"])
         self.assertIn("You are reviewer#1", run["prompt"])
         self.assertIn("reviewer#1/001.log", out)
         self.assertIn("CHILD-STDOUT-MARKER", (self.proj / ".work/relay/reviewer#1/001.log").read_text())
@@ -1555,7 +1592,7 @@ class RelayReview(RelayBase):
         self.assertEqual(self.review()[0], 0)
         got = json.loads(argv_file.read_text())
         self.assertEqual(got[1:5], ["--agent", "reviewer", "-m", "m#high"])
-        self.assertIn("Review PR 7", got[5])
+        self.assertIn(f"Review PR #{self.pr}", got[5])
 
     def test_each_review_is_a_fresh_run(self):
         self.review()
@@ -1563,13 +1600,32 @@ class RelayReview(RelayBase):
         self.assertEqual(len(list(self.out.glob("run-*.json"))), 2)
         self.assertTrue((self.proj / ".work/relay/reviewer#1/002.log").exists())
 
-    def test_a_failing_run_exits_3(self):
+    def test_a_run_that_exits_0_without_a_verdict_exits_3_and_shows_its_last_words(self):
+        self.session(lambda n: None)
+        (self.out / "words").write_text("findings written\nREFUSED: approved needs --head\nI have two questions\n")
+        rc, out, err = self.review()
+        self.assertEqual(rc, relay.HALTED, out)
+        self.assertIn("REFUSED: approved needs --head", out)
+        self.assertIn("I have two questions", out)
+        self.assertNotIn("findings written", out)
+        self.assertIn("reviewer#1/001.log", out)
+
+    def test_a_run_that_records_a_verdict_exits_0_whatever_the_harness_exit_code(self):
         (self.out / "codes").write_text("1")
-        self.assertEqual(self.review()[0], relay.HALTED)
+        rc, out, err = self.review()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("reviewer#1/001.log", out)
+
+    def test_only_a_new_verdict_by_this_runs_identity_counts(self):
+        self.verdict("Changes requested", "reviewer#1")                 # an earlier round's
+        self.session(lambda n: (self.verdict("Reviewing", "reviewer#1"), self.verdict("Approved", "reviewer#2"),
+                                self.verdict("Note", "reviewer#1")))
+        self.assertEqual(self.review()[0], relay.HALTED, "a start, a Note, another identity's and an old verdict are no verdict")
+        self.session(lambda n: self.verdict("Changes requested"))
+        self.assertEqual(self.review()[0], 0)
 
     def test_pr_writes_the_brief_itself_and_numbers_the_round(self):
-        self.plan()
-        pr = self.claim_and_pr(2)
+        pr = self.pr
         self.g.items[pr].update(files=["big/batch.py"], diff_capped=True)
         self.rv("review", str(pr), "start")
         self.rv("review", str(pr), "changes", "--file", self.file("- A finding."))
@@ -1595,8 +1651,8 @@ class RelayReview(RelayBase):
         cfg["harness_commands"]["Fake"] = [sys.executable, str(script), str(argv_file), "{role}", "{model_args}", "{prompt}"]
         (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
         self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: ok\n- Fake reviewer2 verified 2026-12-04: ok")
-        self.plan()
-        pr = self.claim_and_pr(2)
+        pr = self.pr
+        self.session(lambda n: self.verdict(sig="reviewer#2"))
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = relay.main(["review", "--pr", str(pr), "--role", "reviewer2"],
                             runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
@@ -1629,13 +1685,6 @@ class RelayReview(RelayBase):
         self.write_project(roles={"orchestrator": "Claude Code", "reviewer": {"harness": "Fake", "model": "m", "effort": "high"}})
         self.assertEqual(self.review()[0], 0)
 
-    def test_a_missing_brief_file_is_refused(self):
-        self.brief.unlink()
-        rc, _, err = self.review()
-        self.assertEqual(rc, relay.REFUSED)
-        self.assertIn("no brief file at", err)
-        self.assertFalse(list(self.out.glob("run-*.json")), "nothing ran")
-
     def test_a_signature_of_another_role_is_refused(self):
         self.assertIn("reviewer#<n>", self.review("--as", "implementer#1")[2])
 
@@ -1651,7 +1700,7 @@ class RelayReview(RelayBase):
     def during_first_run(self, effect):
         """Run `effect()` while the first review's child has just finished and the review is still inside its run."""
         seen = []
-        self.session(lambda n: seen.append(effect()) if n == 1 else None)
+        self.session(lambda n: (self.verdict(), seen.append(effect()) if n == 1 else None))
         return seen
 
     def test_a_second_review_as_the_same_identity_is_refused_while_one_runs(self):
@@ -1682,8 +1731,8 @@ class RelayReview(RelayBase):
         self.assertFalse(self.pid_file().exists())
         self.assertEqual(self.review()[0], 0, "the identity is free again")
 
-    def test_the_lock_is_gone_after_a_failing_run(self):
-        (self.out / "codes").write_text("1")
+    def test_the_lock_is_gone_after_a_run_with_no_verdict(self):
+        self.session(lambda n: None)
         self.assertEqual(self.review()[0], relay.HALTED)
         self.assertFalse(self.pid_file().exists())
         self.assertEqual(self.review()[0], relay.HALTED, "not refused as still running")
@@ -1746,6 +1795,23 @@ class RoutineLoop(RelayBase):
         self.assertIn("conflicts", notes[0], "the last lines of its output")
         self.assertEqual(ticket.identity_of(ticket.parse_signature(notes[0])), "orchestrator#loop")
 
+    def test_a_review_run_with_no_verdict_stops_it_with_the_last_words_local_and_off_github(self):
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"}, "reviewer": {"harness": "Fake"}})
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: passed harness ran")
+        (self.out / "words").write_text("REFUSED: approved needs --head\nI have two questions\n")
+        self.plan()
+        pr = self.claim_and_pr(2)
+        rc, out = self.loop()
+        self.assertEqual(rc, relay.HALTED, out)
+        self.assertIn("relay review --pr", out)
+        self.assertIn("REFUSED: approved needs --head", out, "the last words stay on this machine")
+        self.assertIn("I have two questions", out)
+        notes = self.loop_notes()
+        self.assertEqual(len(notes), 1, out)
+        self.assertIn("relay review --pr", notes[0])
+        self.assertNotIn("approved needs --head", notes[0])
+        self.assertNotIn("two questions", notes[0])
+
     def test_it_waits_while_work_is_in_flight_and_stops_at_its_limit(self):
         self.plan()
         self.claim_and_pr(2, handoff_now=False)
@@ -1796,7 +1862,7 @@ class RoutineLoop(RelayBase):
         self.assertEqual((rc, out), (relay.REFUSED, ""), "nothing ran")
 
     def test_every_job_it_does_is_still_a_line_next_prints(self):
-        source = (TPL / "tools/agents/ticketlib/nextjob.py").read_text()
+        source = "".join((TPL / f"tools/agents/ticketlib/{m}.py").read_text() for m in ("nextjob", "rules"))
         for prefix in relay.LOOP_JOBS:
             self.assertIn(prefix, source)
 

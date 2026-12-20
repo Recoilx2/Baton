@@ -163,9 +163,18 @@ class Ctx:
         return self.r.json(["gh", "issue", "view", str(n), "--json",
                             "number,title,body,labels,comments,state,stateReason,createdAt"])
 
+    def find_issue(self, n: int) -> dict | None:
+        """#n, or None when GitHub can't find it; any other failure raises, never read as 'not there'."""
+        try:
+            return self.issue(n)
+        except ContractError as e:
+            if "Could not resolve to an issue or pull request" in str(e):
+                return None
+            raise
+
     def pr(self, n: int) -> dict:
         return self.r.json(["gh", "pr", "view", str(n), "--json",
-                            "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit"])
+                            "number,title,body,comments,files,headRefName,headRefOid,baseRefName,state,mergeCommit,createdAt"])
 
     def comment(self, kind: str, n: int, keyword: str, body: str = "") -> str:
         """Post a signed keyword comment; returns its URL (gh prints it), or '' in a dry run."""
@@ -215,15 +224,15 @@ class Ctx:
         except OSError as e:
             print(f"note: notify_command failed ({e}); the owner wasn't notified")
 
-    def open_blockers(self, issue: dict) -> int:
-        """Blockers still holding the ticket back (see `blocker_done`), from its native edges; if the API
-        can't say, the Blocked by line decides."""
+    def open_blockers(self, issue: dict) -> list[int]:
+        """The numbers of the blockers still holding the ticket back (see `blocker_done`), from its native edges; if the API
+        can't say, the Blocked by line decides. One GitHub can't find blocks nothing. The one place a ticket's blockers are resolved."""
         try:
             edges = self.r.json(["gh", "api", f"repos/{self.repo()}/issues/{issue['number']}/dependencies/blocked_by"]) or []
             nums = [int(e["number"]) for e in edges if str(e.get("state", "")).lower() != "closed"]
         except (ContractError, TypeError, KeyError, ValueError):
             nums = blocked_by_line(issue["body"])
-        return sum(1 for b in nums if not blocker_done(issue, self.issue(b)))
+        return sorted({b for b in nums if (found := self.find_issue(b)) and not blocker_done(issue, found)})
 
     def spec_branch(self, issue: dict) -> str:
         """The branch a ticket is cut from: its active batch's branch, else its
@@ -233,9 +242,10 @@ class Ctx:
             return batch
         p = parent_of(issue.get("body", ""))
         if p:
-            branch = integration_branch(self.issue(p)["comments"])
-            if branch:
-                return branch
+            known = self.__dict__.setdefault("_integration", {})     # once set, a spec's branch stays: one read a process
+            known[p] = known.get(p) or ((found := self.find_issue(p)) and integration_branch(found["comments"]))
+            if known[p]:
+                return known[p]
         return self.main
 
     # git ------------------------------------------------------------------

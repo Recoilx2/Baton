@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 import secrets
 
 from .model import (
-    ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
+    CLAIM_STATES, ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
-    claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, identity_of,
+    claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, handoff_pr, identity_of,
     is_wayfinder, keyword_comments, label_names, lint_handoff, lint_pr, parent_of, parse_signature, slug,
-    ticket_type, worktree_path,
+    status_of, ticket_type, worktree_path,
 )
-from .approval import pr_files
+from .approval import base_mismatch, pr_files
+from .rules import Blocker
 from .github import read_file, report
 from .verify import failing_test_proof, passing_receipt, read_receipt, verify_hint
 
@@ -18,52 +21,67 @@ from .verify import failing_test_proof, passing_receipt, read_receipt, verify_hi
 def batch_active(ctx, target: str, issues: list[dict]) -> int:
     """Tickets of `target` in progress under a live claim (the parallel cap's count)."""
     return len([i for i in issues if active_batch(i["comments"], ctx.orch) == target
-                and ctx.status(i) == "in-progress" and active_claim(i["comments"])])
+                and status_of(i["labels"], ctx.labels) == ["in-progress"] and active_claim(i["comments"])])
 
 
 def batch_frontier(ctx, issues: list[dict]) -> list[dict]:
     """Tickets a builder could claim now: new or ready, no open blocker, no live claim."""
-    return [i for i in issues if ctx.status(i) in ("", "ready-for-agent")
+    return [i for i in issues if status_of(i["labels"], ctx.labels) in ([], ["ready-for-agent"])
             and not ctx.open_blockers(i) and not active_claim(i["comments"])]
+
+
+def claim_blockers(ctx, issue: dict, issues: list[dict] | None = None) -> list[Blocker]:
+    """What stops `claim`; the batch's parallel cap counts `issues`, read live when not given."""
+    n, names, ttype = issue["number"], label_names(issue["labels"]), ticket_type(issue["body"])
+    wayfinder = is_wayfinder(names)
+    # A claim lasts while the ticket is in-progress; once moved back (a decision, a release), it is over.
+    have = status_of(issue["labels"], ctx.labels)
+    holder = active_claim(issue["comments"]) if (wayfinder or have == ["in-progress"]) else None
+    if issue["state"] != "OPEN":
+        found = Blocker("never", f"#{n} is closed")
+    elif "spec" in names or ttype in UNCLAIMABLE:
+        found = Blocker("never", f"A {'spec' if 'spec' in names else ttype} is never claimed")
+    elif holder:
+        found = Blocker("claimed", f"#{n} is already claimed by {parse_signature(holder['body'])}; back off")
+    elif len(have) > 1:
+        found = Blocker("labels", f"#{n} has more than one status: {have}", fields={"ticket": n})
+    elif not wayfinder and have != ["ready-for-agent"]:
+        found = Blocker("not-ready", f"#{n} is '{have[0] if have else 'no status'}', not ready-for-agent")
+    elif blocked := ctx.open_blockers(issue):
+        found = Blocker("open-blockers", f"#{n} has open blocker(s) {', '.join(f'#{b}' for b in blocked)}")
+    elif batch := active_batch(issue["comments"], ctx.orch):
+        cap = int(ctx.project.get("max_parallel_implementers", 3))
+        if issues is None:                  # live: the cap is a refusal
+            issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
+                                 "--json", "number,body,labels,comments,state"]) or []
+        active = batch_active(ctx, batch, issues)
+        if active < cap:
+            return []
+        found = Blocker("cap", f"Batch #{parent_of(issue['body'])} is at its parallel cap ({active}/{cap}). "
+                               "Next: wait for a ticket to land (ticket.py next --role implementer --wait 4h)")
+    else:
+        return []
+    return [found]
 
 
 def cmd_claim(ctx, a):
     ctx.need_sig()
     issue = ctx.issue(a.number)
-    names = label_names(issue["labels"])
-    if issue["state"] != "OPEN":
-        raise ContractError(f"#{a.number} is closed")
-    ttype = ticket_type(issue["body"])
-    if "spec" in names or ttype in UNCLAIMABLE:
-        raise ContractError(f"A {'spec' if 'spec' in names else ttype} is never claimed")
-    wayfinder = is_wayfinder(names)
-    # A claim lasts while the ticket is in-progress; once the orchestrator moves
-    # it back (an owner decision, a release), the old claim is over.
-    holder = active_claim(issue["comments"]) if (wayfinder or ctx.status(issue) == "in-progress") else None
-    if holder:
-        raise ContractError(f"#{a.number} is already claimed by {parse_signature(holder['body'])}; back off")
-    if not wayfinder and ctx.status(issue) != "ready-for-agent":
-        raise ContractError(f"#{a.number} is '{ctx.status(issue) or 'no status'}', not ready-for-agent")
-    blockers = ctx.open_blockers(issue)
-    if blockers:
-        raise ContractError(f"#{a.number} has {blockers} open blocker(s)")
-    batch = active_batch(issue["comments"], ctx.orch)
-    if batch:
-        cap = int(ctx.project.get("max_parallel_implementers", 3))
-        listed = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                             "--json", "number,body,labels,comments,state"]) or []     # live: the cap is a refusal
-        active = batch_active(ctx, batch, listed)
-        if active >= cap:
-            raise ContractError(f"Batch #{parent_of(issue['body'])} is at its parallel cap ({active}/{cap}). "
-                                "Next: wait for a ticket to land (ticket.py next --role implementer --wait 4h)")
+    if blockers := claim_blockers(ctx, issue):
+        raise ContractError(blockers[0].why)
     branch = claimed_branch(issue["comments"]) or f"ticket/{a.number}-{slug(issue['title'])}"
     base = ctx.spec_branch(issue)
     small = ctx.project.get("small_fixes_spec")
     if small and base != ctx.main and parent_of(issue["body"]) == small:
-        ctx.r.run_result(["git", "fetch", "--quiet", "origin", ctx.main, base])
+        from . import merge, nextjob                       # both import this module
+        ship = next((p for p in nextjob.load_prs(ctx) if p["headRefName"] == base), None)    # an open PR keeps its approval
+        said = io.StringIO()                                       # its result line goes in the refusal: a relay drops stdout
+        with contextlib.redirect_stdout(said):
+            merge.merge_base_into_branch(ctx, base, ctx.main, ship)    # the merge after the last ship may not have reached it
         if not ctx.r.ok(["git", "merge-base", "--is-ancestor", f"origin/{ctx.main}", f"origin/{base}"]):
-            raise ContractError(f"{base} is behind {ctx.main} (the merge after the last ship didn't reach it): the "
-                                f"orchestrator merges {ctx.main} into it, then claim again")
+            raise ContractError(f"{base} is still behind {ctx.main}: the orchestrator merges {ctx.main} into {base} by hand, "
+                                f"then claim again\n{said.getvalue().strip()}")
+        print(said.getvalue(), end="")
     claim_id = secrets.token_hex(4)
     lines = [f"Branch: {branch}", f"Base: {base}", f"Worktree: {worktree_path(ctx.root, branch)}",
              f"Claim-Id: {claim_id}"]
@@ -74,7 +92,7 @@ def cmd_claim(ctx, a):
         nxt = handoff_fields(handoffs[-1]["body"]).get("Next")
         lines.append(f"Resume from the last handoff. Next: {nxt}")
     note = "\n".join(lines)
-    if wayfinder:
+    if is_wayfinder(label_names(issue["labels"])):
         ctx.comment("issue", a.number, KW_CLAIMED, note)  # wayfinder tickets never get a status label
     else:
         ctx.transition(issue, "in-progress", KW_CLAIMED, note)
@@ -115,18 +133,22 @@ def cmd_handoff(ctx, a):
     if current == "needs-info" and status != "stuck":
         raise ContractError(f"#{a.number} is waiting on the owner (needs-info); hand off 'stuck', "
                             "or wait for the orchestrator to move it with the owner's answer")
-    if current not in ("in-progress", "needs-info"):
+    if current not in CLAIM_STATES:
         raise ContractError(f"#{a.number} is '{current or 'no status'}', not in-progress; nothing to hand off")
     if status == "done":
         # needs-review means there is something to review: an open PR that closes this ticket.
-        m = re.search(r"PR #(\d+)", handoff_fields(text).get("Did", ""))
         try:
-            pr = ctx.pr(int(m.group(1))) if m else None
+            pr = ctx.pr(named) if (named := handoff_pr(text)) else None
         except ContractError:
             pr = None
         if not pr or pr["state"] != "OPEN" or a.number not in closing_refs(pr["body"]):
             raise ContractError(f"A done handoff names its open PR in **Did:** ('PR #<n>'), and that PR says "
                                 f"'Closes #{a.number}'")
+        if (want := field(claim["body"], "Branch")) and pr["headRefName"] != want:
+            raise ContractError(f"PR #{pr['number']} comes from '{pr['headRefName']}', but #{a.number}'s claim is on '{want}'. "
+                                "Open the PR from that branch, then hand off with it")
+        if msg := base_mismatch(ctx, pr, issue):
+            raise ContractError(f"{msg}. Open a PR into that base from the same branch (a PR can't be retargeted), then hand off with it")
         problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main, ctx.project)
         if problems:
             raise ContractError(f"PR #{pr['number']}'s body fails the contract lint, and CI would fail it: "
@@ -147,9 +169,12 @@ def cmd_handoff(ctx, a):
             else:
                 why = f"verify failed on {short}: {rec.get('last_line') or '(no output)'}"
             raise ContractError(f"#{a.number}: {why}.\n{verify_hint()}")
-        if ticket_type(issue["body"]) == "bug" and not no_red:
+        if ticket_type(issue["body"]) == "bug":
             missing = failing_test_proof(ctx, a.number, pr, claim)
-            if missing:
+            if not missing and no_red:
+                print(f"Note: {pr['headRefName']} already has its failing-test proof; --no-red-proof dropped")
+                no_red = None
+            elif missing and not no_red:
                 base = field(claim["body"], "Base") or pr["baseRefName"]
                 raise ContractError(f"#{a.number}: no failing-test proof on {pr['headRefName']} after {base}. "
                                     f"{missing}\n{verify_hint()}")

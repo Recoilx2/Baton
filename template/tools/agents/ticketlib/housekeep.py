@@ -4,16 +4,14 @@ import argparse
 import contextlib
 import io
 
-from .model import (
-    ContractError, KW_HOUSEKEEPING, is_held, is_wayfinder, label_names, lint_ticket, status_of, ticket_type,
-)
+from .model import ContractError, KW_HOUSEKEEPING, is_held, label_names
 from .decisions import cmd_close, spec_state
 from .merge import delete_remote_head
 from .nextjob import housekeeping_target, load_issues, load_prs, next_job, with_shipped
-from .planning import planning_pending
+from .planning import promote_blockers
 from .audit import cmd_audit
 from .reports import cmd_stale
-from .tickets import check_problems, cmd_sync, promote_issue
+from .tickets import cmd_sync, promote_issue
 from .tidy import cmd_tidy
 
 
@@ -42,17 +40,14 @@ def promote_step(ctx, issues, prs) -> list[str]:
     start with `batch start`, after the breakdown review, so they are left alone."""
     out = []
     for i in issues:
-        names = label_names(i["labels"])
-        if status_of(names, ctx.labels) or "spec" in names or "baton" in names or is_wayfinder(names) or is_held(names, i["comments"]) \
-                or "needs-triage" in names or not ticket_type(i["body"]) \
-                or lint_ticket(i["body"], ctx.project.get("ticket_limits")) or planning_pending(ctx, i, issues, prs):
+        if "needs-triage" in label_names(i["labels"]):
             continue
-        problems = check_problems(ctx, i)
-        if problems:
-            out.append(f"#{i['number']} not promoted: {problems[0]}")
+        if blockers := promote_blockers(ctx, i, issues, prs):
+            if blockers[0].code == "lint":              # a wait is silent; a ticket that fails its check is reported
+                out.append(blockers[0].why)
             continue
         try:
-            promote_issue(ctx, i)
+            promote_issue(ctx, i, issues, prs)
             out.append(f"promoted #{i['number']}")
         except ContractError as e:
             out.append(f"#{i['number']} not promoted: {' '.join(str(e).split())[:160]}")

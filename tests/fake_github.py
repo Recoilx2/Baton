@@ -38,6 +38,7 @@ class FakeGitHub:
         self.notify_env: list[str] = []             # BATON_MESSAGE passed to notify_command
         self.deleted_remote: list[str] = []       # remote branches deleted through the API
         self.delete_fails = False                 # make deleting a remote branch fail
+        self.dependencies_fail = False            # make reading an issue's native blocked-by edges fail
         self.merge_conflict = False               # merging the base into a PR branch conflicts
         self.merge_alters_patch = False           # ... or changes the PR's own diff
         self.verify_fails = False                 # the verify command fails on the merged result
@@ -170,6 +171,11 @@ def _opt(args: list[str], name: str, default=None):
     return args[args.index(name) + 1] if name in args else default
 
 
+def _fields(view: dict, asked: str | None) -> dict:
+    """Only the fields `--json` names, as gh gives them: a call that doesn't fetch a field its code reads fails here."""
+    return view if asked is None else {k: view[k] for k in asked.split(",")}
+
+
 class FakeGitHubRunner(ticket.Runner):
     def __init__(self, gh: FakeGitHub, dry_run: bool = False):
         super().__init__(Path("/nonexistent/demo"), dry_run)
@@ -298,6 +304,8 @@ class FakeGitHubRunner(ticket.Runner):
                 return ""
             if args[1:] == ["rev-parse", "HEAD"]:
                 return "maincommit\n"
+            if args[1] == "rev-parse" and args[2].startswith("origin/") and args[2][7:] in g.heads:
+                return g.heads[args[2][7:]] + "\n"      # a branch's tip on origin
             if args[1:] == ["rev-parse", "--show-toplevel"]:
                 return "/nonexistent/demo\n"             # `tidy` asks which checkout it runs in
             if args[1:3] == ["rev-parse", "--verify"]:
@@ -335,6 +343,8 @@ class FakeGitHubRunner(ticket.Runner):
         g = self.gh
         if verb == "view":
             n = int(rest[0])
+            if n not in g.items:                        # as gh says it
+                raise ticket.ContractError(f"GraphQL: Could not resolve to an issue or pull request with the number of {n}.")
             view = g.issue_view(n)
             if _opt(rest, "--json") == "comments":
                 return json.dumps({"comments": view["comments"]})
@@ -367,6 +377,10 @@ class FakeGitHubRunner(ticket.Runner):
                     if int(rest[i + 1]) in item["blocked_by"]:      # GitHub refuses a link it already has
                         raise ticket.ContractError("gh issue edit failed: failed to update 1 issue")
                     item["blocked_by"].add(int(rest[i + 1]))
+                if a == "--remove-blocked-by":
+                    if int(rest[i + 1]) not in item["blocked_by"]:     # GitHub refuses a link it doesn't have
+                        raise ticket.ContractError("gh issue edit failed: failed to update 1 issue")
+                    item["blocked_by"].discard(int(rest[i + 1]))
                 if a == "--body-file":
                     item["body"] = input
             item["touched"] = g.iso()
@@ -410,10 +424,7 @@ class FakeGitHubRunner(ticket.Runner):
             n = int(rest[0])
             if g.items.get(n, {}).get("kind") != "pr":
                 raise ticket.ContractError(f"gh pr view {n}: no pull requests found")
-            view = g.pr_view(n)
-            if _opt(rest, "--json") == "comments":
-                return json.dumps({"comments": view["comments"]})
-            return json.dumps(view)
+            return json.dumps(_fields(g.pr_view(n), _opt(rest, "--json")))
         if verb == "comment":
             g.tick(); g.items[int(rest[0])]["comments"].append(g.new_comment(int(rest[0]), input))
             return g.items[int(rest[0])]["comments"][-1]["url"] + "\n"
@@ -462,7 +473,7 @@ class FakeGitHubRunner(ticket.Runner):
         if verb == "list":
             g.list_calls += 1
             state = _opt(rest, "--state", "open").upper()
-            rows = [g.pr_view(i["number"]) for i in g.items.values() if i["kind"] == "pr"
+            rows = [_fields(g.pr_view(i["number"]), _opt(rest, "--json")) for i in g.items.values() if i["kind"] == "pr"
                     and (state == "ALL" or i["state"] == state)]
             return json.dumps(rows[::-1][:int(_opt(rest, "--limit", 30))])   # gh lists 30, newest first, unless told
         raise AssertionError(f"unexpected gh pr {verb}")
@@ -544,6 +555,8 @@ class FakeGitHubRunner(ticket.Runner):
         if path[5:] == ["timeline"]:
             return json.dumps(g.items[n].get("events", []))
         if path[5:] == ["dependencies", "blocked_by"]:
+            if g.dependencies_fail:
+                raise ticket.ContractError("gh api: HTTP 500")
             return json.dumps([{"number": b} for b in sorted(g.items[n]["blocked_by"])])
         if path[5:] == ["dependencies", "blocking"]:
             return json.dumps([{"number": i["number"]} for i in g.items.values()

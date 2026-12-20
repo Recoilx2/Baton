@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 
 from .model import (
-    TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
-    closing_refs, field, first_line, handoff_fields, identity_of, keyword_comments, live_claims, parse_signature,
+    SETUP, TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
+    closing_refs, field, first_line, handoff_fields, handoff_pr, identity_of, keyword_comments, label_names, live_claims, parse_signature,
     pr_kind, review_file_groups, role_of,
 )
 
@@ -24,15 +24,28 @@ def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
     return role_of(parse_signature(pr.get("body", "")))
 
 
-def closing_issues(ctx, pr: dict) -> list[dict]:
-    """The tickets the PR closes that can be read (a missing one is skipped)."""
-    out = []
-    for n in closing_refs(pr.get("body") or ""):
-        try:
-            out.append(ctx.issue(n))
-        except ContractError:
-            pass
-    return out
+def closing_issues(ctx, pr: dict, known: dict | None = None) -> list[dict]:
+    """The tickets the PR closes, open or closed (`known`: open ones already loaded; one GitHub can't find is left out, and
+    `merge_blockers` refuses a ticket PR for it; any other read failure raises). A setup PR's Baton faults aren't its tickets."""
+    out = [(known or {}).get(n) or ctx.find_issue(n) for n in closing_refs(pr.get("body") or "")]
+    return [i for i in out if i and ("baton" not in label_names(i["labels"]) or pr_kind(pr.get("headRefName") or "") is not SETUP)]
+
+
+def base_mismatch(ctx, pr: dict, issue: dict) -> str:
+    """Why `pr` is aimed at the wrong branch for `issue`, or "": a ticket PR goes into its ticket's base (the Base line
+    `claim` printed), an aggregate PR has none. `handoff` and `merge_blockers` both ask."""
+    base = pr["baseRefName"]
+    if pr_kind(pr["headRefName"]).aggregate or "spec" in label_names(issue["labels"]) or base == (expected := ctx.spec_branch(issue)):
+        return ""
+    return f"PR #{pr['number']} targets '{base}', but #{issue['number']}'s base is '{expected}'"
+
+
+def own_pr(issue: dict, pr: dict) -> bool:
+    """The one answer to "is `pr` the ticket's own?": yes, unless the latest done handoff posted after it opened names
+    another PR (the first `PR #<n>` in its `Did:`, the one `handoff` checked). A PR opened after it is the ticket's own."""
+    done = [handoff_pr(c["body"]) for c in keyword_comments(issue["comments"], KW_HANDOFF)
+            if handoff_fields(c["body"]).get("Status", "").lower() == "done" and c["createdAt"] > pr["createdAt"]]
+    return not done or done[-1] in (None, pr["number"])
 
 
 def approved_heads(approval: dict, comments: list[dict] | None) -> set[str | None]:
@@ -143,24 +156,26 @@ def owner_approval(pr: dict, handoffs: list[dict] | None = None, issues: list[di
 def pr_files(ctx, pr: dict) -> list[str]:
     """Every changed path: `gh pr diff --name-only` has no 100-file cap, unlike
     `pr view`'s files field, which can hide an owner-review file."""
-    try:
-        out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
-    except ContractError:            # GitHub refuses a diff past 20,000 lines or 300 files; the files list pages instead
-        out = ctx.r.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
-                         "--jq", ".[].filename"])
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    key = (pr["number"], pr.get("headRefOid"))             # read once per process: `next` asks for every PR more than once
+    if key not in (seen := ctx.__dict__.setdefault("_pr_files", {})):
+        try:
+            out = ctx.r.run(["gh", "pr", "diff", str(pr["number"]), "--name-only"])
+        except ContractError:        # GitHub refuses a diff past 20,000 lines or 300 files; the files list pages instead
+            out = ctx.r.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
+                             "--jq", ".[].filename"])
+        seen[key] = [line.strip() for line in out.splitlines() if line.strip()]
+    return seen[key]
 
 
-def owner_gate(ctx, pr: dict) -> tuple[list[str], list[str], bool]:
-    """Owner-review files and whether the head is approved for them. Used by
-    merge and by `next`, so a PR the merge would refuse is never offered. Only a PR into main is gated: the owner
+def owner_gate(ctx, pr: dict, files: list[str] | None = None) -> tuple[list[str], list[str], bool]:
+    """Owner-review files and whether the head is approved for them. Only a PR into main is gated: the owner
     clears the rest at the start (the spec's `## Owner clearances`) or at the ship."""
     if pr.get("baseRefName", ctx.main) != ctx.main:
         return [], [], True
-    matched, manifests = review_file_groups(ctx, pr_files(ctx, pr))
+    matched, manifests = review_file_groups(ctx, pr_files(ctx, pr) if files is None else files)
     if not (matched or manifests):
         return matched, manifests, True
-    issues = closing_issues(ctx, pr)                    # a ticket that can't be read: its anchor is simply missing
+    issues = closing_issues(ctx, pr)                    # a ticket GitHub can't find: its anchor is simply missing
     handoffs = [c for i in issues for c in i["comments"]]
     return matched, manifests, bool(owner_approval(pr, handoffs, issues))
 

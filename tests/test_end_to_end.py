@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -56,7 +57,7 @@ class RelayAfterAPush(Sim):
 
     def merge_main_into_the_spec_branch(self):
         run_git("checkout", "-q", "-b", SPEC_BRANCH, f"origin/{SPEC_BRANCH}", cwd=self.root)
-        run_git("merge", "-q", "--no-edit", "main", cwd=self.root)
+        run_git("merge", "-q", "--no-edit", "-X", "ours", "main", cwd=self.root)
         run_git("push", "-q", "origin", SPEC_BRANCH, cwd=self.root)
         run_git("checkout", "-q", "main", cwd=self.root)
 
@@ -64,11 +65,18 @@ class RelayAfterAPush(Sim):
         with contextlib.redirect_stdout(io.StringIO()):
             ticket.cmd_claim(self.ctx, argparse.Namespace(number=2))
 
-    def test_a_claim_refused_as_behind_main_is_retried_once_main_is_merged_in(self):
+    def test_a_claim_refused_over_a_conflict_with_main_is_retried_once_it_is_resolved(self):
+        run_git("checkout", "-q", "-b", SPEC_BRANCH, f"origin/{SPEC_BRANCH}", cwd=self.root)
+        (self.root / "n.txt").write_text("the spec branch's own")   # main's n.txt can't merge in cleanly
+        run_git("add", "n.txt", cwd=self.root)
+        run_git("commit", "-q", "-m", "spec side", cwd=self.root)
+        run_git("push", "-q", "origin", SPEC_BRANCH, cwd=self.root)
+        run_git("checkout", "-q", "main", cwd=self.root)
+        run_git("branch", "-q", "-D", SPEC_BRANCH, cwd=self.root)
         refused = {}
         job, stamp = self.relay.wait_for_job(refused)
         self.assertIn("Build #2", job)
-        with self.assertRaisesRegex(ticket.ContractError, "is behind main"):
+        with self.assertRaisesRegex(ticket.ContractError, "still behind main"):
             self.claim()
         refused[job] = stamp
         polls = []
@@ -100,13 +108,8 @@ class SecondReviewerLaunch(SmokeBase):
                                "reviewer2": {"harness": "Fake", "model_args": ["-m", "two"]}})
         (self.proj / "docs/agents/project.md").write_text(
             "# Project\n\n## Smoke test results\n\n- Fake reviewer2 verified 2026-12-04: ok\n")
-        brief = self.tmp / "brief.md"
-        brief.write_text("Review it.\n")
-        r = subprocess.run([sys.executable, str(self.proj / "tools/agents/relay.py"), "review", "--brief", str(brief),
-                            "--role", "reviewer2"], cwd=self.proj, env=dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"]),
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        relay_argv = json.loads(argv_file.read_text())
+        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
+        relay_argv = relay.launch(SimpleNamespace(project=cfg), "reviewer2", "Review it.")[3:]     # past python, script, argv file
         argv_file.unlink()
         self.py("smoke", "--harness", "Fake", "--role", "reviewer2", "--timeout", "30")
         smoke_argv = json.loads(argv_file.read_text())
@@ -146,11 +149,13 @@ class SetupInALinkedWorktree(SmokeBase):
 class PackageAddingMerge(RealRepo):
     """merge_base_in with a PR that adds a package: the scratch tree has none until install_command runs."""
 
-    def merge(self, branch_files, install):
+    def merge(self, branch_files, install, detached=False):
         self.push_branch("ticket/1-x", branch_files)
         self.write("notes.md", "main moves\n")
         self.commit("base moves")
         git("push", "-q", "origin", "main", cwd=self.clone)
+        if detached:                                             # the caller's checkout is on the PR's own head
+            git("checkout", "-q", "--detach", "origin/ticket/1-x", cwd=self.clone)
         project = {"verify_command": "test ! -f package.json || test -d node_modules/newpkg"}
         if install:
             project["install_command"] = f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"
@@ -158,6 +163,21 @@ class PackageAddingMerge(RealRepo):
 
     def test_a_dependency_change_runs_the_install_before_verify(self):
         self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True)
+        self.assertTrue((self.tmp / "installed").exists())
+
+    def test_the_install_is_judged_by_the_scratch_tree_not_the_callers_checkout(self):
+        self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True, detached=True)
+        self.assertTrue((self.tmp / "installed").exists())
+
+    def test_a_dependency_the_base_gained_is_installed_when_the_callers_checkout_lacks_it(self):
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})        # the PR adds no package
+        self.write("package.json", '{"dependencies": {"newpkg": "1"}}\n')
+        self.commit("base gains a dependency")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+        git("reset", "-q", "--hard", "HEAD~1", cwd=self.clone)               # the orchestrator's checkout is still without it
+        project = {"verify_command": "test ! -f package.json || test -d node_modules/newpkg",
+                   "install_command": f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"}
+        ticket.merge_base_in(self.ctx(project), self.pr("ticket/1-x"))
         self.assertTrue((self.tmp / "installed").exists())
 
     def test_without_an_install_command_it_is_refused_and_says_so(self):

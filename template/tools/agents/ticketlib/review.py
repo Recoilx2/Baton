@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import os
-import re
 
 from .model import (
-    ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING, closing_refs,
+    ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING,
     keyword_comments, parse_signature, pr_kind, role_of,
 )
 from .approval import closing_issues, pr_author_role, wants_second
 from .github import read_file
+from .revert import revert_result
 
 
 def review_rounds(pr: dict, since: str = "") -> int:
@@ -16,9 +16,8 @@ def review_rounds(pr: dict, since: str = "") -> int:
     return len([c for c in keyword_comments(pr["comments"], KW_CHANGES) if c["createdAt"] > since])
 
 
-def last_decided(ctx, refs: list[int]) -> str:
-    times = [c["createdAt"] for n in refs
-             for c in keyword_comments(ctx.issue(n)["comments"], KW_DECIDED, by=ctx.orch)]
+def last_decided(ctx, issues: list[dict]) -> str:
+    times = [c["createdAt"] for i in issues for c in keyword_comments(i["comments"], KW_DECIDED, by=ctx.orch)]
     return max(times, default="")
 
 
@@ -50,27 +49,6 @@ def need_reviewer(ctx, owner_words: bool, second: bool = False):
         raise ContractError(f"roles.{role} is on {want}: its verdict comes from a reviewer `relay.py review` launched there")
 
 
-def plain_line(line: str) -> str:
-    """The line without a markdown list marker, emphasis or backticks."""
-    return re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s+", "", line))
-
-
-def revert_check_proved_nothing(line: str) -> bool:
-    """Does a `Revert check:` line say the check proved nothing? Judged on the result, not the whole line, after
-    markdown markers are stripped and either apostrophe is accepted: it starts FAILED, says verify failed on the
-    head or can't run, or says it passes with the change reverted; else the text after its last arrow must not
-    start with "still green" or "pass"."""
-    text = plain_line(line).replace("’", "'").strip().lower()
-    if not re.match(r"\W*revert check:", text):
-        return False
-    if re.match(r"\W*revert check:\s*failed", text) or any(
-            say in text for say in ("verify fails on the head", "verify can't run", "passes with the change reverted")):
-        return True
-    if "→" in text or "->" in text:
-        return bool(re.match(r"(still green|pass)", re.split(r"→|->", text)[-1].strip()))
-    return False
-
-
 def cmd_review(ctx, a):
     pr = ctx.pr(a.number)
     if pr["state"] != "OPEN":
@@ -85,8 +63,7 @@ def cmd_review(ctx, a):
     need_reviewer(ctx, owner, second)
     me = ctx.role()
     reviewing = keyword_comments(pr["comments"], KW_REVIEWING)
-    refs = closing_refs(pr["body"])
-    since = last_decided(ctx, refs)
+    since = last_decided(ctx, issues)
     if a.action == "start":
         others = [c for c in reviewing if role_of(parse_signature(c["body"])) != me]
         if others:
@@ -104,13 +81,14 @@ def cmd_review(ctx, a):
             raise ContractError(f"PR #{a.number} head moved to {pr['headRefOid'][:7]} since {given}; "
                                 "review the new commit")
         body = read_file(a.file)
-        if not owner and not any(re.match(r"\W*Revert check:\s*\S", plain_line(l), re.I) for l in body.splitlines()):   # the owner's words aren't test evidence
+        results = [revert_result(l) for l in body.splitlines()]
+        if not owner and not any(results):   # the owner's words aren't test evidence
             raise ContractError("The approval evidence needs a `Revert check:` line (bt-code-review, Proof): the "
                                 "new or changed tests run against the base's source files and fail, with the command "
                                 "and result; or `Revert check: n/a (<why: no tests, docs only>)`")
-        if not owner and any(revert_check_proved_nothing(line) for line in body.splitlines()):
+        if not owner and "failed" in results:
             raise ContractError("The `Revert check:` line says the check didn't prove the tests: FAILED, still green, or "
-                                "verify failing on the head or unable to run. Fix that (the tests must fail with the change reverted) "
+                                "verify failing on the head. Fix that (the tests must fail with the change reverted) "
                                 "and run `ticket.py revert-check` again before approving")
         if owner:
             body = f"{body}\n\nOwner: \"{a.owner}\""
@@ -124,7 +102,6 @@ def cmd_review(ctx, a):
     rounds = review_rounds(pr, since) + 1
     limit = int(ctx.project.get("review_rounds", 2))
     dst = "needs-info" if rounds >= limit else "ready-for-agent"
-    issues = [ctx.issue(n) for n in refs]
     for issue in issues:
         ctx.check_move(issue, dst)
     ctx.comment("pr", a.number, KW_CHANGES, f"Round {rounds}.\n\n{body}")

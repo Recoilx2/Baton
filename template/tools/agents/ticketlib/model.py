@@ -158,6 +158,7 @@ def pr_kind(branch: str | None) -> Kind:
 
 
 OWNER_STATES = {"needs-info", "ready-for-human"}  # entering one notifies the owner
+CLAIM_STATES = ("in-progress", "needs-info")      # the statuses a claim lives in: its holder may hand off from either
 
 
 # Dependency manifests are owner-review files even when owner_review_paths is empty.
@@ -229,19 +230,19 @@ def children_of(spec: dict) -> set[int]:
     return {int(n) for n in re.findall(CHILD_LINE.format(n=r"\d+"), section, re.M)}
 
 
-def add_blocker_line(body: str, by: int) -> str:
-    """The body with `#<by>` on its header `Blocked by:` line: `none` is replaced,
-    existing entries kept. Unchanged if there's no such line or it already names it."""
+def add_blocker_line(body: str, by: int, remove: bool = False) -> str:
+    """The body with `#<by>` on its header `Blocked by:` line (`none` replaced, existing entries kept), or with
+    `remove`, without it (`none` if it was the only one). Unchanged if there's no such line or it already is so."""
     cut = re.search(r"^##\s", body or "", re.M)
     limit = cut.start() if cut else len(body or "")
     comments = [m.span() for m in re.finditer(r"<!--.*?-->", body or "", re.S)]
     for m in re.finditer(r"^([ \t]*Blocked by[ \t]*:[ \t]*)(.*?)[ \t]*$", body or "", re.I | re.M):
         if m.start() >= limit or any(a <= m.start() < b for a, b in comments):
             continue
-        if f"#{by}" in re.findall(r"#\d+\b", m.group(2)):
+        if (f"#{by}" in re.findall(r"#\d+\b", m.group(2))) != remove:
             return body
-        value = f"#{by}" if re.fullmatch(r"none", m.group(2), re.I) or not m.group(2) else f"{m.group(2)}, #{by}"
-        return body[:m.start()] + m.group(1) + value + body[m.end():]
+        kept = [e for e in re.split(r"\s*,\s*", m.group(2)) if e and e.lower() != "none" and not re.match(rf"#{by}\b", e)]
+        return body[:m.start()] + m.group(1) + (", ".join(kept if remove else kept + [f"#{by}"]) or "none") + body[m.end():]
     return body
 
 
@@ -525,6 +526,12 @@ def handoff_fields(text: str) -> dict:
     for m in re.finditer(r"^\s*\*\*(?P<k>[A-Za-z ]+):\*\*\s*(?P<v>.*)$", text or "", re.M):
         fields[m.group("k").strip()] = m.group("v").strip()
     return fields
+
+
+def handoff_pr(text: str) -> int | None:
+    """The PR a handoff names: the first `PR #<n>` in its **Did:**, the one a done handoff is checked against."""
+    m = re.search(r"PR #(\d+)", handoff_fields(text).get("Did", ""))
+    return int(m.group(1)) if m else None
 
 
 def lint_handoff(text: str) -> list[str]:

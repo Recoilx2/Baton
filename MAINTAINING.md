@@ -15,6 +15,24 @@ Word counts (`wc -w`) of the current files:
 
 Most rules are enforced by `ticket.py` and the guard, so agents don't read them; the code refuses the wrong move and says what to do instead. Skills stay lean and self-contained: each is sized like Matt's (his `grilling` is 333 words), and the structural lint in the tests holds each to its target plus 15%.
 
+## How to fix Baton
+
+Faults come in families that share a cause. Patching only the case that failed leaves the rest of its family to fail next, and the code grows with every patch. So a fix starts from the family and should leave less code than it found.
+
+1. **Reproduce it.** A dead end (`next` offers a step its command refuses, or a refusal no step clears) becomes a flow in `tests/test_flows.py`; anything else gets a regression test where that code's tests live. Run `tests/test_flows.py` first: its walker fails on dead ends nobody has filed yet.
+2. **Name the family, and find every member before changing one.**
+   - *A rule written twice:* something other than the step's blockers function decides whether the step is ready (`next`, `spec_stage`, `classify_flight`, a check inside the command), or two sentences in the skills state one rule differently.
+   - *A refusal with no way out:* a blocker code with no `FIXES` entry, or a refusal that names an action no role is given.
+   - *A fact kept in two places:* a copy that can go stale, or text one module writes and another re-parses.
+   - *An assumption about where code runs:* the main checkout, the current directory.
+   - *Leaning on one harness:* deciding what happened from a harness's exit code, output or settings.
+
+   A fault that fits none of these starts a new family; name it in the changelog entry.
+3. **Fix the cause, by deleting where you can.** `merge`, `claim` and `check --promote` each have one `<step>_blockers` function; the command reads it, and so does everything that offers the step or asks the owner about it. Another step gets one before a second place checks it. A new precondition goes into that function, with a `FIXES` entry in `ticketlib/rules.py` naming who clears it, never into the command alone or `next` alone. A fact has one writer and one reader, or is computed from its source. Where clearing a blocker is mechanical and can be undone, the step does it instead of refusing.
+4. **Fix it for every harness, or for none.** Tool knowledge lives only in setup and the harness profiles. A fault that only one harness shows is fixed where every harness meets Baton (`ticket.py`, the guards, the git hooks), and a run's outcome is read from what `ticket.py` recorded. What can't be fixed there is that harness's limit, not a Baton fault: say so on the ticket and close it.
+5. **Judgment faults stay prose.** Change the sentence where it lives, and add no rule that another sentence already covers.
+6. **Keep the code from growing.** A test caps the runtime code (`template/tools`, `setup/` excluded) beside the skills' word budgets. Stay under it by deleting code, never by packing it tighter. A fix that has to grow it raises the cap in the same commit and says why in its changelog entry.
+
 ## How to release
 
 1. Edit `template/` (and the docs here).

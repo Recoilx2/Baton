@@ -140,8 +140,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int); s.add_argument("--file", required=True)
     s.set_defaults(fn=cmd_tried)
 
-    s = sub.add_parser("block", help="add a blocking edge: <n> is blocked by --by")
-    s.add_argument("number", type=int); s.add_argument("--by", type=int, required=True)
+    s = sub.add_parser("block", help="add a blocking edge: <n> is blocked by --by; --remove drops one that gates nothing (orchestrator)")
+    s.add_argument("number", type=int); s.add_argument("--by", type=int, required=True); s.add_argument("--remove", action="store_true")
     s.set_defaults(fn=cmd_block)
 
     s = sub.add_parser("integration", help="create a spec's integration branch (orchestrator)")

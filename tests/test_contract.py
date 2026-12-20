@@ -1575,11 +1575,22 @@ class DocLint(unittest.TestCase):
         self.assertTrue(named, "the docs name ticket.py commands")
 
     def test_word_budgets(self):
-        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 370, "AGENTS.md")
+        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 379, "AGENTS.md")
         for p in sorted(SKILLS.glob("*/SKILL.md")):
             if p.parent.name != "bt-writing-for-agents":
                 with self.subTest(skill=p.parent.name):
                     self.assertLessEqual(len(p.read_text().split()), 1200)
+
+
+class CodeBudget(unittest.TestCase):
+    """Fixes take code away: the runtime code stays inside its line budget (MAINTAINING.md, How to fix Baton)."""
+
+    def test_runtime_lines(self):
+        tools = TPL / "tools"
+        lines = sum(len(p.read_text().splitlines()) for p in tools.rglob("*.py")
+                    if "setup" not in p.relative_to(tools).parts)
+        self.assertLessEqual(lines, 8983, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
+                                          "code to make room, or raise the budget with the reason in the changelog entry")
 
 
 

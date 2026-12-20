@@ -8,7 +8,7 @@ bt-diagnosing-bugs, then a stuck handoff); the relay adds no judgement.
 
   relay.py start --as implementer#1 [--detach] [--once] [--max-jobs N] [--limit 8h]
   relay.py stop [--as <identity> | --all]     the current session finishes, then the relay exits
-  relay.py review (--brief <file> | --pr <n>) [--as reviewer#1] [--limit 1h]   one headless reviewer run (below)
+  relay.py review --pr <n> [--as reviewer#1] [--limit 1h]   one headless reviewer run (below)
   relay.py loop [--limit 4h] [--every 10m]    the orchestrator's routine steps (below)
   relay.py status                             one line per relay
   relay.py log [--as <identity>] --tail N     capped tail (default 20, at most 100) of the newest session log
@@ -24,9 +24,9 @@ progress: a new signed comment by this identity, or a new commit on the ticket o
 batch branch, since the session started.
 
 `review` is for a reviewer on another harness than the orchestrator's (roles.reviewer): the same
-command, guard, environment and log as an implementer session, one fresh run per review; its findings
-go where the brief says, and it records its own verdict with `ticket.py review`. Exit 0 when the run exits 0, 3 otherwise.
-`--pr <n>` writes the brief itself under .work/reviews/<n>/: the PR's diff, its tickets, the round, the findings path.
+command, guard, environment and log as an implementer session, one fresh run per review, from a brief written
+under .work/reviews/<n>/ (the PR's diff, its tickets, the round, the findings path). The run records its own
+verdict with `ticket.py review`: exit 0 when a new one signed by its identity is on the PR, else 3 with the log's last words.
 
 `loop` runs in the background as the orchestrator (default identity orchestrator#loop) and does only the routine
 jobs `next` names (LOOP_JOBS); one per identity (a pid lock), and `next` hands out nothing while it runs.
@@ -35,14 +35,14 @@ job it ran fails, it prints what happened, records a `Note` ("Loop stopped: ..."
 
 Exit codes: 0 stopped (stop file, SIGINT, --once or --max-jobs reached); 2 refused
 (bad config, or this identity is already running: a pid lock); 3 halted for the
-owner (`notify_command`): a session ended with no progress, or 2 sessions in a row
-failed. A halt is recorded as a signed Note on the ticket (stale-claim rule b).
+owner (`notify_command`): a session ended with no progress; the state file and the printed line carry the log's last
+words, the owner's notifier and the signed Note on the ticket (stale-claim rule b) never do.
 The first SIGINT lets the session finish; the second is forwarded to the child.
 A SIGTERM ends the session's whole process group (SIGTERM, then SIGKILL) and stops.
 The relay never releases claims.
 Preflight (exit 2) needs a passing `tools/agents/setup smoke` for the harness (project.md, Smoke
 test results). A session that outlasts --limit (default 8h) is killed (SIGTERM, then
-SIGKILL), logged, and counts as failed; the usual progress check follows.
+SIGKILL) and logged; the usual progress check follows.
 """
 from __future__ import annotations
 
@@ -68,7 +68,6 @@ from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
 
 STOPPED, REFUSED, HALTED = 0, 2, 3
 LOG_DEFAULT, LOG_CAP = 20, 100
-FAILURES_TO_HALT = 2
 SESSION_LIMIT = "8h"        # safety timeout for one session; plumbing, not a process rule
 KILL_GRACE = 5              # seconds between SIGTERM and SIGKILL at the limit
 RETRY_SLEEPS = (30, 60, 120)  # a failing gh read gets three more tries, backing off each time
@@ -85,9 +84,20 @@ class Refused(Exception):
     pass
 
 
-def say(text: str):
+def say(text: str, cap: int = 200):
     """The relay's own output: one short line at a time. Child output never comes through here."""
-    print(job.clip(text, 200), flush=True)
+    print(job.clip(text, cap), flush=True)
+
+
+def last_words(log: Path) -> str:
+    """The session's last words, for the orchestrator to judge: the log's last `REFUSED:` line (ticket.py's own
+    output) if any, and its last non-empty line, each clipped to 200 characters. The log is shown, never parsed."""
+    try:
+        lines = [x.strip() for x in log.read_text(errors="replace").splitlines() if x.strip()]
+    except OSError:
+        return ""
+    refused = [x for x in lines if x.startswith("REFUSED:")][-1:]
+    return " | ".join(job.clip(x, 200) for x in dict.fromkeys(refused + lines[-1:]))
 
 
 def gh_read(fn, *args, **kw):
@@ -318,6 +328,13 @@ def snapshot(ctx, ident: str, watch: Watch) -> tuple:
     return tuple(mine), tuple((b, branch_head(ctx, b)) for b in watch.branches)
 
 
+def verdicts(ctx, n: int, ident: str) -> int:
+    """The verdicts (Approved, Changes requested) PR #n carries from this identity."""
+    comments = ctx.pr(n)["comments"]
+    return sum(ticket.identity_of(ticket.parse_signature(c["body"])) == ident
+               for kw in (ticket.KW_APPROVED, ticket.KW_CHANGES) for c in ticket.keyword_comments(comments, kw))
+
+
 def post_halt_notes(ctx, watch: Watch | None, text: str):
     """Rule (b) of stale claims reads this: a signed Note on each watched in-progress ticket with a claim."""
     for n in (watch.issues if watch else []):
@@ -407,7 +424,7 @@ class Relay:
 
     def kill_at_limit(self, log: Path) -> int:
         """A hung session must not stall the relay: SIGTERM its group, SIGKILL after a grace, log it,
-        and count it as failed (the usual progress check still runs)."""
+        (the usual progress check still runs)."""
         job.kill_group(self.child.pid, signal.SIGTERM)
         try:
             self.child.wait(timeout=KILL_GRACE)
@@ -419,20 +436,22 @@ class Relay:
             f.write(f"\nrelay: session killed at its limit ({job.fmt_age(self.limit)})\n")
         return 124
 
-    def halt(self, reason: str, watch: Watch | None = None, log: Path | None = None, note: str | None = None) -> int:
+    def halt(self, reason: str, watch: Watch | None = None, log: Path | None = None, note: str | None = None, words: str = "") -> int:
+        """`words`: the session's last words, harness log text: the state file and the printed line keep them; the notifier doesn't."""
         where = f"; log {self.files.rel(log)}" if log else ""
         w = watch or self.watch                         # a gh error can halt us with no watch to hand in
         if w:
             with contextlib.suppress(ticket.ContractError):
                 post_halt_notes(self.ctx, w, note or f"Relay halted: {reason}.")
-        self.files.update(state="halted", result=reason)
+        shown = f"{reason}; its last words: {words}" if words else reason
+        self.files.update(state="halted", result=shown)
         self.ctx.notify(f"relay {self.files.ident} halted: {reason}{where}")
-        say(f"HALTED: {reason}{where}")
+        say(f"HALTED: {shown}{where}", 600)
         return HALTED
 
     def loop(self, max_jobs: int | None) -> int:
         ctx, files = self.ctx, self.files
-        sessions, failures, refused = 0, 0, {}
+        sessions, refused = 0, {}
         files.update(state="idle", job=None, result=None)
         while True:
             if self.should_stop():
@@ -480,17 +499,14 @@ class Relay:
             if self.interrupts >= 2:
                 return self.stopped("session cut short by the second interrupt")
             progressed = gh_read(snapshot, ctx, files.ident, watch) != before
-            failures = failures + 1 if rc != 0 else 0
             result = f"exit {rc}, {'progress' if progressed else 'no progress'}"
             files.update(state="idle", last=f"session {seq}: {result}", result=result)
             files.prune(ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS))
             say(f"session {seq} done: {result}")
             if not progressed:
-                return self.halt("session ended without progress", watch, log,
+                return self.halt("session ended without progress", watch, log, words=last_words(log),
                                  note="Relay session ended without progress: no new signed comment or commit on the "
                                       "ticket or batch branch. The relay halted; the owner is told.")
-            if failures >= FAILURES_TO_HALT:
-                return self.halt(f"{failures} sessions in a row failed", watch, log)
             self.watch = None                           # progress was made: a later halt mustn't note this ticket
 
     def stopped(self, why: str) -> int:
@@ -614,9 +630,7 @@ def cmd_review(ctx, a) -> int:
     sig = (a.sig or ("reviewer#2" if role == "reviewer2" else "reviewer#1")).strip()   # two approvals need two identities
     if not re.fullmatch(r"reviewer(#[A-Za-z0-9_-]+)?", sig):
         raise Refused("a review run signs as reviewer#<n>")
-    brief = pr_brief(ctx, a.pr, sig, role == "reviewer2") if a.pr else Path(a.brief)
-    if not brief.is_file():
-        raise Refused(f"no brief file at {a.brief}")
+    brief = pr_brief(ctx, a.pr, sig, role == "reviewer2")
     argv = launch(ctx, role)
     smoke_line_needed(ctx.root, harness, role)
     if not shutil.which(argv[0], path=child_env(ctx.root, sig)["PATH"]):
@@ -633,12 +647,16 @@ def cmd_review(ctx, a) -> int:
                                "or `changes --file <findings>`; change no files except your findings file. " + SHELL_RULE + "\n\n"
                                + brief.read_text())
         argv = launch(ctx, role, prompt_file.read_text(), str(prompt_file))
-        rl = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev)
-        rc = rl.run_child(argv, log, harness)
+        before = gh_read(verdicts, ctx, a.pr, files.ident)
+        rc = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev).run_child(argv, log, harness)
+        recorded = gh_read(verdicts, ctx, a.pr, files.ident) > before
     finally:
         files.unlock()
-    say(f"review run {seq} on {harness}: exit {rc}; log {files.rel(log)}")
-    return STOPPED if rc == 0 else HALTED
+    if recorded:
+        say(f"review run {seq} on {harness}: exit {rc}; log {files.rel(log)}")
+        return STOPPED
+    say(f"review run {seq} on {harness}: no verdict recorded; log {files.rel(log)}; last words: {last_words(log)}", 600)
+    return HALTED
 
 
 def relay_files(root: Path) -> list[Path]:
@@ -783,14 +801,15 @@ def relay_activity(root: Path) -> float:
     return max(times, default=0.0)
 
 
-def loop_failed(ctx, what: str, out: str) -> int:
-    """Stop on something unexpected: say it, and record it where a later retro reads it."""
+def loop_failed(ctx, what: str, out: str, note: str = "") -> int:
+    """Stop on something unexpected: say it, and record it where a later retro reads it. `note` replaces the
+    output in the recorded Note, for a command whose output carries a harness's log text (that stays local)."""
     body = f"Loop stopped: {what}\n" + "\n".join(job.clip(l, 300) for l in out.strip().splitlines()[-LOOP_TAIL:])
     print(body, flush=True)
     with contextlib.suppress(ticket.ContractError):
         target = ticket.housekeeping_target(ctx, ticket.load_issues(ctx)[0])
         if target:
-            ctx.comment("issue", target["number"], "Note", body)
+            ctx.comment("issue", target["number"], "Note", f"Loop stopped: {what}\n{note}" if note else body)
     return HALTED
 
 
@@ -847,7 +866,8 @@ def cmd_loop(ctx, a, factory) -> int:
             last = text
             rc, out = loop_run(argv, factory)
             if rc or "REFUSED" in out:
-                return loop_failed(ctx, " ".join(argv), out or f"exit {rc}")
+                return loop_failed(ctx, " ".join(argv), out or f"exit {rc}",
+                                   "The run's log stays local: `relay.py log --as reviewer#1`." if argv[1] == "review" else "")
             say(f"ran: {job.clip(text, 100)}")
     finally:
         files.unlock()
@@ -874,9 +894,7 @@ def build_parser() -> argparse.ArgumentParser:
     ident(s); s.add_argument("--all", action="store_true")
     s = sub.add_parser("review", help="one headless reviewer run, when roles.reviewer is on another harness than the orchestrator's")
     ident(s)
-    g = s.add_mutually_exclusive_group(required=True)
-    g.add_argument("--brief", help="file holding the review brief (the diff file, ticket or spec, base ref, findings path)")
-    g.add_argument("--pr", type=int, help="write the brief for this PR under .work/reviews/<n>/ and review it")
+    s.add_argument("--pr", type=int, required=True, help="write the brief for this PR under .work/reviews/<n>/ and review it")
     s.add_argument("--role", choices=REVIEWER_ROLES, default="reviewer", help="whose harness and model run it (reviewer2 records --second); default reviewer")
     s.add_argument("--limit", default="1h", help="safety timeout for the run (90s, 30m, 8h); default 1h")
     s = sub.add_parser("loop", help="the orchestrator's routine steps, until one needs judgement")
