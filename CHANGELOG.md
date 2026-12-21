@@ -2,6 +2,33 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.93.1: `next` stays fast on big specs, and seven more dead ends from real runs are closed (2026-12-21, contract 8.93.1).**
+  PATCH. Faults filed against 8.93: one regression it caused, two fixes it made for only part of their family, four
+  dead ends in places its one-check-per-step design hadn't reached, and three older faults.
+  - `next` works out each spec's stage once per call. 8.93 recomputed it for every ticket waiting on a `batch start`,
+    so a spec of 31 tickets made one `next` take 23 minutes.
+  - A PR GitHub reports as conflicting is a `conflict` blocker: the orchestrator's job, so a spec isn't called ready
+    to ship and the owner isn't asked while its branch conflicts.
+  - After Changes requested on a ship or batch PR, `next` names the fix-ticket job (`Changes requested` notes now
+    carry the head) and offers no new review until the head moves; while the fix ticket is open, the PR waits on it.
+  - With an implementer relay running, a ready ticket it will claim counts as work in flight, so `next` says to wait
+    instead of "Report and stop".
+  - A `Type: fix` ticket filed from a PR is no longer held until that PR merges: it fixes what the PR exposed, and
+    the PR's merge may be waiting on it.
+  - Every scratch tree that runs verify (`merge`'s own run and the revert check, as well as the base merge) installs
+    a PR's new packages first, through one routine.
+  - A ship PR's `## Dependencies` section is filled from the landed PRs when its review starts, by the same code as
+    a batch PR's, so it no longer reaches `merge` without one.
+  - The revert check keeps the script the verify command runs at the PR head, so a gate added to it counts as proof.
+  - Housekeeping removes prunable worktrees that are on a branch (every commit stays on it) and lists a detached one
+    once, under waiting on the owner, instead of repeating a skip line every run.
+  - Ticket lint warns when a test in `## Verify` is one the project's verify command never runs, since the revert
+    check runs only that.
+  - MAINTAINING.md's fix procedure adds two families, waits that wait on each other and cost that grows with the
+    board, and finding a family's members now means searching every call site, listed in the PR. A check `next` runs
+    per ticket or PR gets a test on a board of 20 or more that counts its calls.
+  - The runtime cap goes from 8,983 to 9,117 lines: the conflict and changes blockers, the relay wait, the shared
+    install routine and Dependencies code, tidy's owner items and the lint warning.
 - **Baton 8.93: one check per step, so `next` never offers what a command refuses, and a written way to fix Baton (2026-12-19, contract 8.93).**
   MINOR. Most Baton faults since 8.0 have been dead ends: `next` offered a step and its command refused it, or a
   command refused and no step was anyone's to clear it. The cause was one rule written twice, once where `next`
