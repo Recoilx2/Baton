@@ -104,7 +104,7 @@ def cmd_review(ctx, a):
     dst = "needs-info" if rounds >= limit else "ready-for-agent"
     for issue in issues:
         ctx.check_move(issue, dst)
-    ctx.comment("pr", a.number, KW_CHANGES, f"Round {rounds}.\n\n{body}")
+    ctx.comment("pr", a.number, KW_CHANGES, f"Head: {pr['headRefOid']}\nRound {rounds}.\n\n{body}")
     for issue in issues:
         why = (f"→ needs-info: review hit {rounds} rounds on PR #{a.number}; owner decides." if dst == "needs-info"
                else f"→ ready-for-agent: changes requested on PR #{a.number} (round {rounds}).")

@@ -34,7 +34,6 @@ class Policy:
     """The choices a scenario makes for the people in it."""
     clearances: str = ""                                   # the spec's `## Owner clearances` lines
     changes: dict = field(default_factory=dict)            # head prefix -> rounds of "changes requested" before approval
-    fix_from: tuple = ()                                   # head prefixes whose changes verdict comes with a fix ticket filed from the PR
     files: dict = field(default_factory=dict)              # ticket number -> files its PR changes
     deps: dict = field(default_factory=dict)               # ticket number -> the dependency its PR adds
     ci_fails_once: tuple = ()                              # head prefixes whose approved PR meets an outside CI failure
@@ -291,17 +290,13 @@ class Flow(Sim):
         self.cc("merge", pr)
 
     def review(self, pr):
-        """bt-code-review in a fresh reviewer: its verdict, then (the caller acts on findings) a fix filed from the PR."""
+        """bt-code-review in a fresh reviewer: its verdict (the orchestrator files a fix for any findings, see `file_fix`)."""
         n, head = int(pr), self.g.items[int(pr)]["headRefName"]
         key = next((k for k in self.policy.changes if head.startswith(k)), None)
         self.rounds[n] = self.rounds.get(n, 0) + 1
         self.rv("review", pr, "start")
         if key and self.rounds[n] <= self.policy.changes[key]:
             self.rv("review", pr, "changes", "--file", self.file(f"- Important: round {self.rounds[n]} finding (cite the spec)."))
-            if any(head.startswith(k) for k in self.policy.fix_from):
-                self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")),
-                        "--parent", "1", "--from", pr)
-                self.cc("check", str(max(self.g.items)), "--promote")
             return
         sha = self.head_of(n)
         if self.policy.follow_up and head.startswith("batch/") and not self.followed:
@@ -315,6 +310,11 @@ class Flow(Sim):
             self.g.checks[n] = [{"name": "verify", "bucket": "fail"}]
             self.g.runs[sha] = [{"id": 100 + n, "name": "verify", "status": "completed", "conclusion": "failure"}]
             self.red[n] = sha
+
+    def file_fix(self, pr):
+        """The orchestrator turns a PR's findings into one fix ticket under the spec, and promotes it."""
+        self.cc("new", "--title", "Fix from review", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1", "--from", pr)
+        self.cc("check", str(max(self.g.items)), "--promote")
 
     def ship(self, spec):
         """bt-ship: the PR from the integration branch to main, with the dependencies it brings."""
@@ -376,6 +376,7 @@ JOBS = [
     (r"End batch on spec #(?P<spec>\d+): `ticket\.py batch end --tickets (?P<tickets>[\d,]+) ", "end_batch"),
     (r"Merge PR #(?P<pr>\d+) into batch/", "merge_into_batch"),
     (r"Merge PR #(?P<pr>\d+):", "merge"),
+    (r"File the fix for PR #(?P<pr>\d+) ", "file_fix"),
     (r"Review PR #(?P<pr>\d+) ", "review"),
     (r"Review ship PR #(?P<pr>\d+) of spec", "review"),
     (r"Promote #(?P<n>\d+):", "promote"),
@@ -411,18 +412,21 @@ class Specs(Flow):
         self.assertEqual(sorted(self.rounds.values()), [1, 1, 2], "the batch PR and the ship PR once, the follow-up's PR twice")
 
     def test_a_finding_on_the_batch_pr_is_filed_as_a_fix_that_joins_the_batch(self):
-        self.walk(Policy(changes={"batch/": 1}, fix_from=("batch/",)))
+        self.walk(Policy(changes={"batch/": 1}))
         fix = next(n for n, x in self.g.items.items() if x["kind"] == "issue" and x["title"] == "Fix from review")
         self.assertEqual(self.g.items[fix]["state"], "CLOSED", "built into the batch and shipped with it")
         self.assertEqual(sorted(self.rounds.values()), [1, 2], "the ship PR once, the batch PR twice")
 
     def test_a_fix_for_the_batch_pr_that_adds_a_dependency_lets_the_batch_pr_merge(self):
-        self.walk(Policy(changes={"batch/": 1}, fix_from=("batch/",), files={7: ["package.json"]}, deps={7: "gadget"},
+        self.walk(Policy(changes={"batch/": 1}, files={7: ["package.json"]}, deps={7: "gadget"},
                          clearances="Dependencies: gadget\nPaths: none"))
         self.assertEqual(self.asked_to_ship, "")
 
     def test_an_important_finding_on_the_ship_pr_is_fixed_before_the_ship_merges(self):
-        self.walk(Policy(changes={"spec/": 1}, fix_from=("spec/",)))
+        self.walk(Policy(changes={"spec/": 1}))
+        fix = next(n for n, x in self.g.items.items() if x["kind"] == "issue" and x["title"] == "Fix from review")
+        self.assertEqual(self.g.items[fix]["state"], "CLOSED", "built into the spec's branch before the ship merged")
+        self.assertEqual(self.rounds[self.ship_pr()["number"]], 2, "reviewed again only once the fix had moved the head")
 
     def test_a_ci_failure_outside_the_code_is_re_run_and_the_pr_merges(self):
         self.walk(Policy(ci_fails_once=("batch/",)))

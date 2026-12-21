@@ -184,7 +184,7 @@ def check_problems(ctx, issue: dict) -> list[str]:
 def promote_issue(ctx, issue: dict, issues: list[dict], prs: list[dict]):
     """Give a checked ticket its first status (`issues` and `prs` are the open ones, for `promote_blockers`)."""
     ctx.need_role("orchestrator", "promote a ticket to ready-for-agent")
-    if blockers := promote_blockers(ctx, issue, issues, prs, staged=False):
+    if blockers := promote_blockers(ctx, issue, issues, prs):
         raise ContractError(blockers[0].why)
     if ticket_type(issue["body"]) == "decision":
         # Agents never claim a decision; it waits on the owner.
