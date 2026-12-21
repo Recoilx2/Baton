@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from .model import ContractError, is_test_file
-from .verify import run_verify_in, scratch_worktree
+from .verify import install_in, run_verify_in, scratch_worktree
 
 CANT_RUN = (126, 127)       # the shell couldn't run the command: no evidence either way
 TAIL_LINES = 5
@@ -134,6 +134,7 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
         return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
     proved, shown, unbuilt, unreversed, passed_there, cant_run = 0, [], [], [], [], []
     with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
+        install_in(ctx, wt)
         on_tip, _ = run_verify_in(r, wt, verify)
         if on_tip:
             return 1, f"Revert check: FAILED: verify fails on the head (exit {on_tip})", []
@@ -210,6 +211,7 @@ def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str
     if not source:
         return 0, "Revert check: n/a (no non-test files changed)", []
     with scratch_worktree(ctx, f"revert-check-{name}", oid) as wt:
+        install_in(ctx, wt)
         on_head, _ = run_verify_in(r, wt, verify)
         if on_head:
             return 1, f"Revert check: FAILED: verify fails on the head (exit {on_head})", []

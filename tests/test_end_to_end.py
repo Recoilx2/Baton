@@ -184,6 +184,21 @@ class PackageAddingMerge(RealRepo):
         with self.assertRaisesRegex(ticket.ContractError, "scratch worktree.*install_command"):
             self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=False)
 
+    def test_verify_at_head_and_the_revert_check_install_a_pr_added_package_first(self):
+        self.push_branch("ticket/1-x", {"package.json": '{"dependencies": {"newpkg": "1"}}\n', "tests/test_app.py": "new\n",
+                                        "src/app.py": "VALUE = 2\n"})
+        verify = "grep -q 'VALUE = 2' src/*.py && { test -z \"$(ls package.js* 2>/dev/null)\" || test -d node_modules/newpkg; }"
+        project = {"verify_command": verify, "install_command": f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"}
+        pr = self.pr("ticket/1-x")
+        ticket.verify_at_head(self.ctx(project), pr["headRefOid"])
+        self.assertTrue((self.tmp / "installed").exists())
+        (self.tmp / "installed").unlink()
+        code, line, _ = ticket.revert_check_unit(self.ctx(project), "main", "origin/ticket/1-x", "t")
+        self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 1)"))
+        self.assertTrue((self.tmp / "installed").exists())
+        with self.assertRaisesRegex(ticket.ContractError, "Verify fails.*install_command"):
+            ticket.verify_at_head(self.ctx({"verify_command": verify}), pr["headRefOid"])
+
     def test_no_dependency_change_runs_no_install(self):
         self.merge({"src/app.py": "VALUE = 2\n"}, install=True)
         self.assertFalse((self.tmp / "installed").exists())

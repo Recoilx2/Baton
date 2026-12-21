@@ -7,6 +7,7 @@ from .model import (
     keyword_comments, parse_signature, pr_kind, role_of,
 )
 from .approval import closing_issues, pr_author_role, wants_second
+from .batch import refresh_dependencies
 from .github import read_file
 from .revert import revert_result
 
@@ -68,6 +69,8 @@ def cmd_review(ctx, a):
         others = [c for c in reviewing if role_of(parse_signature(c["body"])) != me]
         if others:
             raise ContractError(f"Already being reviewed by {parse_signature(others[-1]['body'])}; back off")
+        if pr_kind(pr["headRefName"]).aggregate:     # a ship PR's body is agent-written: its Dependencies come from the landed PRs, as a batch PR's do
+            refresh_dependencies(ctx, pr["headRefName"])
         ctx.comment("pr", a.number, KW_REVIEWING, f"Round {review_rounds(pr, since) + 1}.")
         print(f"Started review of PR #{a.number} (round {review_rounds(pr, since) + 1})")
         return 0

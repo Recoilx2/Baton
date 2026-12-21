@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .github import read_config
-from .model import ContractError, field, is_test_path
+from .model import DEPENDENCY_MANIFESTS, ContractError, field, is_test_path, path_matches
 
 
 def receipts_dir(root: Path) -> Path:
@@ -121,6 +121,26 @@ def scratch_worktree(ctx, name: str, ref: str):
         r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
 
 
+def install_in(ctx, wt: Path, *refs: str) -> str:
+    """Prepare a scratch worktree to run verify: `install_command` runs when a dependency manifest differs between its
+    head and the checkout it borrows packages from, or any of `refs`. Raises with install's output if it fails. Returns
+    the note to add to a failure when the manifests differ and no `install_command` is set, else ''."""
+    r = ctx.r
+    install = (ctx.project.get("install_command") or "").strip()
+    new = r.run(["git", "-C", str(wt), "rev-parse", "HEAD"]).strip()
+    deps = [f for ref in (*refs, r.run(["git", "rev-parse", "HEAD"]).strip())
+            for f in r.run(["git", "-C", str(wt), "diff", "--name-only", ref, new]).split()
+            if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
+    if not deps:
+        return ""
+    if not install:
+        return "; set install_command in project.json so the scratch tree gets the PR's dependencies"
+    code, out, _ = r.run_result(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({install}) 2>&1"])
+    if code:
+        raise ContractError(f"install_command failed in the scratch worktree (exit {code}): {out.strip()[-500:]}")
+    return ""
+
+
 def run_verify_in(r, wt: Path, verify: str) -> tuple[int, str]:
     """The project's verify command in `wt`: (exit code, output with stderr folded in; test runners report there)."""
     code, out, _ = r.run_result(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])
@@ -133,9 +153,10 @@ def verify_at_head(ctx, head: str) -> str:
     if not verify or ctx.r.dry_run:
         return ""
     with scratch_worktree(ctx, f"verify-{head[:12]}", head) as wt:
+        more = install_in(ctx, wt)
         code, out = run_verify_in(ctx.r, wt, verify)
     if code != 0:
-        raise ContractError(f"Verify fails on {head[:7]}; not merged: {out.strip()[-500:]}\n{verify_hint()}")
+        raise ContractError(f"Verify fails on {head[:7]}; not merged: {out.strip()[-500:]}{more}\n{verify_hint()}")
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
     last = lines[-1] if lines else ""
     write_receipt(ctx.root, {"sha": head, "command": verify, "exit": 0, "dirty": False,

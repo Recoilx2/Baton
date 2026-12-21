@@ -177,6 +177,24 @@ class RevertCheck(RealRepo):
         self.assertTrue(ticket.is_test_file("checks/one.sh", {"test_paths": ["checks/**"]}))
         self.assertFalse(ticket.is_test_file("tests/a.py", {"test_paths": ["checks/**"]}), "test_paths replaces the defaults")
 
+    def test_the_verify_script_the_command_names_stays_at_the_head_like_a_test(self):
+        self.write("tools/verify.sh", "exit 0\n")
+        self.commit("a verify script")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n",
+                                        "tools/verify.sh": "grep -q 'VALUE = 2' src/app.py || exit 1\n"})
+        code, line, _ = ticket.revert_check_unit(self.ctx({"verify_command": "sh tools/verify.sh"}), "main", "origin/ticket/1-x", "t")
+        self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 1)"),
+                         "the gate the PR added to the script is still there when the source is reverted")
+        for command in ("sh ./tools/verify.sh", "sh tools/verify.sh --all"):
+            with self.subTest(command=command):
+                self.assertTrue(ticket.is_test_file("tools/verify.sh", {"verify_command": command}))
+        self.assertFalse(ticket.is_test_file("tools/verify.sh", {"verify_command": "npm test"}), "a command naming no such file")
+        self.assertFalse(ticket.is_test_file("src/app.py", {"verify_command": "sh tools/verify.sh"}))
+        self.push_branch("ticket/2-y", {"tools/verify.sh": "exit 0\n# only the script changed\n"})
+        self.assertEqual(ticket.revert_check_unit(self.ctx({"verify_command": "sh tools/verify.sh"}), "main", "origin/ticket/2-y", "u")[1],
+                         "Revert check: n/a (no non-test files changed)")
+
     def test_a_nested_test_helper_is_kept_not_deleted(self):
         self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n", "pkg/tests/conftest.py": "helper\n"})
         verify = "grep -q 'VALUE = 2' src/app.py && exit 0; test -e pkg/tests/conftest.py && exit 8; exit 9"
