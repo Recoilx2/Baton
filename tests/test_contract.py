@@ -479,38 +479,9 @@ class ChecksAndOutput(unittest.TestCase):
         with self.assertRaises(ticket.ContractError):
             self.checks(8, "")
 
-    def fine_grained(self, runs=None, statuses=None, fails=""):
-        """`gh pr checks` refused as for a fine-grained token; the fallback reads Actions runs and statuses."""
-        def run_result(args, input=None):
-            if args[:3] == ["gh", "pr", "checks"]:
-                return 1, "", "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup)"
-            if fails and fails in " ".join(args):
-                return 1, "", "HTTP 403: Resource not accessible by personal access token"
-            if args[:3] == ["gh", "pr", "view"]:
-                return 0, '{"headRefOid": "abc123"}', ""
-            if "actions/runs?head_sha=abc123" in args[-1]:
-                return 0, json.dumps({"workflow_runs": runs or []}), ""
-            if args[-1].endswith("commits/abc123/status"):
-                return 0, json.dumps({"statuses": statuses or []}), ""
-            raise AssertionError(args)
-        ctx = argparse.Namespace(r=argparse.Namespace(run_result=run_result))
-        return ticket.failing_checks(ctx, 7)
-
-    def test_a_fine_grained_token_reads_actions_runs_and_statuses_instead(self):
-        done = lambda name, conclusion: {"name": name, "status": "completed", "conclusion": conclusion}
-        self.assertEqual(self.fine_grained(), [])
-        self.assertEqual(self.fine_grained([done("verify", "success"), done("lint", "skipped")],
-                                           [{"context": "ci/x", "state": "success"}]), [])
-        self.assertEqual(self.fine_grained([done("verify", "failure"), done("lint", "cancelled"),
-                                            {"name": "docs", "status": "in_progress", "conclusion": None}],
-                                           [{"context": "ci/x", "state": "pending"}, {"context": "ci/y", "state": "error"}]),
-                         ["verify (fail)", "lint (cancel)", "docs (pending)", "ci/x (pending)", "ci/y (fail)"])
-
-    def test_a_fine_grained_token_that_cant_read_runs_either_is_refused_naming_the_permission(self):
-        for fails in ("actions/runs", "/status", "pr view"):
-            with self.subTest(fails=fails):
-                with self.assertRaisesRegex(ticket.ContractError, "Actions: Read-only"):
-                    self.fine_grained(fails=fails)
+    def test_checks_the_token_cannot_read_are_not_gated_on(self):
+        msg = "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup)"
+        self.assertEqual(self.checks(1, "", msg), [])
 
     def test_failing_checks_are_reported(self):
         self.assertEqual(self.checks(0, '[{"name": "tests", "bucket": "fail"}]'), ["tests (fail)"])
@@ -1589,7 +1560,7 @@ class CodeBudget(unittest.TestCase):
         tools = TPL / "tools"
         lines = sum(len(p.read_text().splitlines()) for p in tools.rglob("*.py")
                     if "setup" not in p.relative_to(tools).parts)
-        self.assertLessEqual(lines, 9128, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
+        self.assertLessEqual(lines, 8991, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
                                           "code to make room, or raise the budget with the reason in the changelog entry")
 
 
@@ -2403,57 +2374,6 @@ class Setup(unittest.TestCase):
         setup.check_skills(self.proj, rep, fix=True)
         self.assertFalse(rep.failed, [m for level, m in rep.lines if level == "FAIL"])
         self.assertNotIn("matt-skill-not-installed", (self.proj / ".work/skills.json").read_text())
-
-
-class WorkflowTest(unittest.TestCase):
-    """The Action must stay green for read-only events and avoid racing comments."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.text = (TPL / ".github/workflows/agents-contract.yml").read_text()
-
-    def test_fork_and_dependabot_events_lint_without_act(self):
-        # A hard-coded `--act` makes gh 403 on fork/Dependabot PRs and reddens the run.
-        self.assertNotIn("lint-event --act", self.text)
-        self.assertNotIn("head.repo.fork", self.text)
-        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", self.text)
-        self.assertIn("dependabot[bot]", self.text)
-        self.assertIn("lint-event $CONTRACT_ACT", self.text)
-        # In a GitHub expression `cond && '' || x` always yields x ('' is falsy),
-        # so the empty value must be the || branch, never the && branch.
-        self.assertNotIn("&& ''", self.text)
-        self.assertIn("&& '--act' || ''", self.text)
-
-    def test_no_concurrency_group_drops_event_checks(self):
-        self.assertNotIn("concurrency:", self.text)
-        self.assertNotIn("cancel-in-progress", self.text)
-
-    def test_issue_events_are_only_opened_and_closed(self):
-        # ticket.py checks its own writes and `ticket.py audit` catches hand edits, so label and body
-        # edits needn't bill a run each; PR events keep their edited trigger (a PR fixed by its body must re-run).
-        issues = re.search(r"^  issues:\n    types: \[([^\]]*)\]", self.text, re.M)
-        prs = re.search(r"^  pull_request:\n    types: \[([^\]]*)\]", self.text, re.M)
-        self.assertEqual([s.strip() for s in issues.group(1).split(",")], ["opened", "closed"])
-        self.assertEqual([s.strip() for s in prs.group(1).split(",")], ["opened", "edited", "reopened"])
-
-    def test_a_close_runs_only_when_completed_and_pr_events_always_run(self):
-        expr = re.search(r"^    if: (.+)$", self.text, re.M).group(1)
-        self.assertNotIn("&& ''", expr)
-        py = expr.replace("||", " or ").replace("&&", " and ")
-        py = re.sub(r"github\.event_name|github\.event\.action|github\.event\.issue\.state_reason",
-                    lambda m: "ctx[%r]" % m.group(0), py)
-        def run(name, action, reason=None):
-            ctx = {"github.event_name": name, "github.event.action": action, "github.event.issue.state_reason": reason}
-            return bool(eval(py, {"ctx": ctx}))
-        self.assertTrue(run("issues", "opened"))
-        self.assertTrue(run("issues", "closed", "completed"))
-        self.assertFalse(run("issues", "closed", "not_planned"))
-        self.assertFalse(run("issues", "closed", None))
-        for action in ("opened", "edited", "reopened"):
-            self.assertTrue(run("pull_request", action), action)
-
-    def test_checkout_is_pinned_to_a_full_commit_sha(self):
-        self.assertRegex(self.text, r"uses: actions/checkout@[0-9a-f]{40} # v4\.\d+\.\d+")
 
 
 class ReviewFindings(unittest.TestCase):

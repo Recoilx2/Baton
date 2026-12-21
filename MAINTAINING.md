@@ -56,7 +56,7 @@ Write behaviour tests: run the real code against the in-memory GitHub (`tests/fa
 
 ## Setup and harness profiles
 
-`template/tools/agents/setup/` is the one-time setup program: `__main__.py` is the CLI, `lifecycle.py` install and sync, `uninstall.py`, the `checks`, `guard`, `gitignore`, `tracked`, `configs`, `extras` and `probes` modules the checks, plus `smoke.py`, `ci.py`, `survey.py`, `progress.py`, `project.py`, `report.py` and `base.py`. Its README documents commands and checks; keep it current when you change either. Runtime code (`relay.py`, `job.py`, `watch.py`, `ticket.py`) imports `harness.py`, never setup. The procedure the owner's agent follows is [skills/bt-setup/SKILL.md](skills/bt-setup/SKILL.md); setup's tests stay because setup is complex.
+`template/tools/agents/setup/` is the one-time setup program: `__main__.py` is the CLI, `lifecycle.py` install and sync, `uninstall.py`, the `checks`, `guard`, `gitignore`, `tracked`, `configs`, `extras` and `probes` modules the checks, plus `smoke.py`, `survey.py`, `progress.py`, `project.py`, `report.py` and `base.py`. Its README documents commands and checks; keep it current when you change either. Runtime code (`relay.py`, `job.py`, `watch.py`, `ticket.py`) imports `harness.py`, never setup. The procedure the owner's agent follows is [skills/bt-setup/SKILL.md](skills/bt-setup/SKILL.md); setup's tests stay because setup is complex.
 
 A harness profile (`harnesses/<name>.md`) holds what Baton needs to run in one tool and nothing else: launch and resume lines, headless command, model and effort, sub-agents, the permission allowlist, guard on `PATH`, signature, exit codes, logs, project config. Tag each fact `[v: <how>]` or `[?]` and let `setup smoke --harness <name>` verify it. Keep the dated history of how a fact was found in the changelog. Tool names appear only in profiles and setup; skills, `AGENTS.md` and the docs stay generic. To add a tool, follow [harnesses/README.md](harnesses/README.md).
 
@@ -65,7 +65,6 @@ A harness profile (`harnesses/<name>.md`) holds what Baton needs to run in one t
 ```
 AGENTS.md, CLAUDE.md           always loaded: the owner model and "run ticket.py next"
 CODING_STANDARDS.md            the reviewer's rules (project-owned; empty at install)
-.github/workflows/agents-contract.yml   flags issues and PRs that break the contract
 docs/agents/                   contract.md (version), labels.json, project.json, project.md
                                (project-owned), skills.json, templates/*.md
 bt-* skills                    one master copy, installed into each tool's skills folder

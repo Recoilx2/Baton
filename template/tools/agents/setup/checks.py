@@ -193,8 +193,6 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
             rep.fail("labels differ from labels.json (run with --fix): " + out.replace("\n", "; "))
     if not a.quick:
         check_small_fixes(root, rep)
-    wf = root / ".github/workflows/agents-contract.yml"
-    rep.ok("contract workflow present") if wf.exists() else rep.fail("contract workflow missing")
 
     check_skills(root, rep, fix=a.fix or writing)
     check_tracked(root, rep, man, a.fix)

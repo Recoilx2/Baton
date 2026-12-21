@@ -522,7 +522,7 @@ class NextWalksASpec(Planning):
         self.g.checks[ship] = [{"name": "verify", "bucket": "fail"}]
         _, err = self.err_of()
         self.assertIn(f"CI is red on approved PR #{ship} (verify (fail))", err)
-        self.assertIn("`ticket.py rerun <pr>`", err)
+        self.assertIn("fix it on the branch", err)
         self.assertNotIn("is ready to ship", err)
         self.assertNotIn("Only the owner can unblock", err, "red CI is the orchestrator's to act on")
         self.assertIn("run `ticket.py next --role orchestrator` again", err, "and no reason to stop")

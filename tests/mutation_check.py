@@ -123,8 +123,6 @@ MUTATIONS = [
     ("revert-check takes a can't-run ticket as proved", RVP, "            if code in CANT_RUN:\n                cant_run.append(", "            if False:\n                cant_run.append("),
 
     # Merge
-    ("a fine-grained token's runs read as green", TL + "merge.py", "            else None if r.get(\"conclusion\") in (\"success\", \"skipped\", \"neutral\") else \"fail\")", "            else None)"),
-    ("an unreadable fallback reads as green", TL + "merge.py", "    if not isinstance(runs, dict) or not isinstance(status, dict):\n        raise", "    if False:\n        raise"),
     ("merge skips the receipt gate", TL + "merge.py",
      "        last_line = verify_for_merge(ctx, pr[\"headRefOid\"])",
      "        last_line = \"\""),
@@ -194,7 +192,6 @@ MUTATIONS = [
     ("set releases a held ticket around the promote checks", TL + "decisions.py", 'if dst == "ready-for-agent" and is_held(', 'if False and is_held('),
 
     # Lint, labels, signatures and decisions
-    ("lint-event always passes", TL + "tickets.py", "input=text)\n    return 1 if problems else 0\n", "input=text)\n    return 0\n"),
     ("state machine unchecked", TL + "github.py", "if src != dst and not allowed(src, dst, self.labels):", "if False:"),
     ("reserved note keywords allowed", TL + "tickets.py", "    if a.keyword in RESERVED:", "    if False:"),
     ("no ladder ceiling", TL + "tickets.py", "        if used >= limit:", "        if False:"),
@@ -340,7 +337,6 @@ MUTATIONS = [
     ("a batch PR's fix doesn't join its batch", TL + "tickets.py", '    if state == "OPEN" and pr_kind(head) is BATCH', '    if False'),
     ("next hands out jobs while the loop runs", TL + "reports.py", '    if a.role == "orchestrator" and (loop := running_loop(ctx)):', '    if False and (loop := running_loop(ctx)):'),
     ("relay stop --all refuses when none run", "template/tools/agents/relay.py", "    if not idents and a.all:", "    if False:"),
-    ("rerun runs the same head's CI twice", TL + "merge.py", '    if any(field(c["body"], "Head") == sha for c in keyword_comments(pr["comments"], KW_RERUN)):', "    if False:"),
     ("the relay's stamp ignores branch heads", R, "else (board, heads)", 'else (board, "")'),
     ("the loop takes no lock", R, "    files.lock()                                    # one loop", "    pass                                    # one loop"),
     ("next never hands over the loop", TL + "reports.py", '                if a.role == "orchestrator" and loop_does(ctx, job):', "                if False:"),
@@ -423,7 +419,6 @@ MUTATIONS = [
     ('uninstall deletes a file git tracks under .work', S_UNINSTALL, '        if tracked(".work"):', '        if False:'),
     ('uninstall deletes a .work the user had', S_UNINSTALL, '        elif made.get("work_created", True):', '        elif True:'),
     ('uninstall deletes the settings file whatever else it holds', S_UNINSTALL, '            elif tracked(LOCAL_SETTINGS):', '            elif False:'),
-    ('uninstall deletes a CI workflow edited since', S_UNINSTALL, '        if sha(f) != info.get("after"):', '        if False:'),
     ("install doesn't write its record", S_LIFECYCLE, '        "files": files,\n        "created": created,\n    }', '        "files": files,\n    }'),
     ('check --fix writes per-machine state into the shared manifest', S_TRACKED, '            created = man.setdefault("created", {})\n            if record_gitignore_line(created, raw, cand):', '            created = man.setdefault("created", {})\n            created["files"] = {LOCAL_SETTINGS: {"before": None}}\n            if False:'),
     ("sync takes a major bump without the owner's OK", S_LIFECYCLE, 'master_v[0] > local_v[0] and not a.accept_major:', 'False and not a.accept_major:'),

@@ -15,11 +15,13 @@ from .base import (
     master_commit, master_repo, project_top, read_origin, run, scrub, sha, template_files, vstr,
 )
 from .checks import cmd_check
-from .ci import refresh_verify
 from .gitignore import ensure_folders
 from .guard import ensure_claude_path, ensure_hooks
 from .project import correct_main_branch, mark_finished, migrate_project_json
 from .report import Report
+
+
+VERIFY_WORKFLOW = ".github/workflows/verify.yml"      # retired in 8.93.2; written by an older `setup ci --write`
 
 
 def origin_state(root: Path) -> tuple[str, str]:
@@ -39,7 +41,7 @@ def cmd_install(a) -> int:
     if manifest_path.exists():
         sys.exit("Already installed. Use `python3 tools/agents/setup sync` in the project.")
     origin_branch, origin_mode = origin_state(proj)       # before anything is copied
-    created = {"preexisting": [], "files": {},
+    created = {"preexisting": [],
                "gitignore_created": not (proj / ".gitignore").exists(),
                "work_created": not (proj / ".work").exists()}
 
@@ -132,6 +134,15 @@ def print_sync_summary(old_v, new_v, updated, added, removed, conflicts, key_lin
               f"then delete the file and re-run sync")
 
 
+def drop_file(root: Path, f: Path) -> None:
+    """Delete a file and the folders it leaves empty, up to the project's top."""
+    f.unlink()
+    for d in f.parents:
+        if d == root or any(d.iterdir()):
+            break
+        d.rmdir()
+
+
 def cmd_sync(a) -> int:
     # The checkout it runs in, never another one: a worktree made because the main checkout is busy must not
     # have its sync land on the owner's uncommitted edits there.
@@ -163,9 +174,21 @@ def cmd_sync(a) -> int:
             conflicts.append(rel)
             continue
         if f.exists():
-            f.unlink()
+            drop_file(root, f)
         files.pop(rel)
         removed.append(rel)
+    notes = []
+    wrote = created.get("files", {})              # before 8.93.2, `setup ci --write` recorded the workflow it wrote here
+    if (rec := wrote.pop(VERIFY_WORKFLOW, None)) is not None:
+        f = root / VERIFY_WORKFLOW
+        if f.exists() and sha(f) == rec.get("after"):
+            drop_file(root, f)
+            removed.append(VERIFY_WORKFLOW)
+        elif f.exists():
+            notes.append(f"  NOTE {VERIFY_WORKFLOW} was edited by hand, so sync left it; Baton no longer installs "
+                         "GitHub Actions workflows, so it is yours now")
+    if not wrote:
+        created.pop("files", None)
     for trel in template_files(master):
         if trel in PROJECT_OWNED:
             continue
@@ -196,15 +219,14 @@ def cmd_sync(a) -> int:
     mine = root / "tools/agents/setup"
     if mine.resolve() == Path(__file__).resolve().parent and any(r.startswith("tools/agents/setup/") for r in updated + added):
         # This process still runs the old code; a second run does the steps the new version added.
-        print_sync_summary(vstr(local_v), new_v, updated, added, removed, conflicts, [])
+        print_sync_summary(vstr(local_v), new_v, updated, added, removed, conflicts, notes)
         print("  setup itself changed; re-running sync with the new copy.")
         if finished_before:
             mark_finished(root, master)               # the re-run can't tell it was older
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, str(mine), *sys.argv[1:]])
-    key_lines = migrate_project_json(root, master)
+    key_lines = notes + migrate_project_json(root, master)
     key_lines += correct_main_branch(root)
-    key_lines += refresh_verify(root)
     if finished_before:
         key_lines += mark_finished(root, master)
     ign = Report()

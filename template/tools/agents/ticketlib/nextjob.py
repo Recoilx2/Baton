@@ -538,9 +538,8 @@ def idle_note(info: dict, last_wait: str = "") -> str:
                    f"Owner clearances did not cover; their go-ahead covers them." if s.get("uncleared") else "") for s in info.get("ship", []))
     due = (f" Report due: {info['unreported']} merges and verdicts are unreported; post one (`ticket.py report`) before you stop."
            if info.get("unreported") else "")
-    red = (f" CI is red on approved {listed(info['red'])}: `gh run view <run> --log-failed` says why. If the code broke it, fix "
-             "it on the branch. If CI itself failed (an outage), `ticket.py rerun <pr>` runs its failed jobs again, once per commit: "
-             "a second failure on the same commit is treated as real. Say so in the Report."
+    red = (f" CI is red on approved {listed(info['red'])}: if the code broke it, fix it on the branch. "
+             "If CI itself failed (an outage), it is the owner's to run again in GitHub. Say so in the Report."
              if info.get("red") else "")
     ship += red
     if info["flight"]:

@@ -2,7 +2,6 @@
   "main_branch": "main",
   "verify_command": "",
   "install_command": "",
-  "ci_setup_steps": [],
   "setup_complete": null,
   "setup_mode": null,
   "evidence_dir": null,

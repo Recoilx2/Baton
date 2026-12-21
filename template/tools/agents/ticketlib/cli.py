@@ -24,10 +24,10 @@ from .claims import cmd_claim, cmd_handoff, cmd_release, cmd_tried
 from .batch import cmd_batch, cmd_integration, cmd_small_fixes
 from .decisions import cmd_close, cmd_decide, cmd_paid_run, cmd_set
 from .review import cmd_review
-from .merge import cmd_merge, cmd_rerun
+from .merge import cmd_merge
 from .revert import cmd_revert_check
 from .tickets import (
-    cmd_block, cmd_check, cmd_labels, cmd_lint, cmd_lint_event, cmd_new, cmd_note, cmd_quick,
+    cmd_block, cmd_check, cmd_labels, cmd_lint, cmd_new, cmd_note, cmd_quick,
     cmd_sync, cmd_worktree,
 )
 from .reports import cmd_card, cmd_inflight, cmd_next, cmd_report, cmd_stale, cmd_status
@@ -107,8 +107,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("number", type=int); s.add_argument("--batch", action="store_true")
     s.add_argument("--owner-go-ahead"); s.set_defaults(fn=cmd_merge)
 
-    s = sub.add_parser("rerun", help="run a PR's failed CI jobs again, once per head commit (orchestrator)")
-    s.add_argument("number", type=int); s.set_defaults(fn=cmd_rerun)
 
     s = sub.add_parser("revert-check", help="prove a PR's tests fail without its fix; prints the `Revert check:` line")
     s.add_argument("number", type=int, nargs="?")
@@ -215,8 +213,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--timeline", action="store_true", help="also check label changes (one API call per issue)")
     s.set_defaults(fn=cmd_audit)
 
-    s = sub.add_parser("lint-event", help="GitHub Action entry point")
-    s.add_argument("--act", action="store_true"); s.set_defaults(fn=cmd_lint_event)
     return p
 
 

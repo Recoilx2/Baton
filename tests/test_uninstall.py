@@ -138,9 +138,6 @@ class Uninstall(InstalledProject):
         sync = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
         self.assertEqual(sync.returncode, 0, sync.stderr)
         self.assertTrue((self.proj / ".claude/skills/bt-newskill/SKILL.md").exists())
-        ci = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
-        self.assertEqual(ci.returncode, 0, ci.stdout + ci.stderr)
-        self.assertTrue((self.proj / ".github/workflows/verify.yml").exists())
         self.uninstall()
         self.assertFalse((self.proj / ".claude").exists())
         self.assertFalse((self.proj / ".agents").exists())
@@ -363,94 +360,6 @@ class Uninstall(InstalledProject):
         self.assertEqual({k: v for k, v in before.items() if after.get(k, "gone") != v}, {})
         self.assertEqual(self.config(), conf, "hooksPath is gone")
         self.assertFalse((self.ws / ".worktrees").exists())
-
-    def test_ci_write_refuses_a_differing_workflow_it_didnt_create(self):
-        self.install()
-        wf = self.proj / ".github/workflows/verify.yml"
-        wf.parent.mkdir(parents=True, exist_ok=True)
-        original = "name: local draft\nenv:\n  TOKEN: FAKE-SECRET-XYZ\n"
-        wf.write_text(original)
-        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("merge or remove it first", r.stdout + r.stderr)
-        self.assertEqual(wf.read_text(), original)
-        man = (self.proj / "docs/agents/.contract-manifest.json").read_text()
-        self.assertNotIn("FAKE-SECRET-XYZ", man)
-        self.assertNotIn(".github/workflows/verify.yml", json.loads(man)["created"].get("files", {}))
-
-    def test_ci_write_updates_its_own_workflow_when_the_setup_step_changes(self):
-        self.install()
-        script = self.proj / "tools/agents/setup"
-        mp = self.proj / "docs/agents/.contract-manifest.json"
-        rel = ".github/workflows/verify.yml"
-        first = "- uses: actions/setup-python@v5"
-        second = "- uses: actions/setup-node@v4"
-        r = self.py(script, "ci", "--write", "--setup-step", first, cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        wf = self.proj / rel
-        before = wf.read_text()
-        self.assertEqual(json.loads(mp.read_text())["created"]["files"][rel], {"after": setup.sha(wf)})
-
-        r = self.py(script, "ci", "--write", "--setup-step", second, cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("actions/setup-node@v4", wf.read_text())
-        self.assertNotEqual(wf.read_text(), before)
-        self.assertEqual(json.loads(mp.read_text())["created"]["files"][rel], {"after": setup.sha(wf)})
-
-        u = self.uninstall()
-        self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
-        self.assertFalse(wf.exists(), u.stdout)
-
-    def test_the_manifest_records_only_a_sha_for_a_workflow_ci_created(self):
-        self.install()
-        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        wf = self.proj / ".github/workflows/verify.yml"
-        man = (self.proj / "docs/agents/.contract-manifest.json").read_text()
-        rec = json.loads(man)["created"]["files"][".github/workflows/verify.yml"]
-        self.assertEqual(rec, {"after": setup.sha(wf)})
-        for content in ("name: ", "on:", "jobs:", "run:", "pull_request", "# No language setup steps"):
-            with self.subTest(content=content):
-                self.assertNotIn(content, man, "the tracked manifest holds file content")
-
-    def test_ci_write_without_a_manifest_skips_recording(self):
-        self.install()
-        mp = self.proj / "docs/agents/.contract-manifest.json"
-        mp.unlink()
-        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue((self.proj / ".github/workflows/verify.yml").exists())
-        self.assertFalse(mp.exists(), "no manifest was created just to record a workflow")
-
-    def test_ci_write_leaves_an_identical_existing_workflow_unrecorded(self):
-        self.install()
-        script = self.proj / "tools/agents/setup"
-        self.py(script, "ci", "--write", cwd=self.proj)
-        mp = self.proj / "docs/agents/.contract-manifest.json"
-        man = json.loads(mp.read_text())
-        del man["created"]["files"][".github/workflows/verify.yml"]
-        mp.write_text(json.dumps(man, indent=2) + "\n")
-        r = self.py(script, "ci", "--write", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn(".github/workflows/verify.yml",
-                         json.loads(mp.read_text())["created"].get("files", {}))
-
-    def test_uninstall_deletes_an_unchanged_workflow_ci_created(self):
-        self.install()
-        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        u = self.uninstall()
-        self.assertFalse((self.proj / ".github/workflows/verify.yml").exists())
-        self.assertIn(".github/workflows/verify.yml", u.stdout)
-
-    def test_a_ci_workflow_edited_since_it_was_written_is_kept(self):
-        self.install()
-        self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
-        wf = self.proj / ".github/workflows/verify.yml"
-        wf.write_text(wf.read_text() + "# mine\n")
-        u = self.uninstall()
-        self.assertTrue(wf.exists())
-        self.assertIn(".github/workflows/verify.yml: changed since setup wrote it", u.stdout)
 
     # 1. .work/ is per-machine: install records only whether it made it; git decides what is tracked.
     def test_install_records_having_made_work_and_uninstall_takes_it_away(self):
