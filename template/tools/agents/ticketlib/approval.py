@@ -93,6 +93,17 @@ def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None
     return last
 
 
+def changes_at_head(pr: dict) -> dict | None:
+    """The `Changes requested` note that is the PR's latest verdict and covers its current head (the one it names, or one
+    a base merge made from it), else None. A note from before it named a head never covers one."""
+    approvals = keyword_comments(pr.get("comments"), KW_APPROVED)
+    changes = keyword_comments(pr.get("comments"), KW_CHANGES)
+    if not changes or (approvals and approvals[-1]["createdAt"] >= changes[-1]["createdAt"]):
+        return None
+    head = pr.get("headRefOid")
+    return changes[-1] if head and head in approved_heads(changes[-1], pr.get("comments")) else None
+
+
 def covered_heads(pr: dict) -> set[str | None]:
     """The PR's current head, plus every earlier head it came from by `Base merged` notes
     (ticket.py attests the approved diff is unchanged across each)."""
@@ -164,6 +175,15 @@ def pr_files(ctx, pr: dict) -> list[str]:
             out = ctx.r.run(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
                              "--jq", ".[].filename"])
         seen[key] = [line.strip() for line in out.splitlines() if line.strip()]
+    return seen[key]
+
+
+def pr_conflicts(ctx, pr: dict) -> bool:
+    """Does GitHub say the PR conflicts with its base? Read from GitHub (the copy's PR list lacks `mergeable`), once per PR and head
+    until the copy is read again; `UNKNOWN`, GitHub still working it out, isn't a conflict."""
+    key = (pr["number"], pr.get("headRefOid"))
+    if key not in (seen := ctx.__dict__.setdefault("_conflicts", {})):
+        seen[key] = (ctx.r.json(["gh", "pr", "view", str(pr["number"]), "--json", "mergeable"]) or {}).get("mergeable") == "CONFLICTING"
     return seen[key]
 
 

@@ -161,14 +161,14 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
     return {"move": [(root / r, dest / Path(r).name) for r in move], "delete": [root / r for r in delete]}
 
 
-def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
-    """(removed, skipped, detail lines). Never --force, never the current worktree."""
+def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str], list[str]]:
+    """(removed, skipped, detail lines, what waits on the owner). Never --force on a worktree with files, never the current worktree."""
     ctx.r.run(["git", "fetch", "--quiet", "origin"], check=False)
     rows = worktrees(ctx)
     code, top = _git(ctx, "rev-parse", "--show-toplevel")
     here = Path(top.strip()).resolve() if code == 0 and top.strip() else Path(ctx.root).resolve()
     pr_heads, states = merged_pr_heads(ctx), pr_states(ctx)
-    removed, skipped, lines = [], [], []
+    removed, skipped, lines, owner = [], [], [], []
 
     def skip(row, why):
         skipped.append(row["path"])
@@ -177,8 +177,18 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     for row in rows[1:]:                                  # the first entry is the main checkout
         if Path(row["path"]).resolve() == here:
             skip(row, "the current worktree")
-        elif row["prunable"]:                              # `git worktree prune` would delete its admin dir and reflog, the only record of a commit made there
-            skip(row, f"prunable ({row['prunable']}); left for the owner: if nothing in it is needed, `git worktree remove --force {row['path']}`")
+        elif row["prunable"]:                              # `git worktree prune` deletes its admin dir and reflog: lossless only when HEAD is a branch (so its tip)
+            if not row["branch"]:
+                owner.append(f"`git worktree remove --force {row['path']}` once nothing in it is needed (detached HEAD, "
+                             f"so its reflog may hold a commit nothing else does; {row['prunable']})")
+            elif dry:
+                removed.append(row["path"])
+                lines.append(f"  would remove {row['path']} (prunable: {row['prunable']}; {row['branch']} keeps every commit)")
+            elif (code := _git(ctx, "worktree", "remove", "--force", row["path"]))[0]:
+                skip(row, f"git refused: {code[1].strip()}")
+            else:
+                removed.append(row["path"])
+                lines.append(f"  removed {row['path']} (prunable: {row['prunable']}; branch {row['branch']} kept)")
         elif not row["branch"]:
             skip(row, "detached HEAD, no branch to judge")
         elif row["branch"] == ctx.main:
@@ -219,7 +229,7 @@ def tidy_worktrees(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
                         code, out = _git(ctx, "branch", "-d", row["branch"])
                         lines.append(f"  deleted branch {row['branch']}" if code == 0 else
                                      f"  kept branch {row['branch']}: git won't delete it safely ({out.strip().splitlines()[0]})")
-    return removed, skipped, lines
+    return removed, skipped, lines, owner
 
 
 def tidy_ticket_dirs(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
@@ -280,24 +290,29 @@ def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
     return removed, lines
 
 
-def cmd_tidy(ctx, a):
-    """Clean what Baton leaves behind: merged worktrees, closed tickets' dirs, stale receipts, old relay logs. Every skip is reported."""
-    dry = bool(ctx.r.dry_run or getattr(a, "tidy_dry", False))
+def tidy_all(ctx, dry: bool) -> tuple[list[str], list[str]]:
+    """(the report's lines, what waits on the owner)."""
     keep = ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS)
     if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:
         raise ContractError("project.json keep_session_logs must be a whole number of at least 1")
     verb = "would remove" if dry else "removed"
-    wt, wt_skip, wt_lines = tidy_worktrees(ctx, dry)
+    wt, wt_skip, wt_lines, owner = tidy_worktrees(ctx, dry)
     td, td_kept, td_lines = tidy_ticket_dirs(ctx, dry)
     rc, rc_kept, rc_lines = tidy_receipts(ctx, dry)
     rl, rl_lines = tidy_relay_logs(ctx, dry, keep)
     paid = ctx.root / ".work" / "paid-runs"
     n_paid = len(list(paid.glob("*.log"))) if paid.is_dir() else 0
-    print("\n".join([
+    return [
         f"worktrees: {verb} {len(wt)}, skipped {len(wt_skip)}", *wt_lines,
         f"ticket dirs: {verb} {len(td)} (closed tickets), kept {len(td_kept)}", *td_lines,
         f"verify receipts: {verb} {len(rc)} (commit reachable from no ref), kept {len(rc_kept)}", *rc_lines,
         f"relay session logs: {verb} {len(rl)} files, newest {keep} sessions per identity kept", *rl_lines,
         f"paid-run logs: kept {n_paid} (evidence)",
-    ]))
+    ], owner
+
+
+def cmd_tidy(ctx, a):
+    """Clean what Baton leaves behind: merged worktrees, closed tickets' dirs, stale receipts, old relay logs. Every skip is reported."""
+    lines, owner = tidy_all(ctx, bool(ctx.r.dry_run or getattr(a, "tidy_dry", False)))
+    print("\n".join(lines + [f"waiting on the owner: {o}" for o in owner]))
     return 0

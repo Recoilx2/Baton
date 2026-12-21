@@ -90,7 +90,7 @@ MUTATIONS = [
      "    return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")",
      "    try:\n        return str(read_config(root, \"project.json\").get(\"verify_command\") or \"\")\n    except ContractError:\n        return \"\""),
     ("a stuck handoff anchors the owner approval", TL + "approval.py", '        if fields.get("Status", "").lower() != "done":', "        if False:"),
-    ("revert-check leaves its scratch worktree", TL + "verify.py", '    finally:\n        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)\n\n\ndef run_verify_in', '    finally:\n        pass\n\n\ndef run_verify_in'),
+    ("revert-check leaves its scratch worktree", TL + "verify.py", '    finally:\n        r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)\n\n\ndef install_in', '    finally:\n        pass\n\n\ndef install_in'),
     ("approval accepts a FAILED revert check", RVP, 'if (result.startswith("failed") or', 'if (False or'),
     ("approval accepts a head that fails verify", RVP, ' or "verify fails on the head" in result', ''),
     ("approval accepts a pass with the change reverted", RVP, ' or "passes with the change reverted" in result', ''),
@@ -488,7 +488,7 @@ MUTATIONS = [
     ("a role is launched under the wrong name", HR, "return build_command(words, prompt, prompt_file, model_args, role_name)", 'return build_command(words, prompt, prompt_file, model_args, "implementer")'),
     ("smoke builds its own role name", S_SMOKE, 'role_command(cfg, role_name or "implementer",', 'role_command(cfg, "implementer",'),
     ("find the project ignores the worktree you are in", SETUP + "base.py", "    if (Path(top) / MANIFEST).exists():", "    if False:"),
-    ("the base merge installs without a dependency change", TL + "merge.py", "            if install and deps:", "            if install:"),
+    ("the base merge installs without a dependency change", TL + "verify.py", '    if not deps:\n        return ""\n', '    if False:\n        return ""\n'),
     ("a smoke with no role borrows the implementer's model args", S_SMOKE, "model_args_of(role), harness, template)", "None, harness, template)"),
     # Verify commands against the headless roles' allowlists (issue #35)
     ("check ignores the Verify commands a role's harness refuses", TL + "tickets.py", "    for harness, roles, cmd in refused_commands(", "    for harness, roles, cmd in [] and refused_commands("),
@@ -504,7 +504,7 @@ MUTATIONS = [
     ("a bare Verify command-less span counts as a command", TL + "model.py", "if len(c.split()) > 1 and not c.startswith", "if c and not c.startswith"),
     ("fenced Verify blocks are not read", TL + "model.py", "fenced = [l for block", "fenced = [] and [l for block"),
     ("a skill's job.py command the sample allowlist refuses goes unnoticed", "harnesses/opencode.md", '{ "action": "shell", "resource": "python3 tools/agents/job.py wait *", "effect": "allow" },', ""),
-    ("the base merge never installs", TL + "merge.py", "            if install and deps:", "            if False:"),
+    ("the base merge never installs", TL + "verify.py", '    if not deps:\n', '    if True:\n'),
     # 8.91: dead ends the no-dead-ends walker found
     ("housekeep can't find the spec next named after the last ship", TL + "housekeep.py",
      "housekeeping_target(ctx, with_shipped(ctx, issues))", "housekeeping_target(ctx, issues)"),
@@ -515,7 +515,7 @@ MUTATIONS = [
      "    return [l.strip() for l in deps.splitlines() if l.strip()]"),
     # 8.92.1: a late fix's dependency reaches the batch PR it joined
     ("8.92.1 a rerun of batch end leaves the batch PR's Dependencies as first written", TL + "batch.py",
-     "        refresh_batch_dependencies(ctx, target)\n", "        pass\n"),
+     "        refresh_dependencies(ctx, target)\n", "        pass\n"),
     # 8.92: `next` asks the gate `merge` asks (merge_blockers), and PR kinds are named in one table
     ("8.92 next offers a merge over red CI", TL + "merge.py",
      'red = [] if done else [c for c in failing_checks(ctx, n) if not c.endswith("(pending)")]', "red = []"),

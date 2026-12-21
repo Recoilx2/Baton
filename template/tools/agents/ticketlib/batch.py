@@ -136,19 +136,22 @@ def dependencies_section(deps: str) -> str:
     return f"## Dependencies\n{deps}\n\n" if deps else ""
 
 
-def refresh_batch_dependencies(ctx, target: str):
-    """An open batch PR's `## Dependencies` section brought in line with the tickets merged since it was written: a
-    late fix that adds a dependency must not leave the batch PR's body short of its own diff. Edits only on a change."""
+def refresh_dependencies(ctx, target: str):
+    """The open PR from `target` (a batch PR, or the ship PR from the spec's branch) gets the `## Dependencies` lines of the
+    ticket PRs merged into `target` that its section lacks: a late fix that adds a dependency must not leave the body short
+    of its own diff, and a line written by hand stays. Edits only on a change."""
     prs = ctx.r.json(["gh", "pr", "list", "--state", "open", "--limit", "300", "--json", "number,headRefName,body"]) or []
     pr = next((p for p in prs if p["headRefName"] == target), None)
-    deps = landed_dependencies(ctx, target)
-    if pr is None or set(dependency_entries(pr["body"])) == set(deps.splitlines()):
+    have = dependency_entries(pr["body"]) if pr else []
+    missing = [l for l in landed_dependencies(ctx, target).splitlines() if l not in have]
+    if pr is None or not missing:
         return
     rest = re.sub(r"^## Dependencies[ \t]*$.*?(?=^## |^\s*\u2014|\Z)", "", pr["body"] or "", flags=re.M | re.S)
-    sig = list(SIG_LINE.finditer(rest))[-1]
-    body = f"{rest[:sig.start()].rstrip()}\n\n" + dependencies_section(deps) + rest[sig.start():].strip()
+    sig = [m.start() for m in SIG_LINE.finditer(rest)]      # an unsigned body gets the section at its end
+    at = sig[-1] if sig else len(rest)
+    body = (f"{rest[:at].rstrip()}\n\n" + dependencies_section("\n".join(have + missing)) + rest[at:].strip()).rstrip()
     ctx.r.run(["gh", "pr", "edit", str(pr["number"]), "--body-file", "-"], write=True, input=body)
-    print(f"Updated the Dependencies of batch PR #{pr['number']}.")
+    print(f"Updated the Dependencies of PR #{pr['number']}.")
 
 
 def cmd_batch(ctx, a):
@@ -239,7 +242,7 @@ def cmd_batch(ctx, a):
             + dependencies_section(deps) + f"— {ctx.need_sig()}")
     if target in batch_pr_heads(ctx):
         print(f"Batch PR for {target} already exists; reusing it.")
-        refresh_batch_dependencies(ctx, target)
+        refresh_dependencies(ctx, target)
     elif not batch_branch_has_commits(ctx, target, integ):
         print("Nothing landed in the batch; no PR was opened.")
     else:

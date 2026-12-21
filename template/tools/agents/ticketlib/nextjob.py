@@ -14,7 +14,7 @@ from .model import (
 )
 from .approval import closing_issues, own_pr
 from .claims import batch_frontier, claim_blockers
-from .planning import promote_blockers, spec_stage
+from .planning import promote_blockers, spec_stage, stage_of
 from .rules import FIXES, fix_job, owner_only, to_fix
 from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, two_harness
 
@@ -140,10 +140,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: `job.py merge {p['number']} --batch` (bt-implement-spec)."
         if batch_job:                                   # interactive: after your own resume and merge
             return batch_job
-        for i in issues:                                # the batch session builds its own tickets
-            if i["number"] not in in_batch and not is_wayfinder(i["labels"]) and not claim_blockers(ctx, i, issues):
-                return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then run bt-implement."
-        return None
+        i = buildable(ctx, issues, in_batch)           # the batch session builds its own tickets
+        return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then run bt-implement." if i else None
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
     closed_specs = agent_closed_specs(ctx)
@@ -177,29 +175,30 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             return (f"#{i['number']} has an unsigned reply, likely the owner's: record it with `ticket.py note {i['number']} "
                     f"--keyword Decided --file <their words>`, then act on it (`ticket.py set {i['number']} ready-for-agent "
                     f"--note <why> --owner \"<their words>\"`, or `ticket.py close`).")
+    stages = {}                                         # each spec's stage, worked out once for this `next`
     for i in issues:
         names = label_names(i["labels"])
         if is_held(names, i["comments"]):
             continue                                 # held on purpose: neither triaged nor promoted
         if "needs-triage" in names:
             return f"Triage #{i['number']} ({i['title']}): run bt-triage."
-        blockers = promote_blockers(ctx, i, issues, prs)
+        blockers = promote_blockers(ctx, i, issues, prs, stages)
         if not blockers:
             return f"Promote #{i['number']}: `ticket.py check {i['number']} --promote`."
         if FIXES[blockers[0].code].role == "orchestrator":
             return fix_job(blockers[0])
     chore = retro_due(ctx, issues_and_shipped) or checkpoint_due(ctx, issues_and_shipped, closed_specs, info) \
         or survey_due(ctx)                   # the survey is a proposal: it never hides a retro or checkpoint
-    return chore or planning_job(ctx, issues, prs, info, closed_specs) or relay_job(ctx) \
+    return chore or planning_job(ctx, issues, prs, info, closed_specs, stages) or relay_job(ctx) \
         or batch_dispatch_job(ctx, issues, by_n)
 
 
-def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None, closed: list[dict] = ()) -> str | None:
+def planning_job(ctx, issues: list[dict], prs: list[dict], info: dict | None, closed: list[dict], stages: dict) -> str | None:
     """The first open spec with planning or shipping work for the orchestrator. A spec that waits on the owner
     (approval, a stuck breakdown, "ship it") is noted in `info` and the next spec is tried. One spec builds at a
     time: no batch starts while another spec is building or waits to ship, and the first after a ship in this
     session is a stage boundary, so the owner chooses to carry on here or in a new session."""
-    specs = [(i, spec_stage(ctx, i, issues, prs)) for i in issues if "spec" in label_names(i["labels"])]
+    specs = [(i, stage_of(ctx, i, issues, prs, stages)) for i in issues if "spec" in label_names(i["labels"])]
     busy = any(s["stage"] in ("building", "ship", "ship-review", "cleanup", "ready") for _, s in specs)
     since = started_at(ctx.root, session_identity(ctx, "orchestrator"))
     shipped = lambda i: max((c["createdAt"] for c in keyword_comments(i["comments"], KW_SHIPPED)), default="")
@@ -258,15 +257,22 @@ def relay_job(ctx) -> str | None:
             "(`relay.py status` shows whether one is running); never read its logs.")
 
 
+def buildable(ctx, issues: list[dict], skip: set) -> dict | None:
+    """The first ticket outside `skip` that `claim` would accept: what `Build` offers an implementer."""
+    return next((i for i in issues if i["number"] not in skip and not is_wayfinder(i["labels"])
+                 and not claim_blockers(ctx, i, issues)), None)
+
+
 def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
     """One harness: no relay will run an active batch, so the orchestrator gives it to an `implementer#1` sub-agent.
     Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart. A
     claim from before the orchestrator's last `/bt-resume` (`next --fresh`) is a sub-agent that ended with the last
-    session: released first."""
+    session: released first. A ready ticket outside any batch gets the same sub-agent, as no relay will build it."""
     if two_harness(ctx):
         return None
     since = resumed_at(ctx.root)
-    for r in batch_runs(ctx, issues, by_n):
+    runs = batch_runs(ctx, issues, by_n)
+    for r in runs:
         claims = [(i["number"], c) for i in r["members"] if (status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress"
                   and (c := active_claim(i["comments"]))]
         dead = [n for n, c in claims if since and c["createdAt"] < since]
@@ -278,6 +284,10 @@ def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
             return (f"Dispatch the batch on spec #{r['spec']} (target {r['target']}): a fresh sub-agent as `implementer#1` "
                     f"runs bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier). It claims within minutes: "
                     f"dispatch once, then wait on `next`.")
+    i = buildable(ctx, issues, {m["number"] for r in runs for m in r["members"]})
+    if i:
+        return (f"Dispatch #{i['number']} ({i['title']}): a fresh sub-agent as `implementer#1` runs bt-implement on it "
+                f"(`ticket.py claim {i['number']}`). It claims within minutes: dispatch once, then wait on `next`.")
     return None
 
 
@@ -438,9 +448,11 @@ def batch_end_job(ctx, issues: list[dict], by_n: dict) -> str | None:
 
 
 def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tuple[dict, str]], list[str]]:
-    """(in flight as (issue, status or ""), owner items): the one place that says which is which."""
+    """(in flight as (issue, status or ""), owner items): the one place that says which is which. With an implementer relay
+    running, a ready ticket it can claim is work in flight too: the relay picks it up within minutes."""
     from .merge import merge_blockers                   # merge imports this module through decisions
     by_n, flight, owner, asked = {i["number"]: i for i in issues}, [], [], set()
+    relay = two_harness(ctx) and any(role_of(r) == "implementer" for r in live_relays(ctx))
     for p in prs:                                       # a PR waits on the owner when only the owner can clear it
         tickets = closing_issues(ctx, p, by_n)
         if owner_only(blockers := merge_blockers(ctx, p, tickets)):
@@ -455,6 +467,8 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
         if s in OWNER_STATES or (s == "needs-review" and i["number"] in asked):
             owner.append(numbered(i))
         elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
+            flight.append((i, s if s != "ready-for-agent" else ""))      # a ready batch member is "in a batch"
+        elif relay and s == "ready-for-agent" and not claim_blockers(ctx, i, issues):
             flight.append((i, s))
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
             owner.append(numbered(i))
@@ -468,7 +482,7 @@ def in_flight_and_owner(ctx, issues: list[dict], prs: list[dict]) -> dict:
     return {"flight": [f"{numbered(i)} ({FLIGHT_WORDS.get(s, 'in a batch')})" for i, s in flight], "owner": owner}
 
 
-FLIGHT_WORDS = {"in-progress": "in progress", "needs-review": "in review"}   # any other status here means "in a batch"
+FLIGHT_WORDS = {"in-progress": "in progress", "needs-review": "in review", "ready-for-agent": "ready for the implementer relay"}   # any other status here means "in a batch"
 FLIGHT_SHOWN = 5                    # items named in the line; the rest are counted
 FLIGHT_TITLE = 60
 

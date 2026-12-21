@@ -12,7 +12,7 @@ from .planning import promote_blockers
 from .audit import cmd_audit
 from .reports import cmd_stale
 from .tickets import cmd_sync, promote_issue
-from .tidy import cmd_tidy
+from .tidy import tidy_all
 
 
 def step(ctx, lines: list[str], title: str, fn):
@@ -38,11 +38,11 @@ def quiet(fn, *args) -> list[str]:
 def promote_step(ctx, issues, prs) -> list[str]:
     """Tickets that pass their template but have no status (filed by agents or a retro). A spec's own tickets
     start with `batch start`, after the breakdown review, so they are left alone."""
-    out = []
+    out, stages = [], {}
     for i in issues:
         if "needs-triage" in label_names(i["labels"]):
             continue
-        if blockers := promote_blockers(ctx, i, issues, prs):
+        if blockers := promote_blockers(ctx, i, issues, prs, stages):
             if blockers[0].code == "lint":              # a wait is silent; a ticket that fails its check is reported
                 out.append(blockers[0].why)
             continue
@@ -129,11 +129,18 @@ def cmd_housekeep(ctx, a):
     prs = load_prs(ctx)
     step(ctx, lines, "promote", lambda: promote_step(ctx, issues, prs))
     step(ctx, lines, "triage", lambda: triage_step(ctx, issues))
-    step(ctx, lines, "tidy", lambda: quiet(cmd_tidy, ctx, argparse.Namespace(tidy_dry=False)))
+    owed: list[str] = []
+
+    def tidy() -> list[str]:
+        got, owner = tidy_all(ctx, bool(ctx.r.dry_run))
+        owed.extend(owner)
+        return got
+
+    step(ctx, lines, "tidy", tidy)
     step(ctx, lines, "prototype and research branches", lambda: side_branches_step(ctx))
     step(ctx, lines, "shipped specs left open", lambda: shipped_specs_step(ctx, issues))
     step(ctx, lines, "audit", lambda: audit_step(ctx))
-    waiting = next_job(ctx, "owner")
+    waiting = "\n".join(filter(None, [next_job(ctx, "owner"), *owed]))
     lines.append("waiting on the owner: " + (waiting.replace("\n", "; ") if waiting else "nothing"))
     print(f"## waiting on the owner\n  {waiting or 'nothing'}")
     target = housekeeping_target(ctx, with_shipped(ctx, issues))     # the spec `next` named, even one just closed by the ship

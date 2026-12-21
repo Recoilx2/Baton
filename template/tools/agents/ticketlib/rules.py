@@ -24,7 +24,7 @@ FIXES = {
     "closed": Fix("owner", "its ticket is closed: reopen it, or close the PR"),
     "stray": Fix("owner", "{why}: only you can close it"),
     "foreign": Fix("owner", "not a ticket's PR, into {base}: yours to merge or close"),
-    **{code: Fix("wait") for code in ("status", "source", "unapproved", "planning", "claimed", "not-ready", "open-blockers", "cap")},
+    **{code: Fix("wait") for code in ("status", "source", "unapproved", "planning", "claimed", "not-ready", "open-blockers", "cap", "fixing")},
     "never": Fix("none"), "ci": Fix("note"),
     "base": Fix("orchestrator", "{why}. A PR can't be retargeted: " + BACK +
                                "; its implementer then opens a new PR into that base (`handoff` takes no other)."),
@@ -41,6 +41,11 @@ FIXES = {
     "ship-verdict": Fix("orchestrator", "Review ship PR #{pr} of spec #{spec}: bt-ship's final review (bt-code-review in a fresh sub-agent over "
                                         "the whole branch) as reviewer#<n>, which records its verdict: `ticket.py review {pr} start`, then "
                                         "`approved --head <sha> --file <review>`.{second}"),
+    "conflict": Fix("orchestrator", "PR #{pr} ({title}) can't merge: {why}"),
+    "changes": Fix("orchestrator", "File the fix for PR #{pr} ({title}): its latest review asked for changes at its current head and no ticket has been "
+                                   "filed from it since (the findings are in its latest Changes requested note). File its Critical and Important "
+                                   "findings as one fix ticket under spec #{spec}: `ticket.py new --from {pr} --parent {spec} --file <ticket>` "
+                                   "(Type: fix), then `ticket.py check <that ticket> --promote`. It isn't reviewed again until its head moves."),
     "lint": Fix("orchestrator", "{why}. Fix the ticket as that says, then run `ticket.py check {ticket} --promote`."),
 }
 

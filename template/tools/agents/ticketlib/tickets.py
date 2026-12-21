@@ -13,7 +13,7 @@ from .model import (
     parent_of,
     BATCH, CLOSE_ON_MAIN, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, blocker_done, first_line, format_comment, is_wayfinder, keyword_comments, label_names,
-    label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, status_of, ticket_type, touch_clashes, verify_commands, worktree_path,
+    is_test_path, label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, status_of, ticket_type, touch_clashes, verify_commands, verify_script, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
@@ -39,6 +39,18 @@ def project_main() -> str:
         return "main"
 
 
+def warn_unwired_tests(ctx, body: str):
+    """Warn (never refuse) about a test path in the ticket's Verify that the project verify, and the repo file it runs, never
+    mention: the revert check runs only the project verify, so such a ticket's check fails."""
+    verify = " ".join(str(ctx.project.get("verify_command") or "").split()) if ctx else ""
+    script = ctx.root / verify_script(verify) if verify_script(verify) else None
+    ran = verify + (script.read_text(errors="ignore") if script and script.is_file() else "")
+    for path in sorted({w.removeprefix("res://") for c in verify_commands(body) if " ".join(c.split()) != verify for w in c.split()}):
+        if verify and re.search(r"\.\w+$", path) and is_test_path(path) and os.path.basename(path) not in ran:
+            print(f"WARN {path} is in the ticket's Verify but the project verify never mentions it: the revert check runs only "
+                  "the project verify, so wire the test in or expect the check to fail")
+
+
 def cmd_lint(ctx, a):
     text = read_file(a.file)
     if a.kind == "pr":
@@ -48,6 +60,8 @@ def cmd_lint(ctx, a):
     else:
         problems = lint_handoff(text)
     report(problems, f"{a.kind} {a.file}")
+    if a.kind == "ticket":
+        warn_unwired_tests(ctx, text)
     return 1 if problems else 0
 
 
@@ -60,6 +74,7 @@ def cmd_new(ctx, a):
     if problems:
         report(problems, a.file)
         raise ContractError("Ticket body doesn't match its template; not filed")
+    warn_unwired_tests(ctx, body)
     if a.parent is not None and not mapped and parent_of(body) != a.parent:
         raise ContractError(f"--parent {a.parent} but the body's `Part of:` says "
                             f"{('#%d' % parent_of(body)) if parent_of(body) else 'none'}; make them agree")
@@ -117,6 +132,7 @@ def cmd_quick(ctx, a):
     if problems:
         report(problems, "quick ticket")
         raise ContractError("The quick ticket doesn't match its template; not filed")
+    warn_unwired_tests(ctx, body)
     url = file_ticket(ctx, a.title, body, parent)
     if not url:
         return 0                                        # dry run
@@ -184,7 +200,7 @@ def check_problems(ctx, issue: dict) -> list[str]:
 def promote_issue(ctx, issue: dict, issues: list[dict], prs: list[dict]):
     """Give a checked ticket its first status (`issues` and `prs` are the open ones, for `promote_blockers`)."""
     ctx.need_role("orchestrator", "promote a ticket to ready-for-agent")
-    if blockers := promote_blockers(ctx, issue, issues, prs, staged=False):
+    if blockers := promote_blockers(ctx, issue, issues, prs):
         raise ContractError(blockers[0].why)
     if ticket_type(issue["body"]) == "decision":
         # Agents never claim a decision; it waits on the owner.

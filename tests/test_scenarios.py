@@ -585,16 +585,42 @@ class Tidy(Sim):
         self.assertIn("worktrees: removed 0, skipped 1", out)
         self.assertIn("detached HEAD, no branch to judge", out)
 
-    def test_a_prunable_worktree_is_listed_and_its_admin_dir_and_reflog_survive(self):
-        wt = self.tmp / ".worktrees" / "demo" / "review-2"
-        run_git("worktree", "add", "-q", "--detach", str(wt), "main", cwd=self.root)
-        admin = Path(run_git("rev-parse", "--absolute-git-dir", cwd=wt))
-        (wt / ".git").unlink()                                 # git now calls it prunable
+    def prunable(self, branch="feat/gone", detach=False) -> Path:
+        """A worktree on `branch` (or detached from it, with a commit of its own) whose directory is gone."""
+        wt = self.wt(branch)
+        if detach:
+            run_git("checkout", "-q", "--detach", cwd=wt)
+            (wt / "more.txt").write_text("more\n")
+            run_git("add", "-A", cwd=wt); run_git("commit", "-q", "-m", "more", cwd=wt)
+        shutil.rmtree(wt)
+        return wt
+
+    def test_a_prunable_worktree_at_its_branchs_tip_is_removed_and_the_branch_kept(self):
+        wt = self.prunable()
         out = self.tidy()
-        self.assertTrue((admin / "logs" / "HEAD").is_file(), "`git worktree prune` would have deleted this reflog")
-        self.assertIn("skipped", out)
-        self.assertIn("prunable", out)
+        self.assertIn("worktrees: removed 1, skipped 0", out)
+        self.assertNotIn(str(wt), run_git("worktree", "list", cwd=self.root))
+        self.assertIn("feat/gone", run_git("branch", "--list", "feat/gone", cwd=self.root))
+        self.assertNotIn("waiting on the owner", out)
+
+    def test_a_detached_prunable_worktree_is_kept_and_goes_to_the_owner_once(self):
+        gone = [self.prunable("feat/a", detach=True), self.prunable("feat/b", detach=True)]
+        admin = [Path(run_git("rev-parse", "--absolute-git-dir", cwd=self.root)) / "worktrees" / w.name for w in gone]
+        out = self.tidy()
+        self.assertIn("worktrees: removed 0, skipped 0", out)
+        for w, a in zip(gone, admin):
+            self.assertIn(str(w), run_git("worktree", "list", cwd=self.root))
+            self.assertTrue((a / "logs" / "HEAD").is_file(), "its reflog survives")
+            self.assertEqual(out.count(f"waiting on the owner: `git worktree remove --force {w}`"), 1)
         self.assertNotIn("prune", self.git_words())
+
+    def test_housekeeping_lists_a_detached_prunable_worktree_under_waiting_on_the_owner(self):
+        gone = self.prunable("feat/a", detach=True)
+        self.plan()
+        self.cc("housekeep")
+        note = [c["body"] for c in self.g.items[1]["comments"] if c["body"].startswith("Housekeeping")][-1]
+        self.assertIn(f"waiting on the owner: `git worktree remove --force {gone}`", note)
+        self.assertIn("worktrees: removed 0, skipped 0", note)
 
     # -- abandoned tickets --------------------------------------------------
     def abandoned(self, commit=True, dirty=False, reason="NOT_PLANNED"):
@@ -1667,6 +1693,7 @@ class WhoClearsAPr(Sim):
 
     def test_the_owners_own_branch_is_foreign_whatever_its_body_says(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit("owner/tweak")
         pr = self.g.open_pr("Tweak the readme", "Fixes #3", "owner/tweak", "main")        # #3 is ready-for-agent
         job, note = self.owner_items()
@@ -1676,6 +1703,7 @@ class WhoClearsAPr(Sim):
     def test_the_small_fixes_ship_pr_is_reviewed_cleaned_up_and_then_waits_on_the_owner(self):
         self.plan()
         self.project = dict(PROJECT, small_fixes_spec=1)
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit(SPEC_BRANCH)
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review ship PR #{ship} "))
@@ -1688,6 +1716,7 @@ class WhoClearsAPr(Sim):
 
     def test_a_pr_into_main_from_a_branch_that_is_no_tickets_and_closes_nothing_is_the_owners(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit("owner/tweak")
         pr = self.g.open_pr("Tweak the readme", "A small tweak.", "owner/tweak", "main")
         job, note = self.owner_items()
@@ -1779,6 +1808,7 @@ class BlockersNeverRaiseOnTicketData(Sim):
 
     def test_a_spec_whose_tickets_all_wait_on_blockers_works_when_one_names_a_missing_issue(self):
         self.blocked_by_a_missing_issue(promoted=False)
+        self.oc("claim", "2")                                    # held, so no dispatch job hides the wait list
         job, note = self.next_err(SIG_CC, "orchestrator")        # no raise
         self.assertFalse(job.startswith("Start the batch"), "every ticket is blocked")
         self.assertIn("#2", note, "the wait list names the real blocker")
@@ -2757,6 +2787,7 @@ class NextLoops(Sim):
         self.cc("check", "2", "--promote")
         self.housekeep()
         self.assertNotIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+        self.oc("claim", "2")                                    # held, so no dispatch job hides the idle note
         self.assertIn("#2", self.next_err(SIG_CC, "orchestrator")[1])      # the idle note names what it waits on
         self.g.items[2]["state"] = "CLOSED"
         self.assertIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
@@ -2783,6 +2814,36 @@ class NextLoops(Sim):
         self.approve(bpr)
         self.cc("merge", str(bpr))                                   # lint wants the Dependencies section
         self.assertEqual(self.g.items[bpr]["state"], "MERGED")
+
+    def test_the_ship_pr_gets_its_dependencies_from_the_landed_prs_when_its_review_starts(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace(
+            "\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.g.items[ship]["files"] = ["web/package.json"]
+        self.assertTrue(any("Dependencies" in p for p in ticket.lint_pr(
+            self.g.items[ship]["body"], SPEC_BRANCH, ["web/package.json"])))
+        self.run_as(SIG_RV, "review", str(ship), "start")
+        self.assertEqual([p for p in ticket.lint_pr(self.g.items[ship]["body"], SPEC_BRANCH, ["web/package.json"])
+                          if "Dependencies" in p], [])
+        self.assertIn("widget", self.g.items[ship]["body"])
+
+    def test_an_unsigned_ship_pr_body_still_gets_its_dependencies_when_its_review_starts(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace(
+            "\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        ship = self.g.open_pr("spec/1: chapters", "## Summary\nChapters.", SPEC_BRANCH, "main")      # no signature line
+        self.run_as(SIG_RV, "review", str(ship), "start")
+        self.assertEqual(self.g.items[ship]["body"].count("## Dependencies"), 1)
+        self.assertIn("widget", self.g.items[ship]["body"])
 
     def test_the_batch_pr_dependencies_follow_a_late_ticket_and_are_edited_only_when_they_change(self):
         self.plan()
@@ -2827,6 +2888,26 @@ class NextLoops(Sim):
         self.oc("set", "5", "needs-info", "--note", "Which API do we stub?")
         changed = self.next_err(SIG_CC, "orchestrator")[1]
         self.assertIn(ticket.wait_message(2), changed)
+
+    def test_a_verify_test_the_project_verify_never_runs_is_warned_about_not_refused(self):
+        script = self.tmp / "workspace" / "demo" / "tools" / "verify.sh"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        project = dict(self.project, verify_command="sh tools/verify.sh")
+        body = self.file(SLICE.replace("#10", "#1"))
+        script.write_text("python3 -m pytest tests/test_other.py\n")
+        self.assertEqual(self.run_as(SIG_CC, "lint", "ticket", body, project=project), 0)
+        self.assertIn("WARN tests/test_chapters.py", self.last_output)
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.run_as(SIG_CC, "new", "--title", "Cut", "--file", body, "--parent", "1", project=project)
+        self.assertIn("WARN tests/test_chapters.py", self.last_output)
+        self.assertEqual(len(self.g.items), 2, "filed anyway")
+        script.write_text("python3 -m pytest tests/test_chapters.py\n")
+        self.run_as(SIG_CC, "lint", "ticket", body, project=project)
+        self.assertNotIn("WARN", self.last_output)
+        own = self.file(SLICE.replace("#10", "#1").replace("`python3 -m pytest tests/test_chapters.py`", "`sh tools/verify.sh`"))
+        script.write_text("true\n")
+        self.run_as(SIG_CC, "lint", "ticket", own, project=project)
+        self.assertNotIn("WARN", self.last_output)
 
     def test_a_draft_may_name_unfiled_tickets_but_filing_may_not(self):
         draft = SLICE.replace("#10", "#1").replace("Blocked by: none", "Blocked by: #NN01, #2")
@@ -2878,12 +2959,13 @@ class NextLoops(Sim):
 
     def test_pr_into_main_waits_on_the_owner_not_in_flight(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit(SPEC_BRANCH)
         pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.approve(pr)
         self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))   # reviewed and closed out: only the go-ahead is left
         _, err = self.next_err(SIG_CC, "orchestrator")
-        self.assertIn("Only the owner can unblock what is left: PR #4 spec/1: chapters (into main)", err)
+        self.assertIn("PR #4 spec/1: chapters (into main)", err)            # held for the Report while #2 is in flight
 
     def test_orchestrator_wait_stops_when_nothing_is_in_flight(self):
         sleeps, real = [], ticket.time.sleep
@@ -3421,12 +3503,13 @@ class AbandonedTickets(Sim):
         self.plan()
         pr = self.claim_and_pr(2)
         self.cc("close", "2", "--reason", "duplicate", "--note", "same as #3")
+        self.oc("claim", "3")                                    # held: nothing is left to dispatch
         for approved in (False, True):                            # reviewed or not, nobody but the owner can clear it
             if approved:
                 self.approve(pr)
             out, err = self.next_err(SIG_CC, "orchestrator")
             self.assertNotIn(f"PR #{pr}", out, "neither its review nor its merge is offered")
-            self.assertRegex(err, rf"Only the owner can unblock what is left: .*PR #{pr} [^;]*its ticket is closed")
+            self.assertRegex(err, rf"PR #{pr} [^;]*its ticket is closed")
         with self.assertRaisesRegex(ticket.ContractError, "#2 is closed"):
             self.cc("merge", str(pr))
 
@@ -3867,6 +3950,17 @@ class RealRunFindings(Sim):
         self.g.tick()
         self.g.items[pr].update(state="MERGED", mergedAt=self.g.iso())
         self.assertIn(f"Promote #{fix}", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("check", str(fix), "--promote")
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+
+    def test_a_fix_ticket_filed_from_a_pr_that_needs_it_is_promotable_at_once(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.checks[pr] = [{"name": "e2e", "bucket": "fail"}]       # the PR's merge is refused until the fix lands
+        self.cc("new", "--title", "Fix the console error", "--file", self.file(BugFixProof.FIX), "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        self.assertIn(f"Promote #{fix}:", self.next_for(SIG_CC, "orchestrator"))
         self.cc("check", str(fix), "--promote")
         self.assertEqual(self.status(fix), ["ready-for-agent"])
 
@@ -4765,6 +4859,7 @@ class DecisionDoorsAndReports(Sim):
 
     def test_one_way_decision_needs_the_owner(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         n = self.file_decision("one-way", tick=True)
         self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
         url = self.g.items[n]["comments"][-1]["url"]

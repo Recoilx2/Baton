@@ -19,7 +19,7 @@ Most rules are enforced by `ticket.py` and the guard, so agents don't read them;
 
 Faults come in families that share a cause. Patching only the case that failed leaves the rest of its family to fail next, and the code grows with every patch. So a fix starts from the family and should leave less code than it found.
 
-1. **Reproduce it.** A dead end (`next` offers a step its command refuses, or a refusal no step clears) becomes a flow in `tests/test_flows.py`; anything else gets a regression test where that code's tests live. Run `tests/test_flows.py` first: its walker fails on dead ends nobody has filed yet.
+1. **Reproduce it.** A dead end (`next` offers a step its command refuses, or a refusal no step clears) becomes a flow in `tests/test_flows.py`; anything else gets a regression test where that code's tests live. Run `tests/test_flows.py` first: its walker fails on dead ends nobody has filed yet. A check `next` runs per ticket or PR gets a test on a board of 20 or more that counts its calls.
 2. **Name the family, and find every member before changing one.**
    - *A rule written twice:* something other than the step's blockers function decides whether the step is ready (`next`, `spec_stage`, `classify_flight`, a check inside the command), or two sentences in the skills state one rule differently.
    - *A refusal with no way out:* a blocker code with no `FIXES` entry, or a refusal that names an action no role is given.
@@ -27,7 +27,10 @@ Faults come in families that share a cause. Patching only the case that failed l
    - *An assumption about where code runs:* the main checkout, the current directory.
    - *Leaning on one harness:* deciding what happened from a harness's exit code, output or settings.
 
-   A fault that fits none of these starts a new family; name it in the changelog entry.
+   - *Waits that wait on each other:* a blocker that waits for work that itself waits on the blocked item.
+   - *Cost that grows with the board:* a check run per ticket or PR that recomputes something shared.
+
+   Finding every member means searching every call site of the code at fault, not judging that the family is covered: the PR lists the sites checked. A fault that fits none of these starts a new family; name it in the changelog entry.
 3. **Fix the cause, by deleting where you can.** `merge`, `claim` and `check --promote` each have one `<step>_blockers` function; the command reads it, and so does everything that offers the step or asks the owner about it. Another step gets one before a second place checks it. A new precondition goes into that function, with a `FIXES` entry in `ticketlib/rules.py` naming who clears it, never into the command alone or `next` alone. A fact has one writer and one reader, or is computed from its source. Where clearing a blocker is mechanical and can be undone, the step does it instead of refusing.
 4. **Fix it for every harness, or for none.** Tool knowledge lives only in setup and the harness profiles. A fault that only one harness shows is fixed where every harness meets Baton (`ticket.py`, the guards, the git hooks), and a run's outcome is read from what `ticket.py` recorded. What can't be fixed there is that harness's limit, not a Baton fault: say so on the ticket and close it.
 5. **Judgment faults stay prose.** Change the sentence where it lives, and add no rule that another sentence already covers.

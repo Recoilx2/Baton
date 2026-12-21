@@ -289,7 +289,10 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
 def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
     """The open PR this ticket was filed from (`new --from`; the PR holds a Filed note naming it), unless that
     PR is the branch the ticket builds on: its code is already there. Otherwise the base branch lacks that PR's
-    code until it merges, so the ticket can't be built before."""
+    code until it merges, so the ticket can't be built before. A `Type: fix` ticket never waits: it fixes what the
+    PR exposed and may be the very thing that PR's merge needs."""
+    if ticket_type(ticket["body"]) == "fix":
+        return None
     base = None
     for p in prs:
         if any(re.match(rf"Filed\s+#{ticket['number']}:", c.get("body") or "") for c in p.get("comments") or []):
@@ -299,8 +302,16 @@ def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
     return None
 
 
-def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], staged: bool = True) -> list[Blocker]:
-    """What stops `check --promote`; `staged` (for `next`) also waits while its spec is in planning: `batch start` readies those."""
+def stage_of(ctx, spec: dict, issues: list[dict], prs: list[dict], memo: dict) -> dict:
+    """`spec_stage`, worked out once per spec for one pass over the board: `memo` holds each answer by spec number."""
+    if spec["number"] not in memo:
+        memo[spec["number"]] = spec_stage(ctx, spec, issues, prs)
+    return memo[spec["number"]]
+
+
+def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], stages: dict | None = None) -> list[Blocker]:
+    """What stops `check --promote`; `stages` (a `stage_of` memo, for `next` and `housekeep`) also waits while its spec is in planning:
+    `batch start` readies those."""
     n, names, typ = ticket["number"], label_names(ticket["labels"]), ticket_type(ticket["body"])
     have = status_of(names, ctx.labels)
     never = ("A spec is never promoted; it carries 'spec' only" if typ == "spec" or "spec" in names else
@@ -329,7 +340,7 @@ def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], sta
             require_spec_approved(ctx, spec, "making its tickets ready")
     except ContractError as e:
         return [Blocker("unapproved", str(e))]
-    if spec and staged and spec_stage(ctx, spec, issues, prs)["stage"] in ("breakdown", "review", "revise", "stuck", "batch"):
+    if spec and stages is not None and stage_of(ctx, spec, issues, prs, stages)["stage"] in ("breakdown", "review", "revise", "stuck", "batch"):
         return [Blocker("planning", f"#{n} is one of spec #{spec['number']}'s tickets, which `batch start` makes ready once its "
                               "breakdown is approved; it is never promoted one by one")]
     return lint()          # a wait comes first: the fix to the template can't promote a ticket that is still waiting

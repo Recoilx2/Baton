@@ -537,6 +537,108 @@ class NextWalksASpec(Planning):
         self.assertIn("is ready to ship", err)
         self.assertNotIn("CI is red", err)
 
+    def shippable(self):
+        """Spec #1 landed, its ship PR approved and closed out: only the owner's go-ahead is left."""
+        self.landed_spec()
+        ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
+        self.approve(ship)
+        self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))
+        return ship
+
+    def test_a_ship_pr_github_says_conflicts_is_the_orchestrators_to_resolve_before_the_owner_is_asked(self):
+        ship = self.shippable()
+        self.g.items[ship]["mergeable"] = "CONFLICTING"
+        job, err = self.err_of()
+        self.assertIn(f"PR #{ship}", job)
+        self.assertIn(f"merge origin/main into {SPEC_BRANCH}", job, "the orchestrator merges the base in, then asks for a fresh review")
+        self.assertNotIn("is ready to ship", err)
+        self.run_as(SIG_CC, "next", "--role", "owner")
+        self.assertEqual(self.last_output.strip(), "", "the owner is not asked while merge would refuse")
+        self.run_as(SIG_CC, "card")
+        self.assertIn("Waiting on you: nothing", self.last_output)
+        with self.assertRaisesRegex(ticket.ContractError, "conflicts"):
+            self.cc("merge", str(ship), "--owner-go-ahead", "Ship it")
+        self.g.items[ship]["mergeable"] = "UNKNOWN"          # GitHub hasn't worked it out: not a conflict
+        self.assertIn("is ready to ship", self.err_of()[1])
+
+    def test_a_conflicting_ticket_pr_is_sent_back_not_merged(self):
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.cc("integration", "--spec", "1")
+        self.tickets(blocked_two=False)
+        self.cc("check", "2", "--promote")
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.assertTrue(self.job().startswith(f"Merge PR #{pr}:"))
+        self.g.items[pr]["mergeable"] = "CONFLICTING"
+        job = self.job()
+        self.assertIn(f"PR #{pr}", job)
+        self.assertIn("`ticket.py set 2 ready-for-agent", job, "its implementer merges the base in")
+
+    def test_changes_requested_on_the_ship_pr_is_a_fix_ticket_job_not_another_review(self):
+        ship = self.shippable()
+        self.rv("review", str(ship), "start")
+        self.rv("review", str(ship), "changes", "--file", self.file("- Important: the demo path breaks (cite the spec)."))
+        job = self.job()
+        self.assertTrue(job.startswith(f"File the fix for PR #{ship}"), job)
+        self.assertIn(f"`ticket.py new --from {ship} --parent 1", job)
+        self.cc("new", "--title", "Fix from final review", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1", "--from", str(ship))
+        fix = max(self.g.items)
+        self.cc("check", str(fix), "--promote")
+        self.assertFalse(self.job().startswith(("File the fix", "Review ship PR")), "the fix is in the works: no new review on an unchanged head")
+        self.g.tick()
+        self.g.items[fix].update(state="CLOSED", touched=self.g.iso())      # closed without landing: the findings still stand
+        self.assertTrue(self.job().startswith(f"File the fix for PR #{ship}"))
+        self.g.commit(SPEC_BRANCH)                            # a fix landed (the ticket is closed): the head moved
+        self.g.items[ship]["touched"] = self.g.iso()
+        self.assertTrue(self.job().startswith(f"Review ship PR #{ship} of spec #1"))
+
+    def dispatched(self, n):
+        """The orchestrator's job once promotions are done: with one harness, a ready ticket outside any batch goes to a sub-agent."""
+        for _ in range(4):
+            job = self.job()
+            if not job.startswith("Promote #"):
+                break
+            self.cc("check", job.split("#")[1].split(":")[0], "--promote")
+        self.assertTrue(job.startswith(f"Dispatch #{n} "), job)
+        self.assertIn("implementer#1", job)
+        self.run_as(SIG_OC, "next", "--role", "implementer")
+        self.assertIn(f"Build #{n} ", self.last_output, "the implementer is offered what the orchestrator dispatches")
+
+    def test_one_harness_dispatches_the_fix_ticket_a_ship_review_asked_for(self):
+        ship = self.shippable()
+        self.rv("review", str(ship), "start")
+        self.rv("review", str(ship), "changes", "--file", self.file("- Important: the demo path breaks (cite the spec)."))
+        self.cc("new", "--title", "Fix from final review", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1", "--from", str(ship))
+        fix = max(self.g.items)
+        self.cc("check", str(fix), "--promote")
+        self.dispatched(fix)
+        self.oc("claim", str(fix))
+        self.assertEqual(self.job(), "", "claimed: the orchestrator waits")
+
+    def test_one_harness_dispatches_a_ticket_sent_back_for_a_conflict(self):
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.cc("integration", "--spec", "1")
+        self.tickets(blocked_two=False)
+        self.cc("check", "2", "--promote")
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.items[pr]["mergeable"] = "CONFLICTING"
+        self.cc("set", "2", "ready-for-agent", "--note", "conflicts with its base")
+        self.dispatched(2)
+
+    def test_a_base_merge_after_changes_requested_does_not_bring_the_review_back(self):
+        ship = self.shippable()
+        self.rv("review", str(ship), "start")
+        self.rv("review", str(ship), "changes", "--file", self.file("- Important: the demo path breaks (cite the spec)."))
+        old = self.head_of(ship)
+        self.g.commit(SPEC_BRANCH)                            # housekeep merged main in: same product diff
+        self.g.raw_comment(ship, f"Base merged\n\nFrom: {old}\nHead: {self.head_of(ship)}\n\n\u2014 {SIG_CC}")
+        self.assertTrue(self.job().startswith(f"File the fix for PR #{ship}"))
+
     def test_a_shipped_spec_makes_the_survey_due_and_names_it(self):
         self.landed_spec()
         self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
@@ -567,7 +669,7 @@ class NextWalksASpec(Planning):
         self.tickets()
         self.cc("check", "2", "--promote")
         self.cc("check", "3", "--promote")
-        self.assertEqual(self.job(), "")
+        self.assertFalse(self.job().startswith(("Plan", "Triage", "Promote")))       # on the board: nothing to plan or promote
 
     def test_a_loose_ticket_that_check_would_refuse_is_a_fix_job_never_a_promote_that_loops(self):
         self.cc("new", "--title", "First", "--file", self.file(SLICE.replace("#10", "none")))
@@ -592,6 +694,43 @@ class NextWalksASpec(Planning):
         self.assertFalse(self.job().startswith("Promote"))
         self.cc("new", "--title", "Loose", "--file", self.file(SLICE.replace("#10", "none")))
         self.assertTrue(self.job().startswith("Promote #4"))
+
+
+    def test_a_spec_with_many_tickets_waiting_for_batch_start_has_its_stage_worked_out_once_per_next(self):
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.tickets(blocked_two=False)
+        for _ in range(22):
+            self.cc("new", "--title", "More chapters", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.verdict("approve")
+        planning, nextjob = sys.modules["ticketlib.planning"], sys.modules["ticketlib.nextjob"]
+        real, calls = planning.spec_stage, []
+        counted = lambda *a, **k: calls.append(a[1]["number"]) or real(*a, **k)
+        planning.spec_stage = nextjob.spec_stage = counted
+        try:
+            job = self.job()
+        finally:
+            planning.spec_stage = nextjob.spec_stage = real
+        self.assertTrue(job.startswith("Start the batch on spec #1"), job)
+        self.assertEqual(calls, [1], "one spec, one stage, however many tickets wait")
+
+    def test_housekeep_works_out_a_specs_stage_once_for_all_its_waiting_tickets(self):
+        self.spec()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.tickets(blocked_two=False)
+        for _ in range(5):
+            self.cc("new", "--title", "More chapters", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
+        self.verdict("approve")
+        planning = sys.modules["ticketlib.planning"]
+        real, calls = planning.spec_stage, []
+        planning.spec_stage = lambda *a, **k: calls.append(a[1]["number"]) or real(*a, **k)
+        try:
+            self.cc("housekeep")
+        finally:
+            planning.spec_stage = real
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.status(2), [], "left for batch start, as before")
 
 
 class TwoHarnesses(Planning):
@@ -700,6 +839,54 @@ class TwoHarnesses(Planning):
         self.assertIn("implementer#1 halted: its process died", job, "no new implementer job: the halt still comes first")
 
 
+class RelayWaits(Planning):
+    """Two harnesses: with an implementer relay running, a ticket it will claim is work in flight, never "nothing is left"."""
+
+    def setUp(self):
+        super().setUp()
+        roles = {"orchestrator": {"harness": "alpha", "model": "m", "effort": "high"},
+                 "implementer": {"harness": "beta", "model": "n", "effort": "high"}}
+        self.project = dict(NOTIFY, roles=roles)
+        self.live = ["implementer#1"]
+        self._real = session.live_relays
+        sys.modules["ticketlib.nextjob"].live_relays = lambda ctx: self.live
+
+    def tearDown(self):
+        sys.modules["ticketlib.nextjob"].live_relays = self._real
+        super().tearDown()
+
+    def loose(self, blocked_by: str = ""):
+        body = SLICE.replace("#10", "none")
+        if blocked_by:
+            body = body.replace("Blocked by: none", f"Blocked by: #{blocked_by}")
+        self.cc("new", "--title", "Loose fix", "--file", self.file(body), *(["--blocked-by", blocked_by] if blocked_by else []))
+        n = max(self.g.items)
+        self.g.raw_label(n, "ready-for-agent")
+        return n
+
+    def test_a_ready_ticket_the_relay_will_claim_is_work_in_flight(self):
+        self.loose()
+        job, note = self.err_of()
+        self.assertEqual(job, "")
+        self.assertIn("Work is still in flight", note)
+        self.assertIn("--wait", note)
+        self.assertNotIn("Report and stop", note)
+        self.assertNotIn("Nothing is left", note)
+
+    def test_a_ready_ticket_still_blocked_is_not_in_flight(self):
+        first = self.loose()
+        self.g.items[first]["labels"] = {"needs-info"}
+        self.loose(blocked_by=str(first))
+        note = self.err_of()[1]
+        self.assertNotIn("Work is still in flight", note)
+        self.assertIn("Only the owner can unblock", note)
+
+    def test_without_a_live_implementer_relay_a_ready_ticket_is_not_in_flight(self):
+        self.loose()
+        self.live = ["reviewer#1"]
+        self.assertNotIn("Work is still in flight", self.err_of()[1])
+
+
 class OneHarness(Planning):
     """No relay is configured: the orchestrator gives an active batch to an `implementer#1` sub-agent."""
 
@@ -752,7 +939,7 @@ class ReportDue(Planning):
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
-        self.g.items[3]["labels"] = {"needs-info"}                  # only the owner can move what is left
+        self.cc("set", "3", "needs-info", "--note", "which units?")  # only the owner can move what is left
         err = self.err_of()[1]
         self.assertIn("Report due: 2 merges and verdicts are unreported", err)
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("Session report."))

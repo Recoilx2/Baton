@@ -122,7 +122,8 @@ class FakeGitHub:
                 "baseRefName": p["baseRefName"], "comments": list(p["comments"]),
                 "files": [{"path": f, "additions": 0, "deletions": 0, "changeType": "MODIFIED"}
                           for f in p.get("files") or []],
-                "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"], "createdAt": p.get("createdAt")}
+                "mergeCommit": p["mergeCommit"], "mergedAt": p["mergedAt"], "createdAt": p.get("createdAt"),
+                "mergeable": p.get("mergeable", "MERGEABLE")}       # a test sets item["mergeable"] = "CONFLICTING"
 
     def updated_at(self, item: dict) -> str:
         """What GitHub's `updated_at` would say: the latest thing that happened to the item."""
