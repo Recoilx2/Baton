@@ -38,11 +38,11 @@ def quiet(fn, *args) -> list[str]:
 def promote_step(ctx, issues, prs) -> list[str]:
     """Tickets that pass their template but have no status (filed by agents or a retro). A spec's own tickets
     start with `batch start`, after the breakdown review, so they are left alone."""
-    out = []
+    out, stages = [], {}
     for i in issues:
         if "needs-triage" in label_names(i["labels"]):
             continue
-        if blockers := promote_blockers(ctx, i, issues, prs):
+        if blockers := promote_blockers(ctx, i, issues, prs, stages):
             if blockers[0].code == "lint":              # a wait is silent; a ticket that fails its check is reported
                 out.append(blockers[0].why)
             continue

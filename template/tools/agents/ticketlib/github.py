@@ -123,6 +123,7 @@ class Ctx:
         """A change in GitHub means this process's copy must be read again on
         its next full check (a long `next --wait` keeps the same Ctx)."""
         self._tracker = None
+        self.__dict__.pop("_conflicts", None)           # and what GitHub said about conflicts (see `pr_conflicts`)
 
     def using_copy(self) -> bool:
         """Whether list reads come from the copy, whose comments are complete."""

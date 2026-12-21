@@ -3870,6 +3870,17 @@ class RealRunFindings(Sim):
         self.cc("check", str(fix), "--promote")
         self.assertEqual(self.status(fix), ["ready-for-agent"])
 
+    def test_a_fix_ticket_filed_from_a_pr_that_needs_it_is_promotable_at_once(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.checks[pr] = [{"name": "e2e", "bucket": "fail"}]       # the PR's merge is refused until the fix lands
+        self.cc("new", "--title", "Fix the console error", "--file", self.file(BugFixProof.FIX), "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        self.assertIn(f"Promote #{fix}:", self.next_for(SIG_CC, "orchestrator"))
+        self.cc("check", str(fix), "--promote")
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+
     def test_a_fix_filed_from_an_open_ship_pr_is_promotable_at_once(self):
         self.plan()
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
