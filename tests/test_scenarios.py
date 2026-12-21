@@ -428,42 +428,6 @@ class MainLoop(Sim):
         self.cc("merge", str(bpr))
         self.assertEqual(self.g.items[bpr]["state"], "MERGED")
 
-    def test_batch_start_cue_names_the_spec_and_its_pieces(self):
-        self.plan()
-        err = StringIO()
-        with redirect_stderr(err):
-            self.batch_start("2,3")
-        cue = [l for l in err.getvalue().splitlines() if l.startswith("Tell the owner")]
-        self.assertEqual(len(cue), 1, err.getvalue())
-        self.assertIn("Chapters from units", cue[0])
-        self.assertIn("Cut chapters (#2)", cue[0])
-
-    def test_merging_a_batch_pr_with_more_of_the_spec_left_says_what_to_tell_the_owner(self):
-        self.plan()
-        self.batch_start("2")
-        pr = self.claim_and_pr(2)
-        self.oc("merge", str(pr), "--batch")
-        self.assertNotIn("Tell the owner", self.last_output, "a ticket PR in a batch carries no cue")
-        self.cc("batch", "end", "--tickets", "2", "--spec", "1", "--probes", "pytest -q green 1/1")
-        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
-        self.approve(bpr)
-        self.cc("merge", str(bpr))
-        self.assertIn("Tell the owner", self.last_output)
-        self.assertIn("Chapters from units", self.last_output)
-        self.assertIn("Delete phase-size rules", self.last_output)      # what is next
-        self.assertIn("Decisions", self.last_output)
-
-    def test_merging_the_last_batch_pr_gives_no_cue_because_ship_says_it_is_ready(self):
-        self.plan()
-        self.batch_start("2,3")
-        for n in (2, 3):
-            self.oc("merge", str(self.claim_and_pr(n)), "--batch")
-        self.cc("batch", "end", "--tickets", "2,3", "--spec", "1", "--probes", "pytest -q green 2/2")
-        bpr = max(n for n, x in self.g.items.items() if x["kind"] == "pr")
-        self.approve(bpr)
-        self.cc("merge", str(bpr))
-        self.assertNotIn("Tell the owner", self.last_output)
-
     def test_report_puts_titles_beside_open_and_waiting_tickets(self):
         self.plan()
         self.oc("claim", "2")
@@ -2831,24 +2795,6 @@ class NextLoops(Sim):
         self.cc("batch", "end", "--tickets", str(fix), "--spec", "1", "--probes", "pytest -q green 1/1")
         self.assertNotIn("Updated the Dependencies", self.last_output)
 
-    def test_the_owner_wait_message_is_asked_for_only_when_it_changes(self):
-        self.plan()
-        self.cc("new", "--title", "Loose slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
-        self.cc("check", "4", "--promote")
-        self.oc("claim", "2")
-        self.oc("claim", "4")
-        self.oc("set", "4", "needs-info", "--note", "Which API do we stub?")
-        first = self.next_err(SIG_CC, "orchestrator")[1]
-        again = self.next_err(SIG_CC, "orchestrator")[1]
-        self.assertIn(ticket.wait_message(1), first)
-        self.assertNotIn(ticket.wait_message(1), again)
-        self.cc("new", "--title", "Another slice", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1")
-        self.cc("check", "5", "--promote")
-        self.oc("claim", "5")
-        self.oc("set", "5", "needs-info", "--note", "Which API do we stub?")
-        changed = self.next_err(SIG_CC, "orchestrator")[1]
-        self.assertIn(ticket.wait_message(2), changed)
-
     def test_a_verify_test_the_project_verify_never_runs_is_warned_about_not_refused(self):
         script = self.tmp / "workspace" / "demo" / "tools" / "verify.sh"
         script.parent.mkdir(parents=True, exist_ok=True)
@@ -2904,8 +2850,7 @@ class NextLoops(Sim):
         self.assertIn("--wait", err)
         self.assertIn("#4 Loose slice", err)
         self.assertIn("Report", err)
-        self.assertIn("one thing will need you", err)
-        self.assertNotIn("nothing needs you", err)
+        self.assertIn("ticket.py card", err)
         self.assertNotIn("Only the owner can unblock", err)
 
     def test_needs_review_with_no_reviewable_pr_yet_is_in_flight(self):

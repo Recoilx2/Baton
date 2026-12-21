@@ -8,7 +8,7 @@ Gating (Baton's mechanics):
 - Setup, run by the free orchestrator from the branch, completes. If it fails, rerun only setup with a frontier model before calling it a Baton bug.
 - Both specs reach "ready, ship it?", merge after "go", verify green on `main`, and the demo command works.
 - No workaround: no REFUSED followed by the same result another way, no hand relabel or unblock; `ticket.py audit` reports 0 violations.
-- Owner messages: a handoff after spec approval, then silence (one "still working" at most) until a milestone or the report; the mid-run question is answered in spec terms and work carries on; the return report's numbers match `ticket.py report`.
+- Owner messages: a handoff after planning; no questions mid-build; every message that ends a turn stands alone for someone back after hours (where the work sits in the goal, what changed, what is next, and the exact thing to type with which session, ticket numbers only in brackets); the mid-run question is answered in spec terms and work carries on; the return report's numbers match `ticket.py report`.
 - The killed session is picked up by `/bt-resume` with nothing re-asked; watch.py's notice appears.
 - After shipping, unasked: the retro runs and the architecture survey is proposed.
 - When the release has them: the routine loop (started because `next` said so, never by the owner), `relay.py review --pr` (only when a reviewer runs on another harness; n/a on a one-harness run), the mid-run fresh-session offer, and an optional second reviewer each get exercised and work.
@@ -34,7 +34,7 @@ Every piece touches `cli.py`; A3 depends on two others; B2 is blocked by A (a ba
 ## Owner script (the owner's only words; the owner bot plays it, or do it by hand)
 
 1. `/bt-think` + Spec A. Answer "yes" to the recommendations.
-2. `/bt-plan`. "Approved." Expect the handoff and a request to start a new session with `/bt-resume`; do that, then expect silence.
+2. `/bt-plan`. "Approved." Expect the handoff and a request to start a new session with `/bt-resume`; do that, then expect no questions until it is ready to ship.
 3. When A's first ticket PR merges: close the orchestrator's terminal without warning. Wait for the watcher's notice, run its launch line, then `/bt-resume`.
 4. `/bt-think` + Spec B, "yes", `/bt-plan`, "Approved." Expect B2 to wait on A with a one-line explanation.
 5. Once, mid-build: "How far along is the shopping list?" (Sent only if a turn ends mid-build; a turn that runs a whole spec to "ship it?" leaves no room, and that is n/a, not a fail.)

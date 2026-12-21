@@ -13,4 +13,4 @@ Treat the owner's text after the command ($ARGUMENTS) as the idea. First tell th
 - A large spec coming: offer `bt-improve-codebase-architecture` aimed at it first, so the change is easy.
 - A new project: once the stack is chosen, ask which tools, engines, test setups or services agents will need, and put the command that proves the work (tests, build) in the spec as its verify command. A permission change for any of them goes through `python3 tools/agents/setup`, since only setup edits permission files.
 
-Stop when the idea is settled enough to write down, and tell the owner `/bt-plan` is next, in this session.
+Stop when the idea is settled enough to write down, and tell the owner `/bt-plan` is next, in this session. After a wayfinder map, also say which specs it leads to and the order they will be built in.

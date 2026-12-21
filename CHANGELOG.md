@@ -2,6 +2,31 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.94: the orchestrator reports like a colleague (2026-12-21, contract 8.94).**
+  MINOR. Nothing about how the work runs changes; this is how it talks to the owner. The owner reads only the message
+  a turn ends with, often hours later after other work; anything printed mid-turn scrolls away under tool output.
+  Those messages came back in fragments and ticket numbers (the card pasted as printed, "Still working; nothing
+  needs you yet."), with no link to the bigger goal and no say on what to do next or where.
+  - *`AGENTS.md`, "Talking to the owner"* is rewritten around one analogy, never sample wording: report like a
+    colleague to the engineer who handed them the job this morning and has been elsewhere since. Work quietly; the
+    turn's last message stands alone, in full sentences: where this sits in the bigger goal, what changed and when
+    (ticket numbers only in brackets: tickets are the agents' language), what went wrong and what was decided
+    alone, what's next with a recommendation and why. It ends with what needs the owner, numbered, or the exact
+    thing to type and whether it goes in this session or a new one. Same length (177 words, was 179).
+  - *The card is facts, not a message.* `ticket.py card` is written from, never pasted. It gains a Clock line (when
+    this session started, how long it has run, when the last piece landed), from times Baton already records, so
+    it works in every harness; context size isn't shown, since not every harness exposes it. Its Next names the
+    session (`/bt-think` goes in a new one), and owner items held during a build are asked when it stops, not
+    mid-build: the card had said "answer what waits on you" while the loop said to hold them.
+  - *Every turn-ending message is a status.* The fixed wait line ("Still working; …") and its once-only file are
+    gone: a turn that ends while work runs ends with the owner message, written from the card.
+  - *No owner lines mid-turn.* The batch-start "Tell the owner" cue and the batch-merged cue are removed; what they
+    said reaches the owner in the next message that ends a turn.
+  - *Openings and endings.* `/bt-resume` opens with a full recap for someone back after hours (where the work stands
+    in the goal, what the last session did, what this one runs and where it stops), not "a line or two". `/bt-status`
+    answers in the same voice from the card. After a wayfinder map, `/bt-think`'s ending names the specs it leads to
+    and their order. The Report template gains "Where this sits", since the next session's recap starts from it.
+  - Runtime code: 8,959 lines (was 8,991); the line budget is lowered to match.
 - **Baton 8.93.2: Baton installs no GitHub Actions (2026-12-21, contract 8.93.2).**
   PATCH. Setup turned GitHub Actions on for a project without asking, and Actions minutes can cost money on a private
   repo; nobody had decided that. Both workflows only repeated what Baton already does locally: `ticket.py` lints what it

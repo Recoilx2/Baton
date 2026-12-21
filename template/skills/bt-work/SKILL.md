@@ -13,7 +13,7 @@ You are the head programmer: you run the loop, the owner decides only what `AGEN
 Run `python3 tools/agents/ticket.py next --role orchestrator`, do what it prints, run it again. It names the skill for each job. When it prints nothing, read the line it sends to stderr.
 
 - When `next` says a job is routine, start `python3 tools/agents/relay.py loop` in the background; `next` waits while it runs. When it stops, do the job it printed; exit 3 means it posted a "Loop stopped" note: read it.
-- Stop only when nothing is left or only the owner can unblock what remains. Post a Report first (`ticket.py report` has the facts; `ticket.py note <spec> --keyword Report --file <f>`; `next` says "Report due"). Then `python3 tools/agents/watch.py stop`, tell the owner what waits on them, and that new work starts in a new session with `/bt-think`.
+- Stop only when nothing is left or only the owner can unblock what remains. Post a Report first (`ticket.py report` has the facts; `ticket.py note <spec> --keyword Report --file <f>`; `next` says "Report due"). Then `python3 tools/agents/watch.py stop` and end with your message to the owner (`AGENTS.md`).
 - Fix every WARN or FAIL in the session-start check that a session can; report the rest to the owner.
 
 ## Sub-agents

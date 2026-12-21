@@ -168,7 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("status", help="open tickets grouped by status"); s.set_defaults(fn=cmd_status)
 
-    s = sub.add_parser("card", help="the status card: done, left, waiting on the owner, next step; read-only")
+    s = sub.add_parser("card", help="the facts for the owner's message: done, left, waiting on the owner, clock, next step; read-only")
     s.set_defaults(fn=cmd_card)
 
     s = sub.add_parser("report", help="print the factual part of a report from GitHub")

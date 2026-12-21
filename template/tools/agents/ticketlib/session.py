@@ -77,12 +77,18 @@ def resumed_at(root: Path) -> str:
         return ""
 
 
-def started_at(root: Path, identity: str) -> str:
-    """When this identity's session began (its marker's content), in GitHub's format, or "" if unknown."""
+def started_ts(root: Path, identity: str) -> float | None:
+    """When this identity's session began (its marker's content), as a timestamp, or None if unknown."""
     try:
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(marker(root, identity).read_text())))
+        return float(marker(root, identity).read_text())
     except (OSError, ValueError):
-        return ""
+        return None
+
+
+def started_at(root: Path, identity: str) -> str:
+    """That time in GitHub's format, or "" if unknown."""
+    ts = started_ts(root, identity)
+    return "" if ts is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
 def is_new_session(root: Path, identity: str, project: dict) -> bool:
