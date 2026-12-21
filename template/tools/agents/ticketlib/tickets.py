@@ -66,9 +66,9 @@ def cmd_lint(ctx, a):
 
 def cmd_new(ctx, a):
     body = read_file(a.file)
-    if a.label and a.label != "baton" and not a.label.startswith("wayfinder:"):
-        raise ContractError("--label is only for wayfinder:* labels and baton; statuses come from check --promote")
-    mapped = bool(a.label) and a.label != "baton"           # a baton ticket still follows its template
+    if a.label and not a.label.startswith("wayfinder:"):
+        raise ContractError("--label is only for wayfinder:* labels; statuses come from check --promote")
+    mapped = bool(a.label)
     problems = [] if mapped else ticket_problems(ctx, body)
     if problems:
         report(problems, a.file)

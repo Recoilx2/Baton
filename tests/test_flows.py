@@ -473,19 +473,6 @@ class SetupPr(Flow):
         self.walk()
 
 
-class SetupPrFixingABatonFault(SetupPr):
-    """The sync closes a Baton fault. The fault has no status and never goes through a review, but the PR does."""
-    test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges = None
-
-    def start(self):
-        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")), "--label", "baton")
-        self.fixes = f" (fixes #{max(self.g.items)})"
-        super().start()
-
-    def test_the_pr_is_reviewed_and_merged_though_it_closes_a_fault(self):
-        self.walk()
-
-
 class StandingShipPr(SetupPr):
     """The Small fixes spec ships through a PR of its own, which is reviewed, closed out and then the owner's like any ship."""
     idle = [(r"Only the owner can unblock what is left: .*PR #\d+ [^;]*\(into main\)", "owner_go_ahead")]

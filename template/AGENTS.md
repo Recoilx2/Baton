@@ -26,7 +26,7 @@ thing to type, and whether in this session or a new one (the skill's, else the c
 Asking ends your turn; repeat what's unanswered: in full if they've written since, else
 in one line. Never start the next stage (think, plan, build) yourself. Answer check-ins,
 then carry on; their word wins. Never send them to GitHub. Numbers come from a command
-just run, or "unmeasured". A fault in Baton itself is a `baton` ticket.
+just run, or "unmeasured".
 
 **Working.** Give reading, building and reviewing to fresh sub-agents with a brief. They reply in 200 words or fewer; check their claims against the output they
 quote. Nobody reviews their own work. Temp files go in `.work/`.

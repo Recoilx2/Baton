@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from .model import (
-    SETUP, TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
+    TICKET, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_CHANGES, KW_HANDOFF,
     closing_refs, field, first_line, handoff_fields, handoff_pr, identity_of, keyword_comments, label_names, live_claims, parse_signature,
     pr_kind, review_file_groups, role_of,
 )
@@ -26,9 +26,9 @@ def pr_author_role(pr: dict, issues: list[dict] | None = None) -> str | None:
 
 def closing_issues(ctx, pr: dict, known: dict | None = None) -> list[dict]:
     """The tickets the PR closes, open or closed (`known`: open ones already loaded; one GitHub can't find is left out, and
-    `merge_blockers` refuses a ticket PR for it; any other read failure raises). A setup PR's Baton faults aren't its tickets."""
+    `merge_blockers` refuses a ticket PR for it; any other read failure raises)."""
     out = [(known or {}).get(n) or ctx.find_issue(n) for n in closing_refs(pr.get("body") or "")]
-    return [i for i in out if i and ("baton" not in label_names(i["labels"]) or pr_kind(pr.get("headRefName") or "") is not SETUP)]
+    return [i for i in out if i]
 
 
 def base_mismatch(ctx, pr: dict, issue: dict) -> str:

@@ -933,47 +933,6 @@ class SetupPRs(Sim):
             self.run_as(SIG_CC, "card")
             self.assertEqual(f"PR #{pr} Sync Baton contract 9.9 (into main)" in self.last_output, waits, self.last_output)
 
-    def test_a_sync_that_fixes_a_baton_fault_merges_and_next_never_promotes_the_fault(self):
-        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")),
-                "--label", "baton")
-        fault = max(self.g.items)
-        self.assertNotIn(f"Promote #{fault}", self.next_for(SIG_CC, "orchestrator"))
-        self.cc("housekeep")
-        self.assertEqual(self.status(fault), [], "the routine loop leaves it alone too")
-        with self.assertRaisesRegex(ticket.ContractError, "never promoted"):
-            self.cc("check", str(fault), "--promote")
-        self.g.commit("setup/sync-9.9")
-        pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9 (fixes #{fault}).\n\n— "
-                            + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", "main")
-        self.approve(pr)
-        self.cc("merge", str(pr), "--owner-go-ahead", "land the sync")
-        self.assertEqual(self.g.items[pr]["state"], "MERGED")
-
-    def test_next_reviews_and_then_merges_a_sync_that_fixes_a_baton_fault(self):
-        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")),
-                "--label", "baton")
-        fault = max(self.g.items)
-        self.sync_versions("9.8", "9.9")
-        self.g.commit("setup/sync-9.9")
-        pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9 (fixes #{fault}).\n\n\u2014 "
-                            + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", "main")
-        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "), "the fault has no status to wait on")
-        self.approve(pr)
-        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
-
-    def test_a_changes_verdict_on_a_sync_that_fixes_a_baton_fault_leaves_the_fault_alone(self):
-        self.cc("new", "--title", "A Baton fault", "--file", self.file(SLICE.replace("Part of: #10", "Part of: none")),
-                "--label", "baton")
-        fault = max(self.g.items)
-        self.g.commit("setup/sync-9.9")
-        pr = self.g.open_pr("Sync Baton contract 9.9", f"Syncs 9.8 to 9.9 (fixes #{fault}).\n\n\u2014 "
-                            + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", "main")
-        self.rv("review", str(pr), "start")
-        self.rv("review", str(pr), "changes", "--file", self.file("- The version line is wrong."))
-        self.assertTrue(ticket.keyword_comments(self.g.items[pr]["comments"], ticket.KW_CHANGES), "the verdict is recorded")
-        self.assertEqual(self.status(fault), [], "a Baton fault never goes through a review")
-        self.assertEqual(ticket.keyword_comments(self.g.items[fault]["comments"], "Status"), [])
-
     def test_the_body_job_offers_sending_a_ticket_back_only_for_a_pr_that_closes_one(self):
         pr = self.open_setup(base=SPEC_BRANCH)                   # a setup PR merges into main only: a body problem, no ticket
         self.approve(pr)
@@ -3984,13 +3943,12 @@ class TestRunFindings(Sim):
         self.cc("new", "--title", "Map", "--file", self.file("A map."), "--label", "wayfinder:map")
         self.assertNotIn("--promote", self.last_output)
 
-    def test_new_files_a_ticket_with_the_baton_label_and_refuses_other_labels(self):
+    def test_new_refuses_labels_other_than_wayfinder(self):
         loose = SLICE.replace("Part of: #10", "Part of: none")
-        with self.assertRaises(ticket.ContractError):
-            self.cc("new", "--title", "Odd", "--file", self.file(loose), "--label", "bug")
+        for label in ("bug", "baton"):
+            with self.assertRaises(ticket.ContractError):
+                self.cc("new", "--title", "Odd", "--file", self.file(loose), "--label", label)
         self.assertEqual(self.g.next, 1)
-        self.cc("new", "--title", "A Baton fault", "--file", self.file(loose), "--label", "baton")
-        self.assertIn("baton", self.g.items[1]["labels"])
 
     def test_quick_takes_acceptance_out_of_scope_and_touches(self):
         self.quick(SIG_CC, "--acceptance", "`grep -c teh README.md` prints 0",
