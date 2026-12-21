@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .github import read_config
-from .model import DEPENDENCY_MANIFESTS, ContractError, field, is_test_path, path_matches
+from .model import ContractError, field, is_test_path, worktree_path
 
 
 def receipts_dir(root: Path) -> Path:
@@ -109,9 +109,12 @@ def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
 
 @contextmanager
 def scratch_worktree(ctx, name: str, ref: str):
-    """A detached worktree of `ref` under .work/tmp, removed on the way out, error or not."""
+    """A detached worktree of `ref` beside the agents' worktrees (`.scratch-<checkout>-<name>`; a branch can't start
+    with a dot), never inside the main checkout, whose packages it would silently borrow. Named for the calling
+    checkout as well, so two agents' runs (both reviewers' revert checks of one PR) never share one. Removed on the
+    way out, error or not."""
     r = ctx.r
-    wt = ctx.root / ".work" / "tmp" / name
+    wt = worktree_path(ctx.root, f".scratch-{Path(ctx.root).resolve().name}-{name}")
     wt.parent.mkdir(parents=True, exist_ok=True)
     r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
     r.run(["git", "worktree", "add", "--detach", str(wt), ref])
@@ -121,21 +124,13 @@ def scratch_worktree(ctx, name: str, ref: str):
         r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
 
 
-def install_in(ctx, wt: Path, *refs: str) -> str:
-    """Prepare a scratch worktree to run verify: `install_command` runs when a dependency manifest differs between its
-    head and the checkout it borrows packages from, or any of `refs`. Raises with install's output if it fails. Returns
-    the note to add to a failure when the manifests differ and no `install_command` is set, else ''."""
-    r = ctx.r
+def install_in(ctx, wt: Path) -> str:
+    """Prepare a scratch worktree to run verify: it has no packages of its own, so `install_command` always runs in it.
+    Raises with install's output if it fails. Returns the note to add to a failure when no `install_command` is set."""
     install = (ctx.project.get("install_command") or "").strip()
-    new = r.run(["git", "-C", str(wt), "rev-parse", "HEAD"]).strip()
-    deps = [f for ref in (*refs, r.run(["git", "rev-parse", "HEAD"]).strip())
-            for f in r.run(["git", "-C", str(wt), "diff", "--name-only", ref, new]).split()
-            if any(path_matches(f, p) for p in DEPENDENCY_MANIFESTS)]
-    if not deps:
-        return ""
     if not install:
-        return "; set install_command in project.json so the scratch tree gets the PR's dependencies"
-    code, out, _ = r.run_result(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({install}) 2>&1"])
+        return "; the scratch worktree has no packages of its own unless install_command in project.json installs them"
+    code, out, _ = ctx.r.run_result(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({install}) 2>&1"])
     if code:
         raise ContractError(f"install_command failed in the scratch worktree (exit {code}): {out.strip()[-500:]}")
     return ""

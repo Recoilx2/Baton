@@ -259,7 +259,7 @@ class Sim(unittest.TestCase):
         return pr
 
     def gated_pr(self, files=("src/engine.py",)) -> int:
-        """A reviewer-approved setup PR into main that changes `files`: the owner gate applies to a PR into main."""
+        """A reviewed sync PR into main that changes `files`: the owner gate applies to a PR into main."""
         self.g.commit("setup/sync-9.9")
         pr = self.g.open_pr("Sync Baton contract 9.9", "Syncs 9.8 to 9.9.\n\n— " + (ticket.identity_of(SIG_OC) or SIG_OC),
                             "setup/sync-9.9", "main")
@@ -877,17 +877,15 @@ class Tidy(Sim):
 
 
 class SetupPRs(Sim):
-    """Sync and setup PRs (setup/*) carry no ticket but merge through `merge` like any PR into main."""
+    """Sync and setup PRs (setup/*) carry no ticket but merge through `merge` like any PR into main. A sync (setup/sync-*) is
+    never reviewed; any other setup PR is approved first."""
 
-    def open_setup(self, base="main"):
-        self.g.commit("setup/sync-9.9")
-        return self.g.open_pr("Sync Baton contract 9.9", "Syncs 9.8 to 9.9.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC), "setup/sync-9.9", base)
+    def open_setup(self, base="main", head="setup/sync-9.9"):
+        self.g.commit(head)
+        return self.g.open_pr("Sync Baton contract 9.9", "Syncs 9.8 to 9.9.\n\n— " + (ticket.identity_of(SIG_CC) or SIG_CC), head, base)
 
-    def test_setup_pr_merges_with_review_verify_and_go_ahead(self):
+    def test_a_sync_merges_unreviewed_but_an_unreadable_bump_needs_the_go_ahead(self):
         pr = self.open_setup()
-        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
-            self.cc("merge", str(pr), "--owner-go-ahead", "ok")
-        self.approve(pr)                                         # 7.12: the orchestrator posts a fresh reviewer's verdict on its own setup PR
         with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
             self.cc("merge", str(pr))
         with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
@@ -899,35 +897,22 @@ class SetupPRs(Sim):
     def sync_versions(self, old: str, new: str):
         self.g.contract_versions.update({"main": old, "setup/sync-9.9": new})
 
-    def test_next_offers_a_review_of_an_unreviewed_setup_pr_and_then_its_merge_when_the_sync_is_minor(self):
+    def test_next_offers_the_merge_of_an_unreviewed_minor_sync_directly(self):
         self.sync_versions("9.8", "9.9")
         pr = self.open_setup()
-        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "))
-        self.approve(pr)
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
         self.cc("merge", str(pr))
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
-    def test_next_offers_the_merge_of_a_minor_sync_the_orchestrator_approved_on_its_own_pr(self):
-        self.sync_versions("9.8", "9.9")
-        pr = self.open_setup()
-        self.approve_with_owner_words(pr)                       # the orchestrator's own verdict, from the owner's words
-        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Merge PR #{pr}:"))
-        self.cc("merge", str(pr))
-        self.assertEqual(self.g.items[pr]["state"], "MERGED")
-
-    def test_a_major_sync_is_reviewed_and_then_waits_on_the_owner_not_in_a_merge_job(self):
+    def test_a_major_sync_gets_no_review_and_waits_on_the_owner_not_in_a_merge_job(self):
         self.sync_versions("9.8", "10.0")
         pr = self.open_setup()
-        self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review PR #{pr} "))
-        self.approve(pr)
         out, err = self.next_err(SIG_CC, "orchestrator")
         self.assertEqual(out, "")
         self.assertIn(f"Only the owner can unblock what is left: PR #{pr} Sync Baton contract 9.9 (into main)", err)
 
     def test_the_card_lists_a_major_sync_as_waiting_on_the_owner_and_a_minor_one_not(self):
         pr = self.open_setup()
-        self.approve(pr)
         for new, waits in (("9.9", False), ("10.0", True)):
             self.sync_versions("9.8", new)
             self.run_as(SIG_CC, "card")
@@ -935,7 +920,6 @@ class SetupPRs(Sim):
 
     def test_the_body_job_offers_sending_a_ticket_back_only_for_a_pr_that_closes_one(self):
         pr = self.open_setup(base=SPEC_BRANCH)                   # a setup PR merges into main only: a body problem, no ticket
-        self.approve(pr)
         self.assertNotIn("ready-for-agent", self.next_for(SIG_CC, "orchestrator"))
 
     def counted(self, count, run):
@@ -955,7 +939,6 @@ class SetupPRs(Sim):
     def test_next_reads_a_prs_files_once_though_the_idle_note_asks_about_it_again(self):
         self.sync_versions("9.8", "10.0")                         # a MAJOR sync: only the owner's yes is left, which the note names
         pr = self.open_setup()
-        self.approve(pr)
         seen = self.counted(4, lambda: self.next_err(SIG_CC, "orchestrator"))
         self.assertEqual(seen.count(("gh", "pr", "diff", str(pr))), 1)
 
@@ -967,9 +950,17 @@ class SetupPRs(Sim):
         seen = self.counted(4, lambda: [ctx.spec_branch(t) for t in tickets * 2])
         self.assertEqual(seen.count(("gh", "issue", "view", "1")), 1)
 
-    def test_the_other_role_may_still_review_it(self):
-        pr = self.open_setup()
+    def test_a_setup_pr_that_is_not_a_sync_still_needs_its_approval_and_the_owner(self):
+        pr = self.open_setup(head="setup/baton")
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.approve(pr)
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))
+        self.sync_versions("9.8", "9.9")
+        self.g.contract_versions["setup/baton"] = "9.9"
+        with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
+            self.cc("merge", str(pr))                            # a MINOR bump is routine only for a sync
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
         self.assert_clean()
@@ -984,8 +975,15 @@ class SetupPRs(Sim):
         self.assert_clean()
 
     def test_a_base_merge_keeps_the_orchestrators_own_verdict(self):
-        pr = self.open_setup()
+        pr = self.open_setup(head="setup/baton")
         self.approve_with_owner_words(pr)
+        self.g.commit("main")                                    # main moved on
+        self.cc("merge", str(pr), "--owner-go-ahead", "ok")
+        self.assertIn("Base merged by ticket.py", self.last_output)
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_a_base_merge_needs_no_approval_for_a_sync(self):
+        pr = self.open_setup()
         self.g.commit("main")                                    # main moved on
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertIn("Base merged by ticket.py", self.last_output)
@@ -993,7 +991,6 @@ class SetupPRs(Sim):
 
     def test_a_minor_sync_needs_no_go_ahead_but_a_major_one_does(self):
         pr = self.open_setup()
-        self.approve(pr)
         self.g.contract_versions.update({"main": "9.8", "setup/sync-9.9": "10.0"})
         with self.assertRaisesRegex(ticket.ContractError, "owner-go-ahead"):
             self.cc("merge", str(pr))                            # MAJOR: the owner decides
@@ -1008,7 +1005,6 @@ class SetupPRs(Sim):
     def resume_sync(self, before: str, after: str, go_ahead=None):
         """A sync PR merged on GitHub; the bookkeeping stopped. Both branch tips now show the new version."""
         pr = self.open_setup()
-        self.approve(pr)
         self.g.contract_versions.update({"main": before, "setup/sync-9.9": after})
         with mock.patch("ticketlib.merge.main_into_open_branches"):
             self.cc("merge", str(pr), "--owner-go-ahead", go_ahead or "ok")
@@ -1030,7 +1026,6 @@ class SetupPRs(Sim):
 
     def test_merging_a_setup_pr_merges_main_into_the_open_branches(self):
         pr = self.open_setup()
-        self.approve(pr)
         with mock.patch("ticketlib.merge.main_into_open_branches") as called:
             self.cc("merge", str(pr), "--owner-go-ahead", "land it")
         called.assert_called_once()
@@ -1045,7 +1040,6 @@ class SetupPRs(Sim):
 
     def test_setup_pr_merges_into_main_only(self):
         pr = self.open_setup(base=SPEC_BRANCH)
-        self.approve(pr)
         with self.assertRaisesRegex(ticket.ContractError, "merges into main only"):
             self.cc("merge", str(pr))
 
@@ -1598,7 +1592,6 @@ class WhoClearsAPr(Sim):
 
     def test_a_setup_pr_into_a_spec_branch_is_the_owners_not_a_body_job_that_repeats(self):
         pr = SetupPRs.open_setup(self, base=SPEC_BRANCH)
-        self.approve(pr)
         for _ in range(2):
             job, note = self.owner_items()
             self.assertEqual(job, "", "no edit to its body can change its base")

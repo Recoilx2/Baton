@@ -449,8 +449,8 @@ class OwnerClearances(Flow):
 
 
 class SetupPr(Flow):
-    """A MINOR setup/sync PR the orchestrator opened: no spec, no ticket, into main. A fresh reviewer's verdict, then
-    the orchestrator merges it without the owner."""
+    """A MINOR setup/sync PR the orchestrator opened: no spec, no ticket, into main. No review: the orchestrator merges
+    it without the owner."""
     idle = []
     versions = ("9.8", "9.9")
     fixes = ""                   # what the PR body says it fixes
@@ -469,14 +469,15 @@ class SetupPr(Flow):
     def finish(self):
         self.assertTrue(self.finished())
 
-    def test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges(self):
+    def test_the_merge_is_offered_directly_with_no_review(self):
         self.walk()
+        self.assertFalse(ticket.keyword_comments(self.g.items[self.pr]["comments"], "Approved"))
 
 
 class StandingShipPr(SetupPr):
     """The Small fixes spec ships through a PR of its own, which is reviewed, closed out and then the owner's like any ship."""
     idle = [(r"Only the owner can unblock what is left: .*PR #\d+ [^;]*\(into main\)", "owner_go_ahead")]
-    test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges = None
+    test_the_merge_is_offered_directly_with_no_review = None
 
     def setUp(self):
         super().setUp()
@@ -497,22 +498,19 @@ class StandingShipPr(SetupPr):
 
 
 class SetupPrOwnerWords(SetupPr):
-    """A MAJOR sync is reviewed like any, then the idle note names the PR as the owner's; their words, recorded by the
-    orchestrator, are accepted."""
+    """A MAJOR sync is not reviewed, and the idle note names the PR as the owner's; their words, passed on by the
+    orchestrator, merge it."""
     versions = ("9.8", "10.0")
     idle = [(r"Only the owner can unblock what is left: .*PR #\d+ [^;]*\(into main\)", "owner_words_on_the_setup_pr")]
 
     def owner_words_on_the_setup_pr(self, note):
         pr = int(re.search(r"PR #(\d+) [^;]*\(into main\)", note).group(1))
-        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--owner", self.policy.owner_words,
-                "--file", self.file("The owner said so in chat."))
         self.cc("merge", str(pr), "--owner-go-ahead", self.policy.owner_words)
 
-    def test_the_owners_words_recorded_by_the_orchestrator_merge_it(self):
+    def test_the_owners_words_passed_on_by_the_orchestrator_merge_it(self):
         self.walk(Policy(owner_words="Yes, merge the sync"))
-        self.assertIn('Owner: "Yes, merge the sync"', self.g.items[self.pr]["comments"][-1]["body"])
 
-    test_a_fresh_reviewers_verdict_is_asked_for_and_the_pr_merges = None
+    test_the_merge_is_offered_directly_with_no_review = None
 
 
 class TheWalkerItself(Flow):

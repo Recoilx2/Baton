@@ -10,8 +10,9 @@ prints `max_parallel_implementers`; `next` says when a survey, housekeeping, ret
 checkpoint is due). Setup writes `harness_commands`, the relay's headless command
 per harness; `tools/agents/setup smoke` proves it.
 
-- `install_command` (default empty, off): the project's dependency install. `ticket.py merge` runs it in
-  its scratch worktree before `verify_command` when the PR changes a dependency file (a manifest or lockfile).
+- `install_command` (default empty, off): the project's dependency install. It runs in every scratch
+  worktree (`ticket.py merge` and the revert check) before `verify_command`. Scratch worktrees live outside the main
+  checkout and have no packages without it.
 - `survey_every_merged_tickets` (default 0, off): a survey is due after each spec ships; above 0 it
   is also due after that many merged ticket PRs.
 - `checkpoint_after_jobs` (default 8; projects set up earlier have it as

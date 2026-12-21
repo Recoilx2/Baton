@@ -18,6 +18,9 @@ def git(*args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+# what a scratch-tree failure adds when project.json sets no install_command
+NO_INSTALL = "; the scratch worktree has no packages of its own unless install_command in project.json installs them"
+
 class RealRepo(unittest.TestCase):
     """A bare origin and a clone with `main`; helpers to branch, commit and build a ctx."""
 
@@ -75,7 +78,10 @@ class RealRepo(unittest.TestCase):
                 "headRefOid": git("rev-parse", f"origin/{branch}", cwd=self.clone)}
 
     def scratch_dirs(self):
-        return list((self.clone / ".work/tmp").glob("*")) if (self.clone / ".work/tmp").exists() else []
+        return list(self.scratch_home().glob(".scratch-*"))
+
+    def scratch_home(self):
+        return self.tmp / ".worktrees" / "clone"
 
     def worktrees(self):
         return git("worktree", "list", cwd=self.clone).splitlines()
@@ -140,7 +146,7 @@ class RevertCheck(RealRepo):
     def test_verify_failing_on_the_head_is_n_a_and_non_zero(self):
         self.push_branch("ticket/1-x", self.FIX)
         code, line, tail = ticket.revert_check(self.ctx({"verify_command": "exit 4"}), self.pr("ticket/1-x"))
-        self.assertEqual((code, line, tail), (1, "Revert check: FAILED: verify fails on the head (exit 4)", []))
+        self.assertEqual((code, line, tail), (1, "Revert check: FAILED: verify fails on the head (exit 4)" + NO_INSTALL, []))
 
     def test_a_command_that_cannot_run_proves_nothing(self):
         self.push_branch("ticket/1-x", self.FIX)
@@ -593,7 +599,7 @@ class PerMergedTicket(Aggregate):
         self.merge_ticket(1, SOURCE_AND_TEST)
         self.merge_ticket(2, PROVING)
         code, line, _ = self.check(verify="test ! -e src/other.py")
-        self.assertEqual((code, line), (1, "Revert check: FAILED: verify fails on the head (exit 1)"))
+        self.assertEqual((code, line), (1, "Revert check: FAILED: verify fails on the head (exit 1)" + NO_INSTALL))
 
     def branch_from(self, n, edits):
         """A ticket branch from the aggregate's tip that is not merged yet (so two can run in parallel)."""
@@ -620,7 +626,7 @@ class PerMergedTicket(Aggregate):
         verify = ("! { [ -e src/a.py ] && [ -e src/b.py ]; } && { [ ! -e tests/ta ] || [ -e src/a.py ]; } "
                   "&& { [ ! -e tests/tb ] || [ -e src/b.py ]; }")
         code, line, _ = self.check(verify=verify)
-        self.assertEqual((code, line), (1, "Revert check: FAILED: verify fails on the head (exit 1)"))
+        self.assertEqual((code, line), (1, "Revert check: FAILED: verify fails on the head (exit 1)" + NO_INSTALL))
 
     def test_verify_runs_once_on_the_tip_and_once_per_mixed_ticket(self):
         self.start()
@@ -628,10 +634,10 @@ class PerMergedTicket(Aggregate):
         self.merge_ticket(2, PROVING)
         self.merge_ticket(3, TEST_ONLY)
         self.merge_ticket(4, {"src/old.py": "OLD = 2\n", "tests/test_b.py": "b\n"})
-        verify = "echo x >> ../runs.log; grep -q 'VALUE = 2' src/app.py && { [ ! -e tests/test_b.py ] || grep -q 'OLD = 2' src/old.py; }"
+        verify = f"echo x >> {self.tmp}/runs.log; " + "grep -q 'VALUE = 2' src/app.py && { [ ! -e tests/test_b.py ] || grep -q 'OLD = 2' src/old.py; }"
         code, line, _ = self.check(verify=verify)
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (per merged ticket: 2 proved, 2 n/a)"))
-        self.assertEqual((self.clone / ".work/tmp/runs.log").read_text().count("x"), 3, "tip plus two mixed tickets")
+        self.assertEqual((self.tmp / "runs.log").read_text().count("x"), 3, "tip plus two mixed tickets")
 
     def test_every_proving_tickets_tail_is_shown_under_its_merge(self):
         self.start()

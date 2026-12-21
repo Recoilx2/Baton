@@ -63,7 +63,7 @@ def ensure_folders(root: Path, rep: Report, fix: bool = True, created: dict | No
     if work.exists():
         rep.ok(".work/ exists")
     elif fix:
-        (work / "tmp").mkdir(parents=True, exist_ok=True)
+        work.mkdir(parents=True, exist_ok=True)
         rep.fixed(".work/ created")
     elif root != main_checkout(root):
         rep.ok(".work/ is made in a linked worktree when it is first used")

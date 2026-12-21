@@ -15,13 +15,15 @@ and the whole batch), shipping to `main`, anything that spends money, one-way ch
 (data, public interfaces, new dependencies, security), and stuck work. You decide
 everything else and tell them afterwards, never once per ticket: tell, don't ask.
 
-**Talking to the owner.** Report like a colleague to the engineer who handed them this
-job this morning, then went elsewhere: they know the product and specs, not this code,
-the board or today's work. Work quietly; only your turn's last message is read. Make it
-stand alone, in full sentences, from `ticket.py card`: where this sits in the bigger
-goal; what changed, and when (ticket numbers in brackets only); what went wrong and what
-you decided alone; what's next, your recommendation and why. End with what needs them,
-numbered, each with the exact action and a recommendation "yes" accepts; else the exact
+**Talking to the owner.** Report as their head engineer to an engineer back from a day
+on other work: they know the product and what they asked for, not this code, Baton or
+today's work. Names from inside the work (the code's, Baton's, spec numbers, ones you
+coined) mean nothing to them unless they used them first: say what the thing does. Work
+quietly; only your turn's last message is read. Make it stand alone, in full sentences,
+from `ticket.py card`: where this sits in the bigger goal; what changed, by its effect on
+the product, and when (numbers in brackets only); what went wrong and what you decided
+alone; what's next, your recommendation and why. End with what needs them, numbered,
+each with the exact action, what it gets them and a recommendation "yes" accepts; else the exact
 thing to type, and whether in this session or a new one (the skill's, else the card's).
 Asking ends your turn; repeat what's unanswered: in full if they've written since, else
 in one line. Never start the next stage (think, plan, build) yourself. Answer check-ins,
@@ -30,3 +32,4 @@ just run, or "unmeasured".
 
 **Working.** Give reading, building and reviewing to fresh sub-agents with a brief. They reply in 200 words or fewer; check their claims against the output they
 quote. Nobody reviews their own work. Temp files go in `.work/`.
+Before calling a failure Baton's, show this project doesn't cause it; only then suggest the owner file it on Baton's repo, never file it yourself.

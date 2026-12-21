@@ -142,62 +142,53 @@ class SetupInALinkedWorktree(SmokeBase):
         self.assertEqual((self.proj / "docs/agents/project.json").read_text(), main_json)
 
 
-class PackageAddingMerge(RealRepo):
-    """merge_base_in with a PR that adds a package: the scratch tree has none until install_command runs."""
+class ScratchWorktreeInstall(RealRepo):
+    """The scratch worktree has no packages of its own: install_command always runs in it, and it sits outside the checkout."""
 
-    def merge(self, branch_files, install, detached=False):
-        self.push_branch("ticket/1-x", branch_files)
-        self.write("notes.md", "main moves\n")
-        self.commit("base moves")
-        git("push", "-q", "origin", "main", cwd=self.clone)
-        if detached:                                             # the caller's checkout is on the PR's own head
-            git("checkout", "-q", "--detach", "origin/ticket/1-x", cwd=self.clone)
-        project = {"verify_command": "test ! -f package.json || test -d node_modules/newpkg"}
+    INSTALL = "touch {tmp}/installed; mkdir -p node_modules/newpkg"
+    VERIFY = "test ! -f package.json || test -d node_modules/newpkg"
+
+    def project(self, install=True, verify=None):
+        project = {"verify_command": verify or self.VERIFY}
         if install:
-            project["install_command"] = f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"
-        return ticket.merge_base_in(self.ctx(project), self.pr("ticket/1-x"))
+            project["install_command"] = self.INSTALL.format(tmp=self.tmp)
+        return project
 
-    def test_a_dependency_change_runs_the_install_before_verify(self):
-        self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True)
-        self.assertTrue((self.tmp / "installed").exists())
-
-    def test_the_install_is_judged_by_the_scratch_tree_not_the_callers_checkout(self):
-        self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=True, detached=True)
-        self.assertTrue((self.tmp / "installed").exists())
-
-    def test_a_dependency_the_base_gained_is_installed_when_the_callers_checkout_lacks_it(self):
-        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})        # the PR adds no package
-        self.write("package.json", '{"dependencies": {"newpkg": "1"}}\n')
+    def test_install_runs_before_verify_even_when_the_pr_changes_no_manifest(self):
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})
+        self.write("package.json", '{"dependencies": {"newpkg": "1"}}\n')   # the base gains the dependency, not the PR
         self.commit("base gains a dependency")
         git("push", "-q", "origin", "main", cwd=self.clone)
-        git("reset", "-q", "--hard", "HEAD~1", cwd=self.clone)               # the orchestrator's checkout is still without it
-        project = {"verify_command": "test ! -f package.json || test -d node_modules/newpkg",
-                   "install_command": f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"}
-        ticket.merge_base_in(self.ctx(project), self.pr("ticket/1-x"))
+        ticket.merge_base_in(self.ctx(self.project()), self.pr("ticket/1-x"))
         self.assertTrue((self.tmp / "installed").exists())
 
+    def test_the_scratch_worktree_is_outside_the_checkout_so_it_borrows_no_packages(self):
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})
+        seen = self.tmp / "seen"
+        ticket.merge_base_in(self.ctx(self.project(install=False, verify=f"pwd > {seen}")), self.pr("ticket/1-x"))
+        where = Path(seen.read_text().strip()).resolve()
+        self.assertEqual(where.parent, (self.tmp / ".worktrees" / "clone").resolve())
+        self.assertTrue(where.name.startswith(".scratch-clone-"), "named for the calling checkout too")
+        self.assertFalse(where.is_relative_to(self.clone.resolve()))
+
     def test_without_an_install_command_it_is_refused_and_says_so(self):
+        self.push_branch("ticket/1-x", {"package.json": '{"dependencies": {"newpkg": "1"}}\n'})
         with self.assertRaisesRegex(ticket.ContractError, "scratch worktree.*install_command"):
-            self.merge({"package.json": '{"dependencies": {"newpkg": "1"}}\n'}, install=False)
+            ticket.merge_base_in(self.ctx(self.project(install=False)), self.pr("ticket/1-x"))
 
     def test_verify_at_head_and_the_revert_check_install_a_pr_added_package_first(self):
         self.push_branch("ticket/1-x", {"package.json": '{"dependencies": {"newpkg": "1"}}\n', "tests/test_app.py": "new\n",
                                         "src/app.py": "VALUE = 2\n"})
         verify = "grep -q 'VALUE = 2' src/*.py && { test -z \"$(ls package.js* 2>/dev/null)\" || test -d node_modules/newpkg; }"
-        project = {"verify_command": verify, "install_command": f"touch {self.tmp}/installed; mkdir -p node_modules/newpkg"}
         pr = self.pr("ticket/1-x")
-        ticket.verify_at_head(self.ctx(project), pr["headRefOid"])
+        ticket.verify_at_head(self.ctx(self.project(verify=verify)), pr["headRefOid"])
         self.assertTrue((self.tmp / "installed").exists())
         (self.tmp / "installed").unlink()
-        code, line, _ = ticket.revert_check_unit(self.ctx(project), "main", "origin/ticket/1-x", "t")
+        code, line, _ = ticket.revert_check_unit(self.ctx(self.project(verify=verify)), "main", "origin/ticket/1-x", "t")
         self.assertEqual((code, line), (0, "Revert check: verify fails with the change reverted (exit 1)"))
         self.assertTrue((self.tmp / "installed").exists())
         with self.assertRaisesRegex(ticket.ContractError, "Verify fails.*install_command"):
-            ticket.verify_at_head(self.ctx({"verify_command": verify}), pr["headRefOid"])
-
-    def test_no_dependency_change_runs_no_install(self):
-        self.merge({"src/app.py": "VALUE = 2\n"}, install=True)
-        self.assertFalse((self.tmp / "installed").exists())
+            ticket.verify_at_head(self.ctx(self.project(install=False, verify=verify)), pr["headRefOid"])
 
 
 if __name__ == "__main__":

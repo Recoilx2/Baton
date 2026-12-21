@@ -45,8 +45,8 @@ Syncs the agent contract (baton) from <from> to <to> (master commit <hash>).
   value) and loses retired ones, and `.gitignore` gains missing entries; list each in the PR.
 - **After it lands:** `ticket.py merge` merges `main` into every open `spec/*` and
   `batch/*` branch.
-- **Merge:** a fresh reviewer approves; the orchestrator runs `ticket.py
-  merge <pr>` (MAJOR: add `--owner-go-ahead '<the owner's words>'`).
+- **Merge:** no review; the orchestrator runs `ticket.py merge <pr>`
+  (MAJOR: add `--owner-go-ahead '<the owner's words>'`).
 
 — orchestrator
 ```

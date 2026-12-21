@@ -349,7 +349,7 @@ class SetupVerdict(Sim):
 
     # merge
     def test_the_orchestrator_merges_its_own_setup_pr_on_its_own_verdict(self):
-        pr = self.open_setup(SIG_CC)
+        pr = self.open_setup(SIG_CC, head="setup/baton")
         self.approve(pr)
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")
         self.assertEqual(self.g.items[pr]["state"], "MERGED")
@@ -367,7 +367,7 @@ class SetupVerdict(Sim):
             self.cc("merge", str(pr))
 
     def test_the_approval_after_a_base_merge_still_counts_for_the_orchestrators_setup_pr(self):
-        pr = self.open_setup(SIG_CC)
+        pr = self.open_setup(SIG_CC, head="setup/baton")
         self.approve_with_owner_words(pr)
         self.g.commit("main")                                     # main moved on, so merge brings it in first
         self.cc("merge", str(pr), "--owner-go-ahead", "ok")

@@ -99,7 +99,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
                                 f"(patch-id {before} → {after}); it needs a new review")
         more = ""
         try:
-            more = install_in(ctx, wt, f"origin/{base}")
+            more = install_in(ctx, wt)
             r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])
         except ContractError as e:
             raise ContractError(f"Verify failed in a scratch worktree of '{head}' with '{base}' merged in; not merged: "
@@ -111,12 +111,17 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         return new, after
 
 
+def is_sync(pr: dict) -> bool:
+    """A contract sync, `setup/sync-*`: Baton's own update, which merges with no review."""
+    return pr["headRefName"].startswith(SETUP.prefix + "sync-")
+
+
 def minor_sync(ctx, pr: dict) -> str:
     """'a.b → a.c' when this `setup/sync-*` PR moves the contract forward within one MAJOR version,
     read from both branches' contract.md on origin (a merged PR: its merge commit and that commit's first parent); '' otherwise, or if anything can't be read.
     A MINOR sync is routine (one line in the next report); a MAJOR one needs the owner."""
     head, base = pr["headRefName"], pr["baseRefName"]
-    if not head.startswith(SETUP.prefix + "sync-"):
+    if not is_sync(pr):
         return ""
     if ctx.r.run_result(["git", "fetch", "--quiet", "origin", base, head])[0]:
         return ""
@@ -214,7 +219,7 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
             if not issues or targets != {base}:
                 yield B("batch-target", f"Batch merge only into the batch's target; PR base is '{base}', "
                                         f"tickets' batch targets (set by the orchestrator) {targets or '{}'}")
-        elif not valid_approval(pr, kind.own_verdict, issues, bool(second)):
+        elif not is_sync(pr) and not valid_approval(pr, kind.own_verdict, issues, bool(second)):
             if asked := changes_at_head(pr) if kind.aggregate else None:    # asked for changes, and the head hasn't moved since
                 yield B("fixing" if fix_filed_since(ctx, pr, asked) else "changes",
                         f"PR #{n}'s latest review asked for changes at its current head; a new review waits for the head to move")
@@ -417,7 +422,7 @@ def cmd_merge(ctx, a):
                             f"From: {old}\nHead: {new}\nBase: {base}\nPatch-id: {pid}\nVerify: green")
                 pr = ctx.pr(a.number)                   # the new head, for --match-head-commit
                 pr["headRefOid"] = new                  # GitHub can lag a moment behind the push
-                if not kind.aggregate and not a.batch and not valid_approval(pr, kind.own_verdict, issues):
+                if not kind.aggregate and not a.batch and not is_sync(pr) and not valid_approval(pr, kind.own_verdict, issues):
                     raise ContractError(f"PR #{a.number}'s approval doesn't cover the merged head")
                 base_merged = (f"\nBase merged by ticket.py; approved diff unchanged (patch-id {pid}); "
                                "verify green.")
