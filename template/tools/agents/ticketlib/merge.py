@@ -373,7 +373,7 @@ def cmd_merge(ctx, a):
     done = pr["state"] == "MERGED"
     base_merged = ""
     base, head = pr["baseRefName"], pr["headRefName"]
-    refs, issues = closing_refs(pr["body"]), closing_issues(ctx, pr)    # a setup PR may close the Baton faults it fixes: no tickets of its own
+    refs, issues = closing_refs(pr["body"]), closing_issues(ctx, pr)
     kind = pr_kind(head)
     spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
     if base == ctx.main or not a.batch:

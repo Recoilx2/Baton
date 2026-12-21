@@ -2,6 +2,13 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.94.2: no Baton-fault reporting; Claude Code roles can edit tickets (2026-12-21, contract 8.94.2).**
+  PATCH. Agents filed faults in Baton itself as `baton` tickets in the project and offered upstream reports, which
+  mixed up the two repos: agents put those reports in other places. All of it is removed: the `baton` label, the
+  AGENTS.md line, bt-retro's and the report template's upstream offer, and `ticket.py`'s handling of the label.
+  The Claude Code headless allowlist had no `gh` entry, so `gh issue edit` (a ticket's body or title, which the
+  contract allows) was denied; it now allows `Bash(gh *)` as OpenCode's does, and the guard hook still decides
+  which gh writes pass.
 - **Baton 8.94.1: generated files don't count as a ticket's code in the revert check (2026-12-21, contract 8.94.1).**
   PATCH. The revert check split a ticket's files into test and source only, so a Godot `.uid` file beside a new test
   made a test-only ticket count as changing code: reverting the `.uid` left verify green and the check said FAILED,
