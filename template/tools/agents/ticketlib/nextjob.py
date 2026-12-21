@@ -140,10 +140,8 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
                 return f"Merge PR #{p['number']} into {p['baseRefName']}: `job.py merge {p['number']} --batch` (bt-implement-spec)."
         if batch_job:                                   # interactive: after your own resume and merge
             return batch_job
-        for i in issues:                                # the batch session builds its own tickets
-            if i["number"] not in in_batch and not is_wayfinder(i["labels"]) and not claim_blockers(ctx, i, issues):
-                return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then run bt-implement."
-        return None
+        i = buildable(ctx, issues, in_batch)           # the batch session builds its own tickets
+        return f"Build #{i['number']} ({i['title']}): `ticket.py claim {i['number']}`, then run bt-implement." if i else None
     if info is not None:
         info.update(in_flight_and_owner(ctx, issues, prs))
     closed_specs = agent_closed_specs(ctx)
@@ -259,15 +257,22 @@ def relay_job(ctx) -> str | None:
             "(`relay.py status` shows whether one is running); never read its logs.")
 
 
+def buildable(ctx, issues: list[dict], skip: set) -> dict | None:
+    """The first ticket outside `skip` that `claim` would accept: what `Build` offers an implementer."""
+    return next((i for i in issues if i["number"] not in skip and not is_wayfinder(i["labels"])
+                 and not claim_blockers(ctx, i, issues)), None)
+
+
 def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
     """One harness: no relay will run an active batch, so the orchestrator gives it to an `implementer#1` sub-agent.
     Offered while the batch has work and nobody holds a claim in it, which also re-dispatches after a restart. A
     claim from before the orchestrator's last `/bt-resume` (`next --fresh`) is a sub-agent that ended with the last
-    session: released first."""
+    session: released first. A ready ticket outside any batch gets the same sub-agent, as no relay will build it."""
     if two_harness(ctx):
         return None
     since = resumed_at(ctx.root)
-    for r in batch_runs(ctx, issues, by_n):
+    runs = batch_runs(ctx, issues, by_n)
+    for r in runs:
         claims = [(i["number"], c) for i in r["members"] if (status_of(i["labels"], ctx.labels) or [""])[0] == "in-progress"
                   and (c := active_claim(i["comments"]))]
         dead = [n for n, c in claims if since and c["createdAt"] < since]
@@ -279,6 +284,10 @@ def batch_dispatch_job(ctx, issues: list[dict], by_n: dict) -> str | None:
             return (f"Dispatch the batch on spec #{r['spec']} (target {r['target']}): a fresh sub-agent as `implementer#1` "
                     f"runs bt-implement-spec (`ticket.py batch next {r['spec']}` lists the frontier). It claims within minutes: "
                     f"dispatch once, then wait on `next`.")
+    i = buildable(ctx, issues, {m["number"] for r in runs for m in r["members"]})
+    if i:
+        return (f"Dispatch #{i['number']} ({i['title']}): a fresh sub-agent as `implementer#1` runs bt-implement on it "
+                f"(`ticket.py claim {i['number']}`). It claims within minutes: dispatch once, then wait on `next`.")
     return None
 
 
@@ -457,8 +466,9 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
             continue
         if s in OWNER_STATES or (s == "needs-review" and i["number"] in asked):
             owner.append(numbered(i))
-        elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch) \
-                or (relay and s == "ready-for-agent" and not claim_blockers(ctx, i, issues)):
+        elif s in ("in-progress", "needs-review") or active_batch(i["comments"], ctx.orch):
+            flight.append((i, s if s != "ready-for-agent" else ""))      # a ready batch member is "in a batch"
+        elif relay and s == "ready-for-agent" and not claim_blockers(ctx, i, issues):
             flight.append((i, s))
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
             owner.append(numbered(i))

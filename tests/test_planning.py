@@ -594,6 +594,42 @@ class NextWalksASpec(Planning):
         self.g.items[ship]["touched"] = self.g.iso()
         self.assertTrue(self.job().startswith(f"Review ship PR #{ship} of spec #1"))
 
+    def dispatched(self, n):
+        """The orchestrator's job once promotions are done: with one harness, a ready ticket outside any batch goes to a sub-agent."""
+        for _ in range(4):
+            job = self.job()
+            if not job.startswith("Promote #"):
+                break
+            self.cc("check", job.split("#")[1].split(":")[0], "--promote")
+        self.assertTrue(job.startswith(f"Dispatch #{n} "), job)
+        self.assertIn("implementer#1", job)
+        self.run_as(SIG_OC, "next", "--role", "implementer")
+        self.assertIn(f"Build #{n} ", self.last_output, "the implementer is offered what the orchestrator dispatches")
+
+    def test_one_harness_dispatches_the_fix_ticket_a_ship_review_asked_for(self):
+        ship = self.shippable()
+        self.rv("review", str(ship), "start")
+        self.rv("review", str(ship), "changes", "--file", self.file("- Important: the demo path breaks (cite the spec)."))
+        self.cc("new", "--title", "Fix from final review", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1", "--from", str(ship))
+        fix = max(self.g.items)
+        self.cc("check", str(fix), "--promote")
+        self.dispatched(fix)
+        self.oc("claim", str(fix))
+        self.assertEqual(self.job(), "", "claimed: the orchestrator waits")
+
+    def test_one_harness_dispatches_a_ticket_sent_back_for_a_conflict(self):
+        self.spec()
+        self.housekeep()
+        self.cc("approve-spec", "1", "--owner", "Yes")
+        self.cc("integration", "--spec", "1")
+        self.tickets(blocked_two=False)
+        self.cc("check", "2", "--promote")
+        pr = self.claim_and_pr(2)
+        self.approve(pr)
+        self.g.items[pr]["mergeable"] = "CONFLICTING"
+        self.cc("set", "2", "ready-for-agent", "--note", "conflicts with its base")
+        self.dispatched(2)
+
     def test_a_base_merge_after_changes_requested_does_not_bring_the_review_back(self):
         ship = self.shippable()
         self.rv("review", str(ship), "start")
@@ -633,7 +669,7 @@ class NextWalksASpec(Planning):
         self.tickets()
         self.cc("check", "2", "--promote")
         self.cc("check", "3", "--promote")
-        self.assertEqual(self.job(), "")
+        self.assertFalse(self.job().startswith(("Plan", "Triage", "Promote")))       # on the board: nothing to plan or promote
 
     def test_a_loose_ticket_that_check_would_refuse_is_a_fix_job_never_a_promote_that_loops(self):
         self.cc("new", "--title", "First", "--file", self.file(SLICE.replace("#10", "none")))
@@ -903,7 +939,7 @@ class ReportDue(Planning):
         pr = self.claim_and_pr(2)
         self.approve(pr)
         self.cc("merge", str(pr), "--owner-go-ahead", "ship it")
-        self.g.items[3]["labels"] = {"needs-info"}                  # only the owner can move what is left
+        self.cc("set", "3", "needs-info", "--note", "which units?")  # only the owner can move what is left
         err = self.err_of()[1]
         self.assertIn("Report due: 2 merges and verdicts are unreported", err)
         self.cc("note", "1", "--keyword", "Report", "--file", self.file("Session report."))

@@ -1693,6 +1693,7 @@ class WhoClearsAPr(Sim):
 
     def test_the_owners_own_branch_is_foreign_whatever_its_body_says(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit("owner/tweak")
         pr = self.g.open_pr("Tweak the readme", "Fixes #3", "owner/tweak", "main")        # #3 is ready-for-agent
         job, note = self.owner_items()
@@ -1702,6 +1703,7 @@ class WhoClearsAPr(Sim):
     def test_the_small_fixes_ship_pr_is_reviewed_cleaned_up_and_then_waits_on_the_owner(self):
         self.plan()
         self.project = dict(PROJECT, small_fixes_spec=1)
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit(SPEC_BRANCH)
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith(f"Review ship PR #{ship} "))
@@ -1714,6 +1716,7 @@ class WhoClearsAPr(Sim):
 
     def test_a_pr_into_main_from_a_branch_that_is_no_tickets_and_closes_nothing_is_the_owners(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit("owner/tweak")
         pr = self.g.open_pr("Tweak the readme", "A small tweak.", "owner/tweak", "main")
         job, note = self.owner_items()
@@ -1805,6 +1808,7 @@ class BlockersNeverRaiseOnTicketData(Sim):
 
     def test_a_spec_whose_tickets_all_wait_on_blockers_works_when_one_names_a_missing_issue(self):
         self.blocked_by_a_missing_issue(promoted=False)
+        self.oc("claim", "2")                                    # held, so no dispatch job hides the wait list
         job, note = self.next_err(SIG_CC, "orchestrator")        # no raise
         self.assertFalse(job.startswith("Start the batch"), "every ticket is blocked")
         self.assertIn("#2", note, "the wait list names the real blocker")
@@ -2783,6 +2787,7 @@ class NextLoops(Sim):
         self.cc("check", "2", "--promote")
         self.housekeep()
         self.assertNotIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
+        self.oc("claim", "2")                                    # held, so no dispatch job hides the idle note
         self.assertIn("#2", self.next_err(SIG_CC, "orchestrator")[1])      # the idle note names what it waits on
         self.g.items[2]["state"] = "CLOSED"
         self.assertIn("Start the batch", self.next_for(SIG_CC, "orchestrator"))
@@ -2825,6 +2830,19 @@ class NextLoops(Sim):
         self.run_as(SIG_RV, "review", str(ship), "start")
         self.assertEqual([p for p in ticket.lint_pr(self.g.items[ship]["body"], SPEC_BRANCH, ["web/package.json"])
                           if "Dependencies" in p], [])
+        self.assertIn("widget", self.g.items[ship]["body"])
+
+    def test_an_unsigned_ship_pr_body_still_gets_its_dependencies_when_its_review_starts(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.items[pr]["body"] = self.g.items[pr]["body"].replace(
+            "\n\n\u2014 ", "\n\n## Dependencies\n- widget \u2014 https://registry.npmjs.org/widget\n\n\u2014 ")
+        self.g.items[pr]["files"] = ["web/package.json"]
+        self.approve(pr)
+        self.cc("merge", str(pr))
+        ship = self.g.open_pr("spec/1: chapters", "## Summary\nChapters.", SPEC_BRANCH, "main")      # no signature line
+        self.run_as(SIG_RV, "review", str(ship), "start")
+        self.assertEqual(self.g.items[ship]["body"].count("## Dependencies"), 1)
         self.assertIn("widget", self.g.items[ship]["body"])
 
     def test_the_batch_pr_dependencies_follow_a_late_ticket_and_are_edited_only_when_they_change(self):
@@ -2941,12 +2959,13 @@ class NextLoops(Sim):
 
     def test_pr_into_main_waits_on_the_owner_not_in_flight(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         self.g.commit(SPEC_BRANCH)
         pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.approve(pr)
         self.cc("note", "1", "--keyword", "Cleanup", "--file", self.file("none found"))   # reviewed and closed out: only the go-ahead is left
         _, err = self.next_err(SIG_CC, "orchestrator")
-        self.assertIn("Only the owner can unblock what is left: PR #4 spec/1: chapters (into main)", err)
+        self.assertIn("PR #4 spec/1: chapters (into main)", err)            # held for the Report while #2 is in flight
 
     def test_orchestrator_wait_stops_when_nothing_is_in_flight(self):
         sleeps, real = [], ticket.time.sleep
@@ -3484,12 +3503,13 @@ class AbandonedTickets(Sim):
         self.plan()
         pr = self.claim_and_pr(2)
         self.cc("close", "2", "--reason", "duplicate", "--note", "same as #3")
+        self.oc("claim", "3")                                    # held: nothing is left to dispatch
         for approved in (False, True):                            # reviewed or not, nobody but the owner can clear it
             if approved:
                 self.approve(pr)
             out, err = self.next_err(SIG_CC, "orchestrator")
             self.assertNotIn(f"PR #{pr}", out, "neither its review nor its merge is offered")
-            self.assertRegex(err, rf"Only the owner can unblock what is left: .*PR #{pr} [^;]*its ticket is closed")
+            self.assertRegex(err, rf"PR #{pr} [^;]*its ticket is closed")
         with self.assertRaisesRegex(ticket.ContractError, "#2 is closed"):
             self.cc("merge", str(pr))
 
@@ -4839,6 +4859,7 @@ class DecisionDoorsAndReports(Sim):
 
     def test_one_way_decision_needs_the_owner(self):
         self.plan()
+        self.oc("claim", "2")                                    # held (#3 waits on it): nothing is left to dispatch
         n = self.file_decision("one-way", tick=True)
         self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
         url = self.g.items[n]["comments"][-1]["url"]

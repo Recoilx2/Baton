@@ -147,8 +147,9 @@ def refresh_dependencies(ctx, target: str):
     if pr is None or not missing:
         return
     rest = re.sub(r"^## Dependencies[ \t]*$.*?(?=^## |^\s*\u2014|\Z)", "", pr["body"] or "", flags=re.M | re.S)
-    sig = list(SIG_LINE.finditer(rest))[-1]
-    body = f"{rest[:sig.start()].rstrip()}\n\n" + dependencies_section("\n".join(have + missing)) + rest[sig.start():].strip()
+    sig = [m.start() for m in SIG_LINE.finditer(rest)]      # an unsigned body gets the section at its end
+    at = sig[-1] if sig else len(rest)
+    body = (f"{rest[:at].rstrip()}\n\n" + dependencies_section("\n".join(have + missing)) + rest[at:].strip()).rstrip()
     ctx.r.run(["gh", "pr", "edit", str(pr["number"]), "--body-file", "-"], write=True, input=body)
     print(f"Updated the Dependencies of PR #{pr['number']}.")
 
