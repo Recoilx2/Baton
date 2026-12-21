@@ -149,7 +149,7 @@ class Kind(NamedTuple):
 TICKET = Kind("ticket/", "closes", red_run=True)
 BATCH = Kind("batch/", "part_of", "orchestrator", aggregate=True, own_verdict=True, second=True)   # into the spec's branch
 SHIP = Kind("spec/", "part_of", "orchestrator", aggregate=True, own_verdict=True, second=True)     # the spec's branch into main
-SETUP = Kind("setup/", "signature", "orchestrator", own_verdict=True, main_only=True)   # setup and `setup/sync-*`: no ticket
+SETUP = Kind("setup/", "signature", "orchestrator", own_verdict=True, main_only=True)   # setup (the owner merges it) and `setup/sync-*` (merges unreviewed): no ticket
 
 
 def pr_kind(branch: str | None) -> Kind:

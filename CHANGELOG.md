@@ -2,6 +2,29 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.94.3: verify runs in a scratch worktree outside the checkout, and always installs; a Baton update merges with no review (2026-12-21, contract 8.94.3).**
+  PATCH. Before a merge and in the revert check, verify ran in a scratch worktree under the main checkout's `.work/tmp`.
+  With no packages of its own it silently borrowed the checkout's (Node resolves `node_modules` upward), which gave
+  stale packages when the base added a dependency (#55) and made a bundler fail on a package file outside its root, so
+  verify failed there and passed in any real checkout (#58). The earlier narrow fixes (#28, #45) compared dependency
+  manifests to guess when an install was due. The scratch worktree now sits beside the agents' worktrees
+  (`.worktrees/<repo>/.scratch-<checkout>-<name>`; a branch name can't start with a dot) and `install_command` runs in it every
+  time, so nothing is borrowed and nothing is guessed. The manifest comparison and its `refs` argument are removed.
+  The cost: every scratch verify now runs `install_command` when a project sets one; without it the failure says the
+  scratch worktree has no packages, the revert check's too (it dropped that note). The folder also carries the calling
+  checkout's name (`.scratch-<checkout>-<name>`): it is now shared ground, and both reviewers run the revert check
+  on the same PR at once, so one name each would let one delete the other's tree mid-run. AGENTS.md also tells the orchestrator to establish whether Baton or the project
+  causes a failure before calling it Baton's, and never to file it itself. The owner rule now has the orchestrator
+  report as the owner's head engineer: the old text said the owner "knows the product and specs", so a stop message
+  named work by spec number, code modules and Baton's own steps, words the owner never used. Names from inside the
+  work now get said as what the thing does, changes are told by their effect on the product, and each ask says what
+  it gets the owner. AGENTS.md word budget 379 → 429.
+  A Baton update (`setup/sync-*`) now merges with no review: the owner wants an update to be like any skill's,
+  updated and done, and a fresh reviewer reading the whole Baton diff cost a long loop for nothing they decide.
+  `merge` asks no approval of a sync PR; it still runs verify, still needs the owner's words for a MAJOR one, and
+  still merges main into the open spec and batch branches. bt-setup merges the sync PR in the same session. The
+  first setup PR is unchanged: the owner merges it.
+  - Runtime code: 8,971 lines (was 8,971).
 - **Baton 8.94.2: no Baton-fault reporting; Claude Code roles can edit tickets (2026-12-21, contract 8.94.2).**
   PATCH. Agents filed faults in Baton itself as `baton` tickets in the project and offered upstream reports, which
   mixed up the two repos: agents put those reports in other places. All of it is removed: the `baton` label, the

@@ -1546,7 +1546,7 @@ class DocLint(unittest.TestCase):
         self.assertTrue(named, "the docs name ticket.py commands")
 
     def test_word_budgets(self):
-        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 379, "AGENTS.md")
+        self.assertLessEqual(len((TPL / "AGENTS.md").read_text().split()), 429, "AGENTS.md")
         for p in sorted(SKILLS.glob("*/SKILL.md")):
             if p.parent.name != "bt-writing-for-agents":
                 with self.subTest(skill=p.parent.name):
@@ -1760,7 +1760,7 @@ class BaseMergeWithRealGit(unittest.TestCase):
         self.assertNotEqual(new, old)
         self.assertEqual(self.remote_head(), new)
         self.assertTrue(pid)
-        self.assertFalse((self.clone / ".work/tmp/merge-pr7").exists(), "scratch worktree removed")
+        self.assertFalse((self.clone.parent / ".worktrees/clone/.scratch-clone-merge-pr7").exists(), "scratch worktree removed")
 
     def test_conflict_is_refused_and_nothing_pushed(self):
         self.base_moves("a.txt", "line 5\n", "line FIVE\n")

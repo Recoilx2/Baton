@@ -162,7 +162,7 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             continue                                    # a spec's ship PR is planning's (spec_stage); the standing spec's isn't
         blockers = merge_blockers(ctx, p, closing(p), batch=batch)
         if not blockers and not batch:
-            return f"Merge PR #{p['number']}: `job.py merge {p['number']}` (bt-code-review approved it)."
+            return f"Merge PR #{p['number']}: `job.py merge {p['number']}`."
         if b := to_fix(blockers):
             if FIXES[b.code].role == "orchestrator":
                 return fix_job(b)

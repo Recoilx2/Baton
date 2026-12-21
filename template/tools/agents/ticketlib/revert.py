@@ -147,10 +147,10 @@ def revert_check_tickets(ctx, base_ref: str, tip: str, merges: list[tuple[str, s
         return 0, "Revert check: n/a (every merged ticket: no test files or no non-test files changed)", []
     proved, shown, unbuilt, unreversed, passed_there, cant_run = 0, [], [], [], [], []
     with scratch_worktree(ctx, f"revert-check-{name}", tip) as wt:
-        install_in(ctx, wt)
+        more = install_in(ctx, wt)
         on_tip, _ = run_verify_in(r, wt, verify)
         if on_tip:
-            return 1, f"Revert check: FAILED: verify fails on the head (exit {on_tip})", []
+            return 1, f"Revert check: FAILED: verify fails on the head (exit {on_tip}){more}", []
         for m, subject, _, patches in mixed:
             where = f" (merge {m[:7]}: {subject})"
             fallback = not reversed_at(r, wt, tip, patches)
@@ -224,10 +224,10 @@ def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str
     if not source:
         return 0, "Revert check: n/a (no non-test files changed)", []
     with scratch_worktree(ctx, f"revert-check-{name}", oid) as wt:
-        install_in(ctx, wt)
+        more = install_in(ctx, wt)
         on_head, _ = run_verify_in(r, wt, verify)
         if on_head:
-            return 1, f"Revert check: FAILED: verify fails on the head (exit {on_head})", []
+            return 1, f"Revert check: FAILED: verify fails on the head (exit {on_head}){more}", []
         restore_base_files(r, wt, fork, source)
         code, out = run_verify_in(r, wt, verify)
     tail = [l.rstrip() for l in out.splitlines() if l.strip()][-TAIL_LINES:]
