@@ -36,7 +36,6 @@ class Policy:
     changes: dict = field(default_factory=dict)            # head prefix -> rounds of "changes requested" before approval
     files: dict = field(default_factory=dict)              # ticket number -> files its PR changes
     deps: dict = field(default_factory=dict)               # ticket number -> the dependency its PR adds
-    ci_fails_once: tuple = ()                              # head prefixes whose approved PR meets an outside CI failure
     follow_up: bool = False                                # the first batch review turns up one more ticket under the spec
     owner_words: str = "Yes, ship it"
     owner_may_be_asked: tuple = ()                         # regexes for owner lines this scenario expects (a decision ticket)
@@ -51,7 +50,7 @@ class Flow(Sim):
         super().setUp()
         self.policy = Policy()
         self.log, self.ticks, self.recent, self.approved_at = ["the walk begins"], 0, [], None
-        self.rounds, self.red, self.had_red, self.asked_to_ship, self.followed = {}, {}, set(), None, False
+        self.rounds, self.asked_to_ship, self.followed = {}, None, False
         self.strays, self.owner_closed = set(), []              # PRs a handoff refused, and the ones the owner then closed
 
     # the board ------------------------------------------------------------
@@ -187,16 +186,11 @@ class Flow(Sim):
                 self.dead_end(f"the owner is asked something before the ship question: {line!r}")
 
     def simulate_github(self):
-        """What GitHub does between the agents' steps: the PR's changed files, and CI passing after a re-run."""
+        """What GitHub does between the agents' steps: the PR's changed files, """
         g = self.g
         for p in g.items.values():
             if p["kind"] == "pr" and p["state"] == "OPEN":
                 p["files"] = self.files_of(p)
-        for pr, head in list(self.red.items()):
-            if any(r in g.reruns for r in [str(run["id"]) for run in g.runs[head]]):
-                g.checks[pr] = [{"name": "verify", "bucket": "pass"}]
-                g.runs[head] = [{**run, "conclusion": "success"} for run in g.runs[head]]
-                del self.red[pr]
 
     def files_of(self, pr: dict) -> list[str]:
         """A ticket PR changes what its ticket's policy says; a batch or ship PR, whatever landed on its branch."""
@@ -305,11 +299,6 @@ class Flow(Sim):
         self.rv("review", pr, "approved", "--head", sha, "--file", self.file(EVIDENCE))
         if "roles" in self.project and ticket.pr_kind(head).second:
             self.run_as(SECOND, "review", pr, "approved", "--second", "--head", sha, "--file", self.file(EVIDENCE))
-        if any(head.startswith(k) for k in self.policy.ci_fails_once) and n not in self.had_red:
-            self.had_red.add(n)
-            self.g.checks[n] = [{"name": "verify", "bucket": "fail"}]
-            self.g.runs[sha] = [{"id": 100 + n, "name": "verify", "status": "completed", "conclusion": "failure"}]
-            self.red[n] = sha
 
     def file_fix(self, pr):
         """The orchestrator turns a PR's findings into one fix ticket under the spec, and promotes it."""
@@ -351,10 +340,6 @@ class Flow(Sim):
         self.asked_to_ship = uncleared.group(1) if uncleared else ""
         self.cc("merge", str(pr), "--owner-go-ahead", self.policy.owner_words)
 
-    def rerun(self, note):
-        for pr in re.findall(r"PR #(\d+)", note.split("CI is red on approved", 1)[1].split(":")[0]):
-            self.cc("rerun", pr)
-
     def owner_closes(self, note):
         """The owner closes each PR the idle note lists as only theirs to close."""
         items = re.search(r"unblock what is left: (.*?)\.(?: Report| Report due)", note).group(1).split("; ")
@@ -394,7 +379,6 @@ JOBS = [
     (r"Start the implementer relay", "relay"),
 ]
 IDLE = [
-    (r"CI is red on approved .*`ticket\.py rerun <pr>`", "rerun"),
     (r"Spec #\d+ is ready to ship \(PR #\d+\)", "ask_owner_to_ship"),
     (r"Report due: ", "report"),
     (r"Only the owner can unblock what is left: .*only you can close it", "owner_closes"),
@@ -427,13 +411,6 @@ class Specs(Flow):
         fix = next(n for n, x in self.g.items.items() if x["kind"] == "issue" and x["title"] == "Fix from review")
         self.assertEqual(self.g.items[fix]["state"], "CLOSED", "built into the spec's branch before the ship merged")
         self.assertEqual(self.rounds[self.ship_pr()["number"]], 2, "reviewed again only once the fix had moved the head")
-
-    def test_a_ci_failure_outside_the_code_is_re_run_and_the_pr_merges(self):
-        self.walk(Policy(ci_fails_once=("batch/",)))
-        self.assertEqual(self.g.reruns, ["106"], "the failed run of the batch PR was run again, once")
-
-    def test_a_ci_failure_outside_the_code_on_the_ship_pr_is_re_run_and_the_spec_ships(self):
-        self.walk(Policy(ci_fails_once=("spec/",)))
 
     def test_a_second_reviewer_is_asked_for_on_the_batch_and_ship_prs(self):
         self.project = dict(PROJECT, roles={"reviewer2": {"model": "other family"}})

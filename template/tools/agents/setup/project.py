@@ -9,7 +9,7 @@ from .base import CONTRACT, contract_version, read_origin, vstr
 
 # project.json keys the contract has dropped, with the version that dropped them; sync removes
 # exactly these and never any other key a project may have added.
-RETIRED_KEYS = {"stale_claim_hours": "5.0"}
+RETIRED_KEYS = {"stale_claim_hours": "5.0", "ci_setup_steps": "8.93.2"}
 # project.json keys renamed, with the version that renamed them; sync moves the value, so a project's own setting survives.
 RENAMED_KEYS = {"restart_after_jobs": ("checkpoint_after_jobs", "7.3")}
 

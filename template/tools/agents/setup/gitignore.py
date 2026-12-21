@@ -15,7 +15,7 @@ ENV_OK = {".env.example", ".env.sample", ".env.template"}
 
 # The manifest is tracked and shared, so install records in its `created` only what is shared and tracked: files that
 # were already there, whether it created .gitignore or added a final newline (and the last line it left then),
-# whether it created .work/, and the sha256 of the CI workflow `ci --write` created. No file content goes in the
+# and whether it created .work/. No file content goes in the
 # manifest. Anything per-machine (git config, the worktree folder, settings.local.json, what git tracks in .work/)
 # uninstall finds by a fixed rule, never by a record.
 TAG = "(baton)"          # every .gitignore block Baton writes starts with a comment line ending in this tag

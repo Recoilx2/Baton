@@ -2,6 +2,23 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.93.2: Baton installs no GitHub Actions (2026-12-21, contract 8.93.2).**
+  PATCH. Setup turned GitHub Actions on for a project without asking, and Actions minutes can cost money on a private
+  repo; nobody had decided that. Both workflows only repeated what Baton already does locally: `ticket.py` lints what it
+  writes and the `gh` guard refuses agents' direct writes, and `merge` runs verify on the merged result. Baton also no
+  longer needs the Actions API: the owner's token will have no Actions permission.
+  - Removed: the `agents-contract.yml` workflow, the `verify.yml.example` template, `setup ci` (`setup/ci.py`, its
+    `--setup-step` and the `ci_setup_steps` key in `project.json`), the check that required the contract workflow,
+    `ticket.py lint-event`, the `rerun` command with its `CI re-run` note, and the Actions-runs fallback in `merge`'s
+    CI read. The setup skill no longer proposes a CI workflow or the `workflow` token scope.
+  - Sync on an existing project removes `.github/workflows/agents-contract.yml` and `.github/workflows/verify.yml`
+    when they are still the copies Baton wrote, with the folders they leave empty; one edited by hand stays and is
+    reported. It also drops the `ci_setup_steps` key. GitHub refuses a push that changes a workflow file without the
+    token's Workflows permission, so keep it until that sync is pushed, then remove it.
+  - `merge` still reads `gh pr checks`, so a project's own red CI blocks it. No checks at all, or a token that
+    cannot read them, no longer blocks or errors: local verify is the gate. A red check is fixed on the branch, or
+    run again by the owner in GitHub.
+  - Runtime code: 8,991 lines (was 9,128); the line budget is lowered to match.
 - **Baton 8.93.1: `next` stays fast on big specs, and seven more dead ends from real runs are closed (2026-12-21, contract 8.93.1).**
   PATCH. Faults filed against 8.93: one regression it caused, two fixes it made for only part of their family, four
   dead ends in places its one-check-per-step design hadn't reached, and three older faults.

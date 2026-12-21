@@ -65,14 +65,6 @@ def cmd_uninstall(a) -> int:
     for rel in sorted(owned):
         if (root / rel).exists():
             kept.append((rel, "the project's own (project-owned)"))
-    for rel, info in sorted(made.get("files", {}).items()):          # the CI workflow `ci --write` wrote
-        f = root / rel
-        if not f.is_file():
-            continue
-        if sha(f) != info.get("after"):
-            kept.append((rel, "changed since setup wrote it; delete it yourself if you want"))
-        else:
-            drop(rel)
     # per-machine state: found by rule, not by a record the shared manifest would have to carry
     sf = root / LOCAL_SETTINGS
     if sf.is_file():

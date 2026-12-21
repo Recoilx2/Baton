@@ -13,7 +13,7 @@ if str(AGENTS) not in sys.path:
     sys.path.insert(0, str(AGENTS))
 
 NAMES = ("base", "project", "report", "gitignore", "tracked", "guard", "configs", "extras", "probes", "smoke",
-         "checks", "ci", "survey", "progress", "lifecycle", "uninstall")
+         "checks", "survey", "progress", "lifecycle", "uninstall")
 import harness  # noqa: E402
 
 modules = SimpleNamespace(**{n: importlib.import_module(f"setup.{n}") for n in NAMES})

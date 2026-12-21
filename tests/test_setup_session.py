@@ -584,57 +584,8 @@ class Smoke(SmokeBase):
         self.assertEqual(r.returncode, 1)
 
 
-class CiWorkflow(SmokeBase):
-    """Contract 6.3: `ci --write` renders the PR verify workflow from the copied example."""
-
-    SETUP_STEP = "- uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0\n  with:\n    python-version: '3.14'"
-
-    def test_ci_write_renders_the_workflow_and_records_the_steps(self):
-        r = self.py("ci", "--write", "--setup-step", self.SETUP_STEP)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        yml = (self.proj / ".github/workflows/verify.yml").read_text()
-        self.assertIn("on:\n  pull_request:", yml)
-        self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", yml)
-        self.assertIn("      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065", yml)
-        self.assertIn("        python-version: '3.14'", yml)
-        self.assertIn("        echo tests passed", yml)
-        self.assertNotIn("{{VERIFY}}", yml)
-        self.assertNotIn("{{SETUP_STEPS}}", yml)
-        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
-        self.assertEqual(cfg["ci_setup_steps"], [self.SETUP_STEP])
-
-    def test_ci_write_without_setup_steps_keeps_the_recorded_ones(self):
-        self.py("ci", "--write", "--setup-step", self.SETUP_STEP)
-        r = self.py("ci", "--write")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
-                      (self.proj / ".github/workflows/verify.yml").read_text())
-        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
-        self.assertEqual(cfg["ci_setup_steps"], [self.SETUP_STEP])
-
-    def test_ci_write_defaults_to_the_projects_verify_command(self):
-        r = self.py("ci", "--write")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        yml = (self.proj / ".github/workflows/verify.yml").read_text()
-        self.assertIn("        echo tests passed", yml)
-        self.assertIn("# No language setup steps", yml)
-        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
-        self.assertEqual(cfg["ci_setup_steps"], [])
-
-    def test_ci_write_needs_a_verify_command(self):
-        self.set_config(verify_command="")
-        r = self.py("ci", "--write")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("verify_command", r.stderr)
-        self.assertFalse((self.proj / ".github/workflows/verify.yml").exists())
-
-    def test_sync_adds_ci_setup_steps_to_a_project_that_lacks_it(self):
-        cfg = json.loads((self.proj / "docs/agents/project.json").read_text())
-        del cfg["ci_setup_steps"]
-        (self.proj / "docs/agents/project.json").write_text(json.dumps(cfg))
-        r = self.py("sync")
-        self.assertIn("project.json: added ci_setup_steps", r.stdout)
-        self.assertEqual(json.loads((self.proj / "docs/agents/project.json").read_text())["ci_setup_steps"], [])
+class HardRoles(SmokeBase):
+    """Roles that must have a headless harness."""
 
     def test_check_warns_about_a_bad_hard_role(self):
         cases = {

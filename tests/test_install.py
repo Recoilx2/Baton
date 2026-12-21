@@ -1,11 +1,10 @@
-"""Install, update and sync: gitignored Baton files, setup in a worktree, a valid verify workflow, the managed block,
+"""Install, update and sync: gitignored Baton files, setup in a worktree, the managed block,
 holding a ready ticket, and the MAJOR-update go-ahead."""
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import argparse
 import contextlib
 import datetime as dt
 import io
-import hashlib
 import json
 import os
 import re
@@ -21,12 +20,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, MASTER, SIG_CC, SIG_OC, SLICE, TPL, setup, ticket  # noqa: E402
 from setup_ns import modules, setup_source  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
-
-
-try:
-    import yaml
-except ImportError:
-    yaml = None
 
 
 def git(*args, cwd, check=True):
@@ -984,7 +977,7 @@ class SetupInWorktree(InstalledProject):
         self.assertNotIn("no contract manifest", out)
         self.assertIn("[agents] Contract", out)
 
-    def test_project_flag_picks_the_folder_for_check_smoke_and_ci(self):
+    def test_project_flag_picks_the_folder_for_check_and_smoke(self):
         self.install(self.wt)
         script = self.wt / "tools/agents/setup"
         elsewhere = self.tmp
@@ -992,10 +985,6 @@ class SetupInWorktree(InstalledProject):
         self.assertIn("[agents] Contract", r.stdout, r.stdout + r.stderr)
         r = self.py(script, "smoke", "--harness", "nope", "--project", self.wt, cwd=elsewhere)
         self.assertIn("no headless command for nope", r.stdout + r.stderr)
-        r = self.py(script, "ci", "--write", "--project", self.wt, cwd=elsewhere)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue((self.wt / ".github/workflows/verify.yml").exists())
-        self.assertFalse((self.proj / ".github/workflows/verify.yml").exists())
         r = self.py(script, "check", "--quick", "--project", self.tmp, cwd=elsewhere)
         self.assertIn("isn't the top level of a git repo", r.stdout + r.stderr)
 
@@ -1025,176 +1014,74 @@ class SetupInWorktree(InstalledProject):
         self.assertNotIn("no contract manifest", out)
 
     def test_exactly_these_setup_commands_take_project(self):
-        for cmd in ("install", "check", "smoke", "ci"):
+        for cmd in ("install", "check", "smoke"):
             self.assertIn("--project", self.py(TPL / "tools/agents/setup", cmd, "--help", cwd=self.tmp).stdout, cmd)
         for cmd in ("extras", "survey", "sync"):
             self.assertNotIn("--project", self.py(TPL / "tools/agents/setup", cmd, "--help", cwd=self.tmp).stdout, cmd)
 
 
 
-def structure(text):
-    """(indent, stripped text) of each non-blank, non-comment line: a tiny YAML shape checker."""
-    return [(len(l) - len(l.lstrip()), l.strip()) for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+class RetiredWorkflows(InstalledProject):
+    """8.93.2: Baton installs no GitHub Actions; sync removes the workflow copies an older Baton wrote."""
+    CONTRACT = ".github/workflows/agents-contract.yml"
+    VERIFY = ".github/workflows/verify.yml"
 
-
-class VerifyWorkflow(InstalledProject):
-    def write_ci(self, *args, verify="npm run lint && npm test"):
+    def old_project(self, edit=()):
+        """An installed project as 8.93.1 left it: both workflows written, recorded in the manifest."""
         self.install()
-        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--verify", verify, *args, cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return structure((self.proj / ".github/workflows/verify.yml").read_text())
+        mp = self.proj / "docs/agents/.contract-manifest.json"
+        man = json.loads(mp.read_text())
+        for rel in (self.CONTRACT, self.VERIFY):
+            f = self.proj / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"name: {rel}\n")
+            (man["files"] if rel == self.CONTRACT else man["created"].setdefault("files", {}))[rel] = (
+                setup.sha(f) if rel == self.CONTRACT else {"after": setup.sha(f)})
+            if rel in edit:
+                f.write_text(f.read_text() + "# mine\n")
+        mp.write_text(json.dumps(man, indent=2) + "\n")
+        return mp
 
-    def run_block(self, rows):
-        i = next(i for i, (ind, t) in enumerate(rows) if t == "run: |")
-        return rows[i], rows[i + 1:]
+    def sync(self):
+        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+        return r, r.stdout + r.stderr
 
-    def test_verify_lines_sit_inside_the_run_block(self):
-        rows = self.write_ci(verify="npm run lint &&\nnpm test")
-        (run_indent, _), rest = self.run_block(rows)
-        self.assertEqual(run_indent, 8)
-        self.assertEqual([(ind, t) for ind, t in rest], [(10, "npm run lint &&"), (10, "npm test")])
+    def test_sync_removes_the_workflows_baton_wrote_when_unedited(self):
+        mp = self.old_project()
+        r, out = self.sync()
+        self.assertEqual(r.returncode, 0, out)
+        for rel in (self.CONTRACT, self.VERIFY):
+            self.assertFalse((self.proj / rel).exists(), rel)
+            self.assertIn(rel, out)
+        self.assertFalse((self.proj / ".github").exists(), "the folders it left empty go too")
+        man = json.loads(mp.read_text())
+        self.assertNotIn(self.CONTRACT, man["files"])
+        self.assertNotIn("files", man["created"])
 
-    def test_a_setup_step_lands_at_the_step_depth_pre_indented_or_not(self):
-        bare = "- uses: actions/setup-node@abc\n  with:\n    node-version: 20"
-        pre = "\n".join("      " + l for l in bare.splitlines())
-        for step in (bare, pre, "\n" + bare + "\n"):
-            with self.subTest(step=step):
-                rows = self.write_ci("--setup-step", step)
-                at = next(i for i, (_, t) in enumerate(rows) if t == "- uses: actions/setup-node@abc")
-                self.assertEqual(rows[at][0], 6)
-                self.assertEqual(rows[at + 1:at + 3], [(8, "with:"), (10, "node-version: 20")])
-                checkout = next(i for i, (_, t) in enumerate(rows) if t.startswith("- uses: actions/checkout"))
-                self.assertEqual(rows[checkout][0], 6)
-                shutil.rmtree(self.proj / ".github")
-                (self.proj / "docs/agents/.contract-manifest.json").unlink()
+    def test_sync_leaves_an_edited_workflow_alone_and_reports_it(self):
+        mp = self.old_project(edit=(self.CONTRACT, self.VERIFY))
+        r, out = self.sync()
+        for rel in (self.CONTRACT, self.VERIFY):
+            self.assertTrue((self.proj / rel).exists(), rel)
+            self.assertIn(rel, out)
+        self.assertIn("# mine", (self.proj / self.VERIFY).read_text())
+        self.assertNotIn(self.VERIFY, json.loads(mp.read_text())["created"].get("files", {}), "not Baton's to track any more")
 
-    def test_a_newer_run_cancels_the_one_still_going_on_the_same_pr(self):
-        text = (TPL / ".github/workflows/verify.yml.example").read_text()
-        top = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: true$", text, re.M)
-        self.assertIsNotNone(top, "a top-level concurrency block that cancels in progress")
-        self.assertIn("github.event.pull_request.number", top.group(1))
-        self.write_ci()
-        self.assertRegex((self.proj / ".github/workflows/verify.yml").read_text(), r"(?m)^concurrency:\n")
-
-    def record_verify_command(self):
+    def test_sync_drops_the_retired_ci_setup_steps_key(self):
+        self.install()
         pj = self.proj / "docs/agents/project.json"
         cfg = json.loads(pj.read_text())
-        cfg["verify_command"] = "npm run lint && npm test"
+        cfg["ci_setup_steps"] = []
         pj.write_text(json.dumps(cfg))
+        self.sync()
+        self.assertNotIn("ci_setup_steps", json.loads(pj.read_text()))
 
-    def sync_with(self, example_edit):
-        self.write_ci("--setup-step", "- uses: actions/setup-node@abc\n  with:\n    node-version: 20")
-        self.record_verify_command()
-        self.commit_all()
-        ex = self.master / "template/.github/workflows/verify.yml.example"
-        ex.write_text(example_edit(ex.read_text()))
-        return self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
-
-    def test_sync_re_renders_an_unedited_verify_workflow_with_the_projects_steps(self):
-        r = self.sync_with(lambda t: t.replace("permissions:", "# newer example\npermissions:"))
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        text = (self.proj / ".github/workflows/verify.yml").read_text()
-        self.assertIn("# newer example", text)
-        self.assertIn("uses: actions/setup-node@abc", text)
-        self.assertIn("npm run lint && npm test", text)
-        self.assertNotIn("{{SETUP_STEPS}}", text)
-        self.assertNotIn("{{VERIFY}}", text)
-        man = json.loads((self.proj / "docs/agents/.contract-manifest.json").read_text())
-        self.assertEqual(man["created"]["files"][".github/workflows/verify.yml"]["after"],
-                         hashlib.sha256((self.proj / ".github/workflows/verify.yml").read_bytes()).hexdigest())
-        again = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
-        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-        self.assertEqual((self.proj / ".github/workflows/verify.yml").read_text(), text)
-
-    def test_sync_leaves_a_verify_workflow_alone_when_project_json_does_not_describe_it(self):
-        self.write_ci("--setup-step", "- uses: actions/setup-node@abc")
-        self.record_verify_command()
-        pj = self.proj / "docs/agents/project.json"
-        cfg = json.loads(pj.read_text())
-        cfg["ci_setup_steps"] = []                       # as sync leaves a project whose steps were never recorded
-        pj.write_text(json.dumps(cfg))
-        wf = self.proj / ".github/workflows/verify.yml"
-        before = wf.read_text()
-        ex = self.master / "template/.github/workflows/verify.yml.example"
-        ex.write_text(ex.read_text().replace("permissions:", "# newer example\npermissions:"))
-        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(wf.read_text(), before)
-        self.assertIn("actions/setup-node@abc", wf.read_text())
-
-    def test_sync_does_not_swap_in_a_verify_command_that_ci_write_was_given_by_flag(self):
-        self.write_ci()                                   # --verify "npm run lint && npm test"; project.json says `true`
-        wf = self.proj / ".github/workflows/verify.yml"
-        before = wf.read_text()
-        ex = self.master / "template/.github/workflows/verify.yml.example"
-        ex.write_text(ex.read_text().replace("permissions:", "# newer example\npermissions:"))
-        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(wf.read_text(), before)
-
-    def test_sync_leaves_a_hand_edited_verify_workflow_alone(self):
-        self.write_ci()
-        self.record_verify_command()
-        wf = self.proj / ".github/workflows/verify.yml"
-        wf.write_text(wf.read_text() + "# mine\n")
-        before = wf.read_text()
-        ex = self.master / "template/.github/workflows/verify.yml.example"
-        ex.write_text(ex.read_text().replace("permissions:", "# newer example\npermissions:"))
-        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(wf.read_text(), before)
-        self.assertIn("verify.yml", r.stdout)
-
-    def test_odd_steps_are_normalised_or_refused(self):
-        wide = "- uses: actions/setup-node@abc\n        with:\n          node-version: 20"   # bare first line, rest as in the workflow
-        rows = self.write_ci("--setup-step", wide)
-        at = next(i for i, (_, t) in enumerate(rows) if t == "- uses: actions/setup-node@abc")
-        self.assertEqual(rows[at:at + 3], [(6, "- uses: actions/setup-node@abc"), (8, "with:"), (10, "node-version: 20")])
-        tabbed = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--setup-step", "- uses: x\n\twith: y", cwd=self.proj)
-        self.assertEqual(tabbed.returncode, 1)
-        self.assertIn("tabs", tabbed.stderr)
-        for bad in ("uses: x", "- uses: x\n with: y"):
-            with self.subTest(step=bad):
-                r = self.py(self.proj / "tools/agents/setup", "ci", "--write", "--setup-step", bad, cwd=self.proj)
-                self.assertEqual(r.returncode, 1, r.stdout)
-
-    def test_a_workflow_that_isnt_structurally_valid_is_not_written(self):
-        good = (TPL / ".github/workflows/verify.yml.example").read_text().replace("{{SETUP_STEPS}}", "      - uses: a/b@c").replace("{{VERIFY}}", "          make")
-        self.assertEqual(setup.workflow_problems(good), [])
-        for bad, want in ((good.replace("          make", "        make"), "body must be indented more than `run:`"),
-                          (good.replace("      - uses: a/b@c", "       - uses: a/b@c"), "between the step marker"),
-                          (good.replace("      - uses: a/b@c", "      uses: a/b@c"), "must start with `- `"),
-                          (good.replace("    steps:", "    stepz:"), "no `steps:`")):
-            with self.subTest(want=want):
-                self.assertTrue(any(want in p for p in setup.workflow_problems(bad)), setup.workflow_problems(bad))
-
-    @unittest.skipIf(yaml is None, "PyYAML isn't installed")
-    def test_the_workflow_parses_with_a_real_yaml_parser(self):
-        self.write_ci("--setup-step", "- uses: actions/setup-node@abc\n  with:\n    node-version: 20", verify="npm run lint &&\nnpm test")
-        doc = yaml.safe_load((self.proj / ".github/workflows/verify.yml").read_text())
-        steps = doc["jobs"]["verify"]["steps"]
-        self.assertEqual(steps[1], {"uses": "actions/setup-node@abc", "with": {"node-version": 20}})
-        self.assertEqual(steps[-1]["run"].split(), ["npm", "run", "lint", "&&", "npm", "test"])
-
-    def test_chomped_and_indented_block_steps_keep_their_shape(self):
-        for first in ("- run: |-", "- run: |+", "- run: >-", "- run: >+", "- run: |2"):
-            with self.subTest(first=first):
-                self.assertEqual(setup.normalise_step(first + "\n    echo hi"), first + "\n    echo hi")
-                self.assertEqual(setup.normalise_step("      " + first + "\n          echo hi"), first + "\n    echo hi")
-
-    def test_two_steps_in_one_option_are_refused(self):
-        for text in ("- uses: a/b@c\n- uses: d/e@f", "      - uses: a/b@c\n      - run: x", "- name: a\n  run: x\n- name: b\n  run: y"):
-            with self.subTest(text=text):
-                with self.assertRaises(SystemExit) as e:
-                    setup.normalise_step(text)
-                self.assertIn("one step", str(e.exception))
-        self.assertEqual(setup.normalise_step("- uses: a\n  with:\n    paths:\n      - x\n      - y"),
-                         "- uses: a\n  with:\n    paths:\n      - x\n      - y")
-
-    def test_help_says_which_step_text_it_takes(self):
-        r = self.py(TPL / "tools/agents/setup", "ci", "--help", cwd=self.tmp)
-        flat = " ".join(r.stdout.split())
-        self.assertIn("starting with `- uses:` or `- name:`", flat)
+    def test_a_new_install_has_no_workflow_and_no_ci_command(self):
+        self.install()
+        self.assertFalse((self.proj / ".github").exists())
+        self.assertNotIn("ci_setup_steps", json.loads((self.proj / "docs/agents/project.json").read_text()))
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
+        self.assertNotEqual(r.returncode, 0)
 
 
 class HoldReadyTicket(unittest.TestCase):

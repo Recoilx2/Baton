@@ -10,7 +10,6 @@ _agents = str(Path(__file__).resolve().parent.parent)
 sys.path[:] = [_agents] + [p for p in sys.path if p and Path(p).resolve() != Path(__file__).resolve().parent]
 
 from setup.checks import cmd_check    # noqa: E402
-from setup.ci import cmd_ci           # noqa: E402
 from setup.extras import cmd_extras   # noqa: E402
 from setup.lifecycle import cmd_install, cmd_sync   # noqa: E402
 from setup.progress import cmd_progress   # noqa: E402
@@ -19,7 +18,7 @@ from setup.survey import cmd_survey   # noqa: E402
 from setup.uninstall import cmd_uninstall   # noqa: E402
 
 COMMANDS = {"install": cmd_install, "check": cmd_check, "smoke": cmd_smoke, "survey": cmd_survey,
-            "progress": cmd_progress, "uninstall": cmd_uninstall, "extras": cmd_extras, "ci": cmd_ci, "sync": cmd_sync}
+            "progress": cmd_progress, "uninstall": cmd_uninstall, "extras": cmd_extras, "sync": cmd_sync}
 
 
 PROJ = dict(help="the project's top-level folder (default: the current worktree if installed, else the main checkout)")
@@ -41,11 +40,6 @@ PARSERS = {   # command: (help, [(option, argparse keywords)])
     "extras": ("list, enable or disable optional extras (project scope only)",
                [("action", dict(choices=["list", "enable", "disable"])), ("name", dict(nargs="?")),
                 ("--roles", dict(help="comma-separated; default: the extra's usual roles"))]),
-    "ci": ("write the pull_request verify workflow from its example",
-           [("--write", dict(FLAG, help="write .github/workflows/verify.yml")), ("--project", PROJ),
-            ("--verify", dict(help="verify command (default: project.json verify_command)")),
-            ("--setup-step", dict(action="append", default=[], dest="setup_step",
-                                  help="a YAML step block starting with `- uses:` or `- name:`; repeat for more"))]),
     "progress": ("is setup finished on origin? exit 0 yes, 3 no, 2 can't tell", [("--project", PROJ)]),
     "survey": ("what this machine has for Baton (read-only)", [("--os-release", dict(default="/etc/os-release", help=argparse.SUPPRESS))]),
     "uninstall": ("remove what install recorded; you commit the result", [("--project", PROJ)]),

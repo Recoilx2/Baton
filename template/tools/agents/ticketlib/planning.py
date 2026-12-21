@@ -281,7 +281,7 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
     if not b:                                                       # only the owner's yes is left
         return {**done, "stage": "ready", "owner": f"spec #{n} {title[:60]} (ship PR #{ship['number']})",
                 "ship": {"spec": n, "pr": ship["number"], "title": title, "uncleared": uncleared(ctx, spec, ship)}}
-    if b.code == "ci":                                              # the owner's yes would meet a refusal: `rerun` first
+    if b.code == "ci":                                              # the owner's yes would meet a refusal
         return {**done, "stage": "ship-review", "red": b.red}
     return {**done, "stage": "cleanup" if b.code == "cleanup" else "ship-review", "job": fix_job(b)}
 

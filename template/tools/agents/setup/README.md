@@ -22,7 +22,6 @@ paths, never secret values.
 - `progress`: read-only. Exit 0 when setup is finished on origin's default branch, 3 when not
   (it names the next step), 2 when git can't tell.
 - `extras list|enable|disable <name>`: optional extras, project scope only.
-- `ci --write [--setup-step "<yaml>"]`: writes `.github/workflows/verify.yml` from its example.
 - `sync [--master <dir>] [--accept-major]`: pulls a newer master contract. MINOR applies;
   MAJOR needs the owner's go-ahead, then `--accept-major`.
 - `uninstall`: undoes `install` from the manifest and fixed rules. It deletes nothing that
@@ -35,7 +34,7 @@ paths, never secret values.
 - Folders and ignores: `.work/`, the worktree folder, Baton's `.gitignore` blocks, and that every
   file Baton installs is committable (one managed block holds the exceptions).
 - The contract: manifest, files edited by hand or missing, a newer master, labels, the
-  Small fixes spec and the contract workflow.
+  Small fixes spec.
 - Skills resolved by path, and `AGENTS.md` (a project's own file is noted, not changed).
 - Harnesses: each headless command's binary resolves, the role table is usable, OpenCode's
   permission rules (including that `job.py run` isn't allowed, and that sub-agents on OpenCode may sign
@@ -58,9 +57,9 @@ a rule outside Baton's own markers.
 `sync` copies new and changed template files, removes files the master no longer ships (a file
 you edited is kept and reported as a conflict), migrates `project.json` keys, and never touches
 the project-owned files: `project.json`, `project.md` and `CODING_STANDARDS.md`. When setup's own
-folder changed, it re-runs itself so the new steps apply. If `verify.yml` is still the copy
-`ci --write` made, sync re-renders it from `verify.yml.example` with the steps and verify command
-recorded in `project.json`; one you edited by hand is left alone and reported.
+folder changed, it re-runs itself so the new steps apply. Baton installs no GitHub Actions workflow: sync
+removes the `agents-contract.yml` and `verify.yml` an older Baton wrote when they are still its unedited
+copies; one you edited by hand is left alone and reported.
 
 A project installed before 8.0 has the old single-file setup program. The manifest lists it, the new
 master doesn't ship it, so the first sync removes it and adds this folder. OpenCode allowlists that name
@@ -75,5 +74,5 @@ kept, warns about files Baton's `.gitignore` lines had hidden, and lists what it
 ## Layout
 
 `__main__.py` is the CLI; `lifecycle.py` install and sync; `uninstall.py`; `checks.py`, `guard.py`,
-`gitignore.py`, `tracked.py`, `configs.py`, `extras.py` and `probes.py` the checks; `smoke.py`; `ci.py`;
+`gitignore.py`, `tracked.py`, `configs.py`, `extras.py` and `probes.py` the checks; `smoke.py`;
 `survey.py`; `progress.py`; `project.py`; `report.py`; `base.py` shared helpers.

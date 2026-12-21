@@ -17,7 +17,7 @@ The owner decides what gets built; they're a capable engineer who doesn't read G
 
 1. **The opening**, first on a first setup: Baton is a way for coding agents to plan, build, review and ship through GitHub, with the owner deciding what gets built; setup adds its rules, scripts and a setup PR to review; it won't touch the product code.
 2. **One proposal** (step 2), then **the close** (step 7).
-3. **At most one stop in the middle:** batch the owner-only blockers (a missing GitHub permission, the `workflow` scope, a refused command, a missing install needing their OK) into one ask, only when setup can't continue. What doesn't block goes in the close.
+3. **At most one stop in the middle:** batch the owner-only blockers (a missing GitHub permission, a refused command, a missing install needing their OK) into one ask, only when setup can't continue. What doesn't block goes in the close.
 
 ## Baton home
 
@@ -49,10 +49,9 @@ After the survey, send **one proposal**: a line per item with its reason, inferr
 1. **Verify command:** chain the linters, type checker and tests in the config files, for example `ruff check . && mypy . && pytest`, not tests alone. With the owner's OK, seed `CODING_STANDARDS.md` from those tools' configured rules as a short list; rules they don't enforce stay in `project.md`.
 2. **Sessions:** one session with sub-agents, or a separate implementer harness (it may be the same CLI). Recommend one session unless parallel roles are wanted.
 3. **Roles:** orchestrator, implementer and reviewer, each with harness, model and effort, from the harnesses installed. Recommend a strong model for orchestrator and reviewer, and a capable coding model at high effort for the implementer. Put the reviewer on a different model from the implementer, a different family where available. `default` is fine where effort is unknown. One reviewer, `roles.reviewer`: a sub-agent on the orchestrator's harness, else one headless run there per review (`relay.py review`; needs a `harness_commands` entry and a passing reviewer smoke, step 6). Optional second reviewer, `roles.reviewer2` (same shape, another model family): a batch or ship PR then needs an approval from each (the second recorded with `review <pr> approved --second`); leave it unset unless the owner asks. Say which, and that roles, models and effort can change later in `docs/agents/project.json`.
-4. **CI:** recommend it if there is none (step 6).
-5. **Notifications:** recommend a command, so the owner hears when the orchestrator's session ends with work still going.
-6. **Extras:** Context7 or DeepWiki, for which roles? Recommend none.
-7. **Other tools:** for an existing project (`setup_mode` existing), ask whether agents must run or test with any other tool, engine, testing setup or service, so setup adds it to the allowlist and verify command; none is a fine answer.
+4. **Notifications:** recommend a command, so the owner hears when the orchestrator's session ends with work still going.
+5. **Extras:** Context7 or DeepWiki, for which roles? Recommend none.
+6. **Other tools:** for an existing project (`setup_mode` existing), ask whether agents must run or test with any other tool, engine, testing setup or service, so setup adds it to the allowlist and verify command; none is a fine answer.
 
 ## 3. Install
 
@@ -129,7 +128,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
 
 ## 6. Smoke-test, then finish the install
 
-`setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else `existing`) says which path this is. Install ships a workflow file, so if any push is refused for a missing `workflow` scope, give the owner `gh auth refresh -s workflow` (with another credential helper, the same permission on its token) and stop; don't run it yourself.
+`setup_mode` in `docs/agents/project.json` (recorded by install: `new` when origin had no branches then, else `existing`) says which path this is. Baton installs no GitHub Actions workflow.
 
 - Run `python3 tools/agents/setup smoke --harness <H> --role <role>` for
   each headless role and a reviewer on another harness; it must pass. A FAIL line proves nothing. After each run, write its quoted OK lines into that role's Model proof in `docs/agents/project.md` and mark facts 6 to 8 `[verified: smoke]`; if smoke FAILs they become `[unverified]`.
@@ -141,10 +140,7 @@ For each headless role (step 6 smoke-tests it), still find how facts 6 to 8 are 
 - Enable chosen extras with `python3 tools/agents/setup extras enable <Extra>
   [--roles a,b]` in project-scope config only. Nothing goes global without the
   owner's OK; say so.
-- If the owner accepted the proposal's CI line: a minimal `pull_request` workflow runs verify on every PR as independent proof. Run
-  `python3 tools/agents/setup ci --write`, repeating `--setup-step "<yaml
-  step>"` for language setup (for example `actions/setup-python` pinned to a SHA), then commit the workflow in the setup PR (below).
-- Commit: when `setup_mode` is `new`, the `setup/small-fixes` PR holds `small_fixes_spec`, extras config and the CI workflow, in this same session, before the report; otherwise commit to a `setup/baton`
+- Commit: when `setup_mode` is `new`, the `setup/small-fixes` PR holds `small_fixes_spec`, extras config in this same session, before the report; otherwise commit to a `setup/baton`
   branch. Push every setup commit as soon as it is made, so origin always holds the state; step 7 opens the PR.
 
 ## 7. Report, then stop

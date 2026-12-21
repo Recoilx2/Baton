@@ -2030,10 +2030,10 @@ class ReviewFindingsFixed(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "targets .main., but #2.s base"):
             self.cc("merge", str(pr), "--owner-go-ahead", "go")
         self.g.items[pr]["baseRefName"] = SPEC_BRANCH
-        self.g.checks[pr] = [{"name": "agents-contract", "bucket": "fail"}]
-        with self.assertRaisesRegex(ticket.ContractError, "aren't green: agents-contract"):
+        self.g.checks[pr] = [{"name": "lint", "bucket": "fail"}]
+        with self.assertRaisesRegex(ticket.ContractError, "aren't green: lint"):
             self.cc("merge", str(pr))
-        self.g.checks[pr] = [{"name": "agents-contract", "bucket": "pass"}]
+        self.g.checks[pr] = [{"name": "lint", "bucket": "pass"}]
         real = FakeGitHubRunner._pr
         def push_during_merge(runner, verb, rest, input):
             if verb == "merge":                           # someone pushes between the checks and the merge
@@ -2129,46 +2129,6 @@ class ReviewFindingsFixed(Sim):
         self.assertIn(f"PR #{pr} (stack (fail))", err.getvalue())
         self.g.checks[pr] = [{"name": "stack", "bucket": "pass"}]
         self.assertIn(f"Merge PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
-
-    def red_pr(self, *runs):
-        """A PR whose head has these Actions runs, as (id, name, status, conclusion)."""
-        self.plan()
-        pr = self.claim_and_pr(2)
-        self.g.runs[self.g.heads[self.branch_of(2)]] = [
-            {"id": i, "name": n, "status": s, "conclusion": c} for i, n, s, c in runs]
-        return pr
-
-    def test_rerun_runs_each_failed_run_at_the_head_once_and_notes_it(self):
-        pr = self.red_pr((11, "verify", "completed", "failure"), (12, "lint", "completed", "success"),
-                         (13, "docs", "completed", "cancelled"), (14, "deploy", "in_progress", None))
-        self.cc("rerun", str(pr))
-        self.assertEqual(self.g.reruns, ["11", "13"])
-        note = self.g.items[pr]["comments"][-1]["body"]
-        self.assertEqual(note.splitlines()[0], "CI re-run")
-        self.assertIn(f"Head: {self.g.heads[self.branch_of(2)]}", note)
-        self.assertIn("verify, docs", note)
-        self.assertEqual(ticket.parse_signature(note), "orchestrator")
-        with self.assertRaisesRegex(ticket.ContractError, "second failure there is real"):
-            self.cc("rerun", str(pr))
-        self.assertEqual(self.g.reruns, ["11", "13"], "the second failure at the same commit is not run again")
-
-    def test_rerun_is_allowed_again_at_a_new_head(self):
-        pr = self.red_pr((11, "verify", "completed", "failure"))
-        self.cc("rerun", str(pr))
-        self.g.commit(self.branch_of(2))
-        self.g.runs[self.g.heads[self.branch_of(2)]] = [{"id": 21, "name": "verify", "status": "completed", "conclusion": "failure"}]
-        self.cc("rerun", str(pr))
-        self.assertEqual(self.g.reruns, ["11", "21"])
-
-    def test_rerun_with_nothing_failed_or_not_the_orchestrator_is_refused(self):
-        pr = self.red_pr((11, "verify", "completed", "success"), (12, "lint", "in_progress", None))
-        with self.assertRaisesRegex(ticket.ContractError, "no failed CI run"):
-            self.cc("rerun", str(pr))
-        self.g.runs[self.g.heads[self.branch_of(2)]][0]["conclusion"] = "failure"
-        for who in (self.oc, self.rv):
-            with self.assertRaisesRegex(ticket.ContractError, "Only the orchestrator"):
-                who("rerun", str(pr))
-        self.assertEqual(self.g.reruns, [])
 
     def test_next_hands_each_role_its_turn(self):
         self.plan()
@@ -3519,61 +3479,7 @@ class AbandonedTickets(Sim):
         self.assertEqual(self.g.items[2]["state"], "CLOSED")
 
 
-class ActionAndCli(Sim):
-    def event(self, name: str, payload: dict) -> int:
-        path = self.tmp / "event.json"
-        path.write_text(json.dumps(payload))
-        env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_EVENT_NAME": name, "TICKET_EVENT_RETRIES": "0"}
-        old = {k: os.environ.get(k) for k in env}
-        os.environ.update(env)
-        try:
-            return self.cc("lint-event", "--act")
-        finally:
-            for k, v in old.items():
-                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-
-    def test_raw_issue_is_marked_for_triage(self):
-        self.g.items[1] = {"kind": "issue", "number": 1, "title": "It crashes", "body": "Pressing go crashes it.",
-                           "state": "OPEN", "labels": set(), "comments": [], "blocked_by": set(),
-                           "events": [], "createdAt": self.g.iso()}
-        self.g.next = 2
-        self.assertEqual(self.event("issues", {"action": "opened", "issue": {"number": 1, "body": "Pressing go crashes it.", "labels": []}}), 0)
-        self.assertIn("needs-triage", self.g.items[1]["labels"])
-        self.assertEqual(self.g.items[1]["comments"], [], "a raw issue isn't scolded")
-
-    def test_bad_ticket_gets_one_comment(self):
-        self.plan()
-        body = "Type: slice\nPart of: #1\nBlocked by: none\n"
-        payload = {"action": "edited", "issue": {"number": 2, "body": body, "labels": [{"name": "ready-for-agent"}]}}
-        self.assertEqual(self.event("issues", payload), 1)
-        self.assertEqual(self.event("issues", payload), 1)
-        fails = [c for c in self.g.items[2]["comments"] if c["body"].startswith("Contract check failed")]
-        self.assertEqual(len(fails), 1, "no duplicate comments")
-
-    def test_closed_without_commit_is_reopened_with_one_status(self):
-        self.plan()
-        self.g.items[2]["labels"] = {"needs-review"}
-        payload = {"action": "closed", "issue": {"number": 2, "body": self.g.items[2]["body"],
-                   "labels": [{"name": "needs-review"}], "state_reason": "completed"}}
-        self.g.items[2]["state"] = "CLOSED"
-        self.assertEqual(self.event("issues", payload), 1)
-        self.assertEqual(self.g.items[2]["state"], "OPEN")
-        self.assertEqual(self.status(2), ["needs-info"], "old status replaced, not added to")
-
-    def test_pr_event_lint(self):
-        self.plan()
-        bad = {"number": 9, "body": "no closes", "head": {"ref": "ticket/2-x"}}
-        self.g.items[9] = {"kind": "pr", "number": 9, "title": "x", "body": "no closes", "state": "OPEN",
-                           "headRefName": "ticket/2-x", "baseRefName": SPEC_BRANCH, "comments": [],
-                           "mergeCommit": None, "mergedAt": None}
-        self.assertEqual(self.event("pull_request", {"pull_request": bad}), 1)
-        good = {"number": 9, "body": pr_body(2, 1), "head": {"ref": "ticket/2-x"}}
-        self.assertEqual(self.event("pull_request", {"pull_request": good}), 0)
-        setup_pr = {"number": 9, "body": "Installs the contract.\n\n— orchestrator", "head": {"ref": "setup/sync-3.2"}}
-        self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 0, "setup and sync PRs carry no ticket")
-        setup_pr["body"] = "Installs the contract.\n\n— setup"
-        self.assertEqual(self.event("pull_request", {"pull_request": setup_pr}), 1, "but they are signed by a role")
-
+class CliMain(Sim):
     def test_main_cli_status_audit_dry_run(self):
         proj = self.tmp / "proj"
         (proj / "docs/agents").mkdir(parents=True)
@@ -3619,6 +3525,23 @@ class RealRunFindings(Sim):
         self.assertEqual(self.g.deleted_remote, [branch])
         self.assertIn(branch, self.g.local_branches)
         self.assertEqual(self.status(2), ["landed-on-integration"])
+
+    def merges_with_checks_reading(self, code, err):
+        self.g.checks_code, self.g.checks_err = code, err
+        self.plan()
+        pr = self.ready_pr()
+        self.cc("merge", str(pr))
+        self.assertEqual(self.status(2), ["landed-on-integration"])
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
+
+    def test_merge_goes_ahead_when_the_pr_has_no_ci_checks_at_all(self):
+        self.merges_with_checks_reading(0, "")
+
+    def test_merge_goes_ahead_when_gh_reports_no_checks(self):
+        self.merges_with_checks_reading(1, "no checks reported on the 'ticket/2-x' branch")
+
+    def test_merge_goes_ahead_when_the_token_cannot_read_checks(self):
+        self.merges_with_checks_reading(1, "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup)")
 
     def test_P1_remote_delete_failure_is_a_note_not_an_error(self):
         self.plan()

@@ -140,10 +140,6 @@ class SetupInALinkedWorktree(SmokeBase):
         self.assertEqual(json.loads((wt / "docs/agents/project.json").read_text())["extras"],
                          {"Context7": ["orchestrator", "implementer"]})
         self.assertEqual((self.proj / "docs/agents/project.json").read_text(), main_json)
-        r = self.py("ci", "--write", "--verify", "true", cwd=wt)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue((wt / ".github/workflows/verify.yml").exists())
-        self.assertFalse((self.proj / ".github/workflows/verify.yml").exists())
 
 
 class PackageAddingMerge(RealRepo):
