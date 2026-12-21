@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import fnmatch
 import re
+import shlex
 from pathlib import Path
 from typing import NamedTuple
 
@@ -437,9 +438,25 @@ def is_test_path(path: str) -> bool:
     return any(fnmatch.fnmatchcase(name, pat) for pat in TEST_NAME_PATTERNS)
 
 
+SCRIPT_RUNNERS = ("sh", "bash", "zsh", "python", "python3", "node", "ruby", "perl")
+
+
+def verify_script(command: str) -> str:
+    """The repo file a verify command runs (`sh tools/verify.sh` and `./tools/verify.sh` name `tools/verify.sh`), else ''."""
+    try:
+        words = shlex.split(command or "")
+    except ValueError:
+        return ""
+    words = words[1:] if words and words[0] in SCRIPT_RUNNERS else words
+    return words[0].removeprefix("./") if words and not words[0].startswith("-") else ""
+
+
 def is_test_file(path: str, project: dict) -> bool:
-    """`test_paths` globs from project.json when it lists any (a leading `**/` also matches the repo root),
-    else the contract's own test-path rule, which knows nested test folders."""
+    """The script the verify command runs (it is a test entry point), else `test_paths` globs from project.json
+    when it lists any (a leading `**/` also matches the repo root), else the contract's own test-path rule, which
+    knows nested test folders."""
+    if path == verify_script(project.get("verify_command") or ""):
+        return True
     own = [p for p in (project.get("test_paths") or []) if isinstance(p, str)]
     if not own:
         return is_test_path(path)
