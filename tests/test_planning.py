@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import textwrap
+import time
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
@@ -417,7 +418,7 @@ class NextWalksASpec(Planning):
         self.assertTrue(job.startswith("End of a stage: spec #1 (Chapters from units) shipped in this session"), job)
         self.assertIn(f"Start the batch on spec #{two}", job)
         self.cc("card")
-        self.assertEqual(self.last_output.splitlines(), [
+        self.assertEqual([l for l in self.last_output.splitlines() if not l.startswith("Clock:")], [
             "Done: spec 1 of 3 (Earlier spec) shipped; spec 2 of 3 (Chapters from units) shipped.",
             "Left: spec 3 of 3 (Second spec, not started).", "Waiting on you: nothing.",
             "Next: carry on here with spec 3 of 3 (Second spec), or start a new session and type `/bt-resume`."])
@@ -478,12 +479,36 @@ class NextWalksASpec(Planning):
     def test_the_card_names_what_waits_on_the_owner_and_says_bt_think_when_nothing_is_left(self):
         self.cc("card")
         self.assertIn("Left: nothing.", self.last_output)
-        self.assertIn("Next: type `/bt-think` for new work.", self.last_output)
+        self.assertIn("Next: start a new session and type `/bt-think` for new work.", self.last_output)
         self.spec()
         self.housekeep()
         self.cc("card")
         self.assertIn("Waiting on you: 1. spec #1 Chapters from units (approval).", self.last_output)
         self.assertIn("Next: answer what waits on you", self.last_output)
+
+    def test_the_card_does_not_ask_the_owner_now_while_something_is_building(self):
+        self.landed_spec()                                              # spec #1 is in its ship stage: building
+        self.cc("new", "--title", "Second spec", "--file", self.file(SPEC))
+        self.cc("card")
+        self.assertIn("Second spec (approval)", self.last_output.split("Waiting on you:")[1], "it still lists what waits on the owner")
+        nxt = self.last_output.split("Next:")[1]
+        self.assertIn("when it stops", nxt)
+        self.assertNotIn("answer what waits on you", nxt)
+
+    def test_the_card_has_a_clock_line_only_when_the_session_start_is_known(self):
+        self.landed_spec()
+        self.cc("note", "1", "--keyword", "Shipped", "--file", self.file("Shipped."))
+        self.cc("card")
+        self.assertFalse([l for l in self.last_output.splitlines() if l.startswith("Clock:")], "no session marker, no clock")
+        mark = ticket.marker(self.tmp / "workspace" / "demo", "orchestrator")
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(f"{time.time() - 3 * 3600:.3f}\n")
+        self.cc("card")
+        clock = [l for l in self.last_output.splitlines() if l.startswith("Clock:")]
+        self.assertEqual(len(clock), 1, self.last_output)
+        self.assertIn("3 h", clock[0])
+        self.assertIn("last piece landed", clock[0])
+        self.assertLess(self.last_output.index("Clock:"), self.last_output.index("Next:"))
 
     def test_the_ship_question_lists_what_the_spec_did_not_clear(self):
         self.project = dict(NOTIFY, owner_review_paths=["src/**"])

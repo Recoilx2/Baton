@@ -844,7 +844,7 @@ def cmd_loop(ctx, a, factory) -> int:
                 return loop_failed(ctx, "next", f"GitHub check failed: {e}")
             if not text:
                 if not info.get("flight"):
-                    print(f"Nothing for the orchestrator.{ticket.orchestrator_note(ctx.root, info)}", flush=True)
+                    print(f"Nothing for the orchestrator.{ticket.idle_note(info)}", flush=True)
                     return STOPPED
                 now = (tuple(info["flight"]), relay_activity(ctx.root))
                 if now != moved:

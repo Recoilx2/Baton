@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import calendar
 import re
 import sqlite3
 import sys
+import time
 
 import mirror
 
 from .model import (
     BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
-    KW_HOUSEKEEPING, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
+    KW_HOUSEKEEPING, KW_LANDED, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
     door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
     live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
 )
@@ -16,7 +18,7 @@ from .approval import closing_issues, own_pr
 from .claims import batch_frontier, claim_blockers
 from .planning import promote_blockers, spec_stage, stage_of
 from .rules import FIXES, fix_job, owner_only, to_fix
-from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, two_harness
+from .session import halted_relays, live_relays, resumed_at, session_identity, started_at, started_ts, two_harness
 
 
 def owner_answered(comments: list[dict]) -> bool:
@@ -515,22 +517,14 @@ def inflight_line(ctx) -> tuple[str, bool]:
             + "; ".join(items) + ".", True)
 
 
-def wait_message(held: int) -> str:
-    """The whole message to the owner while the orchestrator waits. True even when owner items are held for the Report."""
-    if not held:
-        return "Still working; nothing needs you yet."
-    return f"Still working; {'one thing' if held == 1 else f'{held} things'} will need you when this is done."
-
-
 def listed(items: list[str]) -> str:
     """The items, at most FLIGHT_SHOWN named and the rest counted."""
     more = [f"and {len(items) - FLIGHT_SHOWN} more"] if len(items) > FLIGHT_SHOWN else []
     return "; ".join(items[:FLIGHT_SHOWN] + more)
 
 
-def idle_note(info: dict, last_wait: str = "") -> str:
-    """The sentence after "Nothing for the orchestrator": keep going, or stop. `last_wait` is the owner
-    message already printed: when it is this one, the owner has it, so it isn't asked for again."""
+def idle_note(info: dict) -> str:
+    """The sentence after "Nothing for the orchestrator": keep going, or stop."""
     ship = "".join(f' Spec #{s["spec"]} is ready to ship (PR #{s["pr"]}): tell the owner "{s["title"]} is ready. Here is what '
                    f'it does and how it was proved. Ship it?" Before the question, say how they can try it themselves: what to '
                    f'run or open, in plain words (the project records no run command). Merge with `job.py merge {s["pr"]} --owner-go-ahead '
@@ -545,9 +539,7 @@ def idle_note(info: dict, last_wait: str = "") -> str:
     if info["flight"]:
         return (f"{ship} Work is still in flight: {listed(info['flight'])}. Don't end your turn: "
                 f"`ticket.py next --role orchestrator --wait 4h`, in the background if you can. "
-                + (f'If you must end your turn to wait, say nothing to the owner: they already have the waiting message.'
-                 if wait_message(len(info["owner"])) == last_wait else
-                 f'If you must end your turn to wait, your whole message to the owner is exactly "{wait_message(len(info['owner']))}"')
+                "If you must end your turn to wait, end it with your message to the owner (`AGENTS.md`), written from `ticket.py card`."
                 + (f" The owner is also holding up {listed(info['owner'])}: keep that for the Report, don't ask now."
                    if info["owner"] else ""))
     if info.get("red"):                             # the orchestrator's to act on, never a reason to stop
@@ -613,13 +605,15 @@ STAGE_WORDS = {"approval": "waits on your approval", "breakdown": "being planned
 
 
 def card(ctx) -> str:
-    """The status card: the same lines at every stage's end, at any stop and for `/bt-status`, worked out from the
-    board so the counts and the next step are exact. Done, Left, Waiting on you, Stopped (only when a relay has), Next."""
+    """The facts the orchestrator writes the owner's message from, at any stop and for `/bt-status`, worked out from
+    the board so the counts and the next step are exact. Done, Left, Waiting on you, Stopped (only when a relay has),
+    Clock (only when this session's start is known), Next."""
     issues, _ = load_issues(ctx)
     prs = load_prs(ctx)
     since = started_at(ctx.root, session_identity(ctx, "orchestrator"))
     when = lambda i: max((c["createdAt"] for c in keyword_comments(i["comments"], KW_SHIPPED)), default="")
-    shipped = sorted((i for i in issues + agent_closed_specs(ctx) if "spec" in label_names(i["labels"]) and since
+    closed = agent_closed_specs(ctx)
+    shipped = sorted((i for i in issues + closed if "spec" in label_names(i["labels"]) and since
                       and when(i) >= since), key=when)
     left = [(i, s) for i in issues if "spec" in label_names(i["labels"])
             for s in [spec_stage(ctx, i, issues, prs)] if s["stage"] in STAGE_WORDS]
@@ -640,14 +634,15 @@ def card(ctx) -> str:
     busy = [i for i, s in left if s["stage"] in ("building", "ship", "ship-review", "cleanup")]
     planning = [i for i, s in left if s["stage"] in ("breakdown", "review", "revise")]
     resumed = resumed_at(ctx.root)
-    if owner:
-        nxt = "answer what waits on you, above; the work carries on once you do."
+    if owner and not (busy or planning):
+        nxt = "answer what waits on you, above, here in this session; the work carries on once you do."
     elif halted:
         nxt = "nothing for you: the orchestrator is finding out why it stopped."
     elif not left:
-        nxt = "type `/bt-think` for new work."
+        nxt = "start a new session and type `/bt-think` for new work."
     elif busy or planning:
-        nxt = "nothing for you: the work carries on and stops when it needs you."
+        nxt = ("nothing for you yet: the work carries on, and what waits on you, above, is asked when it stops." if owner
+               else "nothing for you yet: the work carries on and stops when it needs you.")
     elif shipped:
         nxt = f"carry on here with {spec(left[0][0])}, or start a new session and type `/bt-resume`."
     elif resumed and since and resumed >= since:
@@ -658,4 +653,13 @@ def card(ctx) -> str:
              f"Left: {'; '.join(spec(i, STAGE_WORDS[s['stage']]) for i, s in left) or 'nothing'}.",
              f"Waiting on you: {'; '.join(f'{k}. {o}' for k, o in enumerate(owner, 1)) or 'nothing'}."]
     lines += [f"Stopped: relay {who} halted: {why}." for who, why in halted]
+    began = started_ts(ctx.root, session_identity(ctx, "orchestrator"))
+    if began is not None:
+        clock = lambda ts: time.strftime("%a %d %b %H:%M %Z", time.localtime(ts))
+        mins = max(0, int((time.time() - began) // 60))
+        ran = f"{mins // 60} h {mins % 60} min" if mins >= 60 else f"{mins} min"
+        landed = [calendar.timegm(time.strptime(c["createdAt"], "%Y-%m-%dT%H:%M:%SZ")) for i in issues + closed
+                  for kw in (KW_LANDED, KW_SHIPPED) for c in keyword_comments(i["comments"], kw)]
+        lines.append(f"Clock: this session started {clock(began)} and has run {ran}"
+                     + (f"; the last piece landed {clock(max(landed))}." if landed else "."))
     return "\n".join(lines + [f"Next: {nxt}"])
