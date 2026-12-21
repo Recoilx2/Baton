@@ -2,6 +2,13 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.94.1: generated files don't count as a ticket's code in the revert check (2026-12-21, contract 8.94.1).**
+  PATCH. The revert check split a ticket's files into test and source only, so a Godot `.uid` file beside a new test
+  made a test-only ticket count as changing code: reverting the `.uid` left verify green and the check said FAILED,
+  which blocks approval (anime-puzzle-game #76). Files the checkout's `.gitattributes` marks `linguist-generated`
+  are now neither test nor source. A project marks its generated files once (`*.uid linguist-generated`); Baton keeps
+  no list of engines or generators.
+  - Runtime code: 8,972 lines (was 8,959); the line budget is raised to match.
 - **Baton 8.94: the orchestrator reports like a colleague (2026-12-21, contract 8.94).**
   MINOR. Nothing about how the work runs changes; this is how it talks to the owner. The owner reads only the message
   a turn ends with, often hours later after other work; anything printed mid-turn scrolls away under tool output.

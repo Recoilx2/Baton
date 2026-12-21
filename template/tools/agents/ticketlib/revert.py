@@ -98,6 +98,17 @@ def expand_merges(r, merges: list[tuple[str, str, str]]) -> list[tuple[str, str,
 PATHSPEC_CHUNK = 200        # paths per git command, so a huge commit can't overflow the argument list
 
 
+def generated(r, paths: list[str]) -> set[str]:
+    """The paths the checkout's .gitattributes marks `linguist-generated` (engine metadata, lockfiles): neither test
+    nor source, so a ticket changing only tests and generated files is test-only."""
+    made = set()
+    for i in range(0, len(paths), PATHSPEC_CHUNK):
+        code, out, _ = r.run_result(["git", "check-attr", "-z", "linguist-generated", "--", *paths[i:i + PATHSPEC_CHUNK]])
+        f = out.split("\0") if not code else []
+        made.update(f[j] for j in range(0, len(f) - 2, 3) if f[j + 2] in ("set", "true"))
+    return made
+
+
 def ticket_patch(ctx, base_ref: str, first: str, second: str) -> tuple[bool, list[bytes]]:
     """(has test files, reverse-ready patches of the ticket's non-test changes, newest commit first): built from
     the ticket's own non-merge commits that `base_ref` doesn't have, one `git show` each, so what a base merged
@@ -108,8 +119,10 @@ def ticket_patch(ctx, base_ref: str, first: str, second: str) -> tuple[bool, lis
     for c in commits:
         out = r.run(["git", "diff-tree", "--root", "--no-commit-id", "--no-renames", "-r", "--name-only", "-z", c])
         paths = [p for p in out.split("\0") if p]
-        source = [p for p in paths if not is_test_file(p, ctx.project)]
-        tests = tests or len(source) < len(paths)
+        tested = [p for p in paths if is_test_file(p, ctx.project)]
+        tests = tests or bool(tested)
+        made = generated(r, paths)
+        source = [p for p in paths if p not in tested and p not in made]
         patch = b""
         for i in range(0, len(source), PATHSPEC_CHUNK):
             code, out_b, err = r.run_bytes(["git", "show", "--no-renames", "--binary", "--format=", c, "--",

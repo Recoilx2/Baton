@@ -557,6 +557,15 @@ class PerMergedTicket(Aggregate):
         self.assertEqual(tail, [])
         self.assertEqual(ticket.revert_result(line), "n/a")
 
+    def test_a_ticket_of_tests_and_generated_files_is_test_only(self):
+        # anime-puzzle-game #76: a Godot .uid beside a test made the ticket mixed, and the check FAILED
+        self.start()
+        self.merge_ticket(1, {".gitattributes": "*.uid linguist-generated\n"})
+        self.merge_ticket(2, {"tests/test_goal.gd": "t\n", "scripts/goal_set.gd.uid": "uid://abc\n"})
+        code, line, _ = self.check(verify="true")
+        self.assertEqual(code, 0, line)
+        self.assertTrue(line.startswith("Revert check: n/a (every merged ticket"), line)
+
     def test_the_whole_diff_would_have_failed_this_aggregate(self):
         self.start()
         self.merge_ticket(1, DOCS)
