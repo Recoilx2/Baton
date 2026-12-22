@@ -47,9 +47,8 @@ import job      # noqa: E402
 from ticketlib.github import Ctx, Runner, read_config   # noqa: E402
 from ticketlib.model import ContractError, identity_of, role_of   # noqa: E402
 from ticketlib.reports import HEARTBEAT_EVERY, beat, read_beat   # noqa: E402
+from ticketlib.session import MIN_STALE_MINUTES, stale_seconds as config_stale_seconds   # noqa: E402
 
-DEFAULT_STALE_MINUTES = 30
-MIN_STALE_MINUTES = 10              # at least twice HEARTBEAT_EVERY, so a live session is never "stale"
 POLL_SECONDS = 60
 CHECK_TIMEOUT = 180                 # the one `ticket.py inflight` run (a tracker sync and a few reads)
 STOP_WAIT = 5.0
@@ -172,13 +171,7 @@ def running(state: dict) -> bool:
 
 def stale_seconds(cfg: dict) -> float:
     env = os.environ.get("BATON_WATCH_STALE_SECONDS")
-    if env:
-        return float(env)
-    try:
-        minutes = float(cfg.get("watch_stale_minutes", DEFAULT_STALE_MINUTES))
-    except (TypeError, ValueError):
-        minutes = DEFAULT_STALE_MINUTES
-    return max(minutes, MIN_STALE_MINUTES) * 60
+    return float(env) if env else config_stale_seconds(cfg)
 
 
 def poll_seconds() -> float:

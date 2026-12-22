@@ -21,7 +21,8 @@ from .model import ContractError, KW_BATCH_END, KW_SHIPPED, identity_of, keyword
 
 SETUP_QUICK_CHECK = ["tools/agents/setup", "check", "--quick"]     # the setup package runs as a directory
 WATCH_START = ["tools/agents/watch.py", "start"]
-DEFAULT_STALE_MINUTES, MIN_STALE_MINUTES = 30, 10                     # the same bounds as watch.py's
+DEFAULT_STALE_MINUTES = 30
+MIN_STALE_MINUTES = 10              # at least twice HEARTBEAT_EVERY, so a live session is never "stale"
 TOOL_TIMEOUT = 120
 RULES_CAP = 1500
 REPORTS_BEFORE_OFFER = 3        # Reports one session posts before `next` offers the owner a fresh session
