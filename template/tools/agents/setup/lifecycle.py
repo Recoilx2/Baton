@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from .base import (
-    CONTRACT, MANIFEST, PROGRESS_FROM, PROJECT_OWNED, contract_version, destinations,
+    CONTRACT, MANIFEST, PROGRESS_FROM, PROJECT_OWNED, SKILL_DESTS, contract_version, destinations,
     master_commit, master_repo, project_top, read_origin, run, scrub, sha, template_files, vstr,
 )
 from .checks import cmd_check
@@ -211,6 +211,15 @@ def cmd_sync(a) -> int:
                 updated.append(rel)
             else:
                 conflicts.append(rel)
+    src_dir = master / "skills/bt-setup"             # a checked-in copy of the setup skill is outside the manifest
+    for d in SKILL_DESTS:
+        local = root / d / "skills/bt-setup"
+        for src in sorted(src_dir.rglob("*")) if local.is_dir() and src_dir.is_dir() else []:
+            dst = local / src.relative_to(src_dir)
+            if src.is_file() and "__pycache__" not in src.parts and (not dst.exists() or sha(dst) != sha(src)):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                updated.append(str(dst.relative_to(root)))
     man.update(files=files, contract_version=vstr(contract_version(root / CONTRACT)), master=str(master),
                master_commit=master_commit(master), master_repo=master_repo(master),
                synced=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))

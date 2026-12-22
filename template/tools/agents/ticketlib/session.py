@@ -11,17 +11,18 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from harness import extras_lines, section_body
 from .model import ContractError, KW_BATCH_END, KW_SHIPPED, identity_of, keyword_comments, role_of
 
 SETUP_QUICK_CHECK = ["tools/agents/setup", "check", "--quick"]     # the setup package runs as a directory
 WATCH_START = ["tools/agents/watch.py", "start"]
-DEFAULT_STALE_MINUTES, MIN_STALE_MINUTES = 30, 10                     # the same bounds as watch.py's
+DEFAULT_STALE_MINUTES = 30
+MIN_STALE_MINUTES = 10              # at least twice HEARTBEAT_EVERY, so a live session is never "stale"
 TOOL_TIMEOUT = 120
 RULES_CAP = 1500
 REPORTS_BEFORE_OFFER = 3        # Reports one session posts before `next` offers the owner a fresh session
@@ -115,32 +116,11 @@ def stamp_session(root: Path, identity: str, fresh: bool = False):
 
 def project_rules(root: Path) -> str:
     """The project's own rules: the `## Project-specific rules` section of project.md, without comments."""
-    f = root / "docs/agents/project.md"
     try:
-        text = re.sub(r"<!--.*?-->", "", f.read_text(encoding="utf-8"), flags=re.S)
+        body = section_body((root / "docs/agents/project.md").read_text(encoding="utf-8"), "Project-specific rules").strip()
     except OSError:
         return ""
-    m = re.search(r"^##\s+Project-specific rules\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
-    body = m.group(1).strip() if m else ""
     return body if len(body) <= RULES_CAP else body[:RULES_CAP - 1] + "…"
-
-
-def extras_lines(root: Path, role: str) -> list[str]:
-    """The role's session-start lines from project.md's `## Extras` (`- <Extra> [role, role]: <line>`)."""
-    f = root / "docs/agents/project.md"
-    try:
-        text = re.sub(r"<!--.*?-->", "", f.read_text(encoding="utf-8"), flags=re.S)
-    except OSError:
-        return []
-    m = re.search(r"^##\s+Extras\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
-    out = []
-    for line in (m.group(1).splitlines() if m else []):
-        e = re.match(r"^\s*[-*]\s+[A-Za-z0-9 ._-]+?\s*\[([^\]]*)\]\s*:\s*(.*?)\s*$", line)
-        if e and role in [r.strip() for r in e.group(1).split(",")]:
-            text_line = e.group(2).strip().strip('"')
-            if text_line and not text_line.lower().startswith("none"):
-                out.append(text_line)
-    return out
 
 
 def all_issue_comments(ctx) -> list[dict]:

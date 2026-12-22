@@ -293,7 +293,7 @@ class Sim(unittest.TestCase):
     def approve(self, pr: int, sig=SIG_RV):
         self.run_as(sig, "review", str(pr), "start")
         self.run_as(sig, "review", str(pr), "approved", "--head", self.head_of(pr),
-                    "--file", self.file("Ran it on my own inputs.\nRevert check: new tests red on the base source."))
+                    "--file", self.file("Ran it on my own inputs.\nRevert check: verify fails with the change reverted (exit 1)."))
 
 
     def approve_with_owner_words(self, pr: int):
@@ -343,7 +343,7 @@ class MainLoop(Sim):
         self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
         self.rv("review", str(pr3), "start")
         self.assertIn("Round 1.", self.g.items[pr3]["comments"][-1]["body"], "rounds restart after the owner decides")
-        self.rv("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         self.cc("merge", str(pr3))
         self.assertEqual(self.status(3), ["landed-on-integration"])
 
@@ -2021,7 +2021,7 @@ class ReviewFindingsFixed(Sim):
         pr = self.claim_and_pr(2)
         self.run_as(same_model, "review", str(pr), "start")
         self.run_as(same_model, "review", str(pr), "approved", "--head", self.head_of(pr),
-                    "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+                    "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         approved = [c for c in self.g.items[pr]["comments"] if c["body"].startswith("Approved")][-1]
         self.assertNotIn("Same harness and model as the author", approved["body"],
                          "review independence is by role, not by model")
@@ -2188,7 +2188,7 @@ class VerdictRecorders(Sim):
     """#89: only a reviewer#<n> records a verdict, from its relay when it runs on another harness.
     #90: a ticket PR's opener is its claimant, not whoever signed the editable body."""
     I2 = "implementer#2 · Claude Code · Sonnet 5.5"
-    FINDINGS = "Ran it.\nRevert check: new tests red on the base source."
+    FINDINGS = "Ran it.\nRevert check: verify fails with the change reverted (exit 1)."
 
     def ticket_pr(self, body_sig=SIG_OC, head=None):
         self.plan()
@@ -2248,7 +2248,7 @@ class VerdictRecorders(Sim):
 
 
 class RulesHold(Sim):
-    """One scenario per rule that the mutation check showed was untested."""
+    """One scenario per gating rule."""
 
     def test_state_machine_refuses_moves_out_of_landed(self):
         self.plan()
@@ -3973,7 +3973,7 @@ class TestRunFindings(Sim):
         self.oc("claim", "2")
         self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.rv("review", str(pr), "start")
-        self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         self.assertIn(f"Approved PR #{pr} at ", self.last_output)
 
     def test_merge_note_labels_the_probes_line_as_copied(self):
@@ -4075,7 +4075,7 @@ class MergeSafety(Sim):
         head = self.head_of(pr)
         self.rv("review", str(pr), "start")
         for given in (None, head[:6]):
-            args = ["review", str(pr), "approved", "--file", self.file("Ran it.\nRevert check: new tests red on the base source.")]
+            args = ["review", str(pr), "approved", "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1).")]
             if given:
                 args += ["--head", given]
             with self.subTest(given=given):
@@ -4083,8 +4083,8 @@ class MergeSafety(Sim):
                     self.rv(*args)
         with self.assertRaisesRegex(ticket.ContractError,
                                     f"PR #{pr} head moved to {head[:7]} since {'0' * 7}; review the new commit"):
-            self.rv("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
-        self.rv("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+            self.rv("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
+        self.rv("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         approved = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]
         self.assertIn(f"Head: {head}", approved["body"])
         self.assert_clean()
@@ -4707,6 +4707,17 @@ class DecisionDoorsAndReports(Sim):
         self.assertIn('Owner: "drop it as the spec says"', self.g.items[other]["comments"][-1]["body"])
         self.assert_clean()
 
+    def test_one_way_answer_must_link_the_owners_comment_not_an_agents(self):
+        self.plan()
+        self.oc("claim", "2")
+        n = self.file_decision("one-way", tick=True)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
+        agent_url = self.g.items[n]["comments"][-1]["url"]
+        self.g.raw_comment(n, "Owner: drop the field.")           # an owner reply exists, but the link is the agent's
+        with self.assertRaisesRegex(ticket.ContractError, "one-way decision needs the owner"):
+            self.cc("close", str(n), "--reason", "completed", "--answer", agent_url)
+        self.assertEqual(self.g.items[n]["state"], "OPEN")
+
     def test_paid_run_needs_approval_runs_once_and_is_recorded(self):
         self.plan()
         project = dict(self.project, paid_run_switch="PAID_RUN")
@@ -4734,15 +4745,38 @@ class DecisionDoorsAndReports(Sim):
         run()
         (argv, env), = self.g.paid_runs
         self.assertEqual((argv, env.get("PAID_RUN"), env.get("TICKET_CONTRACT_CALL")), (["examples/sample.txt"], "1", "0"))
-        note = self.g.items[n]["comments"][-1]["body"]
-        self.assertTrue(note.startswith("Paid run"))
-        self.assertIn("Approval: the Decided note above", note)
-        self.assertIn("enriched 4 lines", note)
+        record, result = (c["body"] for c in self.g.items[n]["comments"][-2:])
+        self.assertTrue(record.startswith("Paid run"))
+        self.assertIn("Approval: the Decided note above", record)
+        self.assertIn("enriched 4 lines", result)
         with self.assertRaisesRegex(ticket.ContractError, "already used"):
             run()
         with self.assertRaisesRegex(ticket.ContractError, "isn't a decision"):
             run(num=2)
         self.assert_clean()
+
+    def test_a_paid_run_is_recorded_before_it_runs_and_a_second_call_is_refused(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        n = self.file_decision("one-way", tick=True)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner: "run it once"'))
+        run = lambda: self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
+        seen, real = [], FakeGitHubRunner.run
+
+        def spy(runner, args, *rest, **kw):
+            if args[0] == "paid-job":
+                seen.append([c["body"].splitlines()[0] for c in self.g.items[n]["comments"]])
+            return real(runner, args, *rest, **kw)
+        with mock.patch.object(FakeGitHubRunner, "run", spy):
+            run()
+        self.assertIn("Paid run", seen[0], "the approval is marked used before the command starts")
+        started = [p for p in (self.tmp / "workspace" / "demo").rglob(f"{n}.started") if ".work" not in p.parts]
+        self.assertTrue(started, "the reservation sits in the git common dir, shared by every worktree")
+        # A crash after the record leaves no result; a retry must not spend again.
+        self.g.items[n]["comments"] = [c for c in self.g.items[n]["comments"] if not c["body"].startswith("Paid run")]
+        with self.assertRaisesRegex(ticket.ContractError, f"{n}.started exists"):
+            run()
+        self.assertEqual(len(self.g.paid_runs), 1)
 
     def test_a_paid_run_needs_an_open_ticket_and_a_note_with_the_owner_in_it(self):
         self.plan()
@@ -4797,7 +4831,7 @@ class DecisionDoorsAndReports(Sim):
         self.assertEqual(getattr(self.g, "paid_runs", []), [])
         self.g.raw_comment(n, "approved, one run")
         run()
-        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-2]["body"])
 
     def test_paid_run_on_the_owners_own_comment(self):
         self.plan()
@@ -4805,7 +4839,7 @@ class DecisionDoorsAndReports(Sim):
         n = self.file_decision("one-way", tick=True)
         self.g.raw_comment(n, "Approved, run it once.")
         self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
-        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-2]["body"])
 
     def test_two_way_decision_can_be_decided(self):
         self.plan()
@@ -4850,7 +4884,7 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "Revert check:"):
             self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Looks good."))
         self.rv("review", str(pr), "approved", "--head", self.head_of(pr),
-                "--file", self.file("- Revert check: `git checkout origin/spec/1 -- src/` then tests → 2 failed (red)."))
+                "--file", self.file("Revert check: verify fails with the change reverted (exit 1)."))
         self.assertTrue(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
 
     def test_an_approval_refuses_a_revert_check_that_proved_nothing(self):
@@ -4873,9 +4907,12 @@ class DecisionDoorsAndReports(Sim):
                      "Revert check: FAILED (verify exited 0)"):
             with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
                 self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+        for line in ("Revert check: not run", "Revert check: done", "Revert check: `ticket.py revert-check 12` → 3 failed (red)"):
+            with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
+                self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
         self.assertFalse(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
         for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
-                     "- **Revert check:** `ticket.py revert-check 12` → 3 failed; the untouched tests still green",
+                     "- **Revert check:** `verify fails with the change reverted (per merged ticket: 3 proved, 0 n/a)`",
                      "Revert check: n/a (docs only; the other suites are still green)",
                      "Revert check: verify fails with the change reverted (exit 1)",
                      "Revert check: inconclusive (verify can't run with the change reverted: exit 127)",
@@ -4893,6 +4930,18 @@ class DecisionDoorsAndReports(Sim):
             self.oc("review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Reviewed it.\nRevert check: n/a (no tests changed)."), "--owner", "the owner said ship")
         self.assertFalse(ticket.keyword_comments(self.g.items[pr]["comments"], "Approved"))
+
+    def test_the_owners_words_are_no_reviewers_verdict_on_an_implementers_pr(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--owner", "the owner said ship",
+                "--file", self.file("The owner approved in chat."))
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr))
+        self.assertIn(f"Review PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
+        self.approve(pr)                                         # a fresh reviewer's verdict is what merges it
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_a_gated_pr_does_not_jam_the_orchestrator_queue(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])

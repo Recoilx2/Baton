@@ -86,13 +86,12 @@ def cmd_review(ctx, a):
         body = read_file(a.file)
         results = [revert_result(l) for l in body.splitlines()]
         if not owner and not any(results):   # the owner's words aren't test evidence
-            raise ContractError("The approval evidence needs a `Revert check:` line (bt-code-review, Proof): the "
-                                "new or changed tests run against the base's source files and fail, with the command "
-                                "and result; or `Revert check: n/a (<why: no tests, docs only>)`")
-        if not owner and "failed" in results:
-            raise ContractError("The `Revert check:` line says the check didn't prove the tests: FAILED, still green, or "
-                                "verify failing on the head. Fix that (the tests must fail with the change reverted) "
-                                "and run `ticket.py revert-check` again before approving")
+            raise ContractError("The approval evidence needs the `Revert check:` line `ticket.py revert-check` printed "
+                                "(bt-code-review, Proof), or `Revert check: n/a (<why: no tests, docs only>)`")
+        if not owner and {"failed", "unrecognized"} & set(results):
+            raise ContractError("A `Revert check:` line didn't prove the tests: it says FAILED, still green or verify failing "
+                                "on the head (fix that: the tests must fail with the change reverted), or it isn't a line "
+                                "`ticket.py revert-check` prints. Run it again and paste the exact line it printed")
         if owner:
             body = f"{body}\n\nOwner: \"{a.owner}\""
         role = "\nRole: reviewer2" if second else ""

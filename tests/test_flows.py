@@ -412,6 +412,18 @@ class Specs(Flow):
         self.assertEqual(self.g.items[fix]["state"], "CLOSED", "built into the spec's branch before the ship merged")
         self.assertEqual(self.rounds[self.ship_pr()["number"]], 2, "reviewed again only once the fix had moved the head")
 
+    def test_a_fix_the_prs_own_merge_needs_can_be_promoted_before_that_pr_merges(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.g.checks[pr] = [{"name": "e2e", "bucket": "fail"}]          # the PR can't merge until something else is fixed
+        self.cc("new", "--title", "Repair e2e", "--file", self.file(SLICE.replace("#10", "#1")), "--parent", "1", "--from", str(pr))
+        fix = max(self.g.items)
+        with self.assertRaisesRegex(AssertionError, "ticket.py block"):
+            self.cc("check", str(fix), "--promote")                      # the refusal names the way out
+        self.cc("block", "2", "--by", str(fix))
+        self.cc("check", str(fix), "--promote")
+        self.assertEqual(self.status(fix), ["ready-for-agent"])
+
     def test_a_second_reviewer_is_asked_for_on_the_batch_and_ship_prs(self):
         self.project = dict(PROJECT, roles={"reviewer2": {"model": "other family"}})
         self.walk()

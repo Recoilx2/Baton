@@ -40,7 +40,7 @@ Record it where it was asked: `ticket.py note <n> --keyword Decided --file <thei
 
 ## Stuck work, paid runs, checkpoints
 
-- A paid run is any run where the product calls a paid API. Keys not set up, or any step only a human can do: `bt-wizard`. Ask on a decision ticket: what it runs, proof it's ready (stub runs passing), expected cost (from earlier logs, or "unmeasured"), what success is. Once approved, from a clean checkout: `ticket.py paid-run <n> -- <command>`; never set the paid switch yourself. Paid runs carry no code; fixes become tickets. Note the real cost; the ticket closes after its Paid run note.
+- A paid run is any run where the product calls a paid API. Keys not set up, or any step only a human can do: `bt-wizard`. Ask on a decision ticket: what it runs, proof it's ready (stub runs passing), expected cost (from earlier logs, or "unmeasured"), what success is. Once approved, from a clean checkout: `ticket.py paid-run <n> -- <command>`; never set the paid switch yourself. Paid runs carry no code; fixes become tickets. Note the real cost; the ticket closes after its Paid run record and result note.
 - After a ship: `bt-retro`. You approve MINOR rule changes; the owner decides MAJOR ones.
 
 ## Always

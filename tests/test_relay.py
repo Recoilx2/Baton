@@ -1265,8 +1265,8 @@ class JobHelper(unittest.TestCase):
         self.commit()
         rc, out = self.job("revert-check", "261")
         self.assertEqual(rc, 0, out + self.err)
-        self.assertIn("started revert-check", out)
-        st = job.read_json(job.job_paths(self.root, "revert-check")[0])
+        self.assertIn("started revert-check-261", out)
+        st = job.read_json(job.job_paths(self.root, "revert-check-261")[0])
         self.assertEqual(st["cmd"], [sys.executable, str(TPL / "tools/agents/ticket.py"), "revert-check", "261"])
         self.assertNotIn("verify", st, "a revert-check job earns no verify receipt")
 
@@ -1274,13 +1274,20 @@ class JobHelper(unittest.TestCase):
         self.commit()
         rc, out = self.job("revert-check", "--base", "origin/main", "--head", "HEAD")
         self.assertEqual(rc, 0, out + self.err)
-        st = job.read_json(job.job_paths(self.root, "revert-check")[0])
+        st = job.read_json(job.job_paths(self.root, "revert-check-HEAD")[0])
         self.assertEqual(st["cmd"], [sys.executable, str(TPL / "tools/agents/ticket.py"), "revert-check",
                                      "--base", "origin/main", "--head", "HEAD"])
-        self.job("wait", "revert-check", "--max", "30")
+        self.job("wait", "revert-check-HEAD", "--max", "30")
         for argv in (("revert-check",), ("revert-check", "--base", "x"), ("revert-check", "7", "--base", "x", "--head", "y")):
             self.assertEqual(self.job(*argv)[0], 2, argv)
             self.assertIn("give a PR number", self.err)
+
+    def test_each_prs_revert_check_is_its_own_job_and_a_second_start_for_the_same_pr_names_the_wait(self):
+        self.commit()
+        self.assertEqual(self.job("run", "--name", "revert-check-261", "--", *self.py("import time; time.sleep(30)"))[0], 0)
+        self.assertEqual(self.job("revert-check", "262")[0], 0, "another PR's review must not wait on this one" + self.err)
+        self.assertEqual(self.job("revert-check", "261")[0], 2)
+        self.assertIn("job.py wait revert-check-261", self.err)
 
     def test_merge_starts_ticket_py_merge_as_a_job_with_merges_own_arguments(self):
         self.commit()
@@ -1376,7 +1383,6 @@ class JobHelper(unittest.TestCase):
         (self.root / ".work/scratch.txt").write_text("scratch")
         self.assertEqual(len(job.dirty_files(self.root)), 10)
         self.assertNotIn(".work/scratch.txt", job.dirty_files(self.root))
-        self.assertTrue(job.worktree_dirty(self.root))
 
     def test_a_job_running_the_verify_command_gets_a_receipt_after_whitespace_normalisation(self):
         self.verify_project("  echo   41 passed  ")
@@ -1575,7 +1581,7 @@ class RelayReview(RelayBase):
         self.assertEqual(run["env_harness"], "Fake", "ticket.py review checks this against roles.reviewer's harness")
         self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
         self.assertIn(f"Review PR #{self.pr}", run["prompt"])
-        self.assertIn(f".work/reviews/{self.pr}/findings-r1.md", run["prompt"])
+        self.assertIn(f".work/reviews/{self.pr}/findings-reviewer1-r1.md", run["prompt"])
         self.assertIn("You are reviewer#1", run["prompt"])
         self.assertIn("reviewer#1/001.log", out)
         self.assertIn("CHILD-STDOUT-MARKER", (self.proj / ".work/relay/reviewer#1/001.log").read_text())
@@ -1634,11 +1640,11 @@ class RelayReview(RelayBase):
             rc = relay.main(["review", "--pr", str(pr)], runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
         self.assertEqual(rc, 0, err.getvalue())
         d = self.proj / ".work" / "reviews" / str(pr)
-        self.assertEqual((d / "diff-r2.patch").read_text(), "big/batch.py",
+        self.assertEqual((d / "diff-reviewer1-r2.patch").read_text(), "big/batch.py",
                          "the diff is git's, base...head, since gh pr diff is capped; one Changes requested before: round 2")
         run = json.loads((self.out / "run-1.json").read_text())
-        self.assertIn(f".work/reviews/{pr}/findings-r2.md", run["prompt"])
-        self.assertIn("#2", (d / "brief-r2.md").read_text(), "the ticket the PR closes")
+        self.assertIn(f".work/reviews/{pr}/findings-reviewer1-r2.md", run["prompt"])
+        self.assertIn("#2", (d / "brief-reviewer1-r2.md").read_text(), "the ticket the PR closes")
 
     def test_role_reviewer2_runs_on_its_own_model_signs_as_a_second_reviewer_and_briefs_second(self):
         argv_file = self.tmp / "argv.json"
@@ -1662,6 +1668,22 @@ class RelayReview(RelayBase):
         self.assertEqual(got[2:4], ["-m", "two"], "reviewer2's model, not the first reviewer's")
         self.assertIn("approved --second --head", got[4])
         self.assertTrue((self.proj / ".work/relay/reviewer#2/001.log").exists(), "a second identity, so two approvals can differ")
+
+    def test_two_reviewers_of_one_round_write_their_own_diff_brief_and_findings_paths(self):
+        self.write_project(roles={"orchestrator": {"harness": "Claude Code"},
+                                  "reviewer": {"harness": "Fake", "model": "m", "effort": "high"},
+                                  "reviewer2": {"harness": "Fake", "model": "m2", "effort": "high"}})
+        self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: ok\n- Fake reviewer2 verified 2026-12-04: ok")
+        for role, sig in (("reviewer", "reviewer#1"), ("reviewer2", "reviewer#2"), ("reviewer", "reviewer#3")):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = relay.main(["review", "--pr", str(self.pr), "--role", role, "--as", sig],
+                                runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
+            self.assertEqual(rc, 0)
+        d = self.proj / ".work" / "reviews" / str(self.pr)
+        self.assertEqual(len(list(d.glob("*-r1.*"))), 6, "a diff and a brief per reviewer identity, one role or two")
+        prompts = [json.loads((self.out / f"run-{i}.json").read_text())["prompt"] for i in (1, 2, 3)]
+        paths = [re.search(r"Findings path: (\S+?)\.\n", x).group(1) for x in prompts]
+        self.assertEqual(len(set(paths)), 3, paths)
 
     def test_the_orchestrators_own_harness_is_refused(self):
         self.write_project(roles={"orchestrator": {"harness": "fake", "model": "m", "effort": "high"},

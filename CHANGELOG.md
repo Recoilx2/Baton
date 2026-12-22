@@ -2,6 +2,43 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
+  MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
+  release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a
+  project is stuck with no workaround, or money or data is at risk (MAINTAINING.md, "When to release").
+  - AGENTS.md: a project works around Baton within the rules and raises it with the owner only when the work is
+    stuck. It no longer suggests filing faults on Baton's repo.
+  - Two runs never share a file:
+    - Each reviewer identity writes its own diff, brief and findings (`<name>-reviewer<n>-r<round>`), and the brief
+      is written only once the reviewer identity's lock is held.
+    - `job.py revert-check <pr>` runs as a job named `revert-check-<pr>`, so reviews of different PRs don't wait on
+      each other. The second reviewer of the same PR is told to wait on that job and use its result (#50).
+    - The scratch worktree's name carries the process id, and only a dead process's leftovers are removed, so one
+      reviewer's revert check can't delete the other's tree mid-run.
+  - A paid run is recorded before it runs. A marker, `baton/paid-runs/<n>.started` in the git common dir (every
+    worktree of the repo sees it), is created exclusively and the `Paid run` note is posted first; the result
+    follows as a Note. Two calls at once, or a crash and a retry, can't spend
+    twice on one approval.
+  - The revert check:
+    - One function splits a change into tests, generated files and source, for both the single-PR and the
+      per-ticket paths. The single-PR path had counted generated files as source.
+    - Only the line `revert-check` prints for a proof counts as one. Any other `Revert check:` line is refused when
+      a reviewer records an approval; before, it counted as proved.
+  - `--answer` must link the owner's own unsigned comment on that ticket. Before, it could link any comment as long
+    as some unsigned one existed.
+  - The orchestrator's note of the owner's words (`review --owner`) no longer counts as a reviewer's verdict on an
+    implementer's PR. On the PRs the orchestrator opens, it still counts, as before.
+  - A ticket filed from a PR isn't held by that PR when the PR's own ticket is blocked by it (`ticket.py block`), and
+    the refusal says how to record that (#48).
+  - While an implementer relay runs, `next`, `card` and `inflight` stop checking ready tickets once one is claimable.
+    Before, they spent minutes on GitHub calls on a big board (#56).
+  - `setup sync` refreshes a project's checked-in copy of the setup skill (#57).
+  - Removed:
+    - the mutation checks (`tests/mutation_check.py`, entries pinned to exact source lines; each fix keeps its
+      regression test instead);
+    - the word counts and other numbers in the docs that drifted every release.
+  - Runtime code: 8,943 lines (was 8,971); the cap drops to match, from 8,972 to 8,943.
+
 - **Baton 8.94.3: verify runs in a scratch worktree outside the checkout, and always installs; a Baton update merges with no review (2026-12-21, contract 8.94.3).**
   PATCH. Before a merge and in the revert check, verify ran in a scratch worktree under the main checkout's `.work/tmp`.
   With no packages of its own it silently borrowed the checkout's (Node resolves `node_modules` upward), which gave

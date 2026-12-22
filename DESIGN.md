@@ -112,9 +112,8 @@ A new tool needs three steps: research its facts, put a command entry in `projec
 ## Testing policy
 
 - **Behaviour tests.** Tests run the real code against an in-memory GitHub (`tests/fake_github.py`), through whole loops: plan, build, review with its round limit, an owner answer, resume, merge, ship, a stuck ticket, a stale claim, a batch, a merge that doesn't fast-forward, wayfinding and the close rules. Each scenario ends with a clean audit. The relay runs against a fake harness command and `job.py` against real processes. The suite runs with a stub `gh` first on `PATH`, so it never reaches GitHub.
-- **Never pin wording.** A test that asserts a sentence in a skill or document blocks improving the sentence and proves nothing about behaviour. The only document checks are structural: every `ticket.py` command and flag a skill names exists in the parser, every backticked repo path exists, and word budgets hold (skills at their target plus 15%, `AGENTS.md` at 350 or fewer).
+- **Never pin wording.** A test that asserts a sentence in a skill or document blocks improving the sentence and proves nothing about behaviour. The only document checks are structural: every `ticket.py` command and flag a skill names exists in the parser, every backticked repo path exists, and the word budgets hold.
 - **Regression tests stay.** A test that guards a real bug fix, such as smoke reading each stream, three-dot diffs, merge re-checks or an approval surviving a base merge, is kept and moves to a domain module when files are reorganised. Test files are named for what they test, never for a release.
-- **Mutation checks only on gating code.** `tests/mutation_check.py` makes one deliberate break at a time in a temp copy and runs the test modules for that file. It first requires the unmutated suite to be green. Only a failing assertion counts as caught; an import or syntax error is invalid, and a timeout isn't a catch. Targets are the code that gates: claims, approval, merge, verify and the revert check, the guard and hooks, setup's allowlist and safety checks, and the spec-approval and breakdown gates. No Markdown targets.
 
 ## Contract versions
 

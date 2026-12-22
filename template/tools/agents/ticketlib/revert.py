@@ -21,8 +21,8 @@ def revert_result(line: str) -> str | None:
     """What a `Revert check:` line says, the one meaning the writers below and the approval gate share: None (not
     a revert-check line), "failed" (starts FAILED, says verify fails on the head or passes with the change
     reverted, or its text after the last arrow starts "still green" or "pass"), "n/a", "inconclusive" (the
-    reviewer judges the PR's `Red run:`), else "proved". Judged after markdown markers are stripped, either
-    apostrophe accepted, and without the `(merge <sha>: <PR title>)` the batch check ends a line with."""
+    reviewer judges the PR's `Red run:`), "proved" (only what revert-check prints for a proof), else "unrecognized".
+    Judged after markdown markers are stripped, either apostrophe accepted, and without the `(merge <sha>: <PR title>)` the batch check ends a line with."""
     text = re.sub(r"[*`_]", "", re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s+", "", line)).replace("’", "'").strip().lower()
     if not (m := re.match(r"\W*revert check:\s*(\S.*)", text)):
         return None
@@ -30,7 +30,8 @@ def revert_result(line: str) -> str | None:
     if (result.startswith("failed") or "verify fails on the head" in result or "passes with the change reverted" in result
             or (re.search("→|->", result) and re.match(r"(still green|pass)", re.split("→|->", result)[-1].strip()))):
         return "failed"
-    return next((w for w in ("n/a", "inconclusive") if result.startswith(w)), "proved")
+    return next((w for w in ("n/a", "inconclusive") if result.startswith(w)),
+                "proved" if result.startswith("verify fails with the change reverted") else "unrecognized")
 
 
 def didnt_build(out: str) -> str:
@@ -52,8 +53,6 @@ def restore_base_files(r, wt: Path, base: str, changes: list[tuple[str, str]]):
 
 def revert_check(ctx, pr: dict) -> tuple[int, str, list[str]]:
     """A PR's revert check: fetch its base and head from origin, then `revert_check_refs`."""
-    if not (ctx.project.get("verify_command") or "").strip():
-        raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
     fetch_pr_refs(ctx, pr)
     return revert_check_refs(ctx, f"origin/{pr['baseRefName']}", pr["headRefOid"], f"pr{pr['number']}")
 
@@ -73,8 +72,8 @@ def revert_check_refs(ctx, base_ref: str, head_ref: str, name: str) -> tuple[int
     can't run proves nothing. An aggregate branch (its first-parent chain from the fork is merge commits only,
     one per ticket PR) is checked on its tip, once per merged ticket: that ticket's own non-test changes are
     reversed there, every test stays as at the tip, and verify must fail. A ticket whose changes a later one
-    edited is checked the same way at its own merge; one that won't reverse there either is n/a. Any other branch is judged on its
-    whole diff."""
+    edited is checked the same way at its own merge; one that won't reverse there either is n/a. Any other branch
+    is judged on its whole diff."""
     if not (ctx.project.get("verify_command") or "").strip():
         raise ContractError("set verify_command in docs/agents/project.json; revert-check runs it")
     r = ctx.r
@@ -98,15 +97,15 @@ def expand_merges(r, merges: list[tuple[str, str, str]]) -> list[tuple[str, str,
 PATHSPEC_CHUNK = 200        # paths per git command, so a huge commit can't overflow the argument list
 
 
-def generated(r, paths: list[str]) -> set[str]:
-    """The paths the checkout's .gitattributes marks `linguist-generated` (engine metadata, lockfiles): neither test
-    nor source, so a ticket changing only tests and generated files is test-only."""
-    made = set()
-    for i in range(0, len(paths), PATHSPEC_CHUNK):
-        code, out, _ = r.run_result(["git", "check-attr", "-z", "linguist-generated", "--", *paths[i:i + PATHSPEC_CHUNK]])
-        f = out.split("\0") if not code else []
-        made.update(f[j] for j in range(0, len(f) - 2, 3) if f[j + 2] in ("set", "true"))
-    return made
+def split_paths(ctx, paths: list[str]) -> tuple[list[str], list[str]]:
+    """(test paths, source paths) of `paths`, the one split both revert paths use. A path .gitattributes marks
+    `linguist-generated` (engine metadata, lockfiles) is neither, so tests plus generated files are test-only."""
+    code, out, _ = ctx.r.run_result(["git", "check-attr", "-z", "--stdin", "linguist-generated"],
+                                    input="".join(f"{p}\0" for p in paths))
+    f = out.split("\0") if not code else []
+    made = {f[j] for j in range(0, len(f) - 2, 3) if f[j + 2] in ("set", "true")}
+    tests = [p for p in paths if is_test_file(p, ctx.project)]
+    return tests, [p for p in paths if p not in tests and p not in made]
 
 
 def ticket_patch(ctx, base_ref: str, first: str, second: str) -> tuple[bool, list[bytes]]:
@@ -119,10 +118,8 @@ def ticket_patch(ctx, base_ref: str, first: str, second: str) -> tuple[bool, lis
     for c in commits:
         out = r.run(["git", "diff-tree", "--root", "--no-commit-id", "--no-renames", "-r", "--name-only", "-z", c])
         paths = [p for p in out.split("\0") if p]
-        tested = [p for p in paths if is_test_file(p, ctx.project)]
+        tested, source = split_paths(ctx, paths)
         tests = tests or bool(tested)
-        made = generated(r, paths)
-        source = [p for p in paths if p not in tested and p not in made]
         patch = b""
         for i in range(0, len(source), PATHSPEC_CHUNK):
             code, out_b, err = r.run_bytes(["git", "show", "--no-renames", "--binary", "--format=", c, "--",
@@ -218,8 +215,9 @@ def revert_check_unit(ctx, base_ref: str, oid: str, name: str) -> tuple[int, str
     fork = r.run(["git", "merge-base", base_ref, oid]).strip()
     raw = r.run(["git", "diff", "--name-status", "--no-renames", "-z", fork, oid]).split("\0")
     changed = [(raw[i][:1], raw[i + 1]) for i in range(0, len(raw) - 1, 2)]
-    source = [(s, p) for s, p in changed if not is_test_file(p, ctx.project)]
-    if len(source) == len(changed):
+    tested, kept = split_paths(ctx, [p for _, p in changed])
+    source = [(s, p) for s, p in changed if p in kept]
+    if not tested:
         return 0, "Revert check: n/a (no test files changed)", []
     if not source:
         return 0, "Revert check: n/a (no non-test files changed)", []

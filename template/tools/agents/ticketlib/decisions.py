@@ -10,7 +10,8 @@ from .model import (
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
-from .nextjob import answer_on_ticket, owner_answer_ok
+from .nextjob import owner_answer_ok, ticket_comment
+from .verify import receipts_dir
 
 
 # Moves made only by their own commands, never by `set`.
@@ -107,7 +108,7 @@ def cmd_close(ctx, a):
             if not a.answer:
                 raise ContractError("A decision closes on the owner's answer: --answer <comment URL>")
             words = getattr(a, "owner", None)
-            if not answer_on_ticket(a.answer, issue["comments"]):
+            if not ticket_comment(a.answer, issue["comments"]):
                 raise ContractError(f"--answer must link a comment on #{a.number} itself (its `#issuecomment-` URL): "
                                     "the owner's comment there, or the Decided note you posted there with "
                                     f"`ticket.py note {a.number} --keyword Decided --file <f>`")
@@ -277,18 +278,24 @@ def cmd_paid_run(ctx, a):
     if ctx.r.dry_run:
         print(f"DRY-RUN: would run {' '.join(command)} with {switch}=1 and record it on #{a.number}")
         return 0
-    # TICKET_CONTRACT_CALL=0: the product's own gh calls, if any, still go through the guard.
-    code, out, err = ctx.r.run_result(command, env_extra={switch: "1", "TICKET_CONTRACT_CALL": "0"})
     log_dir = ctx.root / ".work" / "paid-runs"
     log_dir.mkdir(parents=True, exist_ok=True)
+    started = receipts_dir(ctx.root).parent / "paid-runs" / f"{a.number}.started"     # in the git common dir: every worktree sees it
+    started.parent.mkdir(exist_ok=True)
+    try:
+        started.touch(exist_ok=False)     # reserve before spending: an exclusive create
+    except FileExistsError:
+        raise ContractError(f"{started} exists: this approval already started a run. "
+                            "One paid run per approval; ask the owner again on a new decision ticket") from None
+    ctx.comment("issue", a.number, KW_PAID_RUN, f"Running: `{switch}=1 {' '.join(command)}`\nApproval: {approval}\n\nThis approval is now used.")
+    # TICKET_CONTRACT_CALL=0: the product's own gh calls, if any, still go through the guard.
+    code, out, err = ctx.r.run_result(command, env_extra={switch: "1", "TICKET_CONTRACT_CALL": "0"})
     log = log_dir / f"{a.number}-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
     log.write_text(f"$ {switch}=1 {' '.join(command)}\nexit {code}\n--- stdout\n{out}\n--- stderr\n{err}\n")
     tail = "\n".join((out + err).strip().splitlines()[-10:]) or "(no output)"
-    approval = f"Approval: {approval}"
-    ctx.comment("issue", a.number, KW_PAID_RUN,
-                f"Ran: `{switch}=1 {' '.join(command)}`\nExit: {code}\nLog: {log.relative_to(ctx.root)}\n"
-                f"{approval}\n\nLast lines:\n```\n{tail}\n```\n\nCost and result: report them from the log "
-                "(`ticket.py note` them on this ticket). This approval is now used.")
+    ctx.comment("issue", a.number, "Note",
+                f"Paid run result.\nExit: {code}\nLog: {log.relative_to(ctx.root)}\n\nLast lines:\n```\n{tail}\n```\n\n"
+                "Cost and result: report them from the log (`ticket.py note` them on this ticket).")
     print(f"paid run on #{a.number}: exit {code}; log {log}")
     return 0 if code == 0 else 1
 

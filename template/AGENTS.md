@@ -32,4 +32,4 @@ just run, or "unmeasured".
 
 **Working.** Give reading, building and reviewing to fresh sub-agents with a brief. They reply in 200 words or fewer; check their claims against the output they
 quote. Nobody reviews their own work. Temp files go in `.work/`.
-Before calling a failure Baton's, show this project doesn't cause it; only then suggest the owner file it on Baton's repo, never file it yourself.
+If Baton gets in your way, work around it within these rules; raise it with the owner only when the work is stuck.

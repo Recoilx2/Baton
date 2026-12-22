@@ -584,8 +584,8 @@ def cmd_start(ctx, a) -> int:
         files.unlock()
 
 
-def pr_brief(ctx, n: int, sig: str, second: bool = False) -> Path:
-    """Write the review brief for PR #n under .work/reviews/<n>/ and return its path: the diff against the PR's
+def pr_brief(ctx, n: int, sig: str, role: str = "reviewer") -> Path:
+    """Write the review brief for PR #n under .work/reviews/<n>/ (the reviewer identity is in each file name: two reviewers of a round don't share files) and return its path: the diff against the PR's
     base saved to a file (`git diff origin/<base>...<head>`: gh's own diff is capped), the tickets it closes, the
     round (earlier "Changes requested" verdicts + 1), the findings path, and the commands that start the review
     and record the verdict (`--second` for roles.reviewer2)."""
@@ -593,12 +593,12 @@ def pr_brief(ctx, n: int, sig: str, second: bool = False) -> Path:
     rnd = len(ticket.keyword_comments(pr["comments"], ticket.KW_CHANGES)) + 1
     d = ctx.root / ".work" / "reviews" / str(n)
     d.mkdir(parents=True, exist_ok=True)
-    diff, findings, brief = (d / f"{name}-r{rnd}.{ext}" for name, ext in (("diff", "patch"), ("findings", "md"), ("brief", "md")))
+    diff, findings, brief = (d / f"{name}-{sig.replace('#', '')}-r{rnd}.{ext}" for name, ext in (("diff", "patch"), ("findings", "md"), ("brief", "md")))
     ticket.fetch_pr_refs(ctx, pr)
     rel = lambda p: os.path.relpath(p, ctx.root)
     base, head, sha = pr["baseRefName"], pr["headRefName"], pr["headRefOid"]
     diff.write_text(ctx.r.run(["git", "diff", f"origin/{base}...{sha}"]))
-    flag = " --second" if second else ""
+    flag = " --second" if role == "reviewer2" else ""
     review = f"python3 tools/agents/ticket.py review {n}"
     tickets = ", ".join(f"#{t}" for t in ticket.closing_refs(pr["body"])) or "none named; see the PR body"
     brief.write_text(
@@ -630,7 +630,6 @@ def cmd_review(ctx, a) -> int:
     sig = (a.sig or ("reviewer#2" if role == "reviewer2" else "reviewer#1")).strip()   # two approvals need two identities
     if not re.fullmatch(r"reviewer(#[A-Za-z0-9_-]+)?", sig):
         raise Refused("a review run signs as reviewer#<n>")
-    brief = pr_brief(ctx, a.pr, sig, role == "reviewer2")
     argv = launch(ctx, role)
     smoke_line_needed(ctx.root, harness, role)
     if not shutil.which(argv[0], path=child_env(ctx.root, sig)["PATH"]):
@@ -640,6 +639,7 @@ def cmd_review(ctx, a) -> int:
         raise Refused(f"{files.ident} is already running (pid {files.holder()}); wait for it, or review as another identity (reviewer#2)")
     files.lock()                                    # one run per identity: the sequence numbers are its own
     try:
+        brief = pr_brief(ctx, a.pr, sig, role)    # under the lock: a refused second run rewrites nothing
         seq = files.next_seq()
         prompt_file, log = files.work / f"{seq}.md", files.work / f"{seq}.log"
         prompt_file.write_text(f"You are {sig}. `AGENT_SIGNATURE` is already set to it. Review with the bt-code-review "
