@@ -3,10 +3,12 @@ aggregate branch (spec/* or batch/*, one merge commit per ticket PR), and main m
 import _tmp  # noqa: F401  (first: temp files go under one root removed at exit)
 import contextlib
 import io
+import multiprocessing
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -200,6 +202,43 @@ class RevertCheck(RealRepo):
         self.push_branch("ticket/2-y", {"tools/verify.sh": "exit 0\n# only the script changed\n"})
         self.assertEqual(ticket.revert_check_unit(self.ctx({"verify_command": "sh tools/verify.sh"}), "main", "origin/ticket/2-y", "u")[1],
                          "Revert check: n/a (no non-test files changed)")
+
+    def test_tests_and_a_generated_file_are_test_only_on_a_single_pr_too(self):
+        self.write(".gitattributes", "*.uid linguist-generated\n")
+        self.commit("mark generated files")
+        git("push", "-q", "origin", "main", cwd=self.clone)
+        self.push_branch("ticket/1-x", {"tests/test_app.py": "more\n", "src/app.uid": "uid://abc\n"})
+        self.assertEqual(self.check(verify_command="true"), (0, "Revert check: n/a (no non-test files changed)", []))
+
+    def test_two_runs_on_one_pr_from_one_checkout_never_remove_each_others_scratch_worktree(self):
+        # both reviewers' revert checks of one PR run from the same main checkout, at the same time
+        self.push_branch("ticket/1-x", self.FIX)
+        pr = self.pr("ticket/1-x")
+        ctx = self.ctx({"verify_command": "sleep 2; grep -q 'VALUE = 2' src/app.py"})
+        done = multiprocessing.get_context("fork").Queue()
+
+        def run():
+            try:
+                done.put(ticket.revert_check_refs(ctx, "origin/main", pr["headRefOid"], "pr5")[:2])
+            except Exception as e:   # reported to the parent, which fails the test on it
+                done.put(repr(e))
+
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        git("worktree", "add", "--detach", str(self.scratch_home() / f".scratch-clone-revert-check-pr5-{dead.pid}"),
+            pr["headRefOid"], cwd=self.clone)
+        first = multiprocessing.get_context("fork").Process(target=run)
+        first.start()
+        deadline = time.time() + 20
+        while len(self.worktrees()) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        second = multiprocessing.get_context("fork").Process(target=run)
+        second.start()
+        for proc in (first, second):
+            proc.join(60)
+        want = (0, "Revert check: verify fails with the change reverted (exit 1)")
+        self.assertEqual([done.get(timeout=5), done.get(timeout=5)], [want, want])
+        self.assertEqual(self.scratch_dirs(), [], "a crashed run's leftover went, and each run removed its own")
 
     def test_a_nested_test_helper_is_kept_not_deleted(self):
         self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n", "pkg/tests/conftest.py": "helper\n"})
@@ -906,6 +945,7 @@ class PerMergedTicket(Aggregate):
                 ("Revert check: inconclusive (it won't reverse at the tip, and where it merged verify still passed without it (merge abc1234: x))", "inconclusive"),
                 ("Revert check: FAILED: verify passes with the change reverted (merge abc1234: Merge pull request #4)", "failed"),
                 ("Revert check: FAILED: verify fails on the head (exit 1) (merge abc1234: x)", "failed"),
+                ("Revert check: not run", "unrecognized"), ("Revert check: done", "unrecognized"),
                 ("Revert check:", None), ("Ran it.", None)):
             with self.subTest(line=line):
                 self.assertEqual(ticket.revert_result(line), want)

@@ -32,18 +32,17 @@ def write_receipt(root: Path, rec: dict):
     os.replace(tmp, path)
 
 
-def read_receipt(root: Path, sha: str | None) -> dict | None:
-    """The raw receipt for a (possibly short) sha, whatever its result."""
-    if not sha:
-        return None
+def receipts(root: Path):
     for p in sorted(receipts_dir(root).glob("*.json")):
         try:
-            rec = json.loads(p.read_text())
+            yield json.loads(p.read_text())
         except (OSError, ValueError):
             continue
-        if rec.get("sha", "").startswith(sha):
-            return rec
-    return None
+
+
+def read_receipt(root: Path, sha: str | None) -> dict | None:
+    """The raw receipt for a (possibly short) sha, whatever its result."""
+    return next((rec for rec in receipts(root) if sha and rec.get("sha", "").startswith(sha)), None)
 
 
 def verify_command(root: Path) -> str:
@@ -87,11 +86,7 @@ def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
     verify = " ".join(verify_command(root).split())
     base = field(claim["body"], "Base") or pr["baseRefName"]
     r.run(["git", "fetch", "--quiet", "origin", base, pr["headRefName"]], check=False)
-    for p in sorted(receipts_dir(root).glob("*.json")):
-        try:
-            rec = json.loads(p.read_text())
-        except (OSError, ValueError):
-            continue
+    for rec in receipts(root):
         sha = rec.get("sha") or ""
         if not sha or sha == head or rec.get("exit") in (None, 0) or rec.get("dirty") is not False:
             continue
@@ -107,16 +102,30 @@ def failing_test_proof(ctx, n: int, pr: dict, claim: dict) -> str | None:
     return instruction
 
 
+def process_gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:     # another user's process: alive
+        pass
+    return False
+
+
 @contextmanager
 def scratch_worktree(ctx, name: str, ref: str):
-    """A detached worktree of `ref` beside the agents' worktrees (`.scratch-<checkout>-<name>`; a branch can't start
-    with a dot), never inside the main checkout, whose packages it would silently borrow. Named for the calling
-    checkout as well, so two agents' runs (both reviewers' revert checks of one PR) never share one. Removed on the
-    way out, error or not."""
+    """A detached worktree of `ref` beside the agents' worktrees (`.scratch-<checkout>-<name>-<pid>`; a branch can't
+    start with a dot), never inside the main checkout, whose packages it would silently borrow. Named for the calling
+    checkout and process, so two runs (both reviewers' revert checks of one PR, from one checkout) never share one.
+    On entry, a dead process's leftovers of the name (a crashed run's) go, a live one's never. Removed on the way out."""
     r = ctx.r
-    wt = worktree_path(ctx.root, f".scratch-{Path(ctx.root).resolve().name}-{name}")
+    stem = f".scratch-{Path(ctx.root).resolve().name}-{name}"
+    wt = worktree_path(ctx.root, f"{stem}-{os.getpid()}")
     wt.parent.mkdir(parents=True, exist_ok=True)
-    r.run(["git", "worktree", "remove", "--force", str(wt)], check=False)
+    for old in wt.parent.iterdir():
+        pid = old.name.removeprefix(f"{stem}-")
+        if pid.isdigit() and old.name != pid and process_gone(int(pid)):
+            r.run(["git", "worktree", "remove", "--force", str(old)], check=False)
     r.run(["git", "worktree", "add", "--detach", str(wt), ref])
     try:
         yield wt

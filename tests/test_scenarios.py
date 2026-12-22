@@ -293,7 +293,7 @@ class Sim(unittest.TestCase):
     def approve(self, pr: int, sig=SIG_RV):
         self.run_as(sig, "review", str(pr), "start")
         self.run_as(sig, "review", str(pr), "approved", "--head", self.head_of(pr),
-                    "--file", self.file("Ran it on my own inputs.\nRevert check: new tests red on the base source."))
+                    "--file", self.file("Ran it on my own inputs.\nRevert check: verify fails with the change reverted (exit 1)."))
 
 
     def approve_with_owner_words(self, pr: int):
@@ -343,7 +343,7 @@ class MainLoop(Sim):
         self.oc("handoff", "3", "--file", self.file(self.done(pr3)))
         self.rv("review", str(pr3), "start")
         self.assertIn("Round 1.", self.g.items[pr3]["comments"][-1]["body"], "rounds restart after the owner decides")
-        self.rv("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr3), "approved", "--head", self.head_of(pr3), "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         self.cc("merge", str(pr3))
         self.assertEqual(self.status(3), ["landed-on-integration"])
 
@@ -2021,7 +2021,7 @@ class ReviewFindingsFixed(Sim):
         pr = self.claim_and_pr(2)
         self.run_as(same_model, "review", str(pr), "start")
         self.run_as(same_model, "review", str(pr), "approved", "--head", self.head_of(pr),
-                    "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+                    "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         approved = [c for c in self.g.items[pr]["comments"] if c["body"].startswith("Approved")][-1]
         self.assertNotIn("Same harness and model as the author", approved["body"],
                          "review independence is by role, not by model")
@@ -2188,7 +2188,7 @@ class VerdictRecorders(Sim):
     """#89: only a reviewer#<n> records a verdict, from its relay when it runs on another harness.
     #90: a ticket PR's opener is its claimant, not whoever signed the editable body."""
     I2 = "implementer#2 · Claude Code · Sonnet 5.5"
-    FINDINGS = "Ran it.\nRevert check: new tests red on the base source."
+    FINDINGS = "Ran it.\nRevert check: verify fails with the change reverted (exit 1)."
 
     def ticket_pr(self, body_sig=SIG_OC, head=None):
         self.plan()
@@ -3973,7 +3973,7 @@ class TestRunFindings(Sim):
         self.oc("claim", "2")
         self.oc("handoff", "2", "--file", self.file(self.done(pr)))
         self.rv("review", str(pr), "start")
-        self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+        self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         self.assertIn(f"Approved PR #{pr} at ", self.last_output)
 
     def test_merge_note_labels_the_probes_line_as_copied(self):
@@ -4075,7 +4075,7 @@ class MergeSafety(Sim):
         head = self.head_of(pr)
         self.rv("review", str(pr), "start")
         for given in (None, head[:6]):
-            args = ["review", str(pr), "approved", "--file", self.file("Ran it.\nRevert check: new tests red on the base source.")]
+            args = ["review", str(pr), "approved", "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1).")]
             if given:
                 args += ["--head", given]
             with self.subTest(given=given):
@@ -4083,8 +4083,8 @@ class MergeSafety(Sim):
                     self.rv(*args)
         with self.assertRaisesRegex(ticket.ContractError,
                                     f"PR #{pr} head moved to {head[:7]} since {'0' * 7}; review the new commit"):
-            self.rv("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
-        self.rv("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it.\nRevert check: new tests red on the base source."))
+            self.rv("review", str(pr), "approved", "--head", "0" * 7, "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
+        self.rv("review", str(pr), "approved", "--head", head[:7], "--file", self.file("Ran it.\nRevert check: verify fails with the change reverted (exit 1)."))
         approved = ticket.keyword_comments(self.g.items[pr]["comments"], "Approved")[-1]
         self.assertIn(f"Head: {head}", approved["body"])
         self.assert_clean()
@@ -4850,7 +4850,7 @@ class DecisionDoorsAndReports(Sim):
         with self.assertRaisesRegex(ticket.ContractError, "Revert check:"):
             self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file("Looks good."))
         self.rv("review", str(pr), "approved", "--head", self.head_of(pr),
-                "--file", self.file("- Revert check: `git checkout origin/spec/1 -- src/` then tests → 2 failed (red)."))
+                "--file", self.file("Revert check: verify fails with the change reverted (exit 1)."))
         self.assertTrue(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
 
     def test_an_approval_refuses_a_revert_check_that_proved_nothing(self):
@@ -4873,9 +4873,12 @@ class DecisionDoorsAndReports(Sim):
                      "Revert check: FAILED (verify exited 0)"):
             with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
                 self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
+        for line in ("Revert check: not run", "Revert check: done", "Revert check: `ticket.py revert-check 12` → 3 failed (red)"):
+            with self.subTest(line=line), self.assertRaisesRegex(ticket.ContractError, "didn't prove the tests"):
+                self.rv("review", str(pr), "approved", "--head", self.head_of(pr), "--file", self.file(f"Ran it.\n{line}"))
         self.assertFalse(self.g.items[pr]["comments"][-1]["body"].startswith("Approved"))
         for line in ("Revert check: n/a (no test files changed)", "Revert check: n/a (no non-test files changed)",
-                     "- **Revert check:** `ticket.py revert-check 12` → 3 failed; the untouched tests still green",
+                     "- **Revert check:** `verify fails with the change reverted (per merged ticket: 3 proved, 0 n/a)`",
                      "Revert check: n/a (docs only; the other suites are still green)",
                      "Revert check: verify fails with the change reverted (exit 1)",
                      "Revert check: inconclusive (verify can't run with the change reverted: exit 127)",
