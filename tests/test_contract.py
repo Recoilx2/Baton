@@ -1042,7 +1042,7 @@ class Fixes(unittest.TestCase):
 
 
 class DocsNameRealScripts(unittest.TestCase):
-    """A doc that names a missing script sends every agent to a command that fails (mutation run, 6.11)."""
+    """A doc that names a missing script sends every agent to a command that fails."""
 
     def test_every_tools_agents_script_named_in_the_docs_exists(self):
         files = [*TPL.rglob("*.md"), *(MASTER / "skills").rglob("*.md"), MASTER / "README.md"]
@@ -1337,20 +1337,11 @@ class LocalMirror(unittest.TestCase):
 
 
 
-class MutationTargets(unittest.TestCase):
-    @unittest.skipIf(os.environ.get("BATON_MUTANT"), "inside a mutant its own target is changed")
-    def test_every_break_finds_its_target_text_once(self):
-        import mutation_check
-        for name, rel, old, _new in mutation_check.MUTATIONS:
-            with self.subTest(name=name):
-                self.assertEqual((MASTER / rel).read_text().count(old), 1, "fix the mutation's target text")
-
-
 class TestHygiene(unittest.TestCase):
     """Tests leave nothing in the system temp dir, even when a run is killed."""
 
     def test_every_test_module_imports_the_temp_root_first(self):
-        for p in sorted((MASTER / "tests").glob("test_*.py")) + [MASTER / "tests/mutation_check.py"]:
+        for p in sorted((MASTER / "tests").glob("test_*.py")):
             with self.subTest(module=p.name):
                 import ast
                 first = next(n for n in ast.parse(p.read_text()).body if isinstance(n, (ast.Import, ast.ImportFrom)))

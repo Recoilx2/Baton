@@ -2248,7 +2248,7 @@ class VerdictRecorders(Sim):
 
 
 class RulesHold(Sim):
-    """One scenario per rule that the mutation check showed was untested."""
+    """One scenario per gating rule."""
 
     def test_state_machine_refuses_moves_out_of_landed(self):
         self.plan()

@@ -21,9 +21,6 @@ from .project import correct_main_branch, mark_finished, migrate_project_json
 from .report import Report
 
 
-VERIFY_WORKFLOW = ".github/workflows/verify.yml"      # retired in 8.93.2; written by an older `setup ci --write`
-
-
 def origin_state(root: Path) -> tuple[str, str]:
     """(origin's default branch, "new" | "existing"): "new" when origin has no branches yet (the branch is then main)."""
     state = read_origin(root)
@@ -178,17 +175,6 @@ def cmd_sync(a) -> int:
         files.pop(rel)
         removed.append(rel)
     notes = []
-    wrote = created.get("files", {})              # before 8.93.2, `setup ci --write` recorded the workflow it wrote here
-    if (rec := wrote.pop(VERIFY_WORKFLOW, None)) is not None:
-        f = root / VERIFY_WORKFLOW
-        if f.exists() and sha(f) == rec.get("after"):
-            drop_file(root, f)
-            removed.append(VERIFY_WORKFLOW)
-        elif f.exists():
-            notes.append(f"  NOTE {VERIFY_WORKFLOW} was edited by hand, so sync left it; Baton no longer installs "
-                         "GitHub Actions workflows, so it is yours now")
-    if not wrote:
-        created.pop("files", None)
     for trel in template_files(master):
         if trel in PROJECT_OWNED:
             continue
