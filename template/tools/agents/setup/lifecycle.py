@@ -202,7 +202,7 @@ def cmd_sync(a) -> int:
         local = root / d / "skills/bt-setup"
         for src in sorted(src_dir.rglob("*")) if local.is_dir() and src_dir.is_dir() else []:
             dst = local / src.relative_to(src_dir)
-            if src.is_file() and (not dst.exists() or sha(dst) != sha(src)):
+            if src.is_file() and "__pycache__" not in src.parts and (not dst.exists() or sha(dst) != sha(src)):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 updated.append(str(dst.relative_to(root)))
