@@ -4770,8 +4770,8 @@ class DecisionDoorsAndReports(Sim):
         with mock.patch.object(FakeGitHubRunner, "run", spy):
             run()
         self.assertIn("Paid run", seen[0], "the approval is marked used before the command starts")
-        started = self.tmp / "workspace" / "demo" / ".work" / "paid-runs" / f"{n}.started"
-        self.assertTrue(started.exists())
+        started = [p for p in (self.tmp / "workspace" / "demo").rglob(f"{n}.started") if ".work" not in p.parts]
+        self.assertTrue(started, "the reservation sits in the git common dir, shared by every worktree")
         # A crash after the record leaves no result; a retry must not spend again.
         self.g.items[n]["comments"] = [c for c in self.g.items[n]["comments"] if not c["body"].startswith("Paid run")]
         with self.assertRaisesRegex(ticket.ContractError, f"{n}.started exists"):

@@ -16,7 +16,8 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - The scratch worktree's name carries the process id, and only a dead process's leftovers are removed, so one
       reviewer's revert check can't delete the other's tree mid-run.
   - A paid run is recorded before it runs. `.work/paid-runs/<n>.started` is created exclusively and the `Paid run`
-    note is posted first; the result follows as a Note. Two calls at once, or a crash and a retry, can't spend
+    note is posted first; the result follows as a Note. The marker sits in the git common dir, so every worktree
+    of the repo sees it. Two calls at once, or a crash and a retry, can't spend
     twice on one approval.
   - The revert check:
     - One function splits a change into tests, generated files and source, for both the single-PR and the
@@ -35,9 +36,8 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - Removed:
     - the mutation checks (`tests/mutation_check.py`, entries pinned to exact source lines; each fix keeps its
       regression test instead);
-    - setup's migration for the retired Actions workflow;
     - the word counts and other numbers in the docs that drifted every release.
-  - Runtime code: 8,940 lines (was 8,971); the cap drops to match, from 8,972 to 8,940.
+  - Runtime code: 8,943 lines (was 8,971); the cap drops to match, from 8,972 to 8,943.
 
 - **Baton 8.94.3: verify runs in a scratch worktree outside the checkout, and always installs; a Baton update merges with no review (2026-12-21, contract 8.94.3).**
   PATCH. Before a merge and in the revert check, verify ran in a scratch worktree under the main checkout's `.work/tmp`.
