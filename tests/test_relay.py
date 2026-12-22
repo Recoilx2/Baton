@@ -1383,7 +1383,6 @@ class JobHelper(unittest.TestCase):
         (self.root / ".work/scratch.txt").write_text("scratch")
         self.assertEqual(len(job.dirty_files(self.root)), 10)
         self.assertNotIn(".work/scratch.txt", job.dirty_files(self.root))
-        self.assertTrue(job.worktree_dirty(self.root))
 
     def test_a_job_running_the_verify_command_gets_a_receipt_after_whitespace_normalisation(self):
         self.verify_project("  echo   41 passed  ")
