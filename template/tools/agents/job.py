@@ -87,14 +87,9 @@ def worktree_key(root: Path) -> str:
     return hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:8]
 
 
-def baton_dir(root: Path) -> Path:
-    """The shared folder under the git common dir: every worktree reads the same receipts."""
-    return common_dir(root) / "baton"
-
-
 def state_dir(root: Path, kind: str, per_worktree: bool = True) -> Path:
     """Only job state is keyed by worktree; a relay is one machine-wide identity."""
-    base = baton_dir(root)
+    base = common_dir(root) / "baton"
     d = (base / worktree_key(root) / kind) if per_worktree else (base / kind)
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -107,21 +102,11 @@ def git_output(root: Path, *args: str) -> str:
     return r.stdout.rstrip() if r.returncode == 0 else ""
 
 
-def head_sha(root: Path) -> str:
-    """The commit the worktree was on when the job started."""
-    return git_output(root, "rev-parse", "HEAD")
-
-
 def dirty_files(root: Path) -> list[str]:
     """The first 10 uncommitted paths, ignoring .work/ (our own scratch files)."""
     lines = [l[3:] for l in git_output(root, "status", "--porcelain").splitlines()
              if l.strip() and not l[3:].startswith(".work/")]
     return lines[:10]
-
-
-def worktree_dirty(root: Path) -> bool:
-    """Uncommitted changes at start, ignoring .work/ (our own scratch files)."""
-    return bool(dirty_files(root))
 
 
 def is_verify_job(root: Path, name: str, cmd: list[str], receipt_command: str | None = None) -> bool:
@@ -302,8 +287,9 @@ def cmd_run(a) -> int:
              "cwd": str(root)}
     receipt_command = getattr(a, "receipt_command", None)
     if is_verify_job(root, a.name, cmd, receipt_command):
-        state["verify"] = {"sha": head_sha(root), "dirty": worktree_dirty(root),
-                           "dirty_files": dirty_files(root), "command": receipt_command or " ".join(cmd)}
+        files = dirty_files(root)
+        state["verify"] = {"sha": git_output(root, "rev-parse", "HEAD"), "dirty": bool(files),
+                           "dirty_files": files, "command": receipt_command or " ".join(cmd)}
     write_json(sp, state)
     runner = detach([sys.executable, str(Path(__file__).resolve()), "_runner", a.name, str(root)], None, root)
     for _ in range(100):                                    # the runner records its pid at once
