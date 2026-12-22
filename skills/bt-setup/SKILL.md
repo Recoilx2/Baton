@@ -68,7 +68,7 @@ If an existing repo lists MIGRATION files, don't overwrite them: read
 `.work/migration.md`, map each onto the contract, list the changes in the
 setup PR, and file the move as a cleanup ticket breakdown; promote none until the setup PR merges.
 
-If the owner's main checkout is busy, set up in a worktree on `setup/baton`, made from origin's default branch, and add `--project <dir>` to `install`, `check`, `smoke` and `ci`.
+If the owner's main checkout is busy, set up in a worktree on `setup/baton`, made from origin's default branch, and add `--project <dir>` to `install`, `check` and `smoke`.
 
 ## 4. Prove every harness in use
 
