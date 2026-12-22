@@ -585,7 +585,7 @@ def cmd_start(ctx, a) -> int:
 
 
 def pr_brief(ctx, n: int, sig: str, role: str = "reviewer") -> Path:
-    """Write the review brief for PR #n under .work/reviews/<n>/ (the role is in each file name: two reviewers of a round don't share files) and return its path: the diff against the PR's
+    """Write the review brief for PR #n under .work/reviews/<n>/ (the reviewer identity is in each file name: two reviewers of a round don't share files) and return its path: the diff against the PR's
     base saved to a file (`git diff origin/<base>...<head>`: gh's own diff is capped), the tickets it closes, the
     round (earlier "Changes requested" verdicts + 1), the findings path, and the commands that start the review
     and record the verdict (`--second` for roles.reviewer2)."""
@@ -593,7 +593,7 @@ def pr_brief(ctx, n: int, sig: str, role: str = "reviewer") -> Path:
     rnd = len(ticket.keyword_comments(pr["comments"], ticket.KW_CHANGES)) + 1
     d = ctx.root / ".work" / "reviews" / str(n)
     d.mkdir(parents=True, exist_ok=True)
-    diff, findings, brief = (d / f"{name}-{role}-r{rnd}.{ext}" for name, ext in (("diff", "patch"), ("findings", "md"), ("brief", "md")))
+    diff, findings, brief = (d / f"{name}-{sig.replace('#', '')}-r{rnd}.{ext}" for name, ext in (("diff", "patch"), ("findings", "md"), ("brief", "md")))
     ticket.fetch_pr_refs(ctx, pr)
     rel = lambda p: os.path.relpath(p, ctx.root)
     base, head, sha = pr["baseRefName"], pr["headRefName"], pr["headRefOid"]

@@ -9,15 +9,15 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - AGENTS.md: a project works around Baton within the rules and raises it with the owner only when the work is
     stuck. It no longer suggests filing faults on Baton's repo.
   - Two runs never share a file:
-    - The two reviewers of one PR write their own diff, brief and findings (`<name>-<role>-r<round>`), and the brief
+    - Each reviewer identity writes its own diff, brief and findings (`<name>-reviewer<n>-r<round>`), and the brief
       is written only once the reviewer identity's lock is held.
     - `job.py revert-check <pr>` runs as a job named `revert-check-<pr>`, so reviews of different PRs don't wait on
       each other. The second reviewer of the same PR is told to wait on that job and use its result (#50).
     - The scratch worktree's name carries the process id, and only a dead process's leftovers are removed, so one
       reviewer's revert check can't delete the other's tree mid-run.
-  - A paid run is recorded before it runs. `.work/paid-runs/<n>.started` is created exclusively and the `Paid run`
-    note is posted first; the result follows as a Note. The marker sits in the git common dir, so every worktree
-    of the repo sees it. Two calls at once, or a crash and a retry, can't spend
+  - A paid run is recorded before it runs. A marker, `baton/paid-runs/<n>.started` in the git common dir (every
+    worktree of the repo sees it), is created exclusively and the `Paid run` note is posted first; the result
+    follows as a Note. Two calls at once, or a crash and a retry, can't spend
     twice on one approval.
   - The revert check:
     - One function splits a change into tests, generated files and source, for both the single-PR and the

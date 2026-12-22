@@ -1581,7 +1581,7 @@ class RelayReview(RelayBase):
         self.assertEqual(run["env_harness"], "Fake", "ticket.py review checks this against roles.reviewer's harness")
         self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
         self.assertIn(f"Review PR #{self.pr}", run["prompt"])
-        self.assertIn(f".work/reviews/{self.pr}/findings-reviewer-r1.md", run["prompt"])
+        self.assertIn(f".work/reviews/{self.pr}/findings-reviewer1-r1.md", run["prompt"])
         self.assertIn("You are reviewer#1", run["prompt"])
         self.assertIn("reviewer#1/001.log", out)
         self.assertIn("CHILD-STDOUT-MARKER", (self.proj / ".work/relay/reviewer#1/001.log").read_text())
@@ -1640,11 +1640,11 @@ class RelayReview(RelayBase):
             rc = relay.main(["review", "--pr", str(pr)], runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
         self.assertEqual(rc, 0, err.getvalue())
         d = self.proj / ".work" / "reviews" / str(pr)
-        self.assertEqual((d / "diff-reviewer-r2.patch").read_text(), "big/batch.py",
+        self.assertEqual((d / "diff-reviewer1-r2.patch").read_text(), "big/batch.py",
                          "the diff is git's, base...head, since gh pr diff is capped; one Changes requested before: round 2")
         run = json.loads((self.out / "run-1.json").read_text())
-        self.assertIn(f".work/reviews/{pr}/findings-reviewer-r2.md", run["prompt"])
-        self.assertIn("#2", (d / "brief-reviewer-r2.md").read_text(), "the ticket the PR closes")
+        self.assertIn(f".work/reviews/{pr}/findings-reviewer1-r2.md", run["prompt"])
+        self.assertIn("#2", (d / "brief-reviewer1-r2.md").read_text(), "the ticket the PR closes")
 
     def test_role_reviewer2_runs_on_its_own_model_signs_as_a_second_reviewer_and_briefs_second(self):
         argv_file = self.tmp / "argv.json"
@@ -1674,16 +1674,16 @@ class RelayReview(RelayBase):
                                   "reviewer": {"harness": "Fake", "model": "m", "effort": "high"},
                                   "reviewer2": {"harness": "Fake", "model": "m2", "effort": "high"}})
         self.write_project_md(smoke="- Fake reviewer verified 2026-12-04: ok\n- Fake reviewer2 verified 2026-12-04: ok")
-        for role in ("reviewer", "reviewer2"):
+        for role, sig in (("reviewer", "reviewer#1"), ("reviewer2", "reviewer#2"), ("reviewer", "reviewer#3")):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                rc = relay.main(["review", "--pr", str(self.pr), "--role", role],
+                rc = relay.main(["review", "--pr", str(self.pr), "--role", role, "--as", sig],
                                 runner_factory=lambda root, dry: FakeGitHubRunner(self.g, dry))
             self.assertEqual(rc, 0)
         d = self.proj / ".work" / "reviews" / str(self.pr)
-        self.assertEqual(len(list(d.glob("*-r1.*"))), 4, "a diff and a brief per reviewer")
-        prompts = [json.loads((self.out / f"run-{i}.json").read_text())["prompt"] for i in (1, 2)]
+        self.assertEqual(len(list(d.glob("*-r1.*"))), 6, "a diff and a brief per reviewer identity, one role or two")
+        prompts = [json.loads((self.out / f"run-{i}.json").read_text())["prompt"] for i in (1, 2, 3)]
         paths = [re.search(r"Findings path: (\S+?)\.\n", x).group(1) for x in prompts]
-        self.assertEqual(len(set(paths)), 2, paths)
+        self.assertEqual(len(set(paths)), 3, paths)
 
     def test_the_orchestrators_own_harness_is_refused(self):
         self.write_project(roles={"orchestrator": {"harness": "fake", "model": "m", "effort": "high"},
