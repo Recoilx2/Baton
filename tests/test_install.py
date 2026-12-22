@@ -684,6 +684,19 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
     def sync(self):
         return self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, "--accept-major", cwd=self.proj)
 
+    def test_sync_refreshes_a_checked_in_copy_of_the_setup_skill_but_creates_none(self):
+        """A project that checked in .agents/skills/bt-setup is outside the manifest; sync still overwrites it."""
+        shutil.copytree(MASTER / "skills/bt-setup", self.master / "skills/bt-setup")
+        self.install()
+        stale = self.proj / ".agents/skills/bt-setup/SKILL.md"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("run `setup ci --write`\n")
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(stale.read_text(), (self.master / "skills/bt-setup/SKILL.md").read_text())
+        self.assertIn(".agents/skills/bt-setup/SKILL.md", r.stdout)
+        self.assertFalse((self.proj / ".claude/skills/bt-setup").exists(), "no copy is made where none exists")
+
     def test_sync_marks_a_finished_older_install_complete_and_says_so(self):
         self.install()
         self.downgrade_to_76()
