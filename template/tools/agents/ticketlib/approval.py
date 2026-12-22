@@ -66,6 +66,11 @@ def wants_second(ctx, pr: dict) -> bool:
     return isinstance(roles, dict) and bool(roles.get("reviewer2")) and pr_kind(pr.get("headRefName")).second
 
 
+def is_owner_note(c: dict) -> bool:
+    """The orchestrator's `Approved` quoting the owner's words (`review --owner`)."""
+    return role_of(parse_signature(c["body"])) == "orchestrator" and bool(re.search(r"^Owner:\s*\S", c["body"], re.M | re.I))
+
+
 def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None = None,
                    second: bool = False) -> dict | None:
     """The approval a merge relies on: the latest Approved, after any later
@@ -79,7 +84,8 @@ def valid_approval(pr: dict, author_may_approve: bool, issues: list[dict] | None
                                                   or (field(c["body"], "Role") == "reviewer2") == two]},
                               author_may_approve, issues) for two in (False, True)]
         return got[1] if all(got) and len({identity_of(parse_signature(c["body"])) for c in got}) == 2 else None
-    approvals = keyword_comments(pr.get("comments"), KW_APPROVED)
+    approvals = [c for c in keyword_comments(pr.get("comments"), KW_APPROVED)
+                 if author_may_approve or not is_owner_note(c)]    # the owner's words never stand in for a reviewer on a PR the orchestrator didn't open
     changes = keyword_comments(pr.get("comments"), KW_CHANGES)
     if not approvals:
         return None
@@ -159,9 +165,7 @@ def owner_approval(pr: dict, handoffs: list[dict] | None = None, issues: list[di
             continue
         return c
     note = valid_approval(pr, author_may_approve=True, issues=issues)   # the orchestrator passing on the owner's words, even on its own PR
-    if not note or role_of(parse_signature(note["body"])) != "orchestrator":
-        return None
-    return note if re.search(r"^Owner:\s*\S", note["body"], re.M | re.I) else None
+    return note if note and is_owner_note(note) else None
 
 
 def pr_files(ctx, pr: dict) -> list[str]:

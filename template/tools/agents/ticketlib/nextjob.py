@@ -28,22 +28,18 @@ def owner_answered(comments: list[dict]) -> bool:
     return any(not parse_signature(c.get("body")) and c["createdAt"] > last for c in comments or [])
 
 
-def answer_on_ticket(answer: str, comments: list[dict]) -> bool:
-    """Is `answer` the URL of one of this ticket's own comments? Matched by the
-    comment id GitHub puts after `#issuecomment-`, so a link to another
-    ticket's comment (even with this ticket's number in the path) fails."""
+def ticket_comment(answer: str, comments: list[dict]) -> dict | None:
+    """The comment of this ticket that `answer` links, matched by the id after `#issuecomment-`: a link to another
+    ticket's comment (even with this ticket's number in the path) finds nothing."""
     m = re.search(r"#issuecomment-(\d+)\s*$", answer or "")
-    if not m:
-        return False
-    return any(re.search(rf"#issuecomment-{m.group(1)}$", c.get("url") or "") for c in comments or [])
+    return next((c for c in comments or [] if m and re.search(rf"#issuecomment-{m.group(1)}$", c.get("url") or "")), None)
 
 
 def owner_answer_ok(answer: str, comments: list[dict], words: str | None = None) -> bool:
     """A one-way decision's --answer is a comment URL for the owner's word: the
-    comment is unsigned, or the orchestrator quotes the owner with --owner."""
-    if not COMMENT_URL.search(answer or ""):
-        return False
-    return bool(words and words.strip()) or owner_answered(comments)
+    orchestrator quotes the owner with --owner, or the URL is that unsigned comment."""
+    c = ticket_comment(answer, comments)
+    return bool(COMMENT_URL.search(answer or "")) if words and words.strip() else bool(c) and not parse_signature(c.get("body"))
 
 
 def comments_truncated(issue: dict) -> bool:
@@ -472,6 +468,7 @@ def classify_flight(ctx, issues: list[dict], prs: list[dict]) -> tuple[list[tupl
             flight.append((i, s if s != "ready-for-agent" else ""))      # a ready batch member is "in a batch"
         elif relay and s == "ready-for-agent" and not claim_blockers(ctx, i, issues):
             flight.append((i, s))
+            relay = False                   # one claimable ticket is work in flight; asking about the rest costs GitHub calls each
         if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
             owner.append(numbered(i))
     return flight, sorted(set(owner))

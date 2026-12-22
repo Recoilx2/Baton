@@ -4707,6 +4707,17 @@ class DecisionDoorsAndReports(Sim):
         self.assertIn('Owner: "drop it as the spec says"', self.g.items[other]["comments"][-1]["body"])
         self.assert_clean()
 
+    def test_one_way_answer_must_link_the_owners_comment_not_an_agents(self):
+        self.plan()
+        self.oc("claim", "2")
+        n = self.file_decision("one-way", tick=True)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file("Asked the owner."))
+        agent_url = self.g.items[n]["comments"][-1]["url"]
+        self.g.raw_comment(n, "Owner: drop the field.")           # an owner reply exists, but the link is the agent's
+        with self.assertRaisesRegex(ticket.ContractError, "one-way decision needs the owner"):
+            self.cc("close", str(n), "--reason", "completed", "--answer", agent_url)
+        self.assertEqual(self.g.items[n]["state"], "OPEN")
+
     def test_paid_run_needs_approval_runs_once_and_is_recorded(self):
         self.plan()
         project = dict(self.project, paid_run_switch="PAID_RUN")
@@ -4919,6 +4930,18 @@ class DecisionDoorsAndReports(Sim):
             self.oc("review", str(pr), "approved", "--head", self.head_of(pr),
                     "--file", self.file("Reviewed it.\nRevert check: n/a (no tests changed)."), "--owner", "the owner said ship")
         self.assertFalse(ticket.keyword_comments(self.g.items[pr]["comments"], "Approved"))
+
+    def test_the_owners_words_are_no_reviewers_verdict_on_an_implementers_pr(self):
+        self.plan()
+        pr = self.claim_and_pr(2)
+        self.cc("review", str(pr), "approved", "--head", self.head_of(pr), "--owner", "the owner said ship",
+                "--file", self.file("The owner approved in chat."))
+        with self.assertRaisesRegex(ticket.ContractError, "No valid Approved"):
+            self.cc("merge", str(pr))
+        self.assertIn(f"Review PR #{pr}", self.next_for(SIG_CC, "orchestrator"))
+        self.approve(pr)                                         # a fresh reviewer's verdict is what merges it
+        self.cc("merge", str(pr))
+        self.assertEqual(self.g.items[pr]["state"], "MERGED")
 
     def test_a_gated_pr_does_not_jam_the_orchestrator_queue(self):
         self.project = dict(PROJECT, owner_review_paths=["src/**"])
