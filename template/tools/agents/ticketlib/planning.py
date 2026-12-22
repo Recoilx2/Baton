@@ -8,7 +8,7 @@ import re
 
 from .model import (
     ContractError, KW_BATCH, KW_BREAKDOWN, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
-    active_batch, dependency_entries, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
+    active_batch, blocked_by_line, closing_refs, dependency_entries, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
     parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
 )
 from .approval import pr_files
@@ -106,7 +106,7 @@ def breakdown_problems(issues: list[dict], limits: dict | None) -> list[str]:
 
 def cmd_approve_spec(ctx, a):
     """Record the owner's approval of a spec. It is the go-ahead for the breakdown and the whole batch."""
-    from .nextjob import answer_on_ticket, owner_answer_ok          # nextjob imports this module
+    from .nextjob import owner_answer_ok          # nextjob imports this module
     ctx.need_role("orchestrator", "record the owner's approval of a spec")
     spec = ctx.issue(a.number)
     if "spec" not in label_names(spec["labels"]):
@@ -120,7 +120,7 @@ def cmd_approve_spec(ctx, a):
                             "or --answer <URL of their unsigned comment on the spec>")
     if a.owner is not None and not a.owner.strip():
         raise ContractError("--owner needs their actual words")
-    if a.answer and not (answer_on_ticket(a.answer, spec["comments"]) and owner_answer_ok(a.answer, spec["comments"])):
+    if a.answer and not owner_answer_ok(a.answer, spec["comments"]):
         raise ContractError(f"--answer must link the owner's own (unsigned) comment on #{a.number}")
     existing = spec_approval(spec["comments"])
     if existing:
@@ -286,18 +286,17 @@ def spec_stage(ctx, spec: dict, issues: list[dict], prs: list[dict]) -> dict:
     return {**done, "stage": "cleanup" if b.code == "cleanup" else "ship-review", "job": fix_job(b)}
 
 
-def source_pr(ctx, ticket: dict, prs: list[dict]) -> int | None:
+def source_pr(ctx, ticket: dict, prs: list[dict], issues: list[dict]) -> int | None:
     """The open PR this ticket was filed from (`new --from`; the PR holds a Filed note naming it), unless that
     PR is the branch the ticket builds on: its code is already there. Otherwise the base branch lacks that PR's
-    code until it merges, so the ticket can't be built before. A `Type: fix` ticket never waits: it fixes what the
-    PR exposed and may be the very thing that PR's merge needs."""
+    code until it merges, so the ticket can't be built before. A `Type: fix` ticket, or one the PR's own ticket
+    is blocked by (`ticket.py block`), never waits: it may be the very thing that PR's merge needs."""
     if ticket_type(ticket["body"]) == "fix":
         return None
-    base = None
     for p in prs:
         if any(re.match(rf"Filed\s+#{ticket['number']}:", c.get("body") or "") for c in p.get("comments") or []):
-            base = base or ctx.spec_branch(ticket)
-            if p.get("headRefName") != base:
+            needed = any(i["number"] in closing_refs(p.get("body") or "") and ticket["number"] in blocked_by_line(i["body"]) for i in issues)
+            if p.get("headRefName") != ctx.spec_branch(ticket) and not needed:
                 return p["number"]
     return None
 
@@ -328,9 +327,9 @@ def promote_blockers(ctx, ticket: dict, issues: list[dict], prs: list[dict], sta
         return [Blocker("lint", f"#{n} can't be promoted yet: " + "; ".join(problems), fields={"ticket": n})] if problems else []
     if typ in UNCLAIMABLE:                                  # a decision waits on the owner whatever stage the spec is at
         return lint()
-    if waits := source_pr(ctx, ticket, prs):
-        return [Blocker("source", f"#{n} was filed from #{waits}, which is still open; its code isn't on the branch this "
-                            f"ticket builds on. Promote it after #{waits} merges")]
+    if waits := source_pr(ctx, ticket, prs, issues):
+        return [Blocker("source", f"#{n} was filed from #{waits}, which is still open; its code isn't on the branch this ticket builds on. "
+                            f"Promote it after #{waits} merges, or `ticket.py block <#{waits}'s ticket> --by {n}` if its merge needs this ticket")]
     parent = parent_of(ticket["body"])
     spec = next((i for i in issues if i["number"] == parent), None) or (ctx.find_issue(parent) if parent else None)   # closed: not in `issues`
     spec = spec if spec and "spec" in label_names(spec["labels"]) else None

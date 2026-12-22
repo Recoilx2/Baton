@@ -10,7 +10,7 @@ from .model import (
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
-from .nextjob import answer_on_ticket, owner_answer_ok
+from .nextjob import owner_answer_ok, ticket_comment
 
 
 # Moves made only by their own commands, never by `set`.
@@ -107,7 +107,7 @@ def cmd_close(ctx, a):
             if not a.answer:
                 raise ContractError("A decision closes on the owner's answer: --answer <comment URL>")
             words = getattr(a, "owner", None)
-            if not answer_on_ticket(a.answer, issue["comments"]):
+            if not ticket_comment(a.answer, issue["comments"]):
                 raise ContractError(f"--answer must link a comment on #{a.number} itself (its `#issuecomment-` URL): "
                                     "the owner's comment there, or the Decided note you posted there with "
                                     f"`ticket.py note {a.number} --keyword Decided --file <f>`")

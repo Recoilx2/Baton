@@ -270,7 +270,8 @@ Other fields.
     def test_owner_answer_url(self):
         url = "https://github.com/o/demo/issues/4#issuecomment-99"
         signed = [comment("Decided", SIG_CC, "2026-11-13T10:00:00Z")]
-        self.assertTrue(ticket.owner_answer_ok(url, signed + [{"body": "Owner: drop it", "createdAt": "2026-11-13T11:00:00Z"}]))
+        owner = [{"body": "Owner: drop it", "createdAt": "2026-11-13T11:00:00Z", "url": url}]
+        self.assertTrue(ticket.owner_answer_ok(url, signed + owner))
         self.assertFalse(ticket.owner_answer_ok(url, signed))
         self.assertTrue(ticket.owner_answer_ok(url, signed, "drop it"))
         self.assertFalse(ticket.owner_answer_ok("https://github.com/o/demo/issues/4", signed, "drop it"))

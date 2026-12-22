@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import SIG_CC, SIG_OC, SLICE, ticket  # noqa: E402
-from test_scenarios import DECISION, PROJECT, SPEC, SPEC_BRANCH, Sim, pr_body  # noqa: E402
+from test_scenarios import DECISION, PROJECT, SPEC, SPEC_BRANCH, FakeGitHubRunner, Sim, pr_body  # noqa: E402
 
 session = sys.modules["ticketlib.session"]
 AGENTS = Path(__file__).resolve().parents[1] / "template" / "tools" / "agents"
@@ -905,6 +905,25 @@ class RelayWaits(Planning):
         note = self.err_of()[1]
         self.assertNotIn("Work is still in flight", note)
         self.assertIn("Only the owner can unblock", note)
+
+    def test_a_board_of_ready_tickets_costs_the_same_few_calls_with_a_relay_live(self):
+        done = self.loose()
+        self.g.items[done]["state"] = "CLOSED"
+        for _ in range(24):
+            self.loose(blocked_by=str(done))
+        seen, real = [], FakeGitHubRunner.run
+
+        def counting(runner, args, *a, **k):
+            seen.append(tuple(args))
+            return real(runner, args, *a, **k)
+        FakeGitHubRunner.run = counting
+        try:
+            note = self.err_of()[1]
+        finally:
+            FakeGitHubRunner.run = real
+        self.assertIn("Work is still in flight", note)
+        blockers = [c for c in seen if any("dependencies" in w or w == "view" for w in c)]
+        self.assertLessEqual(len(blockers), 6, "each ready ticket's blockers were asked about")
 
     def test_without_a_live_implementer_relay_a_ready_ticket_is_not_in_flight(self):
         self.loose()
