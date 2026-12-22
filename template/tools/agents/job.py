@@ -7,7 +7,7 @@ here; the waiting is Python, not an agent.
 
   job.py verify [--limit 2h]                             run project.json's verify command as a job
   job.py run --name <n> [--limit 2h] -- <command ...>   start it, return at once
-  job.py revert-check <pr> | --base <ref> --head <ref>   run ticket.py revert-check as a job
+  job.py revert-check <pr> | --base <ref> --head <ref>   run ticket.py revert-check as a job named revert-check-<pr> (or -<head>)
   job.py merge <pr> [--batch] [--owner-go-ahead w]       run ticket.py merge as a job
   job.py wait <n> --max 100s                             block up to --max; one line (inside a 2-minute tool timeout)
   job.py tail <n> -n 20                                  the last lines of the log (capped)
@@ -292,7 +292,7 @@ def cmd_run(a) -> int:
     sp, log = job_paths(root, a.name)
     old = view(read_json(sp)) if sp.exists() else None
     if old and old["phase"] == "running":
-        raise JobError(f"job '{a.name}' is already running (pid {old.get('runner')}); wait for it or pick another name")
+        raise JobError(f"job '{a.name}' is already running (pid {old.get('runner')}); run `job.py wait {a.name}` and use that result, or pick another name with `job.py run`")
     cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not cmd:
         raise JobError("no command; use: job.py run --name <n> -- <command ...>")
@@ -332,12 +332,12 @@ def cmd_verify(a) -> int:
 
 
 def cmd_revert_check(a) -> int:
-    """Run `ticket.py revert-check <pr>` (or `--base <ref> --head <ref>`) as a job named revert-check: it outlasts a 2-minute tool timeout."""
+    """Run `ticket.py revert-check <pr>` (or `--base <ref> --head <ref>`) as a job named revert-check-<pr> (the head ref for --base/--head), so each review has its own: it outlasts a 2-minute tool timeout."""
     if not ((a.pr is not None and not (a.base or a.head)) or (a.pr is None and a.base and a.head)):
         raise JobError("give a PR number, or both --base <ref> and --head <ref>")
     ticket = Path(__file__).resolve().with_name("ticket.py")
     args = [str(a.pr)] if a.pr is not None else ["--base", a.base, "--head", a.head]
-    a.name, a.limit, a.command = "revert-check", None, [sys.executable, str(ticket), "revert-check", *args]
+    a.name, a.limit, a.command = "revert-check-" + (str(a.pr) if a.pr is not None else re.sub(r"[^A-Za-z0-9._-]+", "-", a.head).strip("-")[:48] or "head"), None, [sys.executable, str(ticket), "revert-check", *args]
     return cmd_run(a)
 
 
@@ -453,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("verify", help="run project.json's verify_command as a job named verify")
     s.add_argument("--limit", help="kill the job after this long (default project.json job_limit)")
     s.set_defaults(fn=cmd_verify)
-    s = sub.add_parser("revert-check", help="run ticket.py revert-check <pr> as a job named revert-check")
+    s = sub.add_parser("revert-check", help="run ticket.py revert-check <pr> as a job named revert-check-<pr>; wait and tail take that name")
     s.add_argument("pr", type=int, nargs="?")
     s.add_argument("--base"); s.add_argument("--head")
     s.set_defaults(fn=cmd_revert_check)

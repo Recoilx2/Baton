@@ -4734,15 +4734,38 @@ class DecisionDoorsAndReports(Sim):
         run()
         (argv, env), = self.g.paid_runs
         self.assertEqual((argv, env.get("PAID_RUN"), env.get("TICKET_CONTRACT_CALL")), (["examples/sample.txt"], "1", "0"))
-        note = self.g.items[n]["comments"][-1]["body"]
-        self.assertTrue(note.startswith("Paid run"))
-        self.assertIn("Approval: the Decided note above", note)
-        self.assertIn("enriched 4 lines", note)
+        record, result = (c["body"] for c in self.g.items[n]["comments"][-2:])
+        self.assertTrue(record.startswith("Paid run"))
+        self.assertIn("Approval: the Decided note above", record)
+        self.assertIn("enriched 4 lines", result)
         with self.assertRaisesRegex(ticket.ContractError, "already used"):
             run()
         with self.assertRaisesRegex(ticket.ContractError, "isn't a decision"):
             run(num=2)
         self.assert_clean()
+
+    def test_a_paid_run_is_recorded_before_it_runs_and_a_second_call_is_refused(self):
+        self.plan()
+        project = dict(self.project, paid_run_switch="PAID_RUN")
+        n = self.file_decision("one-way", tick=True)
+        self.cc("note", str(n), "--keyword", "Decided", "--file", self.file('Owner: "run it once"'))
+        run = lambda: self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
+        seen, real = [], FakeGitHubRunner.run
+
+        def spy(runner, args, *rest, **kw):
+            if args[0] == "paid-job":
+                seen.append([c["body"].splitlines()[0] for c in self.g.items[n]["comments"]])
+            return real(runner, args, *rest, **kw)
+        with mock.patch.object(FakeGitHubRunner, "run", spy):
+            run()
+        self.assertIn("Paid run", seen[0], "the approval is marked used before the command starts")
+        started = self.tmp / "workspace" / "demo" / ".work" / "paid-runs" / f"{n}.started"
+        self.assertTrue(started.exists())
+        # A crash after the record leaves no result; a retry must not spend again.
+        self.g.items[n]["comments"] = [c for c in self.g.items[n]["comments"] if not c["body"].startswith("Paid run")]
+        with self.assertRaisesRegex(ticket.ContractError, f"{n}.started exists"):
+            run()
+        self.assertEqual(len(self.g.paid_runs), 1)
 
     def test_a_paid_run_needs_an_open_ticket_and_a_note_with_the_owner_in_it(self):
         self.plan()
@@ -4797,7 +4820,7 @@ class DecisionDoorsAndReports(Sim):
         self.assertEqual(getattr(self.g, "paid_runs", []), [])
         self.g.raw_comment(n, "approved, one run")
         run()
-        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-2]["body"])
 
     def test_paid_run_on_the_owners_own_comment(self):
         self.plan()
@@ -4805,7 +4828,7 @@ class DecisionDoorsAndReports(Sim):
         n = self.file_decision("one-way", tick=True)
         self.g.raw_comment(n, "Approved, run it once.")
         self.run_as(SIG_CC, "paid-run", str(n), "--", "paid-job", project=project)
-        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-1]["body"])
+        self.assertIn("Approval: the owner's comment above", self.g.items[n]["comments"][-2]["body"])
 
     def test_two_way_decision_can_be_decided(self):
         self.plan()
