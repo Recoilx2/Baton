@@ -124,7 +124,7 @@ def scratch_worktree(ctx, name: str, ref: str):
     wt.parent.mkdir(parents=True, exist_ok=True)
     for old in wt.parent.iterdir():
         pid = old.name.removeprefix(f"{stem}-")
-        if pid.isdigit() and old.name != pid and process_gone(int(pid)):
+        if pid.isdigit() and old.name != pid and (int(pid) == os.getpid() or process_gone(int(pid))):
             r.run(["git", "worktree", "remove", "--force", str(old)], check=False)
     r.run(["git", "worktree", "add", "--detach", str(wt), ref])
     try:

@@ -1034,6 +1034,69 @@ class SetupInWorktree(InstalledProject):
 
 
 
+class RetiredWorkflows(InstalledProject):
+    """8.93.2: Baton installs no GitHub Actions; sync removes the workflow copies an older Baton wrote."""
+    CONTRACT = ".github/workflows/agents-contract.yml"
+    VERIFY = ".github/workflows/verify.yml"
+
+    def old_project(self, edit=()):
+        """An installed project as 8.93.1 left it: both workflows written, recorded in the manifest."""
+        self.install()
+        mp = self.proj / "docs/agents/.contract-manifest.json"
+        man = json.loads(mp.read_text())
+        for rel in (self.CONTRACT, self.VERIFY):
+            f = self.proj / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(f"name: {rel}\n")
+            (man["files"] if rel == self.CONTRACT else man["created"].setdefault("files", {}))[rel] = (
+                setup.sha(f) if rel == self.CONTRACT else {"after": setup.sha(f)})
+            if rel in edit:
+                f.write_text(f.read_text() + "# mine\n")
+        mp.write_text(json.dumps(man, indent=2) + "\n")
+        return mp
+
+    def sync(self):
+        r = self.py(self.proj / "tools/agents/setup", "sync", "--master", self.master, cwd=self.proj)
+        return r, r.stdout + r.stderr
+
+    def test_sync_removes_the_workflows_baton_wrote_when_unedited(self):
+        mp = self.old_project()
+        r, out = self.sync()
+        self.assertEqual(r.returncode, 0, out)
+        for rel in (self.CONTRACT, self.VERIFY):
+            self.assertFalse((self.proj / rel).exists(), rel)
+            self.assertIn(rel, out)
+        self.assertFalse((self.proj / ".github").exists(), "the folders it left empty go too")
+        man = json.loads(mp.read_text())
+        self.assertNotIn(self.CONTRACT, man["files"])
+        self.assertNotIn("files", man["created"])
+
+    def test_sync_leaves_an_edited_workflow_alone_and_reports_it(self):
+        mp = self.old_project(edit=(self.CONTRACT, self.VERIFY))
+        r, out = self.sync()
+        for rel in (self.CONTRACT, self.VERIFY):
+            self.assertTrue((self.proj / rel).exists(), rel)
+            self.assertIn(rel, out)
+        self.assertIn("# mine", (self.proj / self.VERIFY).read_text())
+        self.assertNotIn(self.VERIFY, json.loads(mp.read_text())["created"].get("files", {}), "not Baton's to track any more")
+
+    def test_sync_drops_the_retired_ci_setup_steps_key(self):
+        self.install()
+        pj = self.proj / "docs/agents/project.json"
+        cfg = json.loads(pj.read_text())
+        cfg["ci_setup_steps"] = []
+        pj.write_text(json.dumps(cfg))
+        self.sync()
+        self.assertNotIn("ci_setup_steps", json.loads(pj.read_text()))
+
+    def test_a_new_install_has_no_workflow_and_no_ci_command(self):
+        self.install()
+        self.assertFalse((self.proj / ".github").exists())
+        self.assertNotIn("ci_setup_steps", json.loads((self.proj / "docs/agents/project.json").read_text()))
+        r = self.py(self.proj / "tools/agents/setup", "ci", "--write", cwd=self.proj)
+        self.assertNotEqual(r.returncode, 0)
+
+
 class HoldReadyTicket(unittest.TestCase):
     def setUp(self):
         self.g = FakeGitHub()

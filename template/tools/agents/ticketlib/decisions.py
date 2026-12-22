@@ -11,6 +11,7 @@ from .model import (
 )
 from .github import read_file, report
 from .nextjob import owner_answer_ok, ticket_comment
+from .verify import receipts_dir
 
 
 # Moves made only by their own commands, never by `set`.
@@ -279,10 +280,12 @@ def cmd_paid_run(ctx, a):
         return 0
     log_dir = ctx.root / ".work" / "paid-runs"
     log_dir.mkdir(parents=True, exist_ok=True)
+    started = receipts_dir(ctx.root).parent / "paid-runs" / f"{a.number}.started"     # in the git common dir: every worktree sees it
+    started.parent.mkdir(exist_ok=True)
     try:
-        (log_dir / f"{a.number}.started").touch(exist_ok=False)     # reserve before spending: an exclusive create
+        started.touch(exist_ok=False)     # reserve before spending: an exclusive create
     except FileExistsError:
-        raise ContractError(f".work/paid-runs/{a.number}.started exists: this approval already started a run. "
+        raise ContractError(f"{started} exists: this approval already started a run. "
                             "One paid run per approval; ask the owner again on a new decision ticket") from None
     ctx.comment("issue", a.number, KW_PAID_RUN, f"Running: `{switch}=1 {' '.join(command)}`\nApproval: {approval}\n\nThis approval is now used.")
     # TICKET_CONTRACT_CALL=0: the product's own gh calls, if any, still go through the guard.
