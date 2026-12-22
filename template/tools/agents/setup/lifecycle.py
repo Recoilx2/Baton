@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from .base import (
-    CONTRACT, MANIFEST, PROGRESS_FROM, PROJECT_OWNED, contract_version, destinations,
+    CONTRACT, MANIFEST, PROGRESS_FROM, PROJECT_OWNED, SKILL_DESTS, contract_version, destinations,
     master_commit, master_repo, project_top, read_origin, run, scrub, sha, template_files, vstr,
 )
 from .checks import cmd_check
@@ -19,9 +19,6 @@ from .gitignore import ensure_folders
 from .guard import ensure_claude_path, ensure_hooks
 from .project import correct_main_branch, mark_finished, migrate_project_json
 from .report import Report
-
-
-VERIFY_WORKFLOW = ".github/workflows/verify.yml"      # retired in 8.93.2; written by an older `setup ci --write`
 
 
 def origin_state(root: Path) -> tuple[str, str]:
@@ -178,17 +175,6 @@ def cmd_sync(a) -> int:
         files.pop(rel)
         removed.append(rel)
     notes = []
-    wrote = created.get("files", {})              # before 8.93.2, `setup ci --write` recorded the workflow it wrote here
-    if (rec := wrote.pop(VERIFY_WORKFLOW, None)) is not None:
-        f = root / VERIFY_WORKFLOW
-        if f.exists() and sha(f) == rec.get("after"):
-            drop_file(root, f)
-            removed.append(VERIFY_WORKFLOW)
-        elif f.exists():
-            notes.append(f"  NOTE {VERIFY_WORKFLOW} was edited by hand, so sync left it; Baton no longer installs "
-                         "GitHub Actions workflows, so it is yours now")
-    if not wrote:
-        created.pop("files", None)
     for trel in template_files(master):
         if trel in PROJECT_OWNED:
             continue
@@ -211,6 +197,15 @@ def cmd_sync(a) -> int:
                 updated.append(rel)
             else:
                 conflicts.append(rel)
+    src_dir = master / "skills/bt-setup"             # a checked-in copy of the setup skill is outside the manifest
+    for d in SKILL_DESTS:
+        local = root / d / "skills/bt-setup"
+        for src in sorted(src_dir.rglob("*")) if local.is_dir() and src_dir.is_dir() else []:
+            dst = local / src.relative_to(src_dir)
+            if src.is_file() and (not dst.exists() or sha(dst) != sha(src)):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                updated.append(str(dst.relative_to(root)))
     man.update(files=files, contract_version=vstr(contract_version(root / CONTRACT)), master=str(master),
                master_commit=master_commit(master), master_repo=master_repo(master),
                synced=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))

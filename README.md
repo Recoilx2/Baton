@@ -66,7 +66,7 @@ Restarts are free: start a fresh session whenever you like, run the launch line 
 
 ## Quick start
 
-**1. Have the basics ready.** `git` (with `user.name` and `user.email` set), a GitHub repo for your project with Issues turned on, cloned locally with `origin` pointing at it, `gh` logged in with write access (`gh auth status`), Python 3.9+ runnable as `python3`, and Node if you install the skill with `npx`. If you push over HTTPS with gh's token, add the workflow scope: `gh auth refresh -s workflow`.
+**1. Have the basics ready.** `git` (with `user.name` and `user.email` set), a GitHub repo for your project with Issues turned on, cloned locally with `origin` pointing at it, `gh` logged in with write access (`gh auth status`), Python 3.9+ runnable as `python3`, and Node if you install the skill with `npx`.
 
 **2. Install the setup skill** in your project folder:
 

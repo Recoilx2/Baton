@@ -4,16 +4,16 @@ For people changing Baton itself. The design and its reasons are in [DESIGN.md](
 
 ## How much an agent loads
 
-Word counts (`wc -w`) of the current files:
+Each layer loads only when its step needs it:
 
-| Layer | Loaded when | Words |
-|---|---|---|
-| `AGENTS.md` + `CLAUDE.md`, plus the session-start lines `ticket.py next` prints once | Always | 346 |
-| `bt-work` (the orchestrator skill) | Starting any work | 714 |
-| One `bt-` skill (its whole folder) | When that step uses it | 40 (bt-architecture) to 2,205 (bt-writing-for-agents, a maintainer's guide) |
-| `DESIGN.md`, `CHANGELOG.md` | Never | 3,150 and 17,553 |
+| Layer | Loaded when |
+|---|---|
+| `AGENTS.md` + `CLAUDE.md`, plus the session-start lines `ticket.py next` prints once | Always |
+| `bt-work` (the orchestrator skill) | Starting any work |
+| One `bt-` skill (its whole folder) | When that step uses it |
+| `DESIGN.md`, `CHANGELOG.md` | Never |
 
-Most rules are enforced by `ticket.py` and the guard, so agents don't read them; the code refuses the wrong move and says what to do instead. Skills stay lean and self-contained: each is sized like Matt's (his `grilling` is 333 words), and the structural lint in the tests holds each to its target plus 15%.
+Most rules are enforced by `ticket.py` and the guard, so agents don't read them; the code refuses the wrong move and says what to do instead. Skills stay lean and self-contained: each is sized like Matt's, and the structural lint in the tests holds each layer's budget.
 
 ## How to fix Baton
 
@@ -36,23 +36,24 @@ Faults come in families that share a cause. Patching only the case that failed l
 5. **Judgment faults stay prose.** Change the sentence where it lives, and add no rule that another sentence already covers.
 6. **Keep the code from growing.** A test caps the runtime code (`template/tools`, `setup/` excluded) beside the skills' word budgets. Stay under it by deleting code, never by packing it tighter. A fix that has to grow it raises the cap in the same commit and says why in its changelog entry.
 
+## When to release
+
+Baton releases rarely, and only when a project is stuck with no workaround or money or data is at risk. Everything else waits and ships with the next such release. Nothing new is added unless the owner asks for it. Issues get one look when a release is being built: a dead end with no workaround is fixed at its cause; the rest are closed with their workaround. A release gets one review pass, never an audit.
+
 ## How to release
 
 1. Edit `template/` (and the docs here).
-2. Bump `Contract-Version` in `template/docs/agents/contract.md`. **MINOR** for checks, template fixes and wording: projects pick it up on their next `python3 tools/agents/setup sync`, landed as a PR the orchestrator merges after a fresh reviewer's verdict. **MAJOR** for roles, merging, spending or who decides what: each project asks its owner before applying it.
+2. Bump `Contract-Version` in `template/docs/agents/contract.md`. **MINOR** for checks, template fixes and wording: projects pick it up on their next `python3 tools/agents/setup sync`, as a `setup/sync-*` PR that `merge` lands with no reviewer approval (it still runs verify). **MAJOR** for roles, merging, spending or who decides what: each project asks its owner for their words before applying it.
 3. Add a CHANGELOG entry at the top: date, version, MINOR or MAJOR, why, what changed, in plain words.
 4. Run the suite: `python3 -I -B -m unittest discover -s tests`. It runs with a stub `gh` first on `PATH` (`tests/_tmp.py`), so it never reaches GitHub.
-5. For a release touching code or skills, do a sandbox run ([sandbox/README.md](sandbox/README.md)) before the PR and put its result row in the PR body; wording-only releases write "Sandbox: skipped (wording only)".
-6. Run mutation checks for the gates the release changed, never the full list: `python3 tests/mutation_check.py -j 3 --only "<name>"`.
-7. After the owner merges, tag the merge commit `v<version>`.
+5. A sandbox run ([sandbox/README.md](sandbox/README.md)) is for releases that change how the work runs: the gates, the loop, the relays. Put its result row in the PR body. Every other release writes "Sandbox: skipped" with the reason in the PR.
+6. After the owner merges, tag the merge commit `v<version>`.
 
 Project-specific rules never go in the template. They go in that project's `docs/agents/project.md`. The skills are forks of Matt Pocock's (MIT; the licence ships in `template/skills/`) plus a few rules adapted from obra/superpowers; each header records where it came from, and nothing is regenerated from upstream. Write skills and rules by `bt-writing-for-agents`.
 
 ## Testing policy
 
-Write behaviour tests: run the real code against the in-memory GitHub (`tests/fake_github.py`) and assert what happened. Never pin wording, because a test that asserts a sentence only blocks improving it; the one document lint is structural (commands, flags and repo paths a skill names exist, and word budgets hold). Name test files for what they test, never for a release, and keep a regression test for every real bug fix. Mutation checks apply only to gating code: claims, approval, merge, verify and the revert check, the guard and hooks, setup's allowlist and safety checks, and the spec-approval and breakdown gates. Never target Markdown.
-
-**Mutation status (2026-12-07):** the runner checks the unmutated suite first, counts only failing assertions as caught and runs only the modules for each file. The 8.0 entries are pruned to gating code; all 303 were caught on the 8.0 release head before it merged.
+Write behaviour tests: run the real code against the in-memory GitHub (`tests/fake_github.py`) and assert what happened. Never pin wording, because a test that asserts a sentence only blocks improving it; the one document lint is structural (commands, flags and repo paths a skill names exist, and the budgets hold). Name test files for what they test, never for a release, and keep a regression test for every real bug fix.
 
 ## Setup and harness profiles
 
