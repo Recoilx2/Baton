@@ -5,7 +5,8 @@ import json
 import re
 from pathlib import Path
 
-from harness import REVIEWER_ROLES, glob_match, harness_commands, opencode_allowlist, opencode_effect, roles_config
+from harness import REVIEWER_ROLES, glob_match, harness_commands, roles_config
+from .allowlist import opencode_allowlist, opencode_effect
 from .base import worktree_folder
 from .report import Report
 

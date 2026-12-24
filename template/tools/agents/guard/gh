@@ -9,12 +9,12 @@ needs-triage, and the REST pull-request creation fallback), and
 refuses every other gh write, unknown subcommands included. Calls made by ticket.py itself
 carry TICKET_CONTRACT_CALL=1 and pass straight through.
 
-It also holds the git rule used by the `guard/git` shim and the Claude hook:
+It also holds the git rule used by the `guard/git` shim and a harness's pre-tool-call hook:
 no `--no-verify` (or an accepted prefix), `-n` on commit, or a hooksPath
 override, which would skip the git hooks (tools/agents/hooks) that enforce the
 branch rules.
 
-Whenever it runs (this shim, or the Claude hook), it records which route ran
+Whenever it runs (this shim, or a harness's pre-tool-call hook), it records which route ran
 as an empty marker file in the repo's git common dir (never committed, shared
 by every worktree); `tools/agents/setup check` reads the markers to tell whether
 the guard is really active. Writing the marker can never fail a command.
@@ -49,7 +49,7 @@ API_WRITE_PATHS = re.compile(r"/pulls/\d+/merge|/pulls/\d+/reviews|/labels\b|/is
                             r"|/merges/?$|/merge-upstream/?$|/contents/")
 # Any comment on an issue, PR or commit (create, edit, delete, reply), and any review.
 COMMENT_PATH = re.compile(r"/comments(?:/|$)|/reviews\b")
-# The REST fallback for `gh pr create` (harnesses/opencode.md).
+# The REST fallback for `gh pr create` (see the harness profiles in harnesses/).
 PR_CREATE_PATH = re.compile(r"(?:https://api\.github\.com)?/?repos/[^/]+/[^/]+/pulls/?", re.I)
 CREATE_VALUE_FLAGS = {"-a", "--assignee", "-B", "--base", "-b", "--body", "-F", "--body-file", "-H", "--head",
                       "-l", "--label", "-m", "--milestone", "-p", "--project", "-r", "--reviewer",

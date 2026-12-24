@@ -155,7 +155,7 @@ class WhatThePluginCalls(unittest.TestCase):
     def test_the_hook_script_refuses_claude_shaped_json_the_plugin_sends(self):
         import subprocess
         call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": str(TEMPLATE)})
-        r = subprocess.run([sys.executable, "-B", str(TEMPLATE / "tools/agents/guard/claude_pretooluse.py")],
+        r = subprocess.run([sys.executable, "-B", str(TEMPLATE / "tools/agents/guard/tool_call_hook.py")],
                            input=call, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
         self.assertTrue(r.stderr.strip())
