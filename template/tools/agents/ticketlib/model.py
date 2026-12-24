@@ -217,6 +217,12 @@ def ticket_type(text: str) -> str | None:
     return t.strip().lower() if t else None
 
 
+def no_file_change(text: str) -> bool:
+    """The one reader of "this ticket changes no file": a Safety line starting 'No file changes', so no PR to hand off, merge or close on."""
+    safety = parse_body(text)["sections"].get("safety", "")
+    return ticket_type(text) in CLOSE_ON_MAIN and bool(re.search(r"^\s*(?:[-*]\s*)?no file changes?\b", safety, re.M | re.I))
+
+
 def parent_of(text: str) -> int | None:
     m = re.fullmatch(r"#(\d+)", (parse_body(text)["header"].get("part of") or "").strip())
     return int(m.group(1)) if m else None

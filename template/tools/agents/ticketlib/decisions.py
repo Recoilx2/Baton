@@ -6,7 +6,7 @@ import re
 
 from .model import (
     CLAIM_STATES, CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, OWNER_STATES, active_claim, is_held,
-    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, status_of,
+    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, no_file_change, status_of,
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
 from .github import read_file, report
@@ -100,7 +100,11 @@ def cmd_close(ctx, a):
                                 "(or --findings for research)")
         note = f"Resolved: {a.answer or a.findings}"
     elif a.reason == "completed":
-        if ttype in CLOSE_ON_MAIN:
+        if no_file_change(issue["body"]):
+            if not (a.note or "").startswith("http"):
+                raise ContractError("A ticket that changes no file closes as completed on --note <URL of its report or note>")
+            note = f"Completed: {a.note}"
+        elif ttype in CLOSE_ON_MAIN:
             if not a.commit or not ctx.on_branch(a.commit, ctx.main):
                 raise ContractError(f"A {ttype} closes as completed only when --commit is on {ctx.main}")
             note = f"Completed in {a.commit} on {ctx.main}."
@@ -130,7 +134,7 @@ def cmd_close(ctx, a):
         ctx.comment("issue", a.number, "Closed", note)
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)
-    if a.reason != "completed":
+    if a.reason != "completed" or no_file_change(issue["body"]):
         close_open_pr(ctx, a.number, a.reason)
     return 0
 

@@ -17,7 +17,7 @@ Implement one ticket. If you're passed a reference, fetch it and state its title
 7. **Verify** in the worktree, at the commit you will push: `python3 tools/agents/job.py verify`, then `job.py wait verify --max 100s` (repeat while it says running), then `job.py tail verify -n 40` and read the output. New warnings fail. A bug ticket also needs the red proof first, once per branch: commit the failing test alone and verify it, then the fix (`--no-red-proof '<why>'` otherwise). Verify again after any fix. An unexpected failure is `bt-diagnosing-bugs`; record each attempt with `ticket.py tried`.
 8. **Push and open the PR** with `bt-pr`, based on Base; an open PR is updated by pushing.
 9. **Prove each acceptance criterion** by running its named proof now; passing tests alone aren't enough. Put each result in the handoff's Proof, and anything you doubt in Concerns.
-10. **Hand off:** `ticket.py handoff <n> --file <handoff>` with Status `done`, using `docs/agents/templates/handoff.md`. In a batch, merge your own PR next (`bt-implement-spec`).
+10. **Hand off:** `ticket.py handoff <n> --file <handoff>` with Status `done`, using `docs/agents/templates/handoff.md`. In a batch, merge your own PR next (`bt-implement-spec`). A ticket whose Safety says "No file changes" has no worktree, verify or PR: do the work, hand off `done` with no PR, and put the URL of what you filed in **Did:**.
 
 Without `job.py`, run the project's own tests for verify.
 
