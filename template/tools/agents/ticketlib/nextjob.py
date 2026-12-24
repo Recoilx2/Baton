@@ -9,10 +9,10 @@ import time
 import mirror
 
 from .model import (
-    BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
+    BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, closing_refs, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
     KW_HOUSEKEEPING, KW_LANDED, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
     door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
-    live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
+    live_claims, no_file_change, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
 )
 from .approval import closing_issues, own_pr
 from .claims import batch_frontier, claim_blockers
@@ -173,6 +173,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             return (f"#{i['number']} has an unsigned reply, likely the owner's: record it with `ticket.py note {i['number']} "
                     f"--keyword Decided --file <their words>`, then act on it (`ticket.py set {i['number']} ready-for-agent "
                     f"--note <why> --owner \"<their words>\"`, or `ticket.py close`).")
+    for i in issues:                                    # a handed-off ticket that changes no file has no PR to merge
+        if st(i) == "needs-review" and no_file_change(i["body"]) and not any(i["number"] in closing_refs(p["body"]) for p in prs):
+            return (f"Close #{i['number']} ({i['title']}): it changes no file, so its Handoff is the review. Check its **Did:**, "
+                    f"then `ticket.py close {i['number']} --reason completed --note <URL of what it filed>`.")
     stages = {}                                         # each spec's stage, worked out once for this `next`
     for i in issues:
         names = label_names(i["labels"])

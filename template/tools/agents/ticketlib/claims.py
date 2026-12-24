@@ -9,7 +9,7 @@ from .model import (
     CLAIM_STATES, ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
     claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, handoff_pr, identity_of,
-    is_wayfinder, keyword_comments, label_names, lint_handoff, lint_pr, parent_of, parse_signature, slug,
+    is_wayfinder, keyword_comments, label_names, lint_handoff, no_file_change, lint_pr, parent_of, parse_signature, slug,
     status_of, ticket_type, worktree_path,
 )
 from .approval import base_mismatch, pr_files
@@ -135,6 +135,9 @@ def cmd_handoff(ctx, a):
                             "or wait for the orchestrator to move it with the owner's answer")
     if current not in CLAIM_STATES:
         raise ContractError(f"#{a.number} is '{current or 'no status'}', not in-progress; nothing to hand off")
+    if status == "done" and not handoff_pr(text) and no_file_change(issue["body"]):
+        ctx.transition(issue, HANDOFF_LABEL[status], KW_HANDOFF, text)     # no file changed: no PR, no commit to push
+        return 0
     if status == "done":
         # needs-review means there is something to review: an open PR that closes this ticket.
         try:

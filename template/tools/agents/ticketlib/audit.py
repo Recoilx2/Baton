@@ -7,7 +7,7 @@ import re
 from .model import (
     BATCH, CLOSE_ON_MAIN, ContractError, KW_APPROVED, KW_BASE_MERGED, KW_BATCH, KW_CHANGES, NOTE_KEYWORDS,
     RESERVED, SETUP, active_claim, batch_target_before, closing_refs, field, first_line,
-    is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, now,
+    is_wayfinder, keyword_comments, label_names, lint_pr, lint_ticket, no_file_change, now,
     children_of, parent_of, parse_signature, pr_kind, role_of, status_of, ticket_type, to_time,
 )
 from .approval import approved_heads, pr_author_role
@@ -48,7 +48,7 @@ def audit_issue(issue: dict, cfg: dict, at: dt.datetime,
         for c in keyword_comments(comments, KW_BATCH):
             if role_of(parse_signature(c["body"])) != orchestrator:
                 out.append(("batch-by-non-orchestrator", f"#{n}: a Batch comment not signed by {orchestrator}"))
-    if not open_ and (issue.get("stateReason") or "").upper() == "COMPLETED" and ticket_type(body) in CLOSE_ON_MAIN:
+    if not open_ and (issue.get("stateReason") or "").upper() == "COMPLETED" and ticket_type(body) in CLOSE_ON_MAIN and not no_file_change(body):
         if not any(re.search(r"Completed in [0-9a-f]{7,40}", c.get("body", "")) for c in comments):
             out.append(("closed-without-commit", f"#{n} closed as completed with no 'Completed in <sha>'"))
     statusset = {x["name"] for x in cfg["status"]}
