@@ -71,6 +71,16 @@ LOOP_LINE = ("A routine job: don't do it by hand, start `python3 tools/agents/re
              "It does this job and each routine one after it, and stops on the first that needs you.")
 
 
+def stale_settings(ctx) -> str:
+    """A warning when origin/main holds a change to docs/agents/ this checkout's main lacks: `next` reads its settings
+    from the working tree. Local refs only, so it costs no network call."""
+    code, out, _ = ctx.r.run_result(["git", "diff", "--name-only", f"{ctx.main}...origin/{ctx.main}", "--", "docs/agents"])
+    if code or not out.strip():
+        return ""
+    return (f"warning: origin/{ctx.main} changed docs/agents/ and this checkout's {ctx.main} is behind it, so these settings "
+            f"may be out of date. From a clean checkout on {ctx.main}: `git merge --ff-only origin/{ctx.main}`.")
+
+
 def cmd_next(ctx, a):
     """Print the job that is this role's turn; print nothing if none. Read-only, apart from the session
     marker and, on the first call of a session, what `session_start` runs (setup's check, the watcher).
@@ -78,6 +88,8 @@ def cmd_next(ctx, a):
     call; the full check runs again only when something in the repo changed."""
     deadline = now() + dt.timedelta(seconds=parse_duration(a.wait, "--wait")) if a.wait else None
     seen, checked, info = None, False, {}
+    if a.role == "orchestrator" and (stale := stale_settings(ctx)):
+        print(stale, file=sys.stderr)
     if a.role != "owner":                   # the first call of a session: check setup, start the watcher, brief the agent
         for line in session_start(ctx, a.role, a.fresh):
             print(line, file=sys.stderr)

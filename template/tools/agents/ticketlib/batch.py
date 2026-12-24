@@ -198,14 +198,14 @@ def cmd_batch(ctx, a):
         if not integ:
             integ = make_integration(ctx, a.spec, spec)
             print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
-        prs = load_prs(ctx)
-        for i in fresh:
-            promote_issue(ctx, i, [spec], prs)
         target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
         ctx.create_branch(target, integ)
         listing = ", ".join(f"#{n}" for n in nums)
-        for n in nums:
+        for n in nums:                                  # before any promote: a claim's Base comes from this note
             ctx.comment("issue", n, KW_BATCH, f"Target: {target}\nTickets: {listing}")
+        prs = load_prs(ctx)
+        for i in fresh:
+            promote_issue(ctx, i, [spec], prs)
         ctx.comment("issue", a.spec, "Report", f"Batch started on {target}: {listing}.")
         ctx.notify(f"{ctx.repo()} spec #{a.spec} ({spec.get('title', '')}) is split into {len(nums)} "
                    f"{'piece' if len(nums) == 1 else 'pieces'} ({listing}) and building on {target}; "

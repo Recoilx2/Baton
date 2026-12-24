@@ -80,6 +80,9 @@ def close_landed(ctx):
 def cmd_close(ctx, a):
     ctx.need_role("orchestrator", "close tickets")
     issue = ctx.issue(a.number)
+    if not getattr(a, "skip_note", False) and (held := active_claim(issue["comments"])):
+        raise ContractError(f"#{a.number} has a live claim ({parse_signature(held['body'])}): its session would run on after "
+                            f"the close; release it first with `ticket.py release {a.number}`")
     ttype = ticket_type(issue["body"])
     spec_pr = None
     if "spec" in label_names(issue["labels"]):
