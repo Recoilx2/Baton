@@ -7,8 +7,6 @@ import shlex
 from pathlib import Path
 from typing import NamedTuple
 
-from harness import PERMISSION_FILES
-
 
 TYPES = {
     "slice": ["What to build", "Behaviour", "Approach constraints", "Verify",
@@ -367,19 +365,11 @@ SETUP_RUN = re.compile(r"\bsetup\s+(?:smoke|sync)\b")
 
 
 def orchestrator_only(sections: dict) -> list[str]:
-    """Work only the orchestrator's session can do: the setup program's smoke and sync, and the permission files setup writes.
-    A headless implementer is refused both, so a ticket that asks for either is left for the orchestrator."""
+    """Work only the orchestrator's session can do: the setup program's smoke and sync. A headless implementer
+    is refused both, so a ticket that asks for either is left for the orchestrator."""
     runs = [m.group() for s in ("acceptance criteria", "safety", "exact targets") for m in SETUP_RUN.finditer(sections.get(s, ""))]
-    files = sorted({f for s in ("touches", "exact targets") for t in re.findall(r"[\w./*-]+", sections.get(s, ""))
-                    for f in PERMISSION_FILES if re.search(r"[./]", t) and fnmatch.fnmatchcase(f, t.rstrip(".").removeprefix("./"))})
-    out = []
-    if runs:
-        out.append(f"Acceptance criteria, Safety or Exact targets name `{runs[0]}`, which runs in the orchestrator's session only: "
-                   "give the implementer no such criterion and leave it for the orchestrator")
-    if files:
-        out.append(f"Touches or Exact targets name {', '.join(files)}, a permission file setup writes: changing it is "
-                   "orchestrator-only work, so leave this ticket for the orchestrator")
-    return out
+    return [f"Acceptance criteria, Safety or Exact targets name `{runs[0]}`, which runs in the orchestrator's session only: "
+            "give the implementer no such criterion and leave it for the orchestrator"] if runs else []
 
 
 def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:

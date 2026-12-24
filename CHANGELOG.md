@@ -16,8 +16,9 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       `bt-code-review` no longer lets `Revert check: n/a` stand for a deletion.
   - Work only the orchestrator can do reached an implementer (#65, #66):
     - One check in `lint_ticket`, which every promotion path already runs, leaves a ticket for the orchestrator
-      when it asks for `setup smoke` or `setup sync`, or touches a permission file. The file names live once, in
-      `harness.py`. That also stops a ticket for such a file being filed with `ticket.py new`.
+      when it asks for `setup smoke` or `setup sync`. The half of #66 about tickets that touch a permission file
+      is not fixed: it would need each harness's permission files, which belong in that harness's profile, and
+      the shared code names no harness.
   - The model assumed every ticket changes a file (#72):
     - A ticket whose Safety section says no file changes is handed off done with no PR and closed as completed on
       the URL of its note, with no `--commit`. One function reads that marker. `next` hands a no-file ticket in
@@ -35,7 +36,7 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       session may still run to a handoff, which nothing in Baton can stop.
     - `bt-to-tickets` sweeps sibling tickets for each review finding's shape; `bt-work` names the reviewer's own
       harness and the second reviewer.
-  - Runtime code: 9,022 lines (was 8,943); the cap rises to match. The growth is the four fixes' checks (+79)
+  - Runtime code: 9,010 lines (was 8,943); the cap rises to match. The growth is the four fixes' checks (+67)
     and no existing code could be removed without touching unrelated paths.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This

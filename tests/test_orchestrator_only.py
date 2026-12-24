@@ -30,7 +30,6 @@ tools/old.py
 Anything else.
 """
 SMOKE = "`python3 tools/agents/setup smoke --role reviewer` passes"
-PERMISSION_FILES = ("opencode.json", ".claude/settings.json", ".claude/settings.local.json")
 
 
 def with_criterion(body: str, line: str) -> str:
@@ -60,20 +59,6 @@ class Lint(unittest.TestCase):
         self.assertEqual(self.problems(LOOSE.replace("Stage 4 prose.", f"Never {SMOKE}; setup is the orchestrator's.")), [], "Out of scope is not read")
         self.assertEqual(self.problems(LOOSE.replace("`python3 -m pytest tests/test_chapters.py`", "`python3 -m pytest tests/test_setup.py`")), [])
 
-    def test_a_permission_file_in_touches_or_exact_targets_is_flagged(self):
-        for path in PERMISSION_FILES:
-            with self.subTest(path=path):
-                got = self.problems(LOOSE + f"\n## Touches\nsrc/chapters.py, {path}\n")
-                self.assertEqual(len(got), 1, got)
-                self.assertIn(path, got[0])
-                self.assertEqual(len(self.problems(CLEANUP.replace("tools/old.py", f"`{path}`"))), 1)
-        self.assertEqual(len(self.problems(LOOSE + "\n## Touches\n.claude/settings*.json\n")), 1, "a glob over them names them")
-
-    def test_other_files_are_not_permission_files(self):
-        for path in ("package.json", "src/opencode.jsonc", ".claude/commands/x.md", "docs/settings.json", "tools/agents/guard/gh"):
-            with self.subTest(path=path):
-                self.assertEqual(self.problems(LOOSE + f"\n## Touches\n{path}\n"), [], path)
-
     def test_a_decision_is_the_owners_and_never_flagged(self):
         self.assertEqual(self.problems(DECISION.replace("Other fields.", f"Run {SMOKE}.")), [])
 
@@ -82,8 +67,8 @@ class Promotion(Sim):
     def file_both(self):
         """An ordinary ticket (#1) and one whose body asks for orchestrator-only work (#2, edited in after filing)."""
         self.cc("new", "--title", "Ordinary", "--file", self.file(LOOSE))
-        self.cc("new", "--title", "Allowlist", "--file", self.file(LOOSE))
-        self.g.items[2]["body"] = LOOSE + "\n## Touches\nopencode.json\n"
+        self.cc("new", "--title", "Smoke", "--file", self.file(LOOSE))
+        self.g.items[2]["body"] = with_criterion(LOOSE, f"{SMOKE} (probe)")
         self.g.raw_comment(2, "Note\n\nunrelated activity")           # the tracker copy re-reads the ticket
 
     def test_lint_flags_it_offline(self):

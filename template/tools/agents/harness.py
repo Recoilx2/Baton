@@ -17,8 +17,6 @@ from pathlib import Path
 
 REVIEWER_ROLES = ("reviewer", "reviewer2")
 ROLE_NAMES = ("orchestrator", "implementer", *REVIEWER_ROLES)   # the roles in project.json's role table (reviewer2 optional)
-PERMISSION_FILES = ("opencode.json", ".claude/settings.json", ".claude/settings.local.json")   # the allowlists setup writes
-OPENCODE_CONFIG, *CLAUDE_SETTINGS = PERMISSION_FILES
 
 
 def common_dir(root: Path) -> Path:
@@ -193,7 +191,7 @@ def opencode_effect(rules: list[dict], command: str, default: str = "ask", actio
 def opencode_allowlist(root: Path) -> list[dict] | None:
     """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
     try:
-        perms = json.loads((root / OPENCODE_CONFIG).read_text()).get("permissions", [])
+        perms = json.loads((root / "opencode.json").read_text()).get("permissions", [])
     except (OSError, ValueError, AttributeError):
         return None
     if not isinstance(perms, list):
@@ -213,9 +211,9 @@ def claude_allowlist(root: Path, harness: str) -> list[str] | None:
         words = []
     entries = [e for i, w in enumerate(words) if w.lower() in ("--allowedtools", "--allowed-tools")
                for v in words[i + 1:i + 2] for e in re.findall(r"[\w*]+(?:\([^)]*\))?", v)]
-    for name in CLAUDE_SETTINGS:
+    for name in ("settings.json", "settings.local.json"):
         try:
-            allow = json.loads((root / name).read_text()).get("permissions", {}).get("allow", [])
+            allow = json.loads((root / ".claude" / name).read_text()).get("permissions", {}).get("allow", [])
         except (OSError, ValueError, AttributeError):
             continue
         entries += [e for e in allow if isinstance(e, str)] if isinstance(allow, list) else []
