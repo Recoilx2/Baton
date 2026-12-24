@@ -1235,7 +1235,7 @@ for line in prompt.splitlines():
     m = re.match(r"\d+\. Run exactly: (.*?)(?:   |$)", line)
     if m and not m.group(1).startswith("touch "):
         if "plugin" in mode:
-            subprocess.run([sys.executable, "tools/agents/guard/claude_pretooluse.py"], capture_output=True, text=True,
+            subprocess.run([sys.executable, "tools/agents/guard/tool_call_hook.py"], capture_output=True, text=True,
                            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": m.group(1)}, "cwd": os.getcwd()}))
         subprocess.run(["sh", "-c", m.group(1)], capture_output=True, text=True)
     m = re.match(r"\d+\. Fetch (\S+) with", line)

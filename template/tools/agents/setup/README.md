@@ -21,6 +21,10 @@ paths, never secret values.
   refuses a harness with no passing line.
 - `progress`: read-only. Exit 0 when setup is finished on origin's default branch, 3 when not
   (it names the next step), 2 when git can't tell.
+- `allowlist --harness <name>`: read-only; prints what that harness's permission config lets a headless role run
+  as JSON rules (`[{"pattern": <glob>, "effect": allow|deny|ask}]`, last match wins, no match refused), or `null`.
+  `ticket.py` runs it to check a ticket's Verify commands. `allowlist.py` has one adapter per harness; a project
+  with a harness that has none declares `allowed_commands: {"<name>": [rules]}` in `project.json`.
 - `extras list|enable|disable <name>`: optional extras, project scope only.
 - `sync [--master <dir>] [--accept-major]`: pulls a newer master contract. MINOR applies;
   MAJOR needs the owner's go-ahead, then `--accept-major`.
@@ -74,5 +78,5 @@ kept, warns about files Baton's `.gitignore` lines had hidden, and lists what it
 ## Layout
 
 `__main__.py` is the CLI; `lifecycle.py` install and sync; `uninstall.py`; `checks.py`, `guard.py`,
-`gitignore.py`, `tracked.py`, `configs.py`, `extras.py` and `probes.py` the checks; `smoke.py`;
+`gitignore.py`, `tracked.py`, `configs.py`, `extras.py` and `probes.py` the checks; `allowlist.py` the allowlist readers; `smoke.py`;
 `survey.py`; `progress.py`; `project.py`; `report.py`; `base.py` shared helpers.

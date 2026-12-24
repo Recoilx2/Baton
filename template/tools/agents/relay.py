@@ -249,7 +249,7 @@ def child_env(root: Path, sig: str, base: dict | None = None, harness: str | Non
     env.pop("BATON_HARNESS", None)
     if harness:
         env["BATON_HARNESS"] = harness
-    env["PWD"] = str(root)          # OpenCode's shell tool starts in $PWD, not the process's working dir
+    env["PWD"] = str(root)          # a harness's shell tool may start in $PWD, not the process's working dir
     env.pop("BATON_SMOKE_MARK", None)                       # only the smoke test sets it
     return env
 

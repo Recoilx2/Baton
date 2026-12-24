@@ -855,7 +855,7 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["pr", "create", "--label", "bug"]))
 
     def test_claude_hook_unwraps_wrappers_and_checks_unbalanced_quotes(self):
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
 
         def run(cmd):
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
@@ -876,7 +876,7 @@ class Fixes(unittest.TestCase):
                 self.assertEqual(run(cmd), 0)
 
     def test_claude_hook_skips_timeout_and_xargs_options(self):
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
 
         def run(cmd):
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
@@ -894,7 +894,7 @@ class Fixes(unittest.TestCase):
                 self.assertEqual(run(cmd), 0)
 
     def test_claude_hook_blocks_raw_merges(self):
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
         def run(cmd):
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
             return subprocess.run([sys.executable, str(hook)], input=payload, text=True, capture_output=True).returncode
@@ -1003,7 +1003,7 @@ class Fixes(unittest.TestCase):
 
     def test_hook_records_the_hook_route_from_the_payload_cwd(self):
         _, repo = self.make_repo()
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
         for payload in (json.dumps({"tool_name": "Edit", "cwd": str(repo), "tool_input": {}}), "not json"):
             (repo / ".git/baton-guard-seen-hook").unlink(missing_ok=True)
             r = subprocess.run([sys.executable, str(hook)], input=payload, cwd=repo, text=True, capture_output=True)
@@ -1020,7 +1020,7 @@ class Fixes(unittest.TestCase):
         guard.record_seen("path", str(tmp / "odd"))                 # unreadable .git file: swallowed
         r = self.run_shim(tmp / "odd", "issue", "view", "5")
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5"))
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
         for cmd, rc in (("gh issue view 5", 0), ("gh pr merge 5", 2)):
             payload = json.dumps({"tool_name": "Bash", "cwd": str(tmp / "odd"), "tool_input": {"command": cmd}})
             self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True,

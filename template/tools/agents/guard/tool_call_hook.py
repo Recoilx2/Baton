@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook: applies the gh guard's refusals to Bash commands.
+"""A harness's pre-tool-call hook: applies the gh guard's refusals to shell commands.
 
-Claude Code passes the tool call as JSON on stdin. Exit code 2 blocks the call
-and shows stderr to the agent. ticket.py's own gh calls run in its own
-process, not through the Bash tool, so they are never blocked here. Where policy blocks project hooks this never runs; the
-PATH shim (guard/gh) is the route that works in every harness.
+The harness (or a plugin standing in for it) passes the tool call as JSON on stdin. Exit code 2
+blocks the call and shows stderr to the agent. ticket.py's own gh calls run in its own
+process, not through the shell tool, so they are never blocked here. Where policy blocks project
+hooks this never runs; the PATH shim (guard/gh) is the route that works in every harness.
 """
 import importlib.machinery
 import importlib.util

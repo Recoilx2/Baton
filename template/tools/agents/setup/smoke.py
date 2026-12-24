@@ -162,7 +162,7 @@ def cmd_smoke(a) -> int:
                PATH=os.pathsep.join([str(root / GUARD_DIR)] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]))
     log = workdir / "run.log"
     results: dict[str, tuple[str, str]] = {}
-    # Only the plugin's hook runs claude_pretooluse.py in OpenCode (the PATH shim writes its own marker), so
+    # Only the plugin's hook runs tool_call_hook.py in OpenCode (the PATH shim writes its own marker), so
     # that script's marker, cleared first and put back if the run doesn't make it, proves the plugin fired.
     marker = common_dir(root) / "baton-guard-seen-hook"
     had_marker = marker.exists()
