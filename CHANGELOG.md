@@ -15,10 +15,14 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - `bt-to-tickets` asks a ticket that retires something for a committed test that it stays gone, and
       `bt-code-review` no longer lets `Revert check: n/a` stand for a deletion.
   - Work only the orchestrator can do reached an implementer (#65, #66):
-    - One check in `lint_ticket`, which every promotion path already runs, leaves a ticket for the orchestrator
-      when it asks for `setup smoke` or `setup sync`. The half of #66 about tickets that touch a permission file
-      is not fixed: it would need each harness's permission files, which belong in that harness's profile, and
-      the shared code names no harness.
+    - One check in `lint_ticket` leaves a ticket for the orchestrator when it asks for `setup smoke` or
+      `setup sync`.
+    - A second check, in `ticket_problems` (every path that promotes or files a ticket has a context for it),
+      leaves a ticket for the orchestrator when its Touches or Exact targets name a permission file a harness
+      reads. The files come from `python3 tools/agents/setup permission-files`: each harness reader in setup
+      declares its own, and a project lists any other harness's under `permission_files` in `project.json`. They
+      are read once per command, and only when a ticket names a path. `ticket.py lint` stays offline, so it
+      reports only the first check.
   - The model assumed every ticket changes a file (#72):
     - A ticket whose Safety section says no file changes is handed off done with no PR and closed as completed on
       the URL of its note, with no `--commit`. One function reads that marker. `next` hands a no-file ticket in
@@ -48,8 +52,22 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - A test fails if any file under `template/tools` outside `setup/` names a harness.
     - Not changed: `setup/`, the harness profiles and the installed per-harness config files still name their
       harnesses, since that is where per-harness knowledge lives.
-  - Runtime code: 8,999 lines (was 8,943); the cap rises to match. The four fixes add 67 lines; moving the
-    harness readers into setup takes 11 away. No existing code could be removed without touching unrelated paths.
+  - The guard (`guard/tool_call_hook.py`):
+    - It refuses a shell command that gives `AGENT_SIGNATURE` an identity other than the session's own (role and
+      instance), through the plain prefix, `env`, `export`/`declare`/`typeset`, `sh -c`, `xargs`, or unsetting it.
+      A harness that drops that label before checking its allowlist could otherwise let an implementer act as a
+      reviewer or the orchestrator. It does not judge an orchestrator session, whose sub-agents label their commands
+      with other identities on purpose, or an unlabelled one. `eval`, scripts, `python -c` and `env --unset=` are
+      not seen, and the `gh` and `git` shims cannot see the command text at all: the guard catches accidents. A
+      launch-time marker that `ticket.py` compares would close the shim route; it changes every launch line, so it
+      is not part of this release.
+    - It judges any tool call that carries a shell command string (under `tool_input`, `input`, `args`,
+      `arguments`, `parameters` or the top level), whatever the tool is called, not only one harness's shape.
+    - Its tokeniser no longer treats `#` as a comment: `echo a#1 && gh pr merge 5` passed the whole guard, and a
+      label such as `implementer#1` was cut to `implementer`.
+  - Runtime code: 9,062 lines (was 8,943); the cap rises to match. The four fixes add 67 lines, the permission
+    files 28 and the guard 35; moving the harness readers into setup takes 11 away. No existing code could be
+    removed without touching unrelated paths.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a
