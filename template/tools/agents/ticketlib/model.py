@@ -372,6 +372,14 @@ def orchestrator_only(sections: dict) -> list[str]:
             "give the implementer no such criterion and leave it for the orchestrator"] if runs else []
 
 
+def target_paths(text: str) -> list[str]:
+    """The paths a ticket's Touches and Exact targets name (an entry may be a glob)."""
+    sections = parse_body(text)["sections"]
+    paths = (t.rstrip(".").removeprefix("./") for s in ("touches", "exact targets")
+             for t in re.findall(r"[\w./*-]+", sections.get(s, "")) if re.search(r"[./]", t))
+    return [t for t in paths if t]
+
+
 def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template.
 

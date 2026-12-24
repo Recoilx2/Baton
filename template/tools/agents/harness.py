@@ -205,16 +205,30 @@ def forget_rules():
     RULES.clear()
 
 
-def _read_rules(root: Path, harness: str) -> list[dict] | None:
-    r = subprocess.run([sys.executable, str(Path(__file__).parent / "setup"), "allowlist", "--harness", harness,
-                        "--project", str(root)], capture_output=True, text=True)
+def _setup_json(root: Path, *args: str):
+    """What a read-only `setup` command prints, as JSON (None if it isn't); its note goes to stderr."""
+    r = subprocess.run([sys.executable, str(Path(__file__).parent / "setup"), *args, "--project", str(root)],
+                       capture_output=True, text=True)
     if r.stderr.strip():
         print(r.stderr.strip(), file=sys.stderr)
     try:
-        rules = json.loads(r.stdout)
+        return json.loads(r.stdout)
     except ValueError:
         return None
+
+
+def _read_rules(root: Path, harness: str) -> list[dict] | None:
+    rules = _setup_json(root, "allowlist", "--harness", harness)
     return rules if isinstance(rules, list) else None
+
+
+def permission_files(root: Path) -> list[str]:
+    """The files any harness reads its permissions from (paths from the root, globs allowed), from `setup
+    permission-files`. Read once per command, cleared by `forget_rules`, however many tickets it checks."""
+    if (root, None) not in RULES:
+        got = _setup_json(root, "permission-files")
+        RULES[root, None] = [f for f in got if isinstance(f, str)] if isinstance(got, list) else []
+    return RULES[root, None]
 
 
 def refused_commands(root: Path, commands: list[str]) -> list[tuple[str, list[str], str]]:

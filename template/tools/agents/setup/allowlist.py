@@ -5,6 +5,10 @@ an ordered list of {"pattern": <glob>, "effect": "allow"|"deny"|"ask"}, the last
 refused. `harness.refused_commands` runs it, so the shared code knows no harness. To teach it one more
 harness, register one function with `@adapter("<name, lower-case, no spaces>")`; a project can also declare a
 harness's rules itself, as `allowed_commands: {"<name>": [rules]}` in project.json.
+
+An adapter also declares the permission files it reads (`files=`, paths from the project root, globs allowed).
+`setup permission-files` prints those of every adapter plus the project's own `permission_files` list in
+project.json (for a harness with no adapter), as a JSON list: a ticket that changes one is the orchestrator's.
 """
 from __future__ import annotations
 
@@ -17,12 +21,15 @@ from harness import command_template, glob_match, harness_commands, project_sect
 from .base import find_project_root
 
 ADAPTERS = {}
+FILES = {}
 
 
-def adapter(name: str):
-    """Register `fn(root, harness) -> list[rule] | None` as the reader of harness `name`'s permission config."""
+def adapter(name: str, files: tuple[str, ...] = ()):
+    """Register `fn(root, harness) -> list[rule] | None` as the reader of harness `name`'s permission config,
+    which lives in `files`."""
     def register(fn):
         ADAPTERS[name] = fn
+        FILES[name] = files
         return fn
     return register
 
@@ -49,7 +56,7 @@ def opencode_allowlist(root: Path) -> list[dict] | None:
     return rules if denied else None
 
 
-@adapter("opencode")
+@adapter("opencode", files=("opencode.json",))
 def opencode_rules(root: Path, harness: str) -> list[dict] | None:
     rules = opencode_allowlist(root)
     return None if rules is None else [{"pattern": str(p.get("resource", "")), "effect": str(p.get("effect", "ask"))}
@@ -78,7 +85,7 @@ def claude_allowlist(root: Path, harness: str) -> list[str] | None:
     return [(m.group(1) or "*").replace(":*", " *") for m in shell if m]
 
 
-@adapter("claudecode")
+@adapter("claudecode", files=(".claude/settings.json", ".claude/settings.local.json"))
 def claude_rules(root: Path, harness: str) -> list[dict] | None:
     patterns = claude_allowlist(root, harness)
     return None if patterns is None else [{"pattern": p, "effect": "allow"} for p in patterns]
@@ -102,4 +109,19 @@ def cmd_allowlist(a) -> int:
     if why:
         print(why, file=sys.stderr)
     print(json.dumps(rules))
+    return 0
+
+
+def permission_files(root: Path) -> list[str]:
+    """Every adapter's permission files, then the project's own `permission_files`, each once."""
+    try:
+        own = json.loads((root / "docs/agents/project.json").read_text()).get("permission_files")
+    except (OSError, ValueError, AttributeError):
+        own = None
+    own = [f for f in own if isinstance(f, str)] if isinstance(own, list) else []
+    return list(dict.fromkeys([f for files in FILES.values() for f in files] + own))
+
+
+def cmd_permission_files(a) -> int:
+    print(json.dumps(permission_files(Path(a.project).resolve() if a.project else find_project_root())))
     return 0

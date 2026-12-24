@@ -1,18 +1,19 @@
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 from pathlib import Path
 
 import mirror
-from harness import refused_commands
+from harness import permission_files, refused_commands
 
 from .model import (
     parent_of,
     BATCH, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, blocker_done, is_wayfinder, keyword_comments, label_names,
-    is_test_path, label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, ticket_type, touch_clashes, verify_commands, verify_script, worktree_path,
+    UNCLAIMABLE, is_test_path, label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, target_paths, ticket_type, touch_clashes, verify_commands, verify_script, worktree_path,
 )
 from .github import Runner, file_ticket, read_config, read_file, report
 from .claims import cmd_claim
@@ -173,10 +174,15 @@ def blocked_mismatch(ctx, issue: dict) -> list[str]:
 
 
 def ticket_problems(ctx, body: str) -> list[str]:
-    """A ticket body's template problems, then each Verify command an allowlisted headless role's harness refuses.
-    Which commands a role may run is fixed at setup and the Verify written at planning, so this is where they meet."""
+    """A ticket body's template problems, a permission file it changes, then each Verify command an allowlisted headless
+    role's harness refuses. Which commands a role may run is fixed at setup and the Verify written at planning."""
     verify = " ".join(str(ctx.project.get("verify_command") or "").split())
     problems = lint_ticket(body, ctx.project.get("ticket_limits"))
+    paths = [] if ticket_type(body) in UNCLAIMABLE else target_paths(body)
+    files = permission_files(ctx.root) if paths else []         # read only when a ticket names a path
+    if hit := sorted({f for f in files for t in paths if fnmatch.fnmatchcase(f, t) or fnmatch.fnmatchcase(t, f)}):
+        problems.append(f"Touches or Exact targets name {', '.join(hit)}, a permission file a harness reads: changing it is "
+                        "orchestrator-only work, so leave this ticket for the orchestrator")
     for harness, roles, cmd in refused_commands(ctx.root, [c for c in verify_commands(body) if " ".join(c.split()) != verify]):
         problems.append(f"Verify names `{cmd}`, which the {' and '.join(roles)} harness ({harness}) refuses under its permission "
                         "allowlist, so the role can't run it: change the Verify to a command the role may run (`job.py verify` "

@@ -25,6 +25,10 @@ paths, never secret values.
   as JSON rules (`[{"pattern": <glob>, "effect": allow|deny|ask}]`, last match wins, no match refused), or `null`.
   `ticket.py` runs it to check a ticket's Verify commands. `allowlist.py` has one adapter per harness; a project
   with a harness that has none declares `allowed_commands: {"<name>": [rules]}` in `project.json`.
+- `permission-files [--project <dir>]`: read-only; prints as a JSON list the files a harness reads its permissions
+  from (paths from the project root, globs allowed): each adapter's (`@adapter(name, files=...)`) plus the project's own
+  `permission_files` list in `project.json`, which is how a harness with no adapter declares its files. `ticket.py`
+  runs it once per command and leaves a ticket whose Touches or Exact targets name one of them for the orchestrator.
 - `extras list|enable|disable <name>`: optional extras, project scope only.
 - `sync [--master <dir>] [--accept-major]`: pulls a newer master contract. MINOR applies;
   MAJOR needs the owner's go-ahead, then `--accept-major`.
