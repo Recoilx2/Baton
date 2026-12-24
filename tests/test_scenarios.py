@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, PR, SIG_CC, SIG_OC, SIG_RV, SLICE, TPL, mirror, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
+import harness  # noqa: E402  (test_contract puts the template's agents folder on sys.path)
 reports = sys.modules["ticketlib.reports"]   # cmd_next looks next_job and latest_update up here
 
 PROJECT = {"main_branch": "main",
@@ -148,6 +149,7 @@ class Sim(unittest.TestCase):
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text(json.dumps(ctx.project))
+        harness.forget_rules()                              # each command reads the harnesses' rules afresh, as main() does
         out = StringIO()
         try:
             with redirect_stdout(out):

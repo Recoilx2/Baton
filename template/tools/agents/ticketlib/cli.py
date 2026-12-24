@@ -18,6 +18,7 @@ import os
 import sys
 from pathlib import Path
 
+import harness
 from .model import ContractError, identity_of
 from .github import Ctx, Runner
 from .claims import cmd_claim, cmd_handoff, cmd_release, cmd_tried
@@ -220,6 +221,7 @@ def main(argv: list[str] | None = None, runner_factory=Runner) -> int:
     if os.environ.get("BATON_SMOKE_MARK"):                  # setup smoke's proof that ticket.py ran
         Path(os.environ["BATON_SMOKE_MARK"]).touch()
     a = build_parser().parse_args(argv)
+    harness.forget_rules()
     try:
         if a.cmd == "lint":
             return cmd_lint(None, a)

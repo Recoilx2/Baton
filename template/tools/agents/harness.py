@@ -191,7 +191,21 @@ def command_parts(command: str) -> list[str]:
 def harness_rules(root: Path, harness: str) -> list[dict] | None:
     """A harness's shell rules, `[{"pattern": <glob>, "effect": "allow"|"deny"|"ask"}]` (last match wins, no match
     refuses), from `setup allowlist`; None when it declares no allowlist or the reader fails. The reader's note goes
-    to stderr."""
+    to stderr. Read once per command (`forget_rules` starts the next one), however many tickets it checks."""
+    if (root, harness) in RULES:
+        return RULES[root, harness]
+    RULES[root, harness] = rules = _read_rules(root, harness)
+    return rules
+
+
+RULES: dict = {}
+
+
+def forget_rules():
+    RULES.clear()
+
+
+def _read_rules(root: Path, harness: str) -> list[dict] | None:
     r = subprocess.run([sys.executable, str(Path(__file__).parent / "setup"), "allowlist", "--harness", harness,
                         "--project", str(root)], capture_output=True, text=True)
     if r.stderr.strip():

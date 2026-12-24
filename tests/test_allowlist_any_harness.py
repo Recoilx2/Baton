@@ -85,9 +85,31 @@ class ThirdHarness(Sim):
         rules, why = allowlist(self.root, "Muse Ember")
         self.assertIsNone(rules)
         self.assertRegex(why, r"no allowlist reader exists for harness 'Muse Ember'")
+        harness.forget_rules()                                              # the check above already read them
         with redirect_stderr(StringIO()) as err:
             self.assertEqual(harness.refused_commands(self.root, [GATE]), [])
         self.assertIn("no allowlist reader", err.getvalue())
+
+    def reads(self):
+        calls = []
+        real = harness._read_rules
+        harness._read_rules = lambda root, name: calls.append(name) or [{"pattern": "*", "effect": "allow"}]
+        self.addCleanup(setattr, harness, "_read_rules", real)
+        return calls
+
+    def test_twenty_tickets_in_one_command_read_the_rules_once(self):
+        calls = self.reads()
+        harness.forget_rules()
+        for _ in range(20):
+            harness.harness_rules(self.root, "Muse Ember")
+        self.assertEqual(calls, ["Muse Ember"])
+
+    def test_the_next_command_reads_again(self):
+        self.filed("`pytest -q tests/a.py`")
+        calls = self.reads()
+        self.cc("check", "1")
+        self.cc("check", "1")
+        self.assertEqual(len(calls), 2)
 
 
 class KnownHarnesses(unittest.TestCase):

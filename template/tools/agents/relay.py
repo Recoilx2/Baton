@@ -62,7 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
-from harness import REVIEWER_ROLES, extras_lines, model_args_of, role_command, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
+from harness import REVIEWER_ROLES, extras_lines, forget_rules, model_args_of, role_command, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
 import ticket   # noqa: E402
 from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
 
@@ -836,6 +836,7 @@ def cmd_loop(ctx, a, factory) -> int:
                 say("loop: time limit reached" if time.time() >= end else "loop: stopped")
                 return STOPPED
             ticket.beat(ctx.root)
+            forget_rules()                              # a config edited since the last pass counts
             ticket.latest_update(ctx)
             info: dict = {}
             try:

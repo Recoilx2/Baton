@@ -36,8 +36,20 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       session may still run to a handoff, which nothing in Baton can stop.
     - `bt-to-tickets` sweeps sibling tickets for each review finding's shape; `bt-work` names the reviewer's own
       harness and the second reviewer.
-  - Runtime code: 9,010 lines (was 8,943); the cap rises to match. The growth is the four fixes' checks (+67)
-    and no existing code could be removed without touching unrelated paths.
+  - Any harness works (owner's rule: Baton is agnostic, and the shared code names no harness):
+    - The check that a ticket's Verify commands are ones its role's harness may run no longer reads OpenCode's or
+      Claude Code's config in shared code, and no longer skips every other harness without a word. The shared
+      check judges a list of rules (the last match wins; no match is refused) that it gets from
+      `python3 tools/agents/setup allowlist --harness <name>`. Setup holds one small reader per harness it knows;
+      a project can instead declare any harness's rules as `allowed_commands` in `project.json`; a harness with
+      neither is skipped, and setup says so on stderr. Adding a harness changes nothing in the shared code.
+    - The rules are read once per command (and once per pass of the routine loop), not once per ticket.
+    - The guard's hook is `guard/tool_call_hook.py` (was named for one harness; more than one uses it).
+    - A test fails if any file under `template/tools` outside `setup/` names a harness.
+    - Not changed: `setup/`, the harness profiles and the installed per-harness config files still name their
+      harnesses, since that is where per-harness knowledge lives.
+  - Runtime code: 8,999 lines (was 8,943); the cap rises to match. The four fixes add 67 lines; moving the
+    harness readers into setup takes 11 away. No existing code could be removed without touching unrelated paths.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a
