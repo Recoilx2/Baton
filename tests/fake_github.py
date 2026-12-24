@@ -297,6 +297,8 @@ class FakeGitHubRunner(ticket.Runner):
             if args[1] == "worktree":
                 g.worktrees.append((args[-2] if "-b" not in args else args[args.index("-b") + 1], " ".join(args)))
                 return ""
+            if args[1] == "symbolic-ref":
+                return "\n"                            # no branch is checked out here: merge leaves the checkout alone
             if args[1] == "ls-remote":
                 return "".join(f"{sha}\trefs/heads/{b}\n" for b, s in g.branches.items() for sha in list(s)[:1])
             if args[1] == "log":

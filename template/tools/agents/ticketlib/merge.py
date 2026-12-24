@@ -482,11 +482,25 @@ def cmd_merge(ctx, a):
         else:
             delete_remote_head(ctx, head)
     print(note)
+    if base == ctx.main:
+        sync_main_checkout(ctx)
     if shipped:
         after_ship(ctx)
     if shipped or kind is SETUP:
         main_into_open_branches(ctx)
     return 0
+
+
+def sync_main_checkout(ctx):
+    """After a merge into main: fast-forward this checkout to origin/main, but only when it is on main and clean, so `next`
+    never reads settings the merge replaced. Any other checkout is left alone (`next` warns about it)."""
+    r, main = ctx.r, ctx.main
+    if r.dry_run or r.run_result(["git", "fetch", "--quiet", "origin", main])[0]:
+        return
+    if (r.run_result(["git", "symbolic-ref", "--short", "HEAD"])[1].strip() == main
+            and not r.run_result(["git", "status", "--porcelain"])[1].strip()
+            and r.ok(["git", "merge", "--quiet", "--ff-only", f"origin/{main}"])):
+        print(f"Fast-forwarded the local {main} checkout to origin/{main}.")
 
 
 def post_shipped(ctx, spec_n: int, pr_n: int, sha: str, words: str | None):

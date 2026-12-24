@@ -51,6 +51,6 @@ Then check the open tickets from before the spec, and their PRs. Settle each one
 - too coarse is the main failure: when in doubt, split along the feature; flag a thin ticket only when it can't be verified alone;
 - every place the breakdown interprets something the spec leaves open, listed one line each.
 
-It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Have the drafting sub-agent fix what it found (edit the filed tickets) and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
+It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Have the drafting sub-agent fix what it found (edit the filed tickets), sweeping every sibling ticket for each finding's shape, not only the ticket it was raised on; the sweep also re-checks that no two unblocked tickets share a file through an implied edit, and that each **Touches** entry names a module that exists. Then have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
 
 Leave the batch start to `next`; it prints what to tell the owner.
