@@ -13,7 +13,7 @@ from .model import (
 from .github import file_ticket, report
 from .claims import batch_active, batch_frontier
 from .nextjob import load_prs
-from .planning import breakdown_problems, require_breakdown_approved, require_spec_approved
+from .planning import breakdown_problems, promote_blockers, require_breakdown_approved, require_spec_approved
 from .tickets import check_problems, promote_issue
 
 
@@ -195,6 +195,10 @@ def cmd_batch(ctx, a):
             waits = sorted({b for i in issues for b in ctx.open_blockers(i)})
             raise ContractError(f"Nothing in the batch can be claimed yet: every ticket waits on an open "
                                 f"{', '.join(f'#{b}' for b in waits) or 'blocker'}")
+        prs = load_prs(ctx)
+        for i in fresh:                                 # a refusal here writes nothing: no half-started batch
+            if blockers := promote_blockers(ctx, i, [spec], prs):
+                raise ContractError(blockers[0].why)
         if not integ:
             integ = make_integration(ctx, a.spec, spec)
             print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
@@ -203,7 +207,6 @@ def cmd_batch(ctx, a):
         listing = ", ".join(f"#{n}" for n in nums)
         for n in nums:                                  # before any promote: a claim's Base comes from this note
             ctx.comment("issue", n, KW_BATCH, f"Target: {target}\nTickets: {listing}")
-        prs = load_prs(ctx)
         for i in fresh:
             promote_issue(ctx, i, [spec], prs)
         ctx.comment("issue", a.spec, "Report", f"Batch started on {target}: {listing}.")

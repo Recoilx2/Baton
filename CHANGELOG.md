@@ -24,16 +24,18 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       review to the orchestrator to close, and the audit no longer flags such a close.
     - The empty-diff refusal in `merge` was never on this path, so `merge` is unchanged.
   - Four commands acted without checking a related fact (#66, #67, #68, #69, #70, #71):
-    - `batch start` posts the batch target before it makes tickets ready, so a ticket claimed at once has the
-      batch branch as its base.
+    - `batch start` checks that every ticket can be made ready before it writes anything, then posts the batch
+      target before it makes them ready, so a ticket claimed at once has the batch branch as its base and a
+      refusal leaves no half-started batch.
     - The watcher counts a live relay loop as the session being alive, so a long job no longer ends the session
       falsely.
     - After a merge into main the local main checkout is fast-forwarded when it is on main and clean, and `next`
       warns when it is behind in `docs/agents/` and cannot be.
-    - `ticket.py close` refuses while the ticket has a live claim.
+    - `ticket.py close` ends a live claim itself, without making the ticket ready, and says who held it; that
+      session may still run to a handoff, which nothing in Baton can stop.
     - `bt-to-tickets` sweeps sibling tickets for each review finding's shape; `bt-work` names the reviewer's own
       harness and the second reviewer.
-  - Runtime code: 9,018 lines (was 8,943); the cap rises to match. The growth is the four fixes' checks (+75)
+  - Runtime code: 9,022 lines (was 8,943); the cap rises to match. The growth is the four fixes' checks (+79)
     and no existing code could be removed without touching unrelated paths.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This

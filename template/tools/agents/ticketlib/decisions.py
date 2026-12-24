@@ -5,7 +5,7 @@ import datetime as dt
 import re
 
 from .model import (
-    CLAIM_STATES, CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, OWNER_STATES, active_claim, is_held,
+    CLAIM_STATES, CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, KW_RELEASED, OWNER_STATES, active_claim, is_held,
     decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, no_file_change, status_of,
     children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
 )
@@ -81,8 +81,9 @@ def cmd_close(ctx, a):
     ctx.need_role("orchestrator", "close tickets")
     issue = ctx.issue(a.number)
     if not getattr(a, "skip_note", False) and (held := active_claim(issue["comments"])):
-        raise ContractError(f"#{a.number} has a live claim ({parse_signature(held['body'])}): its session would run on after "
-                            f"the close; release it first with `ticket.py release {a.number}`")
+        who = parse_signature(held["body"])         # ends the claim without making the ticket ready, so no loop re-dispatches it
+        ctx.comment("issue", a.number, KW_RELEASED, "Released by the close. Branch and work are kept.")
+        print(f"note: #{a.number} had a live claim ({who}); it is released, but that session may still run to a handoff")
     ttype = ticket_type(issue["body"])
     spec_pr = None
     if "spec" in label_names(issue["labels"]):
