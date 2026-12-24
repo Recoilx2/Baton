@@ -7,6 +7,8 @@ import shlex
 from pathlib import Path
 from typing import NamedTuple
 
+from harness import PERMISSION_FILES
+
 
 TYPES = {
     "slice": ["What to build", "Behaviour", "Approach constraints", "Verify",
@@ -355,6 +357,25 @@ def verify_commands(text: str) -> list[str]:
     return [c for c in cmds if len(c.split()) > 1 and not c.startswith("#")]
 
 
+SETUP_RUN = re.compile(r"\bsetup\s+(?:smoke|sync)\b")
+
+
+def orchestrator_only(sections: dict) -> list[str]:
+    """Work only the orchestrator's session can do: the setup program's smoke and sync, and the permission files setup writes.
+    A headless implementer is refused both, so a ticket that asks for either is left for the orchestrator."""
+    runs = [m.group() for s in ("acceptance criteria", "safety", "exact targets") for m in SETUP_RUN.finditer(sections.get(s, ""))]
+    files = sorted({f for s in ("touches", "exact targets") for t in re.findall(r"[\w./*-]+", sections.get(s, ""))
+                    for f in PERMISSION_FILES if re.search(r"[./]", t) and fnmatch.fnmatchcase(f, t.rstrip(".").removeprefix("./"))})
+    out = []
+    if runs:
+        out.append(f"Acceptance criteria, Safety or Exact targets name `{runs[0]}`, which runs in the orchestrator's session only: "
+                   "give the implementer no such criterion and leave it for the orchestrator")
+    if files:
+        out.append(f"Touches or Exact targets name {', '.join(files)}, a permission file setup writes: changing it is "
+                   "orchestrator-only work, so leave this ticket for the orchestrator")
+    return out
+
+
 def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template.
 
@@ -418,7 +439,7 @@ def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> l
         if len(entries) > max_touches:
             problems.append(f"{len(entries)} Touches entries (max {max_touches}); "
                             "split the ticket into thinner slices")
-    return problems
+    return problems if ttype in UNCLAIMABLE else problems + orchestrator_only(sections)
 
 
 def path_matches(path: str, pattern: str) -> bool:
