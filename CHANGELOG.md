@@ -2,6 +2,39 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.96: the open issues cleared in one pass, fixed at four shared causes (2026-12-24, contract 8.96).**
+  MINOR. The owner asked for the whole board cleared (issues #62 to #72) after the 8.95 freeze. Eleven issues
+  came down to four causes, fixed once each.
+  - A scratch verify's evidence was weak (#62, #63, #64):
+    - Every scratch verify runs with its own private user-data folder (`XDG_DATA_HOME` under the scratch
+      worktree), so two verifies at once no longer overwrite each other's save file. That shared file was what made
+      a flaky failure look like proof in a revert check.
+    - A merge refused for a failing verify shows the output's `FAIL` lines and its last line, not only the tail.
+    - A script or parse error in a reverted run is treated like a build error: inconclusive, not proved. An
+      assertion failure in the same run still proves.
+    - `bt-to-tickets` asks a ticket that retires something for a committed test that it stays gone, and
+      `bt-code-review` no longer lets `Revert check: n/a` stand for a deletion.
+  - Work only the orchestrator can do reached an implementer (#65, #66):
+    - One check in `lint_ticket`, which every promotion path already runs, leaves a ticket for the orchestrator
+      when it asks for `setup smoke` or `setup sync`, or touches a permission file. The file names live once, in
+      `harness.py`. That also stops a ticket for such a file being filed with `ticket.py new`.
+  - The model assumed every ticket changes a file (#72):
+    - A ticket whose Safety section says no file changes is handed off done with no PR and closed as completed on
+      the URL of its note, with no `--commit`. One function reads that marker. `next` hands a no-file ticket in
+      review to the orchestrator to close, and the audit no longer flags such a close.
+    - The empty-diff refusal in `merge` was never on this path, so `merge` is unchanged.
+  - Four commands acted without checking a related fact (#66, #67, #68, #69, #70, #71):
+    - `batch start` posts the batch target before it makes tickets ready, so a ticket claimed at once has the
+      batch branch as its base.
+    - The watcher counts a live relay loop as the session being alive, so a long job no longer ends the session
+      falsely.
+    - After a merge into main the local main checkout is fast-forwarded when it is on main and clean, and `next`
+      warns when it is behind in `docs/agents/` and cannot be.
+    - `ticket.py close` refuses while the ticket has a live claim.
+    - `bt-to-tickets` sweeps sibling tickets for each review finding's shape; `bt-work` names the reviewer's own
+      harness and the second reviewer.
+  - Runtime code: 9,018 lines (was 8,943); the cap rises to match. The growth is the four fixes' checks (+75)
+    and no existing code could be removed without touching unrelated paths.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a
