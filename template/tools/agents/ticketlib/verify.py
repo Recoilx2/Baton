@@ -146,8 +146,10 @@ def install_in(ctx, wt: Path) -> str:
 
 
 def run_verify_in(r, wt: Path, verify: str) -> tuple[int, str]:
-    """The project's verify command in `wt`: (exit code, output with stderr folded in; test runners report there)."""
-    code, out, _ = r.run_result(["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"])
+    """The project's verify command in `wt`: (exit code, output with stderr folded in; test runners report there).
+    Its user-data folder (XDG_DATA_HOME) is private, so verifies running side by side never share saved state."""
+    sh = ["sh", "-c", f"cd {shlex.quote(str(wt))} && ({verify}) 2>&1"]
+    code, out, _ = r.run_result(sh, env_extra={"XDG_DATA_HOME": str(wt / ".work" / "user-data")})
     return code, out
 
 
@@ -159,10 +161,12 @@ def verify_at_head(ctx, head: str) -> str:
     with scratch_worktree(ctx, f"verify-{head[:12]}", head) as wt:
         more = install_in(ctx, wt)
         code, out = run_verify_in(ctx.r, wt, verify)
-    if code != 0:
-        raise ContractError(f"Verify fails on {head[:7]}; not merged: {out.strip()[-500:]}{more}\n{verify_hint()}")
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
     last = lines[-1] if lines else ""
+    if code != 0:
+        fails = [l for l in lines if "FAIL" in l][:20]      # the tail alone drops the failing tests a runner lists first
+        shown = "\n".join([*fails, last]) if fails else out.strip()[-500:]
+        raise ContractError(f"Verify fails on {head[:7]}; not merged: {shown}{more}\n{verify_hint()}")
     write_receipt(ctx.root, {"sha": head, "command": verify, "exit": 0, "dirty": False,
                              "finished": dt.datetime.now(dt.timezone.utc).isoformat(),
                              "last_line": last, "worktree": str(ctx.root)})
