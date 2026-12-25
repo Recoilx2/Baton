@@ -2,6 +2,13 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.96.1: the verify run just before a merge gets its own user-data folder too (2026-12-25, contract 8.96.1).**
+  PATCH. The 8.96 entry says every scratch verify runs with its own `XDG_DATA_HOME` under the scratch worktree. One
+  did not: `merge_base_in`, which merges the base into a PR's branch and verifies the result just before the merge,
+  ran the project's verify command with a bare `sh -c` and so shared the user's save folder with any other run at
+  the time. It now passes the same private folder as `run_verify_in`. A test runs it and checks where the folder is.
+  Runtime code stays 8,988 lines: the call gained an argument, not a line.
+
 - **Baton 8.96: the open issues cleared at four shared causes, then every harness's shell permissions made one thing (2026-12-25, contract 8.96).**
   MINOR. The owner asked for the whole board cleared (issues #62 to #72) after the 8.95 freeze. Eleven issues
   came down to four causes, fixed once each. A sandbox run on the result then stalled in setup, and the owner asked
