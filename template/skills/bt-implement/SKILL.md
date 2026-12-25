@@ -4,11 +4,11 @@ description: "Implement one ticket end to end, test-first, from claim to PR and 
 ---
 <!-- Derived from mattpocock/skills skills/engineering/implement/SKILL.md; receiving-review rules adapted from obra/superpowers (MIT). Now a Baton fork. -->
 
-Implement one ticket. If you're passed a reference, fetch it and state its title first. "Done" means a passing verify on the pushed head, and `handoff done` refuses without one.
+Implement one ticket. "Done" means a passing verify on the pushed head, and `handoff done` refuses without one.
 
 ## Steps
 
-1. **Claim.** `python3 tools/agents/ticket.py claim <n>` prints the branch, its **Base**, the worktree path and the verify command. An earlier handoff (a released claim, `partial`, changes requested) prints its **Next**: start there, on the same branch. Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.
+1. **Claim.** `python3 tools/agents/ticket.py claim <n>` prints the branch, its **Base**, the worktree path, the verify command and then the ticket: state its title first. An earlier handoff (a released claim, `partial`, changes requested) prints its **Next**: start there, on the same branch. Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.
 2. **Worktree.** `ticket.py worktree <branch> --create --base <Base>`, and work there; never the harness's own worktree isolation. Confirm it holds Base's latest commit.
 3. **Clean baseline.** Run the verify command before changing anything. Failing, and this ticket is the bug: it is your failing test. Failing otherwise: stop, one bug per failure. Block on an open bug (`ticket.py block <n> --by <bug>`) or file one (`ticket.py new --from <n>`), and hand off `partial`.
 4. **Build test-first** with `bt-tdd`, at the seams the spec and the ticket's Behaviour and Verify sections agreed; a bug ticket's failing test comes first. Build only what Behaviour asks, nothing from Out of scope. Use the project's own linters, type checker and extras for your role; before changing a function, find its other callers. A new seam, or a question the ticket doesn't answer: `ticket.py set <n> needs-info --note "<question>"`. Never guess. A bug you find outside the ticket: file it with `new --from <n>` and carry on.

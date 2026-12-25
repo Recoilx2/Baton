@@ -1302,6 +1302,12 @@ class AuditFindingsFixed(Sim):
         self.assertNotIn("no active claim", self.last_output)
         self.assertIn("No stale claims.", self.last_output)
 
+    def test_claim_prints_the_ticket_it_hands_over(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.assertIn(f"#2 {self.g.items[2]['title']}", self.last_output)
+        self.assertIn(self.g.items[2]["body"].strip(), self.last_output)
+
     def test_renamed_ticket_keeps_the_branch_from_its_first_claim(self):
         self.plan()
         self.oc("claim", "2")

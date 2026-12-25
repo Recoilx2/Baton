@@ -102,7 +102,7 @@ def cmd_claim(ctx, a):
         winner = parse_signature(first["body"])
         ctx.comment("issue", a.number, KW_RETRACTED, f"Claim: {claim_id}\nClaimed first by {winner}.")
         raise ContractError(f"#{a.number} was claimed first by {winner}; run `ticket.py next` for another job")
-    print(note)
+    print(f"{note}\n\n#{a.number} {issue['title']}\n\n{issue['body'].strip()}")     # the claim, then what you were handed to build
     return 0
 
 
