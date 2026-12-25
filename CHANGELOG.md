@@ -88,6 +88,8 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       runner is one and runs outside the shell list; the Playwright profile says to allow tools by name.
     - `ticket.py claim` prints the ticket it hands over. A weak model in the sandbox spent 16 minutes finding out
       how to read what it was to build; nothing in Baton printed it.
+    - A refused done handoff no longer says "CI would fail it": nothing has run the lint in CI since the Actions were
+      dropped, so the clause only misled.
   - One reader per fact, one place per rule:
     - Setup lost the checks only one harness got: OpenCode's `gh` read and `job.py run` checks, the setup ask or
       allow branch, three "record it" reminders, the Serena guard and the skills resolver (`.work/skills.json` is

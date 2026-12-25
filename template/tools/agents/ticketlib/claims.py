@@ -153,7 +153,7 @@ def cmd_handoff(ctx, a):
             raise ContractError(f"{msg}. Open a PR into that base from the same branch (a PR can't be retargeted), then hand off with it")
         problems = lint_pr(pr["body"], pr["headRefName"], pr_files(ctx, pr), pr["baseRefName"], ctx.main, ctx.project)
         if problems:
-            raise ContractError(f"PR #{pr['number']}'s body fails the contract lint, and CI would fail it: "
+            raise ContractError(f"PR #{pr['number']}'s body fails the contract lint: "
                                 + "; ".join(problems) + f". Fix it with `gh pr edit {pr['number']} --body-file <file>`, "
                                 "then hand off again.")
         verify = (ctx.project.get("verify_command") or "").strip()
