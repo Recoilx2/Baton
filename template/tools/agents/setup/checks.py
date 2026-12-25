@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from harness import ROLE_NAMES, command_words, harness_commands, roles_config, smoke_verified
+from .allowlist import check_role_commands
 from .base import (
     CONTRACT, MANIFEST, SKILL_DESTS, SKIP_DIRS, agents_md_is_projects_own, contract_version,
     find_project_root, main_checkout, run, sha, vstr,
@@ -221,6 +222,7 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
         check_extras(root, rep)
 
     check_roles(root, rep)
+    check_role_commands(root, rep)
 
     st = root / ".claude/settings.json"
     if st.exists() and "tools/agents/setup" in st.read_text() and "SessionStart" in st.read_text():

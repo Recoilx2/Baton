@@ -17,8 +17,9 @@ import re
 import sys
 from pathlib import Path
 
-from harness import command_template, glob_match, harness_commands, project_section
+from harness import ROLE_NAMES, allowed, command_parts, command_template, glob_match, harness_commands, project_section, roles_config
 from .base import find_project_root
+from .report import Report
 
 ADAPTERS = {}
 FILES = {}
@@ -102,6 +103,32 @@ def rules_for(root: Path, harness: str) -> tuple[list[dict] | None, str]:
     return None, (f"no allowlist reader exists for harness '{harness}': nothing is checked against its permissions; "
                   f'declare its rules as allowed_commands["{harness}"] in docs/agents/project.json, '
                   "or add an adapter to tools/agents/setup/allowlist.py")
+
+
+_WORK = ["python3 tools/agents/job.py verify", "python3 tools/agents/job.py wait x", "git status", "gh pr view 1"]
+ROLE_COMMANDS = {   # what Baton's own skills hand each role to run
+    "orchestrator": ["python3 tools/agents/ticket.py next --role orchestrator", "python3 tools/agents/relay.py loop",
+                     "python3 tools/agents/relay.py status", "python3 tools/agents/watch.py stop", "git status", "gh pr list"],
+    "implementer": ["python3 tools/agents/ticket.py next --role implementer", *_WORK],
+    "reviewer": ["python3 tools/agents/ticket.py next --role reviewer", *_WORK],
+}
+ROLE_COMMANDS["reviewer2"] = ROLE_COMMANDS["reviewer"]
+
+
+def check_role_commands(root: Path, rep: Report):
+    """Warn when a harness with rules refuses a command Baton's skills hand one of its roles."""
+    roles = roles_config(root)
+    for name in ROLE_NAMES:
+        role = roles.get(name)
+        harness = str(role.get("harness") or "") if isinstance(role, dict) else ""
+        rules = rules_for(root, harness)[0] if harness else None
+        if rules is None:
+            continue
+        refused = [c for c in ROLE_COMMANDS[name] if not all(allowed(rules, p) for p in command_parts(c))]
+        if refused:
+            rep.warn(f"the {name} role's harness {harness} refuses " + ", ".join(f"`{c}`" for c in refused) +
+                     ": add a rule for each in a setup PR (an unlisted command is refused in a headless run and "
+                     "stops to ask an attended one)")
 
 
 def cmd_allowlist(a) -> int:
