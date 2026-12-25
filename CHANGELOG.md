@@ -88,6 +88,8 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       runner is one and runs outside the shell list; the Playwright profile says to allow tools by name.
     - `ticket.py claim` prints the ticket it hands over. A weak model in the sandbox spent 16 minutes finding out
       how to read what it was to build; nothing in Baton printed it.
+    - `bt-retro` says Baton's own tools and skills are never a retro candidate. A sandbox retro filed a ticket to edit the
+      project's copy of `tidy.py`; a project that edits its copy is left behind by the next `setup sync`.
     - A refused done handoff no longer says "CI would fail it": nothing has run the lint in CI since the Actions were
       dropped, so the clause only misled.
   - One reader per fact, one place per rule:
