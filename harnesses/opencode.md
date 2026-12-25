@@ -88,7 +88,7 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
 }
 ```
 
-This exact list ran on v2.4.4 [v: probe, 2026-12-04]; the `watch.py` and `relay.py` rules (orchestrator only) are [?]. **Never allow `execute`**: Code Mode reaches tools the list doesn't name. `tools/agents/setup check` warns when the first rule isn't the `*`/`*` deny, when `execute` or `automation*` is allowed (unless a later `*` deny cancels it), when the worktree folder and `<worktree folder>/**` aren't allowed as external directories (skipped when `roles.implementer.harness` names another harness), when `gh` reads aren't allowed, when `job.py run` is (allow only its `verify`, `wait`, `tail`, `status`, `revert-check` and `merge`: `run` runs any command), when a role's own commands (the ones Baton's skills hand it) aren't allowed, and when the setup rules are wrong. `ticket.py new` and `check` refuse a ticket whose Verify names a command this list refuses for the implementer or a reviewer (the verify command itself is fine), so the rule is added in a setup PR before the ticket is made ready. `smoke` proves the list refuses what it doesn't name (`allowlist refuses outside commands`; `unlisted tool refused`: a `webfetch` of a local server that must never be reached).
+This exact list ran on v2.4.4 [v: probe, 2026-12-04]; the `watch.py` and `relay.py` rules (orchestrator only) are [?]. **Never allow `execute`**: Code Mode reaches tools the list doesn't name. `tools/agents/setup check` warns when the list refuses a command Baton's roles run, allows one that runs anything or changes the setup, or breaks OpenCode's own shape (first rule not the deny, `execute` or `automation*` allowed, no worktree folder, a sub-agent signature missing). `ticket.py new` and `check` refuse a ticket whose Verify names a command this list refuses for the implementer or a reviewer (the verify command itself is fine), so the rule is added in a setup PR before the ticket is made ready. `smoke` proves the list refuses what it doesn't name (`allowlist refuses outside commands`; `unlisted tool refused`: a `webfetch` of a local server that must never be reached).
 
 - Known limitation: OpenCode's built-in `opencode_worktree_remove` stays callable under the deny-all and no rule blocks it; the guard and hooks don't see it [v: probe v2.4.4]. Baton doesn't try to fix it.
 - A command with no allow is refused at once ("Permission denied: shell") and the run carries on, exit 0 [v: smoke v2.3.2].
@@ -131,13 +131,6 @@ A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project direc
 ## Extras
 
 Enable only in the project's `opencode.json`; never `mcp add` or `plugin add` without the owner's OK.
-
-### Serena's shell bypasses the allowlist
-
-Baton doesn't offer Serena; this is the fact behind the guard `check` runs when Serena is configured anywhere for OpenCode.
-- Its shell runs commands the project's `shell` rules never see [v: setup run and 64-command pilot, 2026-11-21].
-- Deny `serena_*` (or, for its REPL interface, `serena_serena_repl`): `{"action": "serena_*", "resource": "*", "effect": "deny"}`; the deny-all already covers it, `check` fails when the shell is allowlisted, Serena is configured and no such deny is in force, and it fails an allow of `serena_*` [v: probe v2.4.1].
-- OpenCode reaches MCP tools, Serena's included, through `execute`; the list never allows it, and denying `execute` alone leaves `serena_serena_repl` callable [v: run logs, 2026-12-03].
 
 ### Context7
 Current library docs: `resolve-library-id` and `query-docs`; remote `https://mcp.context7.com/mcp`; roles orchestrator and implementer. The key is optional, sent as `Authorization: Bearer {env:CONTEXT7_API_KEY}` (`{env:}` inside remote headers [?]; the variable name is our own choice); the owner keeps it in a user-level environment outside the repo, and setup checks only that it is set, in this session or a login shell. The smoke test calls `resolve-library-id` [v: smoke v2.3.2, no key]. `setup extras enable Context7` writes the server entry (with the headers once the key exists) and the `context7_*` allow rule into `opencode.json`, each only if absent.

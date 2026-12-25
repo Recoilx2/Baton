@@ -238,10 +238,10 @@ def permission_files(root: Path) -> list[str]:
     return RULES[root, None]
 
 
-def allowed(rules: list[dict], command: str) -> bool:
-    """Do a harness's rules allow one simple command: the last matching rule wins, only `allow` counts, no match refuses."""
+def allowed(rules: list[dict], command: str, effect: str = "allow") -> bool:
+    """Does the last rule matching one simple command have this effect? No match is none, so it refuses."""
     hits = [str(r.get("effect", "")) for r in rules if isinstance(r, dict) and glob_match(str(r.get("pattern", "")), command)]
-    return hits[-1:] == ["allow"]
+    return hits[-1:] == [effect]
 
 
 def refused_commands(root: Path, commands: list[str]) -> list[tuple[str, list[str], str]]:

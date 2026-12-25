@@ -106,7 +106,6 @@ class PluginLine(unittest.TestCase):
         self.plugin()
         self.assertEqual(self.lines(), [], "sync puts the file in every project, so it proves nothing")
         self.assertFalse(setup.opencode_used(self.root))
-        self.assertFalse(setup.opencode_folder_in_use(self.root))
 
     def test_opencode_json_makes_it_used_and_a_present_plugin_is_ok(self):
         (self.root / "opencode.json").write_text("{}")
@@ -133,13 +132,6 @@ class PluginLine(unittest.TestCase):
         (self.root / "docs/agents/project.json").write_text(json.dumps({"harness_commands": {"OpenCode": ["opencode", "run"]}}))
         self.plugin()
         self.assertEqual([l for l, _ in self.lines()], ["OK"])
-
-    def test_only_baton_s_plugin_in_dot_opencode_is_not_a_config(self):
-        self.plugin()
-        self.assertFalse(setup.opencode_folder_in_use(self.root))
-        (self.root / ".opencode/agents").mkdir()
-        (self.root / ".opencode/agents/implementer.md").write_text("x\n")
-        self.assertTrue(setup.opencode_folder_in_use(self.root))
 
 
 class WhatThePluginCalls(unittest.TestCase):

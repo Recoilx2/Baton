@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from harness import common_dir
-from .base import run
+from .base import harness_key, run
 from .gitignore import LOCAL_HEADER, LOCAL_SETTINGS, append_gitignore, baton_block, gitignore_lines
 from .report import Report
 
@@ -100,7 +100,7 @@ def check_guard(root: Path, rep: Report, harness: str | None, fix: bool):
         folder = (root / GUARD_DIR / tool).resolve().parent
         if is_shim(which, tool):
             rep.ok(f"{tool} guard is first on PATH in this shell ({tool} is {which})")
-        elif harness and harness != "Claude Code":
+        elif harness and harness_key(harness) != "claudecode":
             rep.fail(f"{harness}: {tool} guard not first on PATH ({tool} is {which}); put {folder} first "
                      "and record how in docs/agents/project.md")
         elif guard_seen(root, "hook"):

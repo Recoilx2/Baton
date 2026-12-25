@@ -559,19 +559,6 @@ class Uninstall(InstalledProject):
         self.assertIn("the nested .claude/.gitignore:1 `settings.json` still ignores .claude/settings.json", out)
         self.assertNotIn("it would expose", out)
 
-    def test_plain_check_never_rewrites_the_skills_map(self):
-        self.install()
-        out = self.proj / ".work/skills.json"
-        self.assertTrue(out.exists(), "install writes it")
-        out.unlink()
-        plain = self.py(self.proj / "tools/agents/setup", "check", cwd=self.proj)
-        self.assertIn("skills resolved by path", plain.stdout)
-        self.assertFalse(out.exists(), "plain check is read-only")
-        self.py(self.proj / "tools/agents/setup", "check", "--quick", cwd=self.proj)
-        self.assertFalse(out.exists())
-        self.py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
-        self.assertTrue(out.exists())
-
     def test_setup_has_no_module_level_record_or_file_list(self):
         src = setup_source()
         for gone in ("_REC", "note_file", "flush_record", "label_names"):

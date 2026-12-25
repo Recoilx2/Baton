@@ -43,10 +43,11 @@ paths, never secret values.
   file Baton installs is committable (one managed block holds the exceptions).
 - The contract: manifest, files edited by hand or missing, a newer master, labels, the
   Small fixes spec.
-- Skills resolved by path, and `AGENTS.md` (a project's own file is noted, not changed).
-- Harnesses: each headless command's binary resolves, the role table is usable, OpenCode's
-  permission rules (including that `job.py run` isn't allowed, and that sub-agents on OpenCode may sign
-  their own `ticket.py` calls), the OpenCode plugin file
+- Our skills installed (and Matt's originals not shadowing them), and `AGENTS.md` (a project's own file is noted, not changed).
+- Harnesses: each headless command's binary resolves, the role table is usable, every harness with
+  permission rules allows the commands each role needs and none that run anything (`ROLE_COMMANDS` and
+  `NEVER` in `allowlist.py`), OpenCode's own rule shape (deny first, no `execute`, the worktree folder,
+  sub-agent signatures), the OpenCode plugin file
   `.opencode/plugins/baton.js` for a project that uses OpenCode, extras and the Context7 key variable (never its value).
 - The gh and git guards: first on PATH, or proved by the session hook.
 - Secrets: `.env` files inside the repo.
@@ -57,7 +58,7 @@ Each line is OK, FIXED, WARN or FAIL; a FAIL makes the exit code 1.
 
 Creates `.work/` and the worktree folder, adds Baton's `.gitignore` blocks, rewrites the managed
 block, enables `core.hooksPath`, puts the guard first on PATH for Claude Code
-(`.claude/settings.local.json`), applies the labels and writes `.work/skills.json`. It never edits
+(`.claude/settings.local.json`), and applies the labels. It never edits
 a rule outside Baton's own markers.
 
 ## Sync
