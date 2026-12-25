@@ -214,18 +214,18 @@ class RelayLoop(RelayBase):
         wd = self.proj / ".work/relay/implementer#1"
         self.assertTrue((wd / "001.md").exists() and (wd / "001.log").exists() and (wd / "002.md").exists())
 
-    def test_the_relay_prunes_to_the_projects_keep_session_logs(self):
-        self.write_project(keep_session_logs=2)
+    def test_the_relay_keeps_only_the_newest_session_logs(self):
+        keep = relay.KEEP_SESSION_LOGS
         wd = self.proj / ".work/relay/implementer#1"
         wd.mkdir(parents=True, exist_ok=True)
-        for n in range(1, 6):
+        for n in range(1, keep + 4):
             (wd / f"{n:03d}.md").write_text("prompt")
             (wd / f"{n:03d}.log").write_text("log")
         self.plan()
         self.session(lambda n: self.say_progress())
         rc, out = self.relay("--max-jobs", "1")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(sorted(p.name for p in wd.glob("*.md")), ["005.md", "006.md"])
+        self.assertEqual(sorted(p.name for p in wd.glob("*.md")), [f"{n:03d}.md" for n in range(5, keep + 5)])
 
     def test_a_session_that_does_nothing_halts_the_relay_and_tells_the_owner(self):
         self.plan()
@@ -377,11 +377,11 @@ class RelayLoop(RelayBase):
 
     def test_a_duplicate_identity_is_refused_with_exit_2(self):
         files = relay.Files(self.proj, "implementer#1")
-        files.pid.write_text(str(os.getpid()))                        # a live process holds the lock
+        files.pid.write_text(json.dumps({"pid": os.getpid()}))                        # a live process holds the lock
         rc, out = self.relay()
         self.assertEqual(rc, 2)
         self.assertIn("already running", self.relay_err)
-        self.assertEqual(files.pid.read_text(), str(os.getpid()), "the holder's lock is untouched")
+        self.assertEqual(files.holder(), os.getpid(), "the holder's lock is untouched")
         def never(*a, **k):
             raise AssertionError("a duplicate relay must be refused before anything is started")
         real = relay.job.detach
@@ -392,7 +392,7 @@ class RelayLoop(RelayBase):
 
     def test_the_pid_lock_itself_refuses_a_second_holder(self):
         files = relay.Files(self.proj, "implementer#1")
-        files.pid.write_text(str(os.getpid()))
+        files.pid.write_text(json.dumps({"pid": os.getpid()}))
         with self.assertRaises(relay.Refused):
             files.lock()
         files.pid.unlink()
@@ -409,7 +409,7 @@ class RelayLoop(RelayBase):
 
     def test_a_dead_holders_lock_is_taken_over(self):
         files = relay.Files(self.proj, "implementer#1")
-        files.pid.write_text("999999")
+        files.pid.write_text(json.dumps({"pid": 999999}))
         self.idle_hook(lambda: self.stop_file().write_text("stop"))
         self.assertEqual(self.relay()[0], 0)
 
@@ -501,7 +501,7 @@ class RelayLoop(RelayBase):
             def poll(self): return None
         def fake_detach(argv, log, cwd, env=None):
             started.append(argv)
-            relay.Files(self.proj, "implementer#1").pid.write_text(str(os.getpid()))
+            relay.Files(self.proj, "implementer#1").pid.write_text(json.dumps({"pid": os.getpid()}))
             return Stub()
         real = relay.job.detach
         relay.job.detach = fake_detach
@@ -719,7 +719,7 @@ class RelayLoop(RelayBase):
             def poll(self): return None
         def fake_detach(argv, log, cwd, env=None):
             started.append((argv, log))
-            relay.Files(self.proj, "implementer#1").pid.write_text(str(os.getpid()))
+            relay.Files(self.proj, "implementer#1").pid.write_text(json.dumps({"pid": os.getpid()}))
             return Stub()
         real = relay.job.detach
         relay.job.detach = fake_detach
@@ -760,7 +760,7 @@ class RelayLoop(RelayBase):
             relay.main(["status"])
         self.assertEqual(len(out.getvalue().splitlines()), 1)
         self.assertIn("not running · halted: session ended without progress", out.getvalue())
-        files.pid.write_text(str(os.getpid()))
+        files.pid.write_text(json.dumps({"pid": os.getpid()}))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             relay.main(["status"])
@@ -1229,6 +1229,18 @@ class JobHelper(unittest.TestCase):
         self.err = err.getvalue()
         return rc, out.getvalue()
 
+    def start(self, name, *cmd, limit=None):
+        """Start a job the way verify, merge and revert-check do (job.py has no public command for it)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                rc = job.start_job(job.project_root(), name, list(cmd), limit)
+            except job.JobError as e:
+                rc = 2
+                print(e, file=sys.stderr)
+        self.err = err.getvalue()
+        return rc, out.getvalue()
+
     def py(self, code):
         return [sys.executable, "-c", code]
 
@@ -1284,7 +1296,7 @@ class JobHelper(unittest.TestCase):
 
     def test_each_prs_revert_check_is_its_own_job_and_a_second_start_for_the_same_pr_names_the_wait(self):
         self.commit()
-        self.assertEqual(self.job("run", "--name", "revert-check-261", "--", *self.py("import time; time.sleep(30)"))[0], 0)
+        self.assertEqual(self.start("revert-check-261", *self.py("import time; time.sleep(30)"))[0], 0)
         self.assertEqual(self.job("revert-check", "262")[0], 0, "another PR's review must not wait on this one" + self.err)
         self.assertEqual(self.job("revert-check", "261")[0], 2)
         self.assertIn("job.py wait revert-check-261", self.err)
@@ -1320,12 +1332,11 @@ class JobHelper(unittest.TestCase):
     def test_a_corrupt_project_json_is_named_not_called_an_unset_verify_command(self):
         (self.root / "docs/agents/project.json").write_text("{not json")
         self.commit()
-        for argv in (("verify",), ("run", "--name", "x", "--", *self.py("pass"))):
-            rc, out = self.job(*argv)
-            self.assertEqual(rc, 2, argv)
-            self.assertIn("docs/agents/project.json", self.err)
-            self.assertIn("can't be read as JSON", self.err)
-            self.assertNotIn("set verify_command", self.err)
+        rc, out = self.job("verify")
+        self.assertEqual(rc, 2)
+        self.assertIn("docs/agents/project.json", self.err)
+        self.assertIn("can't be read as JSON", self.err)
+        self.assertNotIn("set verify_command", self.err)
 
     def test_the_merge_gate_refuses_a_corrupt_project_json_like_job_py(self):
         (self.root / "docs/agents/project.json").write_text("{not json")
@@ -1344,10 +1355,10 @@ class JobHelper(unittest.TestCase):
         self.assertIn("set verify_command in docs/agents/project.json", self.err)
         self.assertFalse((job.state_dir(self.root, "jobs") / "verify.json").exists())
 
-    def test_a_job_named_verify_with_another_command_has_no_receipt(self):
+    def test_a_job_started_without_the_receipt_command_has_no_receipt_whatever_it_is_named(self):
         self.verify_project("echo 41 passed")
         sha = self.commit()
-        self.job("run", "--name", "verify", "--", *self.py("print('unrelated')"))
+        self.start("verify", *self.py("print('unrelated')"))
         self.job("wait", "verify", "--max", "30")
         st = job.read_json(job.state_dir(self.root, "jobs") / "verify.json")
         self.assertNotIn("verify", st, "the name alone doesn't mark a verify job")
@@ -1384,30 +1395,28 @@ class JobHelper(unittest.TestCase):
         self.assertEqual(len(job.dirty_files(self.root)), 10)
         self.assertNotIn(".work/scratch.txt", job.dirty_files(self.root))
 
-    def test_a_job_running_the_verify_command_gets_a_receipt_after_whitespace_normalisation(self):
-        self.verify_project("  echo   41 passed  ")
+    def test_the_verify_command_started_by_hand_earns_no_receipt(self):
+        self.verify_project("echo 41 passed")
         sha = self.commit()
-        self.job("run", "--name", "checks", "--", "echo", "41", "passed")
-        rc, out = self.job("wait", "checks", "--max", "30")
-        self.assertIn(f"receipt: {sha[:7]} pass", out)
-        self.assertIsNotNone(job.passing_receipt(self.root, sha))
+        self.start("verify", "echo", "41", "passed")
+        rc, out = self.job("wait", "verify", "--max", "30")
+        self.assertNotIn("receipt", out)
+        self.assertIsNone(job.read_receipt(self.root, sha), "only `job.py verify` earns one")
 
-    def test_status_and_list_show_the_receipt_for_verify_jobs(self):
+    def test_status_shows_the_receipt_for_verify_jobs(self):
         self.verify_project("echo 41 passed")
         sha = self.commit()
         self.job("verify")
         self.job("wait", "verify", "--max", "30")
-        for cmd in ("status", "list"):
-            with self.subTest(cmd=cmd):
-                rc, out = self.job(cmd)
-                self.assertEqual(rc, 0)
-                self.assertIn(f"receipt: {sha[:7]} pass", out)
-
-    def test_run_returns_at_once_and_wait_reports_done_in_one_line(self):
-        t0 = time.time()
-        rc, out = self.job("run", "--name", "t1", "--", *self.py("import time; print('working'); time.sleep(1); print('all green 5/5')"))
+        rc, out = self.job("status")
         self.assertEqual(rc, 0)
-        self.assertLess(time.time() - t0, 0.9, "run doesn't wait for the command")
+        self.assertIn(f"receipt: {sha[:7]} pass", out)
+
+    def test_start_returns_at_once_and_wait_reports_done_in_one_line(self):
+        t0 = time.time()
+        rc, out = self.start("t1", *self.py("import time; print('working'); time.sleep(1); print('all green 5/5')"))
+        self.assertEqual(rc, 0)
+        self.assertLess(time.time() - t0, 0.9, "starting a job doesn't wait for the command")
         self.assertEqual(len(out.splitlines()), 1)
         self.assertIn("started t1", out)
         self.assertIn(".work/jobs/t1.log", out)
@@ -1417,12 +1426,12 @@ class JobHelper(unittest.TestCase):
         self.assertTrue((self.root / ".work/jobs/t1.log").exists())
 
     def test_a_nonzero_exit_is_reported(self):
-        self.job("run", "--name", "bad", "--", *self.py("import sys; print('boom'); sys.exit(3)"))
+        self.start("bad", *self.py("import sys; print('boom'); sys.exit(3)"))
         rc, out = self.job("wait", "bad", "--max", "30")
         self.assertRegex(out, r"^done, exit 3, .*boom")
 
     def test_wait_max_returns_running_when_the_job_is_not_done(self):
-        self.job("run", "--name", "slow", "--limit", "60", "--", *self.py("import time; print('step 1', flush=True); time.sleep(30)"))
+        self.start("slow", *self.py("import time; print('step 1', flush=True); time.sleep(30)"), limit="60")
         t0 = time.time()
         rc, out = self.job("wait", "slow", "--max", "1")
         self.assertLess(time.time() - t0, 5)
@@ -1433,7 +1442,7 @@ class JobHelper(unittest.TestCase):
         self.assertIn("slow running", out)
 
     def test_the_limit_kills_a_hung_job(self):
-        self.job("run", "--name", "hung", "--limit", "1", "--", *self.py("import time; print('hang', flush=True); time.sleep(60)"))
+        self.start("hung", *self.py("import time; print('hang', flush=True); time.sleep(60)"), limit="1")
         rc, out = self.job("wait", "hung", "--max", "30")
         self.assertIn("done, exit", out)
         self.assertIn("killed at its limit", out)
@@ -1442,17 +1451,14 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(st["killed"])
         self.assertFalse(job.pid_alive(st["child"]))
 
-    def test_the_default_limit_comes_from_project_json(self):
+    def test_the_default_limit_is_one_constant_that_project_json_does_not_change(self):
         (self.root / "docs/agents/project.json").write_text(json.dumps({"job_limit": "1s"}))
-        self.job("run", "--name", "cfg", "--", *self.py("import time; time.sleep(60)"))
-        rc, out = self.job("wait", "cfg", "--max", "30")
-        self.assertIn("killed at its limit", out)
-        shipped = json.loads((TPL / "docs/agents/project.json").read_text())
-        self.assertIn("job_limit", shipped)
-        job.parse_duration(shipped["job_limit"])
+        self.start("cfg", *self.py("import time; time.sleep(60)"))
+        st = job.read_json(job.state_dir(self.root, "jobs") / "cfg.json")
+        self.assertEqual(st["limit"], job.parse_duration(job.DEFAULT_LIMIT))
 
     def test_tail_is_capped_in_lines_and_width(self):
-        self.job("run", "--name", "loud", "--", *self.py("for i in range(500): print(f'line {i} ' + 'y' * 500)"))
+        self.start("loud", *self.py("for i in range(500): print(f'line {i} ' + 'y' * 500)"))
         self.job("wait", "loud", "--max", "30")
         rc, out = self.job("tail", "loud")
         self.assertEqual(len(out.splitlines()), 20, "the default")
@@ -1464,17 +1470,17 @@ class JobHelper(unittest.TestCase):
         self.assertLessEqual(len(out), 301, "the one-line status is capped too")
 
     def test_a_running_name_cannot_be_reused_and_an_unknown_one_is_refused(self):
-        self.job("run", "--name", "dup", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
-        rc, _ = self.job("run", "--name", "dup", "--", "true")
+        self.start("dup", *self.py("import time; time.sleep(30)"), limit="60")
+        rc, _ = self.start("dup", "true")
         self.assertEqual(rc, 2)
         self.assertIn("already running", self.err)
         rc, _ = self.job("wait", "nope", "--max", "1")
         self.assertEqual(rc, 2)
-        rc, _ = self.job("run", "--name", "../x", "--", "true")
+        rc, _ = self.start("../x", "true")
         self.assertEqual(rc, 2)
 
     def test_a_job_whose_runner_died_is_called_lost(self):
-        self.job("run", "--name", "gone", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
+        self.start("gone", *self.py("import time; time.sleep(30)"), limit="60")
         st = job.read_json(job.state_dir(self.root, "jobs") / "gone.json")
         job.kill_group(st["runner"], signal.SIGKILL)
         job.kill_group(st["child"], signal.SIGKILL)
@@ -1483,7 +1489,7 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(out.startswith("lost after"), out)
 
     def test_a_command_that_cannot_start_ends_with_exit_127(self):
-        self.job("run", "--name", "nobin", "--", "/no/such/binary")
+        self.start("nobin", "/no/such/binary")
         rc, out = self.job("wait", "nobin", "--max", "30")
         self.assertIn("exit 127", out)
 
@@ -1497,8 +1503,7 @@ class JobHelper(unittest.TestCase):
         for wt in (wt1, wt2):
             subprocess.run(["git", "-C", str(self.root), "worktree", "add", "-q", "--detach", str(wt)], check=True)
         os.chdir(wt1)
-        rc, out = self.job("run", "--name", "verify", "--limit", "60", "--",
-                           *self.py("import time; print('wt1'); time.sleep(30)"))
+        rc, out = self.start("verify", *self.py("import time; print('wt1'); time.sleep(30)"), limit="60")
         self.assertEqual(rc, 0, out)
         def cleanup():
             for sp in job.state_dir(wt1, "jobs").glob("*.json"):
@@ -1508,7 +1513,7 @@ class JobHelper(unittest.TestCase):
                         job.kill_group(st[key], signal.SIGKILL)
         self.addCleanup(cleanup)
         os.chdir(wt2)
-        rc, out = self.job("run", "--name", "verify", "--", *self.py("print('wt2')"))
+        rc, out = self.start("verify", *self.py("print('wt2')"))
         self.assertEqual(rc, 0, out + "a second worktree may reuse the name verify")
         self.assertNotEqual(job.state_dir(wt1, "jobs"), job.state_dir(wt2, "jobs"))
         self.assertTrue((job.state_dir(wt1, "jobs") / "verify.json").exists())
@@ -1531,7 +1536,7 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(job.pid_alive(os.getpid(), start))
         self.assertFalse(job.pid_alive(os.getpid(), "some-other-start"))
         self.assertTrue(job.pid_alive(os.getpid()), "old state with no start is unchanged")
-        self.job("run", "--name", "reused", "--limit", "60", "--", *self.py("import time; time.sleep(30)"))
+        self.start("reused", *self.py("import time; time.sleep(30)"), limit="60")
         sp = job.state_dir(self.root, "jobs") / "reused.json"
         deadline = time.time() + 20
         while not job.read_json(sp).get("child_start") and time.time() < deadline:
@@ -1544,7 +1549,7 @@ class JobHelper(unittest.TestCase):
         self.assertTrue(out.startswith("lost after"), out)
 
     def test_a_failed_job_says_how_to_read_its_log(self):
-        self.job("run", "--name", "oops", "--", *self.py("import sys; print('boom'); sys.exit(3)"))
+        self.start("oops", *self.py("import sys; print('boom'); sys.exit(3)"))
         rc, out = self.job("wait", "oops", "--max", "30")
         self.assertIn("job.py tail oops -n 40", out)
 
@@ -1578,7 +1583,7 @@ class RelayReview(RelayBase):
         self.assertEqual(rc, 0, err)
         run = json.loads((self.out / "run-1.json").read_text())
         self.assertEqual(run["env_sig"], "reviewer#1")
-        self.assertEqual(run["env_harness"], "Fake", "ticket.py review checks this against roles.reviewer's harness")
+        self.assertEqual(run["env_harness"].lower(), "fake", "ticket.py review checks this against roles.reviewer's harness")
         self.assertTrue(run["path"].split(os.pathsep)[0].endswith("tools/agents/guard"))
         self.assertIn(f"Review PR #{self.pr}", run["prompt"])
         self.assertIn(f".work/reviews/{self.pr}/findings-reviewer1-r1.md", run["prompt"])

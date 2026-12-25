@@ -158,6 +158,12 @@ class Sim(unittest.TestCase):
             self.last_output = out.getvalue()
         return rc
 
+    def no_copy(self):
+        """Read GitHub directly, not the tracker copy (BATON_MIRROR=0), for the rest of the test."""
+        patch = mock.patch.dict(os.environ, {"BATON_MIRROR": "0"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def cc(self, *a): return self.run_as(SIG_CC, *a)
     def oc(self, *a): return self.run_as(SIG_OC, *a)
     def rv(self, *a): return self.run_as(SIG_RV, *a)
@@ -872,10 +878,6 @@ class Tidy(Sim):
         self.assertTrue((paid / "7-20261121T000000Z.log").exists())
         self.assertIn("relay session logs: removed 10 files", out)
         self.assertIn("paid-run logs: kept 1", out)
-        self.tidy(project=dict(PROJECT, keep_session_logs=3))
-        self.assertEqual(len(list(relay.glob("*.md"))), 3)
-        with self.assertRaisesRegex(ticket.ContractError, "keep_session_logs"):
-            self.tidy(project=dict(PROJECT, keep_session_logs=0))
 
 
 class SetupPRs(Sim):
@@ -1484,7 +1486,7 @@ class WhoClearsAPr(Sim):
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Ship spec #1"))
 
     def test_a_replaced_pr_is_read_the_same_when_the_open_prs_come_from_github_not_the_copy(self):
-        self.project = dict(PROJECT, mirror=False)
+        self.no_copy()
         target, stray, right = self.replaced_pr_in_a_batch()
         waiting = self.waiting_on_you()
         self.assertIn(f"PR #{stray}", waiting)
@@ -2848,6 +2850,7 @@ class NextLoops(Sim):
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.g.items[ship]["baseRefName"] = "spec/other"      # an integration PR to review, the oldest open PR
         self.g.branches["spec/other"] = {"c0"}
+        self.no_copy()
         for k in range(31):
             self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
         self.assertRegex(self.next_for(SIG_CC, "orchestrator"), rf"Review (ship )?PR #{ship}\b")
@@ -2891,7 +2894,7 @@ class NextLoops(Sim):
         self.g.branches["spec/other"] = {"c0"}
         for k in range(31):
             self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
-        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, mirror=False))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=PROJECT)
         self.assertRegex(self.last_output, rf"Review (ship )?PR #{ship}\b")
 
     def test_second_next_uses_no_graphql_lists_and_one_conditional_probe(self):
@@ -3105,14 +3108,6 @@ class Duties(Sim):
         with mock.patch("ticketlib.merge.main_into_open_branches") as called:
             self.cc("merge", str(pr))
         called.assert_not_called()
-
-    def test_the_old_restart_setting_is_still_read_and_the_new_one_wins(self):
-        self.plan()
-        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
-        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
-        self.assertIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1)))
-        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=2)))
-        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=0)))
 
     def test_checkpoint_counts_only_orchestrator_and_reviewer_verdicts_and_zero_turns_it_off(self):
         self.plan()

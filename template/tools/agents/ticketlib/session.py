@@ -9,14 +9,14 @@ The one place to repoint when setup moves is SETUP_QUICK_CHECK (a path under the
 arguments); `setup_quick_check` is the function `session_start` calls."""
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from harness import extras_lines, section_body
+import job
+from harness import extras_lines, role_harness, section_body
 from .model import ContractError, KW_BATCH_END, KW_SHIPPED, identity_of, keyword_comments, role_of
 
 SETUP_QUICK_CHECK = ["tools/agents/setup", "check", "--quick"]     # the setup package runs as a directory
@@ -206,11 +206,7 @@ def session_start(ctx, role: str, fresh: bool = False) -> list[str]:
 
 def two_harness(ctx) -> bool:
     """The implementer runs on another harness than the orchestrator, so nothing starts it unless a relay does."""
-    roles = ctx.project.get("roles") or {}
-    imp = roles.get("implementer") if isinstance(roles, dict) else None
-    orch = roles.get("orchestrator") if isinstance(roles, dict) else None
-    ih = imp.get("harness") if isinstance(imp, dict) else None
-    oh = orch.get("harness") if isinstance(orch, dict) else None
+    ih, oh = role_harness(ctx.project, "implementer"), role_harness(ctx.project, "orchestrator")
     return bool(ih and oh and ih != oh)
 
 
@@ -218,11 +214,7 @@ def halted_relays(ctx) -> list[tuple[str, str]]:
     """(identity, halt reason) of each relay on this machine that isn't running and whose state file says `halted`,
     or still says it is working (its process died: a crash, a kill, out of memory)."""
     live = set(live_relays(ctx))
-    here = str(Path(__file__).resolve().parent.parent)
-    if here not in sys.path:
-        sys.path.insert(0, here)
     try:
-        import job
         out = []
         for f in sorted(job.state_dir(ctx.root, "relay", per_worktree=False).glob("*.state")):
             st = job.read_json(f)
@@ -242,28 +234,15 @@ def running_loop(ctx) -> str | None:
     return next((i for i in live_relays(ctx) if role_of(i) == "orchestrator"), None)
 
 
-def loop_does(ctx, job: str) -> bool:
+def loop_does(ctx, text: str) -> bool:
     """Whether `relay.py loop` does this orchestrator job itself."""
     import relay                                # tools/agents is on sys.path: ticket.py puts it there
-    return relay.loop_command(ctx, job) is not None
+    return relay.loop_command(ctx, text) is not None
 
 
 def live_relays(ctx) -> list[str]:
     """Identities with a running relay on this machine (a pid file whose process is alive)."""
-    here = str(Path(__file__).resolve().parent.parent)
-    if here not in sys.path:
-        sys.path.insert(0, here)
     try:
-        import job
-        names = []
-        for pid_file in sorted(job.state_dir(ctx.root, "relay", per_worktree=False).glob("*.pid")):
-            try:
-                data = json.loads(pid_file.read_text())
-            except (OSError, ValueError):
-                continue
-            pid, start = (data.get("pid"), data.get("start")) if isinstance(data, dict) else (data, None)
-            if job.pid_alive(pid, start):
-                names.append(pid_file.stem)
-        return names
+        return [f.stem for f in sorted(job.state_dir(ctx.root, "relay", per_worktree=False).glob("*.pid")) if job.live_pid(f)]
     except Exception:                           # an unreadable state dir means "can't tell": offer the relay
         return []

@@ -6,19 +6,20 @@ hangs: a self-matching `pgrep -f` loop did). Start the command here, then wait
 here; the waiting is Python, not an agent.
 
   job.py verify [--limit 2h]                             run project.json's verify command as a job
-  job.py run --name <n> [--limit 2h] -- <command ...>   start it, return at once
   job.py revert-check <pr> | --base <ref> --head <ref>   run ticket.py revert-check as a job named revert-check-<pr> (or -<head>)
   job.py merge <pr> [--batch] [--owner-go-ahead w]       run ticket.py merge as a job
   job.py wait <n> --max 100s                             block up to --max; one line (inside a 2-minute tool timeout)
   job.py tail <n> -n 20                                  the last lines of the log (capped)
   job.py status                                          one line per job
 
+A job is one of those Baton commands, never an arbitrary one. Each starts detached and returns at once.
+
 Every output is one line or a capped tail; there is no full-log command. The
 log is .work/jobs/<n>.log. Job state (pid, exit status) lives under the git
 common dir in a folder keyed by this worktree, never committed: parallel
 implementers in sibling worktrees can share the name `verify`. Relay state
 stays machine-wide per identity, so a relay survives a switch of worktree. `--limit` is a safety timeout that kills a
-hung job (default: project.json `job_limit`); it is plumbing, not a process rule.
+hung job (default 2h); it is plumbing, not a process rule.
 relay.py reuses the helpers here.
 """
 from __future__ import annotations
@@ -37,9 +38,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import common_dir   # noqa: E402,F401  (one rule for the git common dir)
-from ticketlib.github import read_config   # noqa: E402
 from ticketlib.model import ContractError, parse_duration   # noqa: E402,F401  (one parser, shared with ticket.py)
-from ticketlib.verify import passing_receipt, read_receipt, receipts_dir, write_receipt as store_receipt  # noqa: E402,F401
+from ticketlib.verify import passing_receipt, read_receipt, receipts_dir, verify_command, write_receipt as store_receipt  # noqa: E402,F401
 
 TAIL_CAP = 100          # most lines `tail` ever prints
 LINE_CAP = 300          # longest line any output prints
@@ -109,18 +109,6 @@ def dirty_files(root: Path) -> list[str]:
     return lines[:10]
 
 
-def is_verify_job(root: Path, name: str, cmd: list[str], receipt_command: str | None = None) -> bool:
-    """Only a job running the project's verify command earns a receipt.
-
-    `name` alone is never proof: `run --name verify -- <other command>` is just
-    a job. `verify` passes the exact config string, which runs through a shell.
-    """
-    if receipt_command is not None:
-        return True
-    verify = " ".join(str(read_config(root, "project.json").get("verify_command") or "").split())
-    return bool(verify) and " ".join(cmd).split() == verify.split()
-
-
 def write_receipt(root: Path, st: dict, log: Path, exit_code: int):
     info = st.get("verify") or {}
     if not info.get("sha"):
@@ -142,9 +130,10 @@ def receipt_line(root: Path, state: dict) -> str | None:
 
 def read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def write_json(path: Path, data: dict):
@@ -182,6 +171,13 @@ def pid_alive(pid, start: str | None = None) -> bool:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return True
+
+
+def live_pid(pid_file: Path) -> int | None:
+    """The pid in a relay's pid file ({"pid", "start"}) when that process is still the one that wrote it, else None."""
+    data = read_json(pid_file)
+    pid = data.get("pid")
+    return pid if pid_alive(pid, data.get("start")) else None
 
 
 def tail_lines(path: Path, n: int, cap: int = TAIL_CAP) -> list[str]:
@@ -240,10 +236,6 @@ def job_paths(root: Path, name: str) -> tuple[Path, Path]:
     return state_dir(root, "jobs") / f"{name}.json", logs / f"{name}.log"
 
 
-def default_limit(root: Path) -> str:
-    return str(read_config(root, "project.json").get("job_limit") or DEFAULT_LIMIT)
-
-
 def view(state: dict) -> dict:
     """The state plus what is true now: running, done or lost (its runner died)."""
     s = dict(state)
@@ -272,32 +264,28 @@ def finish_line(root: Path, name: str, state: dict, log: Path) -> str:
     return clip(f"running {age} (last: {last})")
 
 
-def cmd_run(a) -> int:
-    root = project_root()
-    sp, log = job_paths(root, a.name)
+def start_job(root: Path, name: str, cmd: list[str], limit: str | None = None, receipt_command: str | None = None) -> int:
+    """Start `cmd` as the job `name` and return at once. Only a caller that passes `receipt_command` (verify, with
+    the exact project.json string) earns a receipt for the head it ran on."""
+    sp, log = job_paths(root, name)
     old = view(read_json(sp)) if sp.exists() else None
     if old and old["phase"] == "running":
-        raise JobError(f"job '{a.name}' is already running (pid {old.get('runner')}); run `job.py wait {a.name}` and use that result, or pick another name with `job.py run`")
-    cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
-    if not cmd:
-        raise JobError("no command; use: job.py run --name <n> -- <command ...>")
-    limit = parse_duration(a.limit or default_limit(root))
+        raise JobError(f"job '{name}' is already running (pid {old.get('runner')}); run `job.py wait {name}` and use that result")
     log.write_text("")
-    state = {"name": a.name, "cmd": cmd, "limit": limit, "started": time.time(), "log": str(log),
-             "cwd": str(root)}
-    receipt_command = getattr(a, "receipt_command", None)
-    if is_verify_job(root, a.name, cmd, receipt_command):
+    state = {"name": name, "cmd": cmd, "limit": parse_duration(limit or DEFAULT_LIMIT), "started": time.time(),
+             "log": str(log), "cwd": str(root)}
+    if receipt_command is not None:
         files = dirty_files(root)
         state["verify"] = {"sha": git_output(root, "rev-parse", "HEAD"), "dirty": bool(files),
-                           "dirty_files": files, "command": receipt_command or " ".join(cmd)}
+                           "dirty_files": files, "command": receipt_command}
     write_json(sp, state)
-    runner = detach([sys.executable, str(Path(__file__).resolve()), "_runner", a.name, str(root)], None, root)
+    runner = detach([sys.executable, str(Path(__file__).resolve()), "_runner", name, str(root)], None, root)
     for _ in range(100):                                    # the runner records its pid at once
         st = read_json(sp)
         if st.get("runner") or "exit" in st or runner.poll() is not None:
             break
         time.sleep(0.05)
-    print(clip(f"started {a.name} (pid {read_json(sp).get('runner', runner.pid)}, limit {fmt_age(limit)}, "
+    print(clip(f"started {name} (pid {read_json(sp).get('runner', runner.pid)}, limit {fmt_age(state['limit'])}, "
                f"log {os.path.relpath(log, root)})"))
     return 0
 
@@ -310,11 +298,10 @@ def cmd_verify(a) -> int:
     never counts as proof of this project's verify.
     """
     root = project_root()
-    verify = str(read_config(root, "project.json").get("verify_command") or "")
+    verify = verify_command(root)
     if not verify.strip():
         raise JobError("set verify_command in docs/agents/project.json; job.py verify needs it to prove the head")
-    a.name, a.command, a.receipt_command = "verify", ["--", "sh", "-c", verify], verify
-    return cmd_run(a)
+    return start_job(root, "verify", ["sh", "-c", verify], a.limit, receipt_command=verify)
 
 
 def cmd_revert_check(a) -> int:
@@ -323,15 +310,14 @@ def cmd_revert_check(a) -> int:
         raise JobError("give a PR number, or both --base <ref> and --head <ref>")
     ticket = Path(__file__).resolve().with_name("ticket.py")
     args = [str(a.pr)] if a.pr is not None else ["--base", a.base, "--head", a.head]
-    a.name, a.limit, a.command = "revert-check-" + (str(a.pr) if a.pr is not None else re.sub(r"[^A-Za-z0-9._-]+", "-", a.head).strip("-")[:48] or "head"), None, [sys.executable, str(ticket), "revert-check", *args]
-    return cmd_run(a)
+    name = "revert-check-" + (str(a.pr) if a.pr is not None else re.sub(r"[^A-Za-z0-9._-]+", "-", a.head).strip("-")[:48] or "head")
+    return start_job(project_root(), name, [sys.executable, str(ticket), "revert-check", *args])
 
 
 def cmd_merge(a) -> int:
     """Run `ticket.py merge <pr> ...` as a job named merge: it outlasts a 2-minute tool timeout. Only merge's own arguments pass."""
     ticket = Path(__file__).resolve().with_name("ticket.py")
-    a.name, a.limit, a.command = "merge", None, [sys.executable, str(ticket), "merge", str(a.pr), *a.args]
-    return cmd_run(a)
+    return start_job(project_root(), "merge", [sys.executable, str(ticket), "merge", str(a.pr), *a.args])
 
 
 def cmd_runner(a) -> int:
@@ -437,7 +423,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="job.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("verify", help="run project.json's verify_command as a job named verify")
-    s.add_argument("--limit", help="kill the job after this long (default project.json job_limit)")
+    s.add_argument("--limit", help="kill the job after this long (default 2h)")
     s.set_defaults(fn=cmd_verify)
     s = sub.add_parser("revert-check", help="run ticket.py revert-check <pr> as a job named revert-check-<pr>; wait and tail take that name")
     s.add_argument("pr", type=int, nargs="?")
@@ -446,11 +432,6 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("merge", help="run ticket.py merge <pr> [args] as a job named merge")
     s.add_argument("pr", type=int); s.add_argument("args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_merge)
-    s = sub.add_parser("run", help="start a command detached; returns at once")
-    s.add_argument("--name", required=True)
-    s.add_argument("--limit", help="kill the job after this long (90s, 30m, 2h); default project.json job_limit")
-    s.add_argument("command", nargs=argparse.REMAINDER, help="-- <command ...>")
-    s.set_defaults(fn=cmd_run)
     s = sub.add_parser("wait", help="block up to --max, then print one line")
     s.add_argument("name"); s.add_argument("--max", default="100s", help="at most this long (default 100s)")
     s.set_defaults(fn=cmd_wait)
@@ -458,7 +439,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name"); s.add_argument("-n", type=int, default=20)
     s.set_defaults(fn=cmd_tail)
     s = sub.add_parser("status", help="one line per job"); s.set_defaults(fn=cmd_status)
-    s = sub.add_parser("list", help="one line per job (alias of status)"); s.set_defaults(fn=cmd_status)
     s = sub.add_parser("_runner"); s.add_argument("name"); s.add_argument("root"); s.set_defaults(fn=cmd_runner)
     return p
 

@@ -279,12 +279,12 @@ def tidy_receipts(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     return removed, kept, lines
 
 
-def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
-    """Keep the newest `keep` sessions (by sequence number) per identity."""
+def tidy_relay_logs(ctx, dry: bool) -> tuple[list[str], list[str]]:
+    """Keep the newest KEEP_SESSION_LOGS sessions (by sequence number) per identity."""
     removed, lines = [], []
     base = ctx.root / ".work" / "relay"
     for ident in sorted(base.iterdir()) if base.is_dir() else []:
-        for p in prune_sessions(ident, keep, dry):
+        for p in prune_sessions(ident, KEEP_SESSION_LOGS, dry):
             removed.append(str(p))
             lines.append(f"  {'would remove' if dry else 'removed'} {p}")
     return removed, lines
@@ -292,21 +292,18 @@ def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
 
 def tidy_all(ctx, dry: bool) -> tuple[list[str], list[str]]:
     """(the report's lines, what waits on the owner)."""
-    keep = ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS)
-    if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:
-        raise ContractError("project.json keep_session_logs must be a whole number of at least 1")
     verb = "would remove" if dry else "removed"
     wt, wt_skip, wt_lines, owner = tidy_worktrees(ctx, dry)
     td, td_kept, td_lines = tidy_ticket_dirs(ctx, dry)
     rc, rc_kept, rc_lines = tidy_receipts(ctx, dry)
-    rl, rl_lines = tidy_relay_logs(ctx, dry, keep)
+    rl, rl_lines = tidy_relay_logs(ctx, dry)
     paid = ctx.root / ".work" / "paid-runs"
     n_paid = len(list(paid.glob("*.log"))) if paid.is_dir() else 0
     return [
         f"worktrees: {verb} {len(wt)}, skipped {len(wt_skip)}", *wt_lines,
         f"ticket dirs: {verb} {len(td)} (closed tickets), kept {len(td_kept)}", *td_lines,
         f"verify receipts: {verb} {len(rc)} (commit reachable from no ref), kept {len(rc_kept)}", *rc_lines,
-        f"relay session logs: {verb} {len(rl)} files, newest {keep} sessions per identity kept", *rl_lines,
+        f"relay session logs: {verb} {len(rl)} files, newest {KEEP_SESSION_LOGS} sessions per identity kept", *rl_lines,
         f"paid-run logs: kept {n_paid} (evidence)",
     ], owner
 

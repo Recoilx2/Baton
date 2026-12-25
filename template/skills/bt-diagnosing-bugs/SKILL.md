@@ -30,7 +30,7 @@ Without `tools/agents/ticket.py`, keep `tried.md` and notes under `.scratch/`.
 
 ## Phase 0: Keep the evidence
 
-Save failing logs and outputs, redacted, in `.work/tickets/<n>/` (or the project's `evidence_dir`).
+Save failing logs and outputs, redacted, in `.work/tickets/<n>/`.
 
 ## Phase 1: Build a feedback loop
 

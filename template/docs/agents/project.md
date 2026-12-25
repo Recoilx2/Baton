@@ -15,8 +15,7 @@ per harness; `tools/agents/setup smoke` proves it.
   checkout and have no packages without it.
 - `survey_every_merged_tickets` (default 0, off): a survey is due after each spec ships; above 0 it
   is also due after that many merged ticket PRs.
-- `checkpoint_after_jobs` (default 8; projects set up earlier have it as
-  `restart_after_jobs`, which is still read): after this many merges and review
+- `checkpoint_after_jobs` (default 8): after this many merges and review
   verdicts on open specs since the orchestrator's last `Report` note, `next`
   says "Checkpoint due": post a Report and keep working.
 - `resume_command`: the line that starts a fresh orchestrator session resumed
@@ -33,8 +32,6 @@ per harness; `tools/agents/setup smoke` proves it.
   keeps as on the PR head. Unset: a path with a `test`, `tests`, `spec` or
   `__tests__` folder at any depth, or a file named `test_*`, `*_test.*`,
   `*.test.*` or `*.spec.*`.
-- `keep_session_logs` (default 20): `ticket.py tidy` keeps this many newest
-  relay sessions per identity.
 - `ticket_limits` (default 8 acceptance criteria, 10 Touches entries): `lint`
   refuses bigger slices and bugs.
 

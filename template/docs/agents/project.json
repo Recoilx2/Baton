@@ -4,12 +4,9 @@
   "install_command": "",
   "setup_complete": null,
   "setup_mode": null,
-  "evidence_dir": null,
   "paid_run_switch": "PAID_RUN",
-  "job_limit": "2h",
   "survey_every_merged_tickets": 0,
   "checkpoint_after_jobs": 8,
-  "keep_session_logs": 20,
   "ticket_limits": {"acceptance_criteria": 8, "touches": 10},
   "review_rounds": 2,
   "owner_review_paths": [],
@@ -22,6 +19,5 @@
   "small_fixes_spec": null,
   "harness_commands": {},
   "roles": {},
-  "extras": {},
-  "mirror": true
+  "extras": {}
 }
