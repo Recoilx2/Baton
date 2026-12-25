@@ -24,6 +24,22 @@ def judge(call, session=None):
                           env=env).returncode
 
 
+class OldHookName(unittest.TestCase):
+    """Sessions opened before 8.96 call the hook by its old name, and a session cannot reload its hook settings: the old
+    name must keep answering as the hook does, or every tool call there is blocked."""
+
+    def test_the_old_name_answers_as_the_hook_does(self):
+        old = TPL / "tools/agents/guard/claude_pretooluse.py"
+        env = {k: v for k, v in os.environ.items() if k != "AGENT_SIGNATURE"} | {"AGENT_SIGNATURE": "implementer#1"}
+        for cmd, code in (("AGENT_SIGNATURE=orchestrator " + TICKET, 2), ("git status", 0)):
+            with self.subTest(cmd=cmd):
+                call = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+                ran = [subprocess.run([sys.executable, str(p)], input=call, text=True, capture_output=True, env=env)
+                       for p in (old, HOOK)]
+                self.assertEqual([r.returncode for r in ran], [code, code])
+                self.assertEqual(ran[0].stderr, ran[1].stderr)
+
+
 def shell(cmd, session=None):
     return judge({"tool_name": "anything", "tool_input": {"command": cmd}}, session)
 

@@ -116,9 +116,15 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       by name, so `claudecode` never found it. A test now pins that path. Harness names are still compared three
       ways (as recorded, lower-cased, spaces removed); one spelling means changing the smoke-line, command and role
       lookups together.
-  - Runtime code: 8,982 lines (8.95: 8,943); setup: 2,658 (8.95: 2,586). The four fixes, the permission files and
-    the guard first took the runtime to 9,062; the second half took 75 away and the cap is set to what is left.
-    Skills, profiles and docs are 84 lines shorter than in 8.95.
+  - Upgrading from 8.95: the guard hook was renamed to `guard/tool_call_hook.py`, and a session opened before the
+    upgrade keeps calling the old name (`claude_pretooluse.py`) because a harness cannot reload its hook settings
+    mid-session. `setup sync` removed the retired file, python exits 2 on a missing script, and the guard reads exit 2
+    as a refusal: every tool call in that session was blocked until a restart, the orchestrator running the sync
+    included. The old name stays as a six-line forwarder to the hook, and a test pins that it answers as the hook
+    does. Delete it in a later release.
+  - Runtime code: 8,988 lines (8.95: 8,943); setup: 2,658 (8.95: 2,586). The four fixes, the permission files and
+    the guard first took the runtime to 9,062; the second half took 74 away (six of them are the forwarder) and the
+    cap is set to what is left. Skills, profiles and docs are 84 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a
