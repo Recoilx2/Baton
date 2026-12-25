@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from harness import REVIEWER_ROLES, allowed, harness_commands, roles_config
+from harness import REVIEWER_ROLES, allowed, glob_match, harness_commands, roles_config
 from .allowlist import opencode_generic
 from .base import harness_key, worktree_folder
 from .report import Report
@@ -75,6 +75,11 @@ def check_opencode_permissions(root: Path, rep: Report):
     for tool in ("execute", "automation"):
         if opencode_allows_any(rules, tool):
             rep.warn(f"{PERMS} allow `{tool}` (Code Mode reaches tools the list never sees): remove that rule {PR_NOTE}")
+    for action in dict.fromkeys(str(p.get("action", "")) for p in rules if p.get("effect") == "allow"):
+        if "*" in action and action != "context7_*" and not glob_match(action, "execute") and not glob_match(action, "automation") \
+                and opencode_allows_any(rules, action):
+            rep.warn(f"{PERMS} allow every tool matching `{action}`, and one of them can run code outside the shell "
+                     f"allowlist (a browser's code runner, an MCP server's shell): allow the tools you need by name {PR_NOTE}")
     if first_is_deny and opencode_relay_sessions(root):
         wt = worktree_folder(root)
         if not all(opencode_allows(rules, p, "external_directory") for p in (str(wt), f"{wt}/Baton-probe")):

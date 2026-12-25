@@ -1542,7 +1542,7 @@ class CodeBudget(unittest.TestCase):
         tools = TPL / "tools"
         lines = sum(len(p.read_text().splitlines()) for p in tools.rglob("*.py")
                     if "setup" not in p.relative_to(tools).parts)
-        self.assertLessEqual(lines, 9062, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
+        self.assertLessEqual(lines, 8987, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
                                           "code to make room, or raise the budget with the reason in the changelog entry")
 
 
