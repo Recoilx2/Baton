@@ -136,7 +136,7 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     does. Delete it in a later release.
   - Runtime code: 8,988 lines (8.95: 8,943); setup: 2,658 (8.95: 2,586). The four fixes, the permission files and
     the guard first took the runtime to 9,062; the second half took 74 away (six of them are the forwarder) and the
-    cap is set to what is left. Skills, profiles and docs are 84 lines shorter than in 8.95.
+    cap is set to what is left. Skills, profiles and docs are 83 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a
