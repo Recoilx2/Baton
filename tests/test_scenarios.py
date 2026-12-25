@@ -717,6 +717,23 @@ class Tidy(Sim):
         self.tidy()
         self.assertFalse(wt.exists())
 
+    def test_scratch_anywhere_in_dot_work_does_not_stop_removal_but_what_is_not_scratch_does(self):
+        """AGENTS.md sends temp files to `.work/`: a merged ticket's worktree goes with them, except what is kept on purpose."""
+        wt = self.merged_wt("feat/x")
+        for rel in (".work/handoff-5.md", ".work/probe.py", ".work/drafts/pr/body.md"):
+            self.put(wt, rel)
+        self.tidy()
+        self.assertFalse(wt.exists())
+        deeper, open_ticket, env = (self.merged_wt(n) for n in ("feat/a", "feat/b", "feat/c"))
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.put(deeper, ".work/paid-runs/more/7-x.log")
+        self.put(open_ticket, ".work/tickets/1/evidence.md")
+        self.put(env, ".work/handoff-5.md")
+        self.put(env, ".env")
+        out = self.tidy()
+        self.assertTrue(deeper.exists() and open_ticket.exists() and env.exists(), out)
+        self.assertTrue((env / ".env").exists() and (env / ".work/handoff-5.md").exists(), "nothing is cleared from a worktree that stays")
+
     def test_a_modified_tracked_file_keeps_the_worktree_even_where_the_name_looks_disposable(self):
         wt = self.wt("feat/x")
         self.put(wt, "fixture.pyc", "v1")

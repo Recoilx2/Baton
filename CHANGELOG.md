@@ -90,6 +90,13 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       how to read what it was to build; nothing in Baton printed it.
     - `bt-retro` says Baton's own tools and skills are never a retro candidate. A sandbox retro filed a ticket to edit the
       project's copy of `tidy.py`; a project that edits its copy is left behind by the next `setup sync`.
+    - `ticket.py tidy` treats `.work/` as the scratch folder AGENTS.md says it is. It kept any worktree holding a file
+      there other than a closed ticket's folder or a job log, so one handoff or PR-body draft kept a merged ticket's
+      worktree for good: the sandbox batch skipped six of six, and the three live projects hold 92 merged-ticket
+      worktrees that could never go (a read-only count; every one held only `.work/` files and bytecode). Everything in a
+      merged or abandoned ticket's `.work/` now goes with it, except paid-run logs (moved to the main worktree) and an
+      open ticket's `.work/tickets/<n>/`; a `.env` or any other ignored file still keeps the worktree. The first
+      `ticket.py tidy` after the upgrade clears them: `ticket.py tidy --dry-run` shows what it will remove.
     - A refused done handoff no longer says "CI would fail it": nothing has run the lint in CI since the Actions were
       dropped, so the clause only misled.
   - One reader per fact, one place per rule:

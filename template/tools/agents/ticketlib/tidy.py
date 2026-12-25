@@ -112,9 +112,9 @@ def _named(paths: list[str]) -> str:
 
 def leftovers(ctx, wt: str, main: str) -> dict | str:
     """What removing worktree `wt` would lose: {"move": [(src, dst)], "delete": [file]}, or the reason it
-    must stay. Tidy never deletes a file it can't recreate: only closed tickets' `.work/tickets/<n>/`,
-    `.work/jobs/` and bytecode are disposable; paid-run logs move to the main worktree; anything else
-    untracked or ignored (or a change to a tracked file) keeps the worktree."""
+    must stay. `.work/` is scratch (AGENTS.md): all of it goes, bytecode too, except paid-run logs (they move to the main
+    worktree) and an open ticket's `.work/tickets/<n>/` (kept). Anything else untracked or ignored (a `.env`, say), or a
+    change to a tracked file, keeps the worktree."""
     code, out = _git(ctx, "-C", wt, "ls-files", "-v", "-z")
     if code:
         return f"unreadable: {out.strip()}"
@@ -149,10 +149,10 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
                 except ContractError:
                     states[n] = ""
             (delete if states[n] == "CLOSED" else keep).append(rel)
-        elif parts[:2] == [".work", "jobs"] or rel.endswith((".pyc", ".pyo")):
+        elif parts[:2] == [".work", "paid-runs"]:
+            (move if len(parts) == 3 else keep).append(rel)
+        elif parts[0] == ".work" or rel.endswith((".pyc", ".pyo")):
             delete.append(rel)
-        elif len(parts) == 3 and parts[:2] == [".work", "paid-runs"]:
-            move.append(rel)
         else:
             keep.append(rel)
     if keep:
