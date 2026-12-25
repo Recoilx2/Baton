@@ -99,7 +99,16 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - Retired, and removed by `setup sync` with a line saying so: the keys `evidence_dir`, `job_limit`,
       `keep_session_logs` and `mirror` (the `BATON_MIRROR=0` environment variable stays), and the
       `restart_after_jobs` fallback.
-  - Runtime code: 8,987 lines (8.95: 8,943); setup: 2,657 (8.95: 2,586). The four fixes, the permission files and
+  - Found by the release audit (a read-only model review of the diff, then another on the result) and fixed here:
+    - `ticket.py close` posted "Released by the close" before its checks ran, so a refused close (a slice with no
+      on-main `--commit`, a spec not yet done) left the claimant without a claim. The release now follows every
+      check, as with every other command: write only when all checks pass.
+    - The revert check counted any `FAIL` word as an assertion failure after the script-error fix widened it, so a
+      Jest, Vitest or Go build failure (each prints a bare `FAIL` line) counted as proof. A bare `FAIL` is no
+      assertion again; `FAIL:` and the custom runner's `FAIL <name> ::` still are.
+    - One `harness_key` in `harness.py` serves runtime and setup (a role on `ClaudeCode` and one on `Claude Code` are
+      one harness), and the retired `keep_session_logs` key's parameter chain is gone.
+  - Runtime code: 8,987 lines (8.95: 8,943); setup: 2,652 (8.95: 2,586). The four fixes, the permission files and
     the guard first took the runtime to 9,062; the second half took 75 away and the cap is set to what is left.
     Skills, profiles and docs are 84 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
