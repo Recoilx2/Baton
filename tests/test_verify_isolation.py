@@ -78,6 +78,12 @@ class ScriptErrorIsNoProof(RealRepo):
         self.assertEqual(ticket.didnt_build("SCRIPT ERROR: Parse Error: x\nFAIL suite.case :: want 1\n"), "")
         self.assertEqual(ticket.didnt_build("Traceback (most recent call last):\nAssertionError: 1 != 2\n"), "")
 
+    def test_a_bare_fail_line_is_no_assertion(self):
+        # Jest and Vitest print `FAIL <file>` for a suite that failed to build; Go prints `FAIL <pkg> [build failed]`.
+        jest = "FAIL  src/a.test.ts\n  Test suite failed to run\n    src/a.test.ts:3:10 - error TS2305: no exported member 'x'.\n"
+        self.assertTrue(ticket.didnt_build(jest))
+        self.assertEqual(ticket.didnt_build(jest + "FAIL  src/b.test.ts\n  Expected: 2\n"), "", "a real assertion still proves")
+
     def test_a_reverted_run_ending_in_a_script_error_is_inconclusive(self):
         self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n", "tests/test_app.py": "new test\n"})
         verify = "grep -q 'VALUE = 2' src/app.py || { echo 'SCRIPT ERROR: Parse Error: gone'; exit 1; }"

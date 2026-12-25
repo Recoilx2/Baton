@@ -15,7 +15,7 @@ TAIL_LINES = 5
 BUILD_ERROR = re.compile(r"error TS\d+|SyntaxError|ImportError|ModuleNotFoundError|Cannot find module|cannot find symbol"
                          r"|unresolved import|undefined reference|error\[E\d+\]"
                          r"|SCRIPT ERROR|Pars(?:e|er) Error|[Ss]yntax error|Traceback \(most recent call last\)")
-ASSERTED = re.compile(r"AssertionError|\bassert|\bExpected:|\bexpected\b.*\bto\b|\bFAIL\b")
+ASSERTED = re.compile(r"AssertionError|\bassert|\bExpected:|\bexpected\b.*\bto\b|\bFAIL:|\bFAIL \S+ ::")
 
 
 def revert_result(line: str) -> str | None:
