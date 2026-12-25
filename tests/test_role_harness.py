@@ -25,14 +25,15 @@ class RoleHarness(unittest.TestCase):
     def test_it_is_lower_cased_and_empty_when_unset(self):
         roles = {"orchestrator": {"harness": " Claude Code "}, "reviewer": {"model": "m"}, "implementer": "oops"}
         for source in (roles, {"roles": roles}):
-            self.assertEqual(harness.role_harness(source, "orchestrator"), "claude code")
+            self.assertEqual(harness.role_harness(source, "orchestrator"), "claudecode")
             for role in ("reviewer", "implementer", "reviewer2"):
                 self.assertEqual(harness.role_harness(source, role), "")
         self.assertEqual(harness.role_harness({"roles": None}, "orchestrator"), "")
 
     def test_the_implementer_is_on_another_harness_whatever_the_case(self):
-        self.assertFalse(session.two_harness(Ctx({"orchestrator": {"harness": "Claude Code"},
-                                                  "implementer": {"harness": "claude code"}})))
+        for spelled in ("claude code", "ClaudeCode", " claudecode "):
+            self.assertFalse(session.two_harness(Ctx({"orchestrator": {"harness": "Claude Code"},
+                                                      "implementer": {"harness": spelled}})), spelled)
         self.assertTrue(session.two_harness(Ctx({"orchestrator": {"harness": "Claude Code"},
                                                  "implementer": {"harness": "OpenCode"}})))
         self.assertFalse(session.two_harness(Ctx({"orchestrator": {"harness": "Claude Code"}})), "no implementer harness")

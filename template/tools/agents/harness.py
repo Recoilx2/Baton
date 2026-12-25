@@ -41,11 +41,16 @@ def roles_config(root: Path) -> dict:
     return project_section(root, "roles")
 
 
+def harness_key(name) -> str:
+    """A harness's name as every comparison spells it: no spaces, lower case."""
+    return str(name or "").strip().lower().replace(" ", "")
+
+
 def role_harness(project_or_roles: dict, role: str) -> str:
-    """The harness a role runs on, lower-cased; "" when unset. Takes project.json's contents or its role table."""
+    """The harness a role runs on, as `harness_key` spells it; "" when unset. Takes project.json's contents or its role table."""
     roles = project_or_roles.get("roles", project_or_roles)
     cfg = roles.get(role) if isinstance(roles, dict) else None
-    return str(cfg.get("harness") or "").strip().lower() if isinstance(cfg, dict) else ""
+    return harness_key(cfg.get("harness")) if isinstance(cfg, dict) else ""
 
 
 def harness_commands(root: Path) -> dict:
