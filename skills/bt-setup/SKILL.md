@@ -97,7 +97,9 @@ On "API rate limit exceeded", check `gh api rate_limit` and wait for its reset.
    project's language tooling and run command, and step 2's tools. An extra or MCP server that can run shell
    commands or arbitrary code bypasses that
    list: deny that tool for every role, or leave the extra off, and prove the
-   denial by hand with a real run; quote it.
+   denial by hand with a real run; quote it. A permission file applies to this very session the
+   moment it is written: write it after setup's other edits, then run one plain command per call (the harness
+   checks every part of a compound one, so `;`, `&&` and `|` get refused).
 8. **Signature:** how `AGENT_SIGNATURE` reaches the harness's shell, per session
    and per sub-agent, each with its own role's value (`orchestrator`, `implementer`, `reviewer`).
 9. **Logs:** where a headless run's output and session transcript go.

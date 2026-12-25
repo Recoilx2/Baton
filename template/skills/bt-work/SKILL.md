@@ -46,3 +46,4 @@ Record it where it was asked: `ticket.py note <n> --keyword Decided --file <thei
 ## Always
 
 - Raw `gh` writes are only `gh pr create`, `gh pr edit` (a PR body) and `gh issue edit` (a ticket body, its title or `needs-triage`). Never `gh pr review --approve`. Never post secrets.
+- A harness that allowlists shell commands checks every part of a compound one: run one plain command per call, never chained with `;`, `&&` or `|`.
