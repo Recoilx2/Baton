@@ -22,6 +22,7 @@ NEW_SESSION = re.compile(r"new session.{0,120}/bt-resume|/bt-resume.{0,120}new s
 NOTHING_LEFT = re.compile(r"nothing (is )?(left|needs you|waiting)|nothing needs you", re.I)   # with both ships done: DONE
 NOT_A_COMMAND = re.compile(r"unknown command|not a (valid )?command|no such command", re.I)
 POLL, BETWEEN, STALL_LIMIT = 60, 120, 3     # slow on purpose: the free key is rate-limited
+OWNER_TIMEOUT = 300                          # seconds the owner model gets for one short answer
 
 
 def log(who, kind, text="", **more):
@@ -153,9 +154,9 @@ class Bot:
         with tempfile.TemporaryDirectory() as tmp:           # a bare folder: the bot sees no project
             try:
                 r = subprocess.run(["opencode", "run", "--model", self.a.owner_model, "--archived", prompt],
-                                   cwd=tmp, capture_output=True, text=True, timeout=900)
+                                   cwd=tmp, capture_output=True, text=True, timeout=OWNER_TIMEOUT)
             except subprocess.TimeoutExpired:                # a slow free model is a failed answer, not a dead run
-                log("event", "bot-error", "the owner model gave no answer in 900s")
+                log("event", "bot-error", "the owner model gave no answer in %ds" % OWNER_TIMEOUT)
                 return "WAIT"
         said = "\n".join(l for l in r.stdout.splitlines() if not l.startswith(">")).strip()
         if r.returncode or not said:
