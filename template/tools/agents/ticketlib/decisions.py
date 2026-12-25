@@ -81,10 +81,6 @@ def close_landed(ctx):
 def cmd_close(ctx, a):
     ctx.need_role("orchestrator", "close tickets")
     issue = ctx.issue(a.number)
-    if not getattr(a, "skip_note", False) and (held := active_claim(issue["comments"])):
-        who = parse_signature(held["body"])         # ends the claim without making the ticket ready, so no loop re-dispatches it
-        ctx.comment("issue", a.number, KW_RELEASED, "Released by the close. Branch and work are kept.")
-        print(f"note: #{a.number} had a live claim ({who}); it is released, but that session may still run to a handoff")
     ttype = ticket_type(issue["body"])
     spec_pr = None
     if "spec" in label_names(issue["labels"]):
@@ -136,6 +132,9 @@ def cmd_close(ctx, a):
             raise ContractError(f"Closing as {a.reason} needs --note with the reason and what it points at")
         note = f"Closed as {a.reason}: {a.note}"
     if not getattr(a, "skip_note", False):          # merge already posted Completed; don't say it twice
+        if held := active_claim(issue["comments"]):     # ends the claim without making the ticket ready, so no loop re-dispatches it
+            ctx.comment("issue", a.number, KW_RELEASED, "Released by the close. Branch and work are kept.")
+            print(f"note: #{a.number} had a live claim ({parse_signature(held['body'])}); it is released, but that session may still run to a handoff")
         ctx.comment("issue", a.number, "Closed", note)
     gh_reason = "completed" if a.reason == "completed" else "not planned"
     ctx.r.run(["gh", "issue", "close", str(a.number), "--reason", gh_reason], write=True)

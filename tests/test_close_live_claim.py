@@ -24,6 +24,15 @@ class CloseLiveClaim(Sim):
         self.assertNotIn("ready-for-agent", self.status(2), "a loop must not be able to re-dispatch it")
         self.assertIsNone(ticket.active_claim(self.g.items[2]["comments"]))
 
+    def test_a_refused_close_leaves_the_claim_alone(self):
+        self.plan()
+        self.oc("claim", "2")
+        with self.assertRaisesRegex(ticket.ContractError, "closes as completed only when --commit is on"):
+            self.cc("close", "2", "--reason", "completed")
+        self.assertEqual(self.state(2), "OPEN")
+        self.assertEqual(ticket.keyword_comments(self.g.items[2]["comments"], "Claim released"), [])
+        self.assertIsNotNone(ticket.active_claim(self.g.items[2]["comments"]), "the claimant can still hand off")
+
     def test_a_ticket_nobody_holds_closes_as_before(self):
         self.plan()
         self.cc("close", "3", "--reason", "wontfix", "--note", "not needed")
