@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -170,6 +171,15 @@ class ScratchWorktreeInstall(RealRepo):
         self.assertEqual(where.parent, (self.tmp / ".worktrees" / "clone").resolve())
         self.assertTrue(where.name.startswith(".scratch-clone-"), "named for the calling checkout too")
         self.assertFalse(where.is_relative_to(self.clone.resolve()))
+
+    def test_the_verify_before_a_merge_gets_its_own_user_data_folder(self):
+        self.push_branch("ticket/1-x", {"src/app.py": "VALUE = 2\n"})
+        seen = self.tmp / "seen"
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.tmp / "users")}):
+            ticket.merge_base_in(self.ctx(self.project(install=False, verify=f'echo "$XDG_DATA_HOME" > {seen}')),
+                                 self.pr("ticket/1-x"))
+        where = Path(seen.read_text().strip()).resolve()
+        self.assertTrue(where.is_relative_to((self.tmp / ".worktrees" / "clone").resolve()), where)
 
     def test_without_an_install_command_it_is_refused_and_says_so(self):
         self.push_branch("ticket/1-x", {"package.json": '{"dependencies": {"newpkg": "1"}}\n'})

@@ -100,7 +100,7 @@ def merge_base_in(ctx, pr: dict) -> tuple[str, str]:
         more = ""
         try:
             more = install_in(ctx, wt)
-            r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"])
+            r.run(["sh", "-c", f"cd {shlex.quote(str(wt))} && {verify}"], env_extra={"XDG_DATA_HOME": str(wt / ".work" / "user-data")})
         except ContractError as e:
             raise ContractError(f"Verify failed in a scratch worktree of '{head}' with '{base}' merged in; not merged: "
                                 f"{str(e)[-500:]}{more}\n{verify_hint()}")
