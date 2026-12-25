@@ -91,7 +91,8 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
   - One reader per fact, one place per rule:
     - Setup lost the checks only one harness got: OpenCode's `gh` read and `job.py run` checks, the setup ask or
       allow branch, three "record it" reminders, the Serena guard and the skills resolver (`.work/skills.json` is
-      now only `ours` and `superseded`). One `harness_key` spells a harness name everywhere.
+      now only `ours` and `superseded`). Setup's own code spells a harness name with one `harness_key`; the runtime's
+      `role_harness` and the `harness_commands` lookup keep theirs (see "Tried and undone").
     - `spec_of(body)` reads "Part of #n" (seven copies were); the ship PR, the Small fixes spec (`standing_spec`,
       `is_standing`) and a spec's children each have one reader too. A Small fixes spec that is not a whole number
       raises the one error everywhere.
