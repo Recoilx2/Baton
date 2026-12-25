@@ -2,9 +2,10 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
-- **Baton 8.96: the open issues cleared in one pass, fixed at four shared causes (2026-12-24, contract 8.96).**
+- **Baton 8.96: the open issues cleared at four shared causes, then every harness's shell permissions made one thing (2026-12-25, contract 8.96).**
   MINOR. The owner asked for the whole board cleared (issues #62 to #72) after the 8.95 freeze. Eleven issues
-  came down to four causes, fixed once each.
+  came down to four causes, fixed once each. A sandbox run on the result then stalled in setup, and the owner asked
+  why a program that should be simple is so complicated: the last two sections below are the answer.
   - A scratch verify's evidence was weak (#62, #63, #64):
     - Every scratch verify runs with its own private user-data folder (`XDG_DATA_HOME` under the scratch
       worktree), so two verifies at once no longer overwrite each other's save file. That shared file was what made
@@ -65,9 +66,42 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       `arguments`, `parameters` or the top level), whatever the tool is called, not only one harness's shape.
     - Its tokeniser no longer treats `#` as a comment: `echo a#1 && gh pr merge 5` passed the whole guard, and a
       label such as `implementer#1` was cut to `implementer`.
-  - Runtime code: 9,062 lines (was 8,943); the cap rises to match. The four fixes add 67 lines, the permission
-    files 28 and the guard 35; moving the harness readers into setup takes 11 away. No existing code could be
-    removed without touching unrelated paths.
+  - The sandbox run stalled because the orchestrator was refused every shell command; the permission handling was the
+    most tangled part of Baton. The OpenCode example allowlist had no `relay.py` rule while `bt-work` tells the
+    orchestrator to run it, and the Claude Code example refused `job.py`, `relay.py` and `watch.py` too. The list of
+    commands a role must be allowed was written by hand in seven places, and only one was ever compared with the
+    skills. Fixed once, for every harness:
+    - One table in setup (`ROLE_COMMANDS`) lists what Baton's skills hand each role. `setup check` compares it with
+      any harness's rules and warns when a rule refuses one of those commands, allows one that changes the setup
+      (`NEVER`: `setup install`, `sync`, `uninstall`, `smoke`, `extras`, `survey`, `bt-setup/home.py`) or denies
+      setup commands outright. A harness is judged only when a role or a headless command names it. A missing
+      Claude Code session-start hook is reported on the same terms.
+    - `job.py` has no `run` or `list` command now, so one `job.py *` rule covers it. Both example allowlists allow
+      `job.py`, `relay.py` and `watch.py`.
+    - `bt-work` says one plain command per call: a harness that allowlists shell commands checks every part of a
+      chained one (`;`, `&&`, `|`). `bt-setup` says a permission file applies to the session the moment it is
+      written, so it is written after setup's other edits.
+    - `check` warns when a rule allows every tool of an MCP server by wildcard, since a browser server's code
+      runner is one and runs outside the shell list; the Playwright profile says to allow tools by name.
+    - `ticket.py claim` prints the ticket it hands over. A weak model in the sandbox spent 16 minutes finding out
+      how to read what it was to build; nothing in Baton printed it.
+  - One reader per fact, one place per rule:
+    - Setup lost the checks only one harness got: OpenCode's `gh` read and `job.py run` checks, the setup ask or
+      allow branch, three "record it" reminders, the Serena guard and the skills resolver (`.work/skills.json` is
+      now only `ours` and `superseded`). One `harness_key` spells a harness name everywhere.
+    - `spec_of(body)` reads "Part of #n" (seven copies were); the ship PR, the Small fixes spec (`standing_spec`,
+      `is_standing`) and a spec's children each have one reader too. A Small fixes spec that is not a whole number
+      raises the one error everywhere.
+    - `report`'s waiting list comes from `classify_flight`, as `next` and `card` do; its lines lose the "(stuck, ...)"
+      and "(one-way decision)" suffixes.
+    - `harness.role_harness` says which harness a role is on (`two_harness` compared names case-sensitively, which
+      was a latent bug), and `job.live_pid` is the one pid-file parser.
+    - Retired, and removed by `setup sync` with a line saying so: the keys `evidence_dir`, `job_limit`,
+      `keep_session_logs` and `mirror` (the `BATON_MIRROR=0` environment variable stays), and the
+      `restart_after_jobs` fallback.
+  - Runtime code: 8,987 lines (8.95: 8,943); setup: 2,657 (8.95: 2,586). The four fixes, the permission files and
+    the guard first took the runtime to 9,062; the second half took 75 away and the cap is set to what is left.
+    Skills, profiles and docs are 84 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a

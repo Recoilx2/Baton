@@ -97,7 +97,7 @@ OpenCode's shell starts in the inherited `$PWD`, not the process's working direc
 
 ## Worktrees
 
-A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project directory when a session is launched there, so a deny of `external_directory` needs no extra rule. `relay.py` launches every session in the main checkout and the implementer makes its worktree after `claim`, so for it the worktree is an external directory: without the allow, relay-launched implementers could not read, edit or run commands there (one fell back to a worktree inside the repo, another routed commands through `job.py run -- sh -c 'cd <worktree> && …'`) [v: Iron-Fellowship #225, #226, v2.4.1]. The list's two rules (`<worktree folder>` and `<worktree folder>/**`) are the allow; `check` warns when a deny-first list lacks it, naming both rules with the real path.
+A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project directory when a session is launched there, so a deny of `external_directory` needs no extra rule. `relay.py` launches every session in the main checkout and the implementer makes its worktree after `claim`, so for it the worktree is an external directory: without the allow, relay-launched implementers could not read, edit or run commands there (one fell back to a worktree inside the repo) [v: Iron-Fellowship #225, #226, v2.4.1]. The list's two rules (`<worktree folder>` and `<worktree folder>/**`) are the allow; `check` warns when a deny-first list lacks it, naming both rules with the real path.
 
 ## Guard on PATH, signature, exit codes, logs
 
