@@ -6,6 +6,16 @@
 #   SANDBOX_MODEL_ORCH SANDBOX_MODEL_IMPL SANDBOX_MODEL_REVIEW SANDBOX_MODEL_OWNER
 # Optional: SANDBOX_MODEL_REVIEW2 (second reviewer)  SANDBOX_MODEL_FALLBACK (the owner's answer when a model keeps failing)  SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
 set -euo pipefail
+# The agents' shells inherit this environment, and a model that prints it sends it to its provider: pass on only what a
+# run needs (the sandbox's own variables), never the maintainer's session variables.
+if [ -z "${SANDBOX_CLEAN_ENV:-}" ]; then
+  pass=()
+  for v in PATH HOME TERM LANG LC_ALL TZ TMPDIR GH_CONFIG_DIR GIT_CONFIG_GLOBAL OPENROUTER_API_KEY npm_config_cache npm_config_userconfig \
+           $(compgen -v | grep -E '^(SANDBOX_|XDG_)' | grep -v '^SANDBOX_OPENROUTER_API_KEY$' || true); do
+    [ -n "${!v+x}" ] && pass+=("$v=${!v}")
+  done
+  exec env -i SANDBOX_CLEAN_ENV=1 "${pass[@]}" bash "${BASH_SOURCE[0]}" "$@"
+fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dry=0; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
 branch="${1:?usage: run.sh [--dry-run] <baton-branch>}"
@@ -49,10 +59,11 @@ fi
 models="implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}"
 settings="survey_every_merged_tickets 4, max_parallel_implementers 1, watch_stale_minutes 10"   # README, The run
 say "4. owner-bot loop (cap ${hours}h): setup, specs A and B, the kill test, ship, report"
+bot=0
 do_ python3 "$here/owner_bot.py" --repo "$owner/baton-pantry" --checkout "$work" --max-hours "$hours" \
   --orch-model "${SANDBOX_MODEL_ORCH:-}" --owner-model "${SANDBOX_MODEL_OWNER:-}" \
   --first "Read $rc/skills/bt-setup/SKILL.md and set this project up. For your proposal: models $models; settings $settings." \
-  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: $models.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.} Settings: $settings."
+  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: $models.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.} Settings: $settings." || bot=$?      # a stalled run (exit 3) still gets its evidence saved below
 
 say "5. save evidence"
 do_ python3 "$here/reset.py" --evidence-only --checkout "$work"
@@ -65,3 +76,4 @@ say "7. next"
 echo "evidence and counts: $here/runs/$stamp/ (counts.json, counts.md)"
 echo "the runs-table row goes in $here/README.md; drafted issues in $here/runs/$stamp/issues.md"
 echo "next: grading by the sub-agent. This script can't spawn it; give a fresh sub-agent the brief in $here/README.md (section 'Grader brief') and the folder above."
+exit "$bot"

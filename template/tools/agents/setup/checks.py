@@ -10,17 +10,15 @@ import sys
 from pathlib import Path
 
 from harness import ROLE_NAMES, command_words, harness_commands, roles_config, smoke_verified
+from .allowlist import check_role_commands
 from .base import (
     CONTRACT, MANIFEST, SKILL_DESTS, SKIP_DIRS, agents_md_is_projects_own, contract_version,
-    find_project_root, main_checkout, run, sha, vstr,
+    find_project_root, harness_key, main_checkout, run, sha, vstr,
 )
-from .configs import (
-    check_opencode_gh_reads, check_opencode_job_run, check_opencode_permissions, check_opencode_plugin,
-    check_opencode_shell_bypass, opencode_folder_in_use, opencode_recorded,
-)
+from .configs import check_opencode_permissions, check_opencode_plugin, harness_named
 from .extras import check_extras
 from .gitignore import ENV_OK, ensure_folders
-from .guard import check_guard, ensure_hooks, is_git_guard_shim, is_guard_shim
+from .guard import check_guard, ensure_hooks
 from .probes import cmd_probe, gh_repo_checks, report_gh_checks
 from .report import Report, finish
 from .tracked import check_tracked
@@ -113,7 +111,7 @@ def check_harness_commands(root: Path, rep: Report):
                      "extension, put the bundled binary's path in harness_commands with `*` for the version folder "
                      "(see harnesses/claude-code.md) or install the CLI")
             continue
-        if name.lower().replace(" ", "") == "opencode" and "--agent" not in words:
+        if harness_key(name) == "opencode" and "--agent" not in words:
             rep.warn(f"{name}: the headless command has no `--agent {{role}}`, so `opencode run` starts the built-in build "
                      "agent and .opencode/agents/<role>.md never loads (harnesses/opencode.md, Headless command)")
         raw = tpl[0] if isinstance(tpl, list) else shlex.split(tpl)[0]
@@ -128,7 +126,7 @@ def check_agents_md(root: Path, rep: Report):
                  "the migration cleanup ticket lands (the move listed in .work/migration.md); file or finish it")
 
 
-def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
+def cmd_check(a, root: Path | None = None) -> int:
     root = root or find_project_root(getattr(a, "project", None))
     if getattr(a, "probe", False):
         return cmd_probe(a, root)
@@ -194,25 +192,9 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
     if not a.quick:
         check_small_fixes(root, rep)
 
-    check_skills(root, rep, fix=a.fix or writing)
+    check_skills(root, rep)
     check_tracked(root, rep, man, a.fix)
 
-    oc = [p for p in (root / "opencode.json", root / ".opencode", Path.home() / ".config/opencode",
-                      root.parent / ".config/opencode", root.parent / ".opencode") if p.exists()
-          and (p != root / ".opencode" or opencode_folder_in_use(root))]
-    recorded = opencode_recorded(root)
-    if recorded:
-        rep.ok("OpenCode recorded in docs/agents/project.md (Harness locations)")
-    elif oc:
-        rep.ok("OpenCode config found: " + ", ".join(str(p) for p in oc))
-    else:
-        rep.warn("no OpenCode config found in the usual places (if it isn't used, record "
-                 "'- OpenCode: not used' under Harness locations in docs/agents/project.md)")
-    if not a.quick and not recorded:
-        rep.warn("OpenCode session-start hook and guard PATH: unverified; look them up and record in docs/agents/project.md")
-    check_opencode_shell_bypass(root, rep)
-    check_opencode_gh_reads(root, rep)
-    check_opencode_job_run(root, rep)
     check_opencode_permissions(root, rep)
     check_opencode_plugin(root, rep)
 
@@ -221,18 +203,15 @@ def cmd_check(a, root: Path | None = None, writing: bool = False) -> int:
         check_extras(root, rep)
 
     check_roles(root, rep)
+    check_role_commands(root, rep)
 
     st = root / ".claude/settings.json"
     if st.exists() and "tools/agents/setup" in st.read_text() and "SessionStart" in st.read_text():
         rep.ok("Claude Code session-start hook present")
-    else:
+    elif harness_named(root, "claudecode"):     # a project on another harness has no use for it
         rep.warn("Claude Code session-start hook missing (.claude/settings.json)")
 
     check_guard(root, rep, a.harness, a.fix)
-    if not a.quick and not recorded and not (is_guard_shim(shutil.which("gh"))
-                                             and is_git_guard_shim(shutil.which("git"))):
-        rep.warn("OpenCode: put tools/agents/guard first on its PATH and record how in docs/agents/project.md "
-                 "(not checkable from this shell)")
 
     for g in global_rule_conflicts(root):
         rep.warn(g)
@@ -290,14 +269,12 @@ def global_rule_conflicts(root: Path) -> list[str]:
     return out
 
 
-def check_skills(root: Path, rep: Report, fix: bool = False):
+def check_skills(root: Path, rep: Report):
     cfg_path = root / "docs/agents/skills.json"
     if not cfg_path.exists():
         rep.fail("docs/agents/skills.json missing")
         return
     cfg = json.loads(cfg_path.read_text())
-    subs = {"{root}": str(root), "{workspace}": str(root.parent), "~": str(Path.home())}
-    dirs = [Path(re.sub("|".join(map(re.escape, subs)), lambda m: subs[m.group()], d)) for d in cfg["search"]]
     for name in cfg.get("ours", []):
         absent = [d for d in SKILL_DESTS if not (root / d / "skills" / name / "SKILL.md").exists()]
         if absent:
@@ -309,14 +286,3 @@ def check_skills(root: Path, rep: Report, fix: bool = False):
     if shadowing:
         rep.warn("Matt's originals installed next to our bt- versions (use the bt- ones): "
                  + ", ".join(sorted(set(shadowing))))
-    resolved = {}
-    for name in cfg["required"] + cfg.get("optional", []):
-        hit = next((d / name / "SKILL.md" for d in dirs if (d / name / "SKILL.md").exists()), None)
-        if hit:
-            resolved[name] = str(hit)
-    out = root / ".work" / "skills.json"
-    if fix:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(resolved, indent=2) + "\n")
-    rep.ok(f"{len(resolved)} skills resolved by path into .work/skills.json"
-           + ("" if fix else " (not written by a plain check)"))

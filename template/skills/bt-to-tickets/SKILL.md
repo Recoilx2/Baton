@@ -18,7 +18,7 @@ Each slice cuts a narrow but COMPLETE path through every layer (schema, API, UI,
 - `ticket.py lint` enforces size; also one seam and one verify command, not a context window.
 - Write any "nothing else changed" criterion as `git diff <base>...HEAD` (three dots), so files a base merge brought in don't count.
 - Avoid file paths and code snippets: they go stale. **Touches** names modules or shared files. A prototype snippet that encodes a decision prose can't (a state machine, schema, type shape) may go in, trimmed, noted as from a prototype.
-- A ticket that deletes or moves something other code reads (an export, a shared value, a start-up step) names every reader in **Touches**, tests included, and its criteria drive each reader through its real entry point.
+- A ticket that deletes or moves something other code reads (an export, a shared value, a start-up step) names every reader in **Touches**, tests included, and its criteria drive each reader through its real entry point. One that retires a function, constant or script also has a criterion naming a committed test that asserts it stays gone.
 
 A **wide refactor** (one mechanical change whose blast radius fans across the codebase, so no vertical slice lands green) is the exception: sequence it as expand, migrate in batches by blast radius, contract. Expand adds the new form beside the old; each migrate ticket is blocked by the expand; the contract ticket deleting the old form is blocked by every migrate ticket.
 
@@ -51,6 +51,6 @@ Then check the open tickets from before the spec, and their PRs. Settle each one
 - too coarse is the main failure: when in doubt, split along the feature; flag a thin ticket only when it can't be verified alone;
 - every place the breakdown interprets something the spec leaves open, listed one line each.
 
-It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Have the drafting sub-agent fix what it found (edit the filed tickets) and have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
+It replies `approve` or `changes`, a finding per line naming the ticket, then the interpretations. It posts nothing. Record the verdict: `ticket.py breakdown <spec> approve|changes --file <verdict>`. Have the drafting sub-agent fix what it found (edit the filed tickets), sweeping every sibling ticket for each finding's shape, not only the ticket it was raised on; the sweep also re-checks that no two unblocked tickets share a file through an implied edit, and that each **Touches** entry names a module that exists. Then have a new reviewer check again. File each interpretation as a decision ticket: a two-way door you `ticket.py decide` and carry on, a one-way door as in step 2.
 
 Leave the batch start to `next`; it prints what to tell the owner.

@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from harness import chosen_extras, harness_commands, model_args_of, role_command, roles_config, smoke_lines
-from .base import common_dir, find_project_root
+from .base import common_dir, find_project_root, harness_key
 from .configs import mcp_servers_in
 from .extras import EXTRAS, REMOVED_EXTRAS, removed_extra_note
 from .guard import GUARD_DIR
@@ -147,7 +147,7 @@ def cmd_smoke(a) -> int:
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True)
     extras = [n for n in smoke_chosen(root, role_name or "implementer") if n in EXTRAS]
-    opencode = harness.lower().replace(" ", "") == "opencode"
+    opencode = harness_key(harness) == "opencode"
     hits: list[str] = []
     server = sink_server(hits) if opencode else None   # a tool off the allow list must be refused: nothing may reach it
     prompt = smoke_prompt(root, harness, sig, workdir, verify, extras,
@@ -162,7 +162,7 @@ def cmd_smoke(a) -> int:
                PATH=os.pathsep.join([str(root / GUARD_DIR)] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]))
     log = workdir / "run.log"
     results: dict[str, tuple[str, str]] = {}
-    # Only the plugin's hook runs claude_pretooluse.py in OpenCode (the PATH shim writes its own marker), so
+    # Only the plugin's hook runs tool_call_hook.py in OpenCode (the PATH shim writes its own marker), so
     # that script's marker, cleared first and put back if the run doesn't make it, proves the plugin fired.
     marker = common_dir(root) / "baton-guard-seen-hook"
     had_marker = marker.exists()

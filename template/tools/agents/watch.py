@@ -11,7 +11,7 @@ else notices. This detached watcher does, and says how to pick up where it stopp
 
 The signal is the heartbeat: every `ticket.py next --role orchestrator` stamps
 .work/watch/heartbeat, and so does each slice of `next --wait` (at least every 5 minutes), with
-no GitHub call. The session is gone when the heartbeat is older than project.json
+no GitHub call. The session is gone when the heartbeat (a live `relay.py loop` counts as one) is older than project.json
 `watch_stale_minutes` (default 30; never below 10, twice the longest gap between stamps).
 That works with any harness. Where `start` finds a long-lived ancestor of the calling process
 (the first one that is not a shell, python or an env-style wrapper, found with
@@ -41,13 +41,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
 from ticketlib.github import Ctx, Runner, read_config   # noqa: E402
 from ticketlib.model import ContractError, identity_of, role_of   # noqa: E402
 from ticketlib.reports import HEARTBEAT_EVERY, beat, read_beat   # noqa: E402
-from ticketlib.session import MIN_STALE_MINUTES, stale_seconds as config_stale_seconds   # noqa: E402
+from ticketlib.session import MIN_STALE_MINUTES, running_loop, stale_seconds as config_stale_seconds   # noqa: E402
 
 POLL_SECONDS = 60
 CHECK_TIMEOUT = 180                 # the one `ticket.py inflight` run (a tracker sync and a few reads)
@@ -269,7 +270,7 @@ def session_gone(root: Path, st: dict, stale: float, started: float) -> str | No
         return f"the process it watched ({anc.get('comm')}, pid {anc.get('pid')}) ended"
     beat_at = read_beat(root)
     age = time.time() - (beat_at if beat_at is not None else started)
-    if age > stale:
+    if age > stale and not running_loop(SimpleNamespace(root=root)):      # a loop inside a long job stamps nothing
         return f"no heartbeat for {age / 60:.1f} minutes"
     return None
 

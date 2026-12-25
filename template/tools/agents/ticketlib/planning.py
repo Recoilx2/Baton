@@ -8,8 +8,8 @@ import re
 
 from .model import (
     ContractError, KW_BATCH, KW_BREAKDOWN, KW_SHIPPED, KW_SPEC_APPROVED, UNCLAIMABLE,
-    active_batch, blocked_by_line, closing_refs, dependency_entries, integration_branch, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
-    parse_body, path_matches, review_file_groups, status_of, strip_comments, ticket_type, touch_clashes,
+    active_batch, blocked_by_line, closing_refs, dependency_entries, integration_branch, is_standing, is_wayfinder, keyword_comments, label_names, lint_ticket, parent_of,
+    parse_body, path_matches, review_file_groups, spec_of, status_of, ticket_type, touch_clashes,
 )
 from .approval import pr_files
 from .claims import batch_frontier
@@ -17,11 +17,6 @@ from .rules import Blocker, fix_job, to_fix
 
 BREAKDOWN_ROUNDS = 2                    # reviewer rounds on one breakdown; then the owner decides, never a third
 OWNER_WORDS = re.compile(r'^Owner: "(.*\S.*)"[ \t]*$', re.M)
-
-
-def is_standing(ctx, number: int) -> bool:
-    """The Small fixes spec is a queue reused across ships: no approval, no breakdown review."""
-    return ctx.project.get("small_fixes_spec") == number
 
 
 def spec_approval(comments: list[dict]) -> dict | None:
@@ -155,9 +150,7 @@ def cmd_breakdown(ctx, a):
         raise ContractError("--owner needs their actual words")
     issues = ctx.r.json(["gh", "issue", "list", "--state", "open", "--limit", "300", "--json",
                          "number,title,body,labels,comments,state"]) or []          # live: the verdict is a gate
-    mine = sorted((i for i in issues if parent_of(i["body"]) == a.number and "spec" not in label_names(i["labels"])
-                   and not is_wayfinder(i["labels"]) and ticket_type(i["body"]) not in UNCLAIMABLE),
-                  key=lambda i: i["number"])
+    mine = spec_children({"number": a.number}, issues)
     if a.tickets:
         want = {int(x) for x in a.tickets.split(",") if x.strip()}
         if want - {i["number"] for i in mine}:
@@ -204,7 +197,7 @@ def ship_pr_of(ctx, spec: dict, prs: list[dict]) -> dict | None:
     for p in prs:
         head = p.get("headRefName") or ""
         if p.get("baseRefName") == ctx.main and (head.startswith(f"spec/{n}-") or head == integ) \
-                and re.search(rf"^\s*Part of\s+#{n}\b", strip_comments(p.get("body") or ""), re.M | re.I):
+                and spec_of(p.get("body")) == n:
             return p
     return None
 

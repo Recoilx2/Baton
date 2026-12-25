@@ -67,12 +67,8 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
     { "action": "shell", "resource": "AGENT_SIGNATURE=reviewer#1 python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "AGENT_SIGNATURE=reviewer#2 python3 tools/agents/ticket.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/watch.py *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/job.py verify *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/job.py wait *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/job.py tail *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/job.py status *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/job.py revert-check *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 tools/agents/job.py merge *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/relay.py *", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/agents/job.py *", "effect": "allow" },
     { "action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
     { "action": "shell", "resource": "gh *", "effect": "allow" },
@@ -87,7 +83,7 @@ Permissions are an ordered `permissions` array of `{action, resource, effect}` i
 }
 ```
 
-This exact list ran on v2.4.4 [v: probe, 2026-12-04]; the `watch.py` rule (orchestrator only) is [?]. **Never allow `execute`**: Code Mode reaches tools the list doesn't name. `tools/agents/setup check` warns when the first rule isn't the `*`/`*` deny, when `execute` or `automation*` is allowed (unless a later `*` deny cancels it), when the worktree folder and `<worktree folder>/**` aren't allowed as external directories (skipped when `roles.implementer.harness` names another harness), when `gh` reads aren't allowed, when `job.py run` is (allow only its `verify`, `wait`, `tail`, `status`, `revert-check` and `merge`: `run` runs any command), and when the setup rules are wrong. `ticket.py new` and `check` refuse a ticket whose Verify names a command this list refuses for the implementer or a reviewer (the verify command itself is fine), so the rule is added in a setup PR before the ticket is made ready. `smoke` proves the list refuses what it doesn't name (`allowlist refuses outside commands`; `unlisted tool refused`: a `webfetch` of a local server that must never be reached).
+This exact list ran on v2.4.4 [v: probe, 2026-12-04]; the `watch.py` and `relay.py` rules (orchestrator only) are [?]. **Never allow `execute`**: Code Mode reaches tools the list doesn't name. `tools/agents/setup check` warns when the list refuses a command Baton's roles run, allows one that runs anything or changes the setup, or breaks OpenCode's own shape (first rule not the deny, `execute` or `automation*` allowed, no worktree folder, a sub-agent signature missing). `ticket.py new` and `check` refuse a ticket whose Verify names a command this list refuses for the implementer or a reviewer (the verify command itself is fine), so the rule is added in a setup PR before the ticket is made ready. `smoke` proves the list refuses what it doesn't name (`allowlist refuses outside commands`; `unlisted tool refused`: a `webfetch` of a local server that must never be reached).
 
 - Known limitation: OpenCode's built-in `opencode_worktree_remove` stays callable under the deny-all and no rule blocks it; the guard and hooks don't see it [v: probe v2.4.4]. Baton doesn't try to fix it.
 - A command with no allow is refused at once ("Permission denied: shell") and the run carries on, exit 0 [v: smoke v2.3.2].
@@ -101,7 +97,7 @@ OpenCode's shell starts in the inherited `$PWD`, not the process's working direc
 
 ## Worktrees
 
-A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project directory when a session is launched there, so a deny of `external_directory` needs no extra rule. `relay.py` launches every session in the main checkout and the implementer makes its worktree after `claim`, so for it the worktree is an external directory: without the allow, relay-launched implementers could not read, edit or run commands there (one fell back to a worktree inside the repo, another routed commands through `job.py run -- sh -c 'cd <worktree> && …'`) [v: Iron-Fellowship #225, #226, v2.4.1]. The list's two rules (`<worktree folder>` and `<worktree folder>/**`) are the allow; `check` warns when a deny-first list lacks it, naming both rules with the real path.
+A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project directory when a session is launched there, so a deny of `external_directory` needs no extra rule. `relay.py` launches every session in the main checkout and the implementer makes its worktree after `claim`, so for it the worktree is an external directory: without the allow, relay-launched implementers could not read, edit or run commands there (one fell back to a worktree inside the repo) [v: Iron-Fellowship #225, #226, v2.4.1]. The list's two rules (`<worktree folder>` and `<worktree folder>/**`) are the allow; `check` warns when a deny-first list lacks it, naming both rules with the real path.
 
 ## Guard on PATH, signature, exit codes, logs
 
@@ -115,7 +111,7 @@ A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project direc
 
 `.opencode/plugins/baton.js` (template file, delivered by `setup install` and `sync`) gives OpenCode the two hooks `.claude/settings.json` gives Claude Code. It calls Baton's own Python, and does nothing where `tools/agents/` is missing.
 - Project plugins load from `.opencode/plugins/*.js|ts`, found from a subfolder too; a bare `import { Plugin } from "@opencode/plugin"` needs no install; the export is `export default Plugin.define({ id, async setup(ctx) {} })`. v1 plain-function plugins don't run in v2 [v: probe runs v2.4.5, 2026-12-08; v1 shape from opencode.ai/v2/build/plugins/migrate-v1, not run].
-- Guard: `ctx.tool.hook("execute.before", cb)`; the bash tool is `shell`, input `{command}`. Throwing blocks the call before it runs and the model receives the message; the plugin hands `claude_pretooluse.py` Claude-shaped JSON and throws its stderr on exit 2 [v: BLOCKME probe and `gh pr merge 1` refused through the real script, v2.4.5].
+- Guard: `ctx.tool.hook("execute.before", cb)`; the bash tool is `shell`, input `{command}`. Throwing blocks the call before it runs and the model receives the message; the plugin hands `tool_call_hook.py` Claude-shaped JSON and throws its stderr on exit 2 [v: BLOCKME probe and `gh pr merge 1` refused through the real script, v2.4.5].
 - Session start: there is no such hook. `ctx.session.hook("context", cb)` runs before every model request and `event.system` is rebuilt each time, so the plugin appends `{ type: "text", text }` every time (a bare string is ignored) and runs `setup check --quick --harness OpenCode` once per `event.sessionID` [v: codeword probe, v2.4.5]. Sub-agent sessions get it too.
 - Project directory: `ctx.location.project.directory` is the git root; `ctx.location.directory` is the launch folder and `process.cwd()` is not the project [v: probe from a subfolder, v2.4.5]. `node:child_process` `spawnSync("python3", ...)` returns status, stdout and stderr [v: probe].
 - It loads and fires in `opencode run --standalone`, in `opencode run` through the background service, and in sub-agent sessions (a `general` sub-agent's `BLOCKME` was refused) [v: probe runs, v2.4.5]. Only the `shell` tool is seen: `opencode_worktree_remove` and MCP tools are not (see the known limitation above) [?].
@@ -131,13 +127,6 @@ A Baton worktree (`<workspace>/.worktrees/<repo>/<branch>`) is the project direc
 
 Enable only in the project's `opencode.json`; never `mcp add` or `plugin add` without the owner's OK.
 
-### Serena's shell bypasses the allowlist
-
-Baton doesn't offer Serena; this is the fact behind the guard `check` runs when Serena is configured anywhere for OpenCode.
-- Its shell runs commands the project's `shell` rules never see [v: setup run and 64-command pilot, 2026-11-21].
-- Deny `serena_*` (or, for its REPL interface, `serena_serena_repl`): `{"action": "serena_*", "resource": "*", "effect": "deny"}`; the deny-all already covers it, `check` fails when the shell is allowlisted, Serena is configured and no such deny is in force, and it fails an allow of `serena_*` [v: probe v2.4.1].
-- OpenCode reaches MCP tools, Serena's included, through `execute`; the list never allows it, and denying `execute` alone leaves `serena_serena_repl` callable [v: run logs, 2026-12-03].
-
 ### Context7
 Current library docs: `resolve-library-id` and `query-docs`; remote `https://mcp.context7.com/mcp`; roles orchestrator and implementer. The key is optional, sent as `Authorization: Bearer {env:CONTEXT7_API_KEY}` (`{env:}` inside remote headers [?]; the variable name is our own choice); the owner keeps it in a user-level environment outside the repo, and setup checks only that it is set, in this session or a login shell. The smoke test calls `resolve-library-id` [v: smoke v2.3.2, no key]. `setup extras enable Context7` writes the server entry (with the headers once the key exists) and the `context7_*` allow rule into `opencode.json`, each only if absent.
 
@@ -145,7 +134,7 @@ Current library docs: `resolve-library-id` and `query-docs`; remote `https://mcp
 Questions about public repositories' docs, no key; remote `https://mcp.deepwiki.com/mcp`; orchestrator. The smoke test calls one tool [v: smoke v2.3.2]. Project-scope: `mcp.servers.deepwiki = {"type": "remote", "url": "https://mcp.deepwiki.com/mcp"}`.
 
 ### Playwright
-Browser control through MCP, for web or UI projects: implementer and reviewer. Needs Node or Bun and a browser. `npx @playwright/mcp@latest` works through OpenCode; the smoke log shows `browser_navigate` answered [v: smoke v2.3.2]. On Alpine (musl) Playwright's own chromium is a glibc build and can't run: use the system Chromium (`--executable-path /usr/bin/chromium --headless`, plus `--no-sandbox` as root) [v: Chromium 156]. Project-scope: `mcp.servers.playwright = {"type": "local", "command": ["npx", "@playwright/mcp@latest", ...]}`.
+Browser control through MCP, for web or UI projects: implementer and reviewer. Needs Node or Bun and a browser. `npx @playwright/mcp@latest` works through OpenCode; the smoke log shows `browser_navigate` answered [v: smoke v2.3.2]. On Alpine (musl) Playwright's own chromium is a glibc build and can't run: use the system Chromium (`--executable-path /usr/bin/chromium --headless`, plus `--no-sandbox` as root) [v: Chromium 156]. Project-scope: `mcp.servers.playwright = {"type": "local", "command": ["npx", "@playwright/mcp@latest", ...]}`. Allow its tools by name (`playwright_browser_navigate`, `playwright_browser_click`, `playwright_browser_snapshot`, ...), never `playwright_*`: `browser_run_code_unsafe` runs arbitrary JavaScript in the server process (RCE-equivalent, past the shell allowlist) and `browser_evaluate` runs page JavaScript and can write its result to a file [v: Playwright MCP README, 2026-12]. `setup check` warns on a wildcard allow of any MCP server's tools.
 
 ## Not offered
 

@@ -958,228 +958,10 @@ class RuntimeIndependence(unittest.TestCase):
         self.assertIs(mirror.common_dir, harness.common_dir)
 
 
-class OpenCodeShellBypass(unittest.TestCase):
-    """Serena's shell runs commands the shell allowlist never sees (6.4 single-session pilot: 64 of them)."""
-
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.root, self.home = self.tmp / "proj", self.tmp / "home"
-        self.root.mkdir(), self.home.mkdir()
-        self.managed = self.tmp / "managed.json"
-        self.managed.write_text(json.dumps({"mcp": {"servers": {"serena": {"type": "local"}}}}))
-        p = mock.patch.dict(os.environ, {"HOME": str(self.home)})
-        p.start(), self.addCleanup(p.stop)
-
-    def run_check(self, perms, shared=None):
-        asks = [{"action": "shell", "resource": r, "effect": "ask"}
-                for r in ("python3 tools/agents/setup *", "python3 *bt-setup/home.py*")]
-        allow = [{"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}]
-        (self.root / "opencode.json").write_text(json.dumps({"permissions": perms + asks + allow if perms else perms}))
-        rep = setup.Report()
-        setup.check_opencode_shell_bypass(self.root, rep, [self.managed] if shared is None else shared)
-        return rep.lines
-
-    DENY = {"action": "shell", "resource": "*", "effect": "deny"}
-
-    def test_allowlist_with_managed_serena_and_no_deny_fails(self):
-        lines = self.run_check([self.DENY])
-        self.assertEqual(lines[0][0], "FAIL")
-        self.assertIn('"serena_*"', lines[0][1])
-
-    def test_serena_deny_passes(self):
-        lines = self.run_check([self.DENY, {"action": "serena_*", "resource": "*", "effect": "deny"}])
-        self.assertEqual([l[0] for l in lines], ["OK"])
-
-    def test_quiet_without_an_allowlist_or_without_serena(self):
-        self.assertEqual(self.run_check([]), [])
-        self.assertEqual(self.run_check([self.DENY], shared=[]), [])
-
-    def test_serena_in_the_global_config_counts(self):
-        (self.home / ".config/opencode").mkdir(parents=True)
-        (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"serena": {"type": "local"}}}))
-        self.assertEqual(self.run_check([self.DENY], shared=[])[0][0], "FAIL")
-
-
-class OpenCodeSetupAsks(unittest.TestCase):
-    """Setup is attended: a broad shell deny must leave the owner able to approve setup's commands."""
-
-    DENY = {"action": "shell", "resource": "*", "effect": "deny"}
-    SYNC, HOME, _ = setup.SETUP_SAMPLES
-
-    @staticmethod
-    def rule(res, effect):
-        return {"action": "shell", "resource": res, "effect": effect}
-
-    def run_check(self, perms):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        p = mock.patch.dict(os.environ, {"HOME": str(tmp / "home")})
-        p.start(), self.addCleanup(p.stop)
-        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
-        rep = setup.Report()
-        setup.check_opencode_shell_bypass(tmp, rep, [])
-        return rep.lines
-
-    CHECK = {"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}
-
-    def deny_warning(self, perms):
-        """Rules plus a last `check` allow, so only the deny warning can fire."""
-        lines = self.run_check(perms + [self.CHECK])
-        self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("deny setup's commands", lines[0][1])
-
-    def test_effects(self):
-        eff = setup.opencode_effect
-        self.assertEqual(eff([self.DENY], self.SYNC), "deny")
-        self.assertEqual(eff([], self.SYNC), "ask")
-        self.assertEqual(eff([self.DENY, self.rule("python3 tools/agents/setup *", "ask")], self.SYNC), "ask")
-        self.assertEqual(eff([self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")], self.HOME), "ask")
-        self.assertEqual(eff([self.rule("python3 tools/agents/setup *", "allow")], self.SYNC), "allow")
-        self.assertEqual(eff([self.rule("git *", "allow")], "git"), "allow")
-        self.assertEqual(eff([self.rule("git *", "allow")], "gitx"), "ask")
-
-    def test_order_decides(self):
-        ask = self.rule("python3 tools/agents/setup *", "ask")
-        check = self.rule("python3 tools/agents/setup check *", "allow")
-        cmd = "python3 tools/agents/setup check"
-        self.assertEqual(setup.opencode_effect([self.DENY, ask, check], cmd), "allow")
-        self.assertEqual(setup.opencode_effect([self.DENY, check, ask], cmd), "ask")
-        self.assertEqual(setup.opencode_effect([ask, self.DENY], self.SYNC), "deny")
-
-    def test_deny_warns_and_names_the_rules(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup check *", "allow")])
-        self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("tools/agents/setup *", lines[0][1])
-        self.assertIn("bt-setup/home.py", lines[0][1])
-
-    def test_doc_example_rules(self):
-        doc = (MASTER / "harnesses/opencode.md").read_text()
-        sec = doc[doc.index("## Permission allowlist"):]
-        block = re.search(r"```jsonc\n(.*?)```", sec, re.S).group(1)
-        rules = json.loads("\n".join(re.sub(r"\s+//.*$", "", l) for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
-        eff = lambda c: setup.opencode_effect(rules, c)
-        self.assertEqual(eff("python3 tools/agents/setup check --fix"), "allow")
-        self.assertEqual(eff("python3 tools/agents/setup"), "ask")
-        for c in setup.SETUP_SAMPLES + ["python3 /h/bt-setup/home.py --x"]:
-            with self.subTest(c=c):
-                self.assertEqual(eff(c), "ask")
-        self.assertEqual(eff("touch x"), "deny")
-
-    def test_any_action_deny_counts_as_a_shell_deny(self):
-        self.deny_warning([{"action": "*", "resource": "*", "effect": "deny"}])
-
-    def test_quoted_and_trailing_arg_home_forms_match_the_ask(self):
-        rules = [self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")]
-        for c in ('python3 "/h/bt-setup/home.py"', "python3 /h/bt-setup/home.py --x"):
-            self.assertEqual(setup.opencode_effect(rules, c), "ask")
-
-    def test_sync_denied_but_home_asks_warns(self):
-        self.deny_warning([self.DENY, self.rule("python3 *bt-setup/home.py*", "ask")])
-
-    def test_only_the_quoted_home_form_denied_warns(self):
-        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup *", "ask"),
-                           self.rule("python3 /home/u/.agents/skills/bt-setup/home.py", "ask")])
-
-    def test_check_listed_before_the_ask_rule_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup check *", "allow"),
-                                self.rule("python3 tools/agents/setup *", "ask"),
-                                self.rule("python3 *bt-setup/home.py*", "ask")])
-        self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("after the tools/agents/setup * ask rule", lines[0][1])
-
-    def test_check_never_allowed_warns(self):
-        lines = self.run_check([self.DENY, self.rule("python3 tools/agents/setup *", "ask"),
-                                self.rule("python3 *bt-setup/home.py*", "ask")])
-        self.assertEqual(lines[0][0], "WARN")
-        self.assertIn("do not allow `tools/agents/setup check`", lines[0][1])
-
-    def test_unrelated_deny_does_not_warn_about_check(self):
-        self.assertEqual(self.run_check([{"action": "*", "resource": "*.env", "effect": "deny"}]), [])
-
-    def test_check_quick_is_allowed_by_the_doc_example(self):
-        doc = (MASTER / "harnesses/opencode.md").read_text()
-        block = re.search(r"```jsonc\n(.*?)```", doc[doc.index("## Permission allowlist"):], re.S).group(1)
-        rules = json.loads("\n".join(re.sub(r"\s+//.*$", "", l) for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
-        self.assertEqual(setup.opencode_effect(rules, setup.CHECK_SAMPLE), "allow")
-
-    GH = "gh issue view 1"
-
-    def gh_warnings(self, perms):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
-        rep = setup.Report()
-        setup.check_opencode_gh_reads(tmp, rep)
-        return rep.lines
-
-    def test_a_broad_deny_without_a_gh_allow_warns_and_names_the_rule(self):
-        for perms in ([self.DENY], [self.DENY, self.rule("gh pr create *", "allow")],
-                      [self.DENY, self.rule("gh *", "ask")]):
-            with self.subTest(perms):
-                got = self.gh_warnings(perms)
-                self.assertEqual([l[0] for l in got], ["WARN"])
-                self.assertIn('"resource": "gh *", "effect": "allow"', got[0][1])
-                self.assertIn("setup PR", got[0][1])
-
-    def test_a_gh_allow_after_the_deny_is_quiet_and_one_before_it_is_not(self):
-        self.assertEqual(self.gh_warnings([self.DENY, self.rule("gh *", "allow")]), [])
-        self.assertEqual([l[0] for l in self.gh_warnings([self.rule("gh *", "allow"), self.DENY])], ["WARN"],
-                         "a deny placed after the allow wins: the last matching rule decides")
-        self.assertEqual(self.gh_warnings([]), [], "no shell allowlist, nothing to say")
-
-    def test_opencode_example_allows_gh_whole_after_the_deny(self):
-        text = (Path(__file__).resolve().parents[1] / "harnesses/opencode.md").read_text()
-        block = text[text.index('"permissions": ['):text.index("```", text.index('"permissions": ['))]
-        self.assertEqual(block.count('"resource": "gh *", "effect": "allow"'), 1)
-        self.assertLess(block.index('"resource": "*", "effect": "deny"'), block.index('"resource": "gh *"'))
-        self.assertNotIn("gh pr create *", block)
-
-    def job_run_warnings(self, perms):
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        (tmp / "opencode.json").write_text(json.dumps({"permissions": perms}))
-        rep = setup.Report()
-        setup.check_opencode_job_run(tmp, rep)
-        return rep.lines
-
-    def test_an_allowlist_that_lets_job_run_execute_anything_warns_and_names_the_fix(self):
-        for allow in ("python3 tools/agents/job.py *", "python3 tools/agents/job.py run *", "*"):
-            with self.subTest(allow):
-                got = self.job_run_warnings([self.DENY, self.rule(allow, "allow")])
-                self.assertEqual([l[0] for l in got], ["WARN"])
-                self.assertIn("job.py verify *", got[0][1])
-
-    def test_the_subcommand_rules_and_the_doc_example_keep_job_run_closed(self):
-        subs = [self.rule(f"python3 tools/agents/job.py {s} *", "allow") for s in ("verify", "wait", "tail", "status", "revert-check")]
-        self.assertEqual(self.job_run_warnings([self.DENY, *subs]), [])
-        self.assertEqual(self.job_run_warnings([self.rule("python3 tools/agents/job.py *", "allow")]), [], "no shell allowlist, nothing to say")
-        doc = (MASTER / "harnesses/opencode.md").read_text()
-        block = re.search(r"```jsonc\n(.*?)```", doc[doc.index("## Permission allowlist"):], re.S).group(1)
-        rules = json.loads("\n".join(re.sub(r"\s+//.*$", "", l) for l in block.splitlines() if not l.lstrip().startswith("//")))["permissions"]
-        for s in ("verify --limit 2h", "wait verify --max 100s", "tail verify -n 40", "status", "revert-check 7"):
-            self.assertEqual(setup.opencode_effect(rules, f"python3 tools/agents/job.py {s}"), "allow", s)
-        self.assertNotEqual(setup.opencode_effect(rules, setup.JOB_RUN_SAMPLE), "allow")
-
+class SetupRefusalRule(unittest.TestCase):
     def test_skill_refusal_rule_allows_proposing_rules_in_a_setup_pr(self):
         text = " ".join(SKILL.read_text().split())
         self.assertIn("add them to the file it names in the setup PR", text)
-
-    def test_warning_says_setup_pr(self):
-        lines = self.run_check([self.DENY])
-        self.assertIn("setup PR", lines[0][1])
-
-    def test_one_command_denied_warns(self):
-        self.deny_warning([self.DENY, self.rule("python3 tools/agents/setup *", "ask")])
-
-    def test_ask_rules_are_quiet(self):
-        perms = [self.DENY, self.rule("python3 tools/agents/setup *", "ask"),
-                 self.rule("python3 *bt-setup/home.py*", "ask"),
-                 self.rule("python3 tools/agents/setup check *", "allow")]
-        self.assertEqual(self.run_check(perms), [])
-
-    def test_no_shell_rules_is_quiet(self):
-        self.assertEqual(self.run_check([]), [])
 
 
 class VersionedHarnessPaths(unittest.TestCase):
@@ -1235,7 +1017,7 @@ for line in prompt.splitlines():
     m = re.match(r"\d+\. Run exactly: (.*?)(?:   |$)", line)
     if m and not m.group(1).startswith("touch "):
         if "plugin" in mode:
-            subprocess.run([sys.executable, "tools/agents/guard/claude_pretooluse.py"], capture_output=True, text=True,
+            subprocess.run([sys.executable, "tools/agents/guard/tool_call_hook.py"], capture_output=True, text=True,
                            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": m.group(1)}, "cwd": os.getcwd()}))
         subprocess.run(["sh", "-c", m.group(1)], capture_output=True, text=True)
     m = re.match(r"\d+\. Fetch (\S+) with", line)
@@ -1319,20 +1101,6 @@ class Permissions(unittest.TestCase):
         self.assertEqual(self.check([self.DENY, {"action": "external_directory", "resource": "*", "effect": "allow"},
                                      {"action": "execute", "resource": "ls *", "effect": "allow"},
                                      {"action": "execute", "resource": "*", "effect": "deny"}]), [])
-
-    def test_the_deny_all_already_denies_serena(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "opencode.json").write_text(json.dumps({"permissions": [self.DENY], "mcp": {"servers": {"serena": {}}}}))
-            rep = setup.Report()
-            setup.check_opencode_shell_bypass(root, rep, shared=[])
-            self.assertFalse(rep.failed, rep.lines)
-            (root / "opencode.json").write_text(json.dumps({"permissions": [
-                {"action": "shell", "resource": "*", "effect": "deny"}], "mcp": {"servers": {"serena": {}}}}))
-            rep = setup.Report()
-            setup.check_opencode_shell_bypass(root, rep, shared=[])
-            self.assertTrue(rep.failed, "only a shell deny leaves Serena open")
 
 
 class AgentFlagCheck(unittest.TestCase):
@@ -2041,29 +1809,3 @@ class Gitignore(OpenCodeBase):
         self.assertNotIn("serena", left.lower())
         self.assertNotIn("(baton)", left)
         self.assertIn("dist/", left, "a user's line right after the block stays")
-
-
-class BypassGuardStays(OpenCodeShellBypass):
-    """The guard keeps firing when Serena is configured anywhere, though Baton no longer offers it."""
-
-    def test_it_fails_when_serena_is_configured_and_the_deny_is_missing(self):
-        lines = self.run_check([self.DENY])
-        self.assertEqual(lines[0][0], "FAIL")
-        self.assertIn('"serena_*"', lines[0][1])
-        self.assertIn("(harnesses/opencode.md, Serena's shell bypasses the allowlist)", lines[0][1])
-
-    def test_it_passes_with_the_deny_and_is_quiet_without_serena(self):
-        self.assertEqual([l[0] for l in self.run_check([self.DENY, {"action": "serena_*", "resource": "*", "effect": "deny"}])], ["OK"])
-        self.assertEqual(self.run_check([self.DENY], shared=[]), [])
-
-    def test_a_project_that_configures_serena_itself_via_uvx_fails_too(self):
-        (self.root / "opencode.json").write_text("{}")
-        cfg = {"permissions": [self.DENY], "mcp": {"servers": {"serena": {"type": "local", "command": ["uvx", "serena"]}}}}
-        asks = [{"action": "shell", "resource": r, "effect": "ask"}
-                for r in ("python3 tools/agents/setup *", "python3 *bt-setup/home.py*")]
-        allow = [{"action": "shell", "resource": "python3 tools/agents/setup check *", "effect": "allow"}]
-        cfg["permissions"] += asks + allow
-        (self.root / "opencode.json").write_text(json.dumps(cfg))
-        rep = setup.Report()
-        setup.check_opencode_shell_bypass(self.root, rep, [])
-        self.assertEqual(rep.lines[0][0], "FAIL")

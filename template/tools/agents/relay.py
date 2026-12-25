@@ -62,9 +62,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
-from harness import REVIEWER_ROLES, extras_lines, model_args_of, role_command, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
+from harness import REVIEWER_ROLES, extras_lines, forget_rules, model_args_of, role_command, role_harness, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
 import ticket   # noqa: E402
-from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
+from ticketlib.sessions import prune_sessions   # noqa: E402
 
 STOPPED, REFUSED, HALTED = 0, 2, 3
 LOG_DEFAULT, LOG_CAP = 20, 100
@@ -127,26 +127,8 @@ class Files:
     def rel(self, p: Path) -> str:
         return os.path.relpath(p, self.root)
 
-    def pid_info(self) -> tuple[int | None, str | None]:
-        """(pid, start time): old plain-pid lock files have no start time."""
-        try:
-            text = self.pid.read_text().strip()
-        except OSError:
-            return None, None
-        try:
-            data = json.loads(text)
-        except ValueError:
-            try:
-                return int(text), None
-            except ValueError:
-                return None, None
-        if isinstance(data, dict):
-            return data.get("pid"), data.get("start")
-        return (data, None) if isinstance(data, int) else (None, None)  # a plain pid is old state
-
     def holder(self) -> int | None:
-        pid, start = self.pid_info()
-        return pid if job.pid_alive(pid, start) else None
+        return job.live_pid(self.pid)
 
     def lock(self):
         """One relay per identity on this machine: an exclusive pid file."""
@@ -177,10 +159,6 @@ class Files:
     def next_seq(self) -> str:
         seqs = [int(m.group(1)) for p in self.work.glob("*.md") if (m := re.fullmatch(r"(\d+)\.md", p.name))]
         return f"{max(seqs, default=0) + 1:03d}"
-
-    def prune(self, keep: int = KEEP_SESSION_LOGS):
-        """Keep the newest sessions, prompts and logs alike (the same rule `ticket.py tidy` applies)."""
-        prune_sessions(self.work, keep)
 
 
 # --------------------------------------------------------------------------
@@ -249,7 +227,7 @@ def child_env(root: Path, sig: str, base: dict | None = None, harness: str | Non
     env.pop("BATON_HARNESS", None)
     if harness:
         env["BATON_HARNESS"] = harness
-    env["PWD"] = str(root)          # OpenCode's shell tool starts in $PWD, not the process's working dir
+    env["PWD"] = str(root)          # a harness's shell tool may start in $PWD, not the process's working dir
     env.pop("BATON_SMOKE_MARK", None)                       # only the smoke test sets it
     return env
 
@@ -501,7 +479,7 @@ class Relay:
             progressed = gh_read(snapshot, ctx, files.ident, watch) != before
             result = f"exit {rc}, {'progress' if progressed else 'no progress'}"
             files.update(state="idle", last=f"session {seq}: {result}", result=result)
-            files.prune(ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS))
+            prune_sessions(files.work)       # the newest sessions stay, prompts and logs alike (`ticket.py tidy` applies the same rule)
             say(f"session {seq} done: {result}")
             if not progressed:
                 return self.halt("session ended without progress", watch, log, words=last_words(log),
@@ -618,14 +596,11 @@ def cmd_review(ctx, a) -> int:
     """One headless reviewer run on roles.reviewer's harness (--role reviewer2: roles.reviewer2's), from the
     brief the orchestrator wrote: the same command, environment, guard and log as an implementer session. A
     reviewer on the orchestrator's harness is a sub-agent instead, and is refused here."""
-    roles = ctx.project.get("roles") or {}
     role = a.role
-    rev = roles.get(role) or {}
-    harness = (rev.get("harness") or "").strip() if isinstance(rev, dict) else ""
+    harness = role_harness(ctx.project, role)
     if not harness:
         raise Refused(f"no reviewer harness: set roles.{role} in docs/agents/project.json (the setup session does this)")
-    orch = roles.get("orchestrator")
-    if isinstance(orch, dict) and harness.lower() == str(orch.get("harness") or "").lower():
+    if harness == role_harness(ctx.project, "orchestrator"):
         raise Refused(f"the reviewer's harness ({harness}) is the orchestrator's: launch it as a sub-agent")
     sig = (a.sig or ("reviewer#2" if role == "reviewer2" else "reviewer#1")).strip()   # two approvals need two identities
     if not re.fullmatch(r"reviewer(#[A-Za-z0-9_-]+)?", sig):
@@ -648,7 +623,7 @@ def cmd_review(ctx, a) -> int:
                                + brief.read_text())
         argv = launch(ctx, role, prompt_file.read_text(), str(prompt_file))
         before = gh_read(verdicts, ctx, a.pr, files.ident)
-        rc = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), rev).run_child(argv, log, harness)
+        rc = Relay(ctx, files, sig, 0, job.parse_duration(a.limit), ctx.project["roles"][role]).run_child(argv, log, harness)
         recorded = gh_read(verdicts, ctx, a.pr, files.ident) > before
     finally:
         files.unlock()
@@ -748,10 +723,9 @@ def loop_end_batch(ctx, text: str) -> list[str] | None:
 
 def loop_review(ctx, text: str) -> list[str] | None:
     """A ticket PR (not a batch, spec or setup one), when the reviewer runs on another harness."""
-    roles = ctx.project.get("roles") or {}
-    harness = [str(r.get("harness") or "").lower() if isinstance(r, dict) else "" for r in (roles.get("reviewer"), roles.get("orchestrator"))]
+    reviewer, orchestrator = role_harness(ctx.project, "reviewer"), role_harness(ctx.project, "orchestrator")
     head = ctx.pr(int(job_number(text)))["headRefName"]
-    if harness[0] and harness[0] != harness[1] and ticket.pr_kind(head) is ticket.TICKET:
+    if reviewer and reviewer != orchestrator and ticket.pr_kind(head) is ticket.TICKET:
         return ["relay", "review", "--pr", job_number(text)]
     return None
 
@@ -836,6 +810,7 @@ def cmd_loop(ctx, a, factory) -> int:
                 say("loop: time limit reached" if time.time() >= end else "loop: stopped")
                 return STOPPED
             ticket.beat(ctx.root)
+            forget_rules()                              # a config edited since the last pass counts
             ticket.latest_update(ctx)
             info: dict = {}
             try:

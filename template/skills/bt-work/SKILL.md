@@ -24,7 +24,7 @@ Run `python3 tools/agents/ticket.py next --role orchestrator`, do what it prints
 
 ## Reviews
 
-A PR that needs an `Approved` goes to a fresh reviewer, `roles.reviewer`: a sub-agent on your harness, otherwise `relay.py review --pr <n>`; it records its own verdict. A batch's ticket PRs merge unreviewed; the batch PR is the one reviewed. Its Critical and Important findings, and an integration PR's, become one fix ticket listing them all (`ticket.py new --from <pr> --parent <spec>`); Minor ones are carried forward to the final branch review instead. A batch PR's fix joins that batch, so promote it now. If `merge` refuses for a conflict, changed diff or failing verify, `ticket.py set <n> ready-for-agent --note "<what merge said>"`.
+A PR that needs an `Approved` goes to a fresh reviewer, `roles.reviewer`, which runs on the harness the `Roles:` line names for it: a sub-agent only when that harness is yours, otherwise `relay.py review --pr <n>`; it records its own verdict. A batch or ship PR, when `roles.reviewer2` is set, also needs that reviewer's `approved --second`. A batch's ticket PRs merge unreviewed; the batch PR is the one reviewed. Its Critical and Important findings, and an integration PR's, become one fix ticket listing them all (`ticket.py new --from <pr> --parent <spec>`); Minor ones are carried forward to the final branch review instead. A batch PR's fix joins that batch, so promote it now. If `merge` refuses for a conflict, changed diff or failing verify, `ticket.py set <n> ready-for-agent --note "<what merge said>"`.
 
 ## Relays (two harnesses)
 
@@ -46,3 +46,4 @@ Record it where it was asked: `ticket.py note <n> --keyword Decided --file <thei
 ## Always
 
 - Raw `gh` writes are only `gh pr create`, `gh pr edit` (a PR body) and `gh issue edit` (a ticket body, its title or `needs-triage`). Never `gh pr review --approve`. Never post secrets.
+- A harness that allowlists shell commands checks every part of a compound one: run one plain command per call, never chained with `;`, `&&` or `|`.

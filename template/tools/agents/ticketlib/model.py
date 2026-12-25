@@ -188,6 +188,25 @@ def strip_comments(text: str) -> str:
     return re.sub(r"<!--.*?-->", "", text, flags=re.S)
 
 
+def standing_spec(ctx) -> int | None:
+    """The Small fixes spec's number from project.json, validated here and nowhere else (a bool is not a number)."""
+    n = ctx.project.get("small_fixes_spec")
+    if n is not None and (not isinstance(n, int) or isinstance(n, bool)):
+        raise ContractError("project.json small_fixes_spec must be an issue number or null")
+    return n
+
+
+def is_standing(ctx, number: int) -> bool:
+    """The Small fixes spec is a queue reused across ships: no approval, no breakdown review, never closed."""
+    return number is not None and standing_spec(ctx) == number
+
+
+def spec_of(body: str | None) -> int | None:
+    """The spec a PR body names with `Part of #<n>`, outside comments; the one place that reads it."""
+    m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(body or ""), re.M | re.I)
+    return int(m.group(1)) if m else None
+
+
 def parse_body(text: str) -> dict:
     """Split an issue body into header lines and `## ` sections."""
     text = strip_comments(text or "")
@@ -213,6 +232,12 @@ def parse_body(text: str) -> dict:
 def ticket_type(text: str) -> str | None:
     t = parse_body(text)["header"].get("type")
     return t.strip().lower() if t else None
+
+
+def no_file_change(text: str) -> bool:
+    """The one reader of "this ticket changes no file": a Safety line starting 'No file changes', so no PR to hand off, merge or close on."""
+    safety = parse_body(text)["sections"].get("safety", "")
+    return ticket_type(text) in CLOSE_ON_MAIN and bool(re.search(r"^\s*(?:[-*]\s*)?no file changes?\b", safety, re.M | re.I))
 
 
 def parent_of(text: str) -> int | None:
@@ -355,6 +380,25 @@ def verify_commands(text: str) -> list[str]:
     return [c for c in cmds if len(c.split()) > 1 and not c.startswith("#")]
 
 
+SETUP_RUN = re.compile(r"\bsetup\s+(?:smoke|sync)\b")
+
+
+def orchestrator_only(sections: dict) -> list[str]:
+    """Work only the orchestrator's session can do: the setup program's smoke and sync. A headless implementer
+    is refused both, so a ticket that asks for either is left for the orchestrator."""
+    runs = [m.group() for s in ("acceptance criteria", "safety", "exact targets") for m in SETUP_RUN.finditer(sections.get(s, ""))]
+    return [f"Acceptance criteria, Safety or Exact targets name `{runs[0]}`, which runs in the orchestrator's session only: "
+            "give the implementer no such criterion and leave it for the orchestrator"] if runs else []
+
+
+def target_paths(text: str) -> list[str]:
+    """The paths a ticket's Touches and Exact targets name (an entry may be a glob)."""
+    sections = parse_body(text)["sections"]
+    paths = (t.rstrip(".").removeprefix("./") for s in ("touches", "exact targets")
+             for t in re.findall(r"[\w./*-]+", sections.get(s, "")) if re.search(r"[./]", t))
+    return [t for t in paths if t]
+
+
 def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> list[str]:
     """Problems with a ticket body; empty list means it matches its template.
 
@@ -418,7 +462,7 @@ def lint_ticket(text: str, limits: dict | None = None, draft: bool = False) -> l
         if len(entries) > max_touches:
             problems.append(f"{len(entries)} Touches entries (max {max_touches}); "
                             "split the ticket into thinner slices")
-    return problems
+    return problems if ttype in UNCLAIMABLE else problems + orchestrator_only(sections)
 
 
 def path_matches(path: str, pattern: str) -> bool:
@@ -498,7 +542,7 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
     own = {int(n) for n in re.findall(r"^\s*Closes\s+#(\d+)", text, re.M | re.I)}
     stray = closing_keywords(text)
     if kind.body == "part_of":
-        if not re.search(r"^\s*Part of\s+#\d+", text, re.M | re.I):
+        if spec_of(text) is None:
             problems.append("An integration or batch PR needs 'Part of #<spec>'")
         if (base or main) != main:
             stray = []

@@ -81,6 +81,34 @@ class Delivery(FixHelpers, InstalledProject):
         self.assertFalse((self.proj / PLUGIN).exists())
 
 
+class HookLine(FixHelpers, InstalledProject):
+    """`check` names Claude Code's session-start hook only for a project that uses Claude Code."""
+
+    HOOK = "Claude Code session-start hook"
+
+    def role_on(self, harness):
+        pj = self.proj / "docs/agents/project.json"
+        cfg = json.loads(pj.read_text())
+        cfg["roles"] = {"implementer": {"harness": harness}}
+        pj.write_text(json.dumps(cfg))
+
+    def test_a_missing_hook_is_reported_only_for_a_project_on_claude_code(self):
+        self.install()
+        settings = self.proj / ".claude/settings.json"
+        settings.unlink(missing_ok=True)
+        self.role_on("OpenCode")
+        self.assertNotIn(self.HOOK, self.check())
+        self.role_on("Claude Code")
+        self.assertIn(f"{self.HOOK} missing", self.check())
+
+    def test_a_settings_file_without_the_hook_is_reported_for_a_project_on_claude_code(self):
+        self.install()
+        self.role_on("Claude Code")
+        self.assertNotIn(f"{self.HOOK} missing", self.check())
+        (self.proj / ".claude/settings.json").write_text("{}")
+        self.assertIn(f"{self.HOOK} missing", self.check())
+
+
 class PluginLine(unittest.TestCase):
     """`check` names the plugin only for a project that uses OpenCode, like the Claude Code hook line."""
 
@@ -106,7 +134,6 @@ class PluginLine(unittest.TestCase):
         self.plugin()
         self.assertEqual(self.lines(), [], "sync puts the file in every project, so it proves nothing")
         self.assertFalse(setup.opencode_used(self.root))
-        self.assertFalse(setup.opencode_folder_in_use(self.root))
 
     def test_opencode_json_makes_it_used_and_a_present_plugin_is_ok(self):
         (self.root / "opencode.json").write_text("{}")
@@ -134,13 +161,6 @@ class PluginLine(unittest.TestCase):
         self.plugin()
         self.assertEqual([l for l, _ in self.lines()], ["OK"])
 
-    def test_only_baton_s_plugin_in_dot_opencode_is_not_a_config(self):
-        self.plugin()
-        self.assertFalse(setup.opencode_folder_in_use(self.root))
-        (self.root / ".opencode/agents").mkdir()
-        (self.root / ".opencode/agents/implementer.md").write_text("x\n")
-        self.assertTrue(setup.opencode_folder_in_use(self.root))
-
 
 class WhatThePluginCalls(unittest.TestCase):
     """A structural lint, like the skills': every Baton path the plugin runs is a file the template ships."""
@@ -155,7 +175,7 @@ class WhatThePluginCalls(unittest.TestCase):
     def test_the_hook_script_refuses_claude_shaped_json_the_plugin_sends(self):
         import subprocess
         call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 1"}, "cwd": str(TEMPLATE)})
-        r = subprocess.run([sys.executable, "-B", str(TEMPLATE / "tools/agents/guard/claude_pretooluse.py")],
+        r = subprocess.run([sys.executable, "-B", str(TEMPLATE / "tools/agents/guard/tool_call_hook.py")],
                            input=call, capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
         self.assertTrue(r.stderr.strip())

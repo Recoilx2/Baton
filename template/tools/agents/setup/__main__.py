@@ -9,6 +9,7 @@ sys.dont_write_bytecode = True   # a one-time program: leave no __pycache__ in t
 _agents = str(Path(__file__).resolve().parent.parent)
 sys.path[:] = [_agents] + [p for p in sys.path if p and Path(p).resolve() != Path(__file__).resolve().parent]
 
+from setup.allowlist import cmd_allowlist, cmd_permission_files   # noqa: E402
 from setup.checks import cmd_check    # noqa: E402
 from setup.extras import cmd_extras   # noqa: E402
 from setup.lifecycle import cmd_install, cmd_sync   # noqa: E402
@@ -18,7 +19,8 @@ from setup.survey import cmd_survey   # noqa: E402
 from setup.uninstall import cmd_uninstall   # noqa: E402
 
 COMMANDS = {"install": cmd_install, "check": cmd_check, "smoke": cmd_smoke, "survey": cmd_survey,
-            "progress": cmd_progress, "uninstall": cmd_uninstall, "extras": cmd_extras, "sync": cmd_sync}
+            "progress": cmd_progress, "uninstall": cmd_uninstall, "extras": cmd_extras, "sync": cmd_sync,
+            "allowlist": cmd_allowlist, "permission-files": cmd_permission_files}
 
 
 PROJ = dict(help="the project's top-level folder (default: the current worktree if installed, else the main checkout)")
@@ -43,6 +45,10 @@ PARSERS = {   # command: (help, [(option, argparse keywords)])
     "progress": ("is setup finished on origin? exit 0 yes, 3 no, 2 can't tell", [("--project", PROJ)]),
     "survey": ("what this machine has for Baton (read-only)", [("--os-release", dict(default="/etc/os-release", help=argparse.SUPPRESS))]),
     "uninstall": ("remove what install recorded; you commit the result", [("--project", PROJ)]),
+    "allowlist": ("a harness's shell allowlist as JSON rules, or null (read-only; `ticket.py` runs it)",
+                  [("--harness", dict(required=True)), ("--project", PROJ)]),
+    "permission-files": ("the files a harness reads its permissions from, as a JSON list (read-only; `ticket.py` runs it)",
+                         [("--project", PROJ)]),
     "sync": ("pull a newer master contract", [("--master", {}), ("--accept-major", FLAG)]),
 }
 

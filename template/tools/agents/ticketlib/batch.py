@@ -7,13 +7,13 @@ import sys
 
 from .model import (
     ContractError, KW_BATCH, KW_BATCH_END, KW_INTEGRATION, active_batch, active_claim,
-    batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names,
+    batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names, standing_spec,
     SIG_LINE, dependency_entries, lint_ticket, now, parent_of, slug, touch_clashes,
 )
 from .github import file_ticket, report
 from .claims import batch_active, batch_frontier
 from .nextjob import load_prs
-from .planning import breakdown_problems, require_breakdown_approved, require_spec_approved
+from .planning import breakdown_problems, promote_blockers, require_breakdown_approved, require_spec_approved
 from .tickets import check_problems, promote_issue
 
 
@@ -72,8 +72,8 @@ Anything that needs its own spec.
 def cmd_small_fixes(ctx, a):
     """Set up the standing "Small fixes" spec and its integration branch; record it in project.json."""
     ctx.need_role("orchestrator", "set up the Small fixes spec")
-    existing = ctx.project.get("small_fixes_spec")
-    if isinstance(existing, int):
+    existing = standing_spec(ctx)
+    if existing is not None:
         branch = integration_branch(ctx.issue(existing)["comments"])
         if branch and ctx.branch_exists(branch):
             print(f"The Small fixes spec is #{existing} ({branch}); nothing to do.")
@@ -99,8 +99,8 @@ def cmd_small_fixes(ctx, a):
 
 def standing_branch(ctx) -> str | None:
     """The Small fixes spec's integration branch: it outlives each ship, so merge keeps it."""
-    n = ctx.project.get("small_fixes_spec")
-    return integration_branch(ctx.issue(n)["comments"]) if isinstance(n, int) else None
+    n = standing_spec(ctx)
+    return integration_branch(ctx.issue(n)["comments"]) if n is not None else None
 
 
 def cmd_batch_next(ctx, a):
@@ -195,17 +195,20 @@ def cmd_batch(ctx, a):
             waits = sorted({b for i in issues for b in ctx.open_blockers(i)})
             raise ContractError(f"Nothing in the batch can be claimed yet: every ticket waits on an open "
                                 f"{', '.join(f'#{b}' for b in waits) or 'blocker'}")
+        prs = load_prs(ctx)
+        for i in fresh:                                 # a refusal here writes nothing: no half-started batch
+            if blockers := promote_blockers(ctx, i, [spec], prs):
+                raise ContractError(blockers[0].why)
         if not integ:
             integ = make_integration(ctx, a.spec, spec)
             print(f"Created {integ} for spec #{a.spec}.", file=sys.stderr)
-        prs = load_prs(ctx)
-        for i in fresh:
-            promote_issue(ctx, i, [spec], prs)
         target = f"batch/{a.spec}-{now().strftime('%Y%m%d%H%M')}"
         ctx.create_branch(target, integ)
         listing = ", ".join(f"#{n}" for n in nums)
-        for n in nums:
+        for n in nums:                                  # before any promote: a claim's Base comes from this note
             ctx.comment("issue", n, KW_BATCH, f"Target: {target}\nTickets: {listing}")
+        for i in fresh:
+            promote_issue(ctx, i, [spec], prs)
         ctx.comment("issue", a.spec, "Report", f"Batch started on {target}: {listing}.")
         ctx.notify(f"{ctx.repo()} spec #{a.spec} ({spec.get('title', '')}) is split into {len(nums)} "
                    f"{'piece' if len(nums) == 1 else 'pieces'} ({listing}) and building on {target}; "

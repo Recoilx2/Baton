@@ -112,9 +112,9 @@ def _named(paths: list[str]) -> str:
 
 def leftovers(ctx, wt: str, main: str) -> dict | str:
     """What removing worktree `wt` would lose: {"move": [(src, dst)], "delete": [file]}, or the reason it
-    must stay. Tidy never deletes a file it can't recreate: only closed tickets' `.work/tickets/<n>/`,
-    `.work/jobs/` and bytecode are disposable; paid-run logs move to the main worktree; anything else
-    untracked or ignored (or a change to a tracked file) keeps the worktree."""
+    must stay. `.work/` is scratch (AGENTS.md): all of it goes, bytecode too, except paid-run logs (they move to the main
+    worktree) and an open ticket's `.work/tickets/<n>/` (kept). Anything else untracked or ignored (a `.env`, say), or a
+    change to a tracked file, keeps the worktree."""
     code, out = _git(ctx, "-C", wt, "ls-files", "-v", "-z")
     if code:
         return f"unreadable: {out.strip()}"
@@ -149,10 +149,10 @@ def leftovers(ctx, wt: str, main: str) -> dict | str:
                 except ContractError:
                     states[n] = ""
             (delete if states[n] == "CLOSED" else keep).append(rel)
-        elif parts[:2] == [".work", "jobs"] or rel.endswith((".pyc", ".pyo")):
+        elif parts[:2] == [".work", "paid-runs"]:
+            (move if len(parts) == 3 else keep).append(rel)
+        elif parts[0] == ".work" or rel.endswith((".pyc", ".pyo")):
             delete.append(rel)
-        elif len(parts) == 3 and parts[:2] == [".work", "paid-runs"]:
-            move.append(rel)
         else:
             keep.append(rel)
     if keep:
@@ -279,12 +279,12 @@ def tidy_receipts(ctx, dry: bool) -> tuple[list[str], list[str], list[str]]:
     return removed, kept, lines
 
 
-def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
-    """Keep the newest `keep` sessions (by sequence number) per identity."""
+def tidy_relay_logs(ctx, dry: bool) -> tuple[list[str], list[str]]:
+    """Keep the newest KEEP_SESSION_LOGS sessions (by sequence number) per identity."""
     removed, lines = [], []
     base = ctx.root / ".work" / "relay"
     for ident in sorted(base.iterdir()) if base.is_dir() else []:
-        for p in prune_sessions(ident, keep, dry):
+        for p in prune_sessions(ident, dry):
             removed.append(str(p))
             lines.append(f"  {'would remove' if dry else 'removed'} {p}")
     return removed, lines
@@ -292,21 +292,18 @@ def tidy_relay_logs(ctx, dry: bool, keep: int) -> tuple[list[str], list[str]]:
 
 def tidy_all(ctx, dry: bool) -> tuple[list[str], list[str]]:
     """(the report's lines, what waits on the owner)."""
-    keep = ctx.project.get("keep_session_logs", KEEP_SESSION_LOGS)
-    if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:
-        raise ContractError("project.json keep_session_logs must be a whole number of at least 1")
     verb = "would remove" if dry else "removed"
     wt, wt_skip, wt_lines, owner = tidy_worktrees(ctx, dry)
     td, td_kept, td_lines = tidy_ticket_dirs(ctx, dry)
     rc, rc_kept, rc_lines = tidy_receipts(ctx, dry)
-    rl, rl_lines = tidy_relay_logs(ctx, dry, keep)
+    rl, rl_lines = tidy_relay_logs(ctx, dry)
     paid = ctx.root / ".work" / "paid-runs"
     n_paid = len(list(paid.glob("*.log"))) if paid.is_dir() else 0
     return [
         f"worktrees: {verb} {len(wt)}, skipped {len(wt_skip)}", *wt_lines,
         f"ticket dirs: {verb} {len(td)} (closed tickets), kept {len(td_kept)}", *td_lines,
         f"verify receipts: {verb} {len(rc)} (commit reachable from no ref), kept {len(rc_kept)}", *rc_lines,
-        f"relay session logs: {verb} {len(rl)} files, newest {keep} sessions per identity kept", *rl_lines,
+        f"relay session logs: {verb} {len(rl)} files, newest {KEEP_SESSION_LOGS} sessions per identity kept", *rl_lines,
         f"paid-run logs: kept {n_paid} (evidence)",
     ], owner
 

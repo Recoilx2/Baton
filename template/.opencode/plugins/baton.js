@@ -13,7 +13,7 @@ export default Plugin.define({
   async setup(ctx) {
     // The launch directory can be a subfolder; tools/agents lives at the git root.
     const root = ctx.location.project?.directory ?? ctx.location.directory
-    const guard = join(root, "tools/agents/guard/claude_pretooluse.py")
+    const guard = join(root, "tools/agents/guard/tool_call_hook.py")
     const setup = join(root, "tools/agents/setup")
     if (!existsSync(guard) || !existsSync(setup)) return
 

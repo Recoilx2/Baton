@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/agents/guard/claude_pretooluse.py\""
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/agents/guard/tool_call_hook.py\""
           }
         ]
       }

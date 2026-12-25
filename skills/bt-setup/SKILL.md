@@ -29,12 +29,6 @@ Baton and prints its path last: use that as `<path-to-baton>` in every later com
 
 **If the checkout has `docs/agents/.contract-manifest.json`, `install` already ran here: never run it again.** Run `git branch --list 'setup/*'`; if a local `setup/*` branch is ahead of origin's (or origin has none), check it out and push it now. Then run `python3 <path-to-baton>/template/tools/agents/setup progress --project .` (Baton's copy: the project's may be older), manifest or not, and follow its exit code. 2 (can't tell): stop and report its message; never treat it as unfinished. 3 (unfinished): if a `setup/*` branch it lists has `setup_complete`, and no open PR has it as head (`gh pr list --head <branch> --state open`), open it (lint as in step 7), tell the owner to merge it, and stop; if one has none, check it out and resume there, carrying its PR on (of several, take `setup/small-fixes` if origin's default branch already has the manifest, else `setup/baton`; ignore `setup/sync-*`); with no setup branch it is a first setup, or, if origin's default branch has the manifest (a brand-new repo after its first push), check that branch out and resume. A resume re-runs step 1's survey (read-only), re-asks only the step 2 answers not already recorded, and redoes steps 4 to 7 (each is repeatable). 0 (finished): an update. All its changes go on `setup/sync-<version>`, made from origin's default branch: first run the project's own `python3 tools/agents/setup survey` (read-only; OpenCode's ask rule covers the project's copy). Ask before any install; carry on unless something the project needs is missing; keep its MISSING and WARN items for the setup PR's **Machine** line. Then run `python3 tools/agents/setup sync --master <path-to-baton>` in the project and follow its output (a MAJOR update waits for the owner's answer; re-run with `--accept-major`); it sets `setup_complete` on a finished older install, so an update needs no marker commit. Then run `python3 tools/agents/setup check --fix` (it writes the `.gitignore` exceptions and labels the update needs). If the owner asked to change tools, models or roles, carry on with steps 2 and 4 to 6 on this same branch (not `setup/baton`). Commit and push, open the one PR with step 7's lint, then merge it in this session with `python3 tools/agents/job.py merge <pr>` (follow it with job.py's wait and tail); an update gets no review. A MAJOR sync adds `--owner-go-ahead '<the owner's words>'`, taken from the answer sync already asked for. Then do step 7's last two bullets and stop; an update's `Next:` line says to start a new session and run `/bt-resume`, or `/bt-think` when no ticket, spec or PR is open.
 
-If the harness refuses `survey`, `home.py` or `sync` in an OpenCode project set up before
-7.2, give the owner these to run themselves: `python3 tools/agents/setup survey` (update path), `python3 <the folder this SKILL.md is in>/home.py`, then
-`python3 tools/agents/setup sync --master <the last line it prints>`. Ask the owner
-for the output (any line before the printed path, any MAJOR prompt) and carry on once they say it is done.
-Put the two `ask` rules for `python3 tools/agents/setup *` and `python3 *bt-setup/home.py*` in the `setup/sync-<version>` PR, after the broad shell deny and before the `tools/agents/setup check *` allow.
-
 No manifest means a first setup: start at step 1.
 
 ## 1. Survey the machine
@@ -62,7 +56,7 @@ python3 <path-to-baton>/template/tools/agents/setup install \
   --project . --verify "<command>"
 ```
 
-It copies the template, records the contract version and master commit in `docs/agents/.contract-manifest.json`, `main_branch` (origin's default branch) and `setup_mode` in `project.json`, creates and gitignores `.work/`, creates the worktree folder (not gitignored), then runs the full check. Its FAILs and WARNs that later steps clear: labels and `small_fixes_spec` (step 6), the harness hook and guard unverified (steps 4 and 5), "guard not active in this session", expected here (step 6's smoke test proves the guard; with no headless role, step 7 asks the owner to confirm it; don't restart), and "git push --dry-run works: skipped" (cleared by step 6's first commit). Fix anything else first, except a failing GitHub item (write permission, issues enabled, labels can be created, push): those are the owner's to fix, so stop and name it.
+It copies the template, records the contract version and master commit in `docs/agents/.contract-manifest.json`, `main_branch` (origin's default branch) and `setup_mode` in `project.json`, creates and gitignores `.work/`, creates the worktree folder (not gitignored), then runs the full check. Its FAILs and WARNs that later steps clear: labels and `small_fixes_spec` (step 6), "guard not active in this session", expected here (step 6's smoke test proves the guard; with no headless role, step 7 asks the owner to confirm it; don't restart), and "git push --dry-run works: skipped" (cleared by step 6's first commit). Fix anything else first, except a failing GitHub item (write permission, issues enabled, labels can be created, push): those are the owner's to fix, so stop and name it.
 
 If an existing repo lists MIGRATION files, don't overwrite them: read
 `.work/migration.md`, map each onto the contract, list the changes in the
@@ -90,14 +84,13 @@ On "API rate limit exceeded", check `gh api rate_limit` and wait for its reset.
 7. **Allowlist:** which commands a session may run. Allowlist narrowly;
    never blanket auto-approve. For OpenCode follow `harnesses/opencode.md`'s Permission allowlist: the `*` deny-all first, then
    what the roles need, setup's own `ask` rules and the worktree folder as an
-   `external_directory` allow (`<folder>` and `<folder>/**`). Every role needs `python3
-   tools/agents/ticket.py`, `python3 tools/agents/job.py` verify/wait/tail/status/revert-check/merge (not `run`), `python3
-   tools/agents/setup check`, `git`, the verify command, `gh`;
-   the orchestrator also needs `python3 tools/agents/relay.py` and `python3 tools/agents/watch.py`; add the
-   project's language tooling and run command, and step 2's tools. An extra or MCP server that can run shell
+   `external_directory` allow (`<folder>` and `<folder>/**`). `setup check` names each
+   role command the rules refuse; also allow the verify command, the project's language tooling and run command, and step 2's tools. An extra or MCP server that can run shell
    commands or arbitrary code bypasses that
    list: deny that tool for every role, or leave the extra off, and prove the
-   denial by hand with a real run; quote it.
+   denial by hand with a real run; quote it. A permission file applies to this very session the
+   moment it is written: write it after setup's other edits, then run one plain command per call (the harness
+   checks every part of a compound one, so `;`, `&&` and `|` get refused).
 8. **Signature:** how `AGENT_SIGNATURE` reaches the harness's shell, per session
    and per sub-agent, each with its own role's value (`orchestrator`, `implementer`, `reviewer`).
 9. **Logs:** where a headless run's output and session transcript go.

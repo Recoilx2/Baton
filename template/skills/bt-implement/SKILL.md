@@ -4,11 +4,11 @@ description: "Implement one ticket end to end, test-first, from claim to PR and 
 ---
 <!-- Derived from mattpocock/skills skills/engineering/implement/SKILL.md; receiving-review rules adapted from obra/superpowers (MIT). Now a Baton fork. -->
 
-Implement one ticket. If you're passed a reference, fetch it and state its title first. "Done" means a passing verify on the pushed head, and `handoff done` refuses without one.
+Implement one ticket. "Done" means a passing verify on the pushed head, and `handoff done` refuses without one.
 
 ## Steps
 
-1. **Claim.** `python3 tools/agents/ticket.py claim <n>` prints the branch, its **Base**, the worktree path and the verify command. An earlier handoff (a released claim, `partial`, changes requested) prints its **Next**: start there, on the same branch. Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.
+1. **Claim.** `python3 tools/agents/ticket.py claim <n>` prints the branch, its **Base**, the worktree path, the verify command and then the ticket: state its title first. An earlier handoff (a released claim, `partial`, changes requested) prints its **Next**: start there, on the same branch. Without `tools/agents/ticket.py`: plain git and files under `.scratch/`.
 2. **Worktree.** `ticket.py worktree <branch> --create --base <Base>`, and work there; never the harness's own worktree isolation. Confirm it holds Base's latest commit.
 3. **Clean baseline.** Run the verify command before changing anything. Failing, and this ticket is the bug: it is your failing test. Failing otherwise: stop, one bug per failure. Block on an open bug (`ticket.py block <n> --by <bug>`) or file one (`ticket.py new --from <n>`), and hand off `partial`.
 4. **Build test-first** with `bt-tdd`, at the seams the spec and the ticket's Behaviour and Verify sections agreed; a bug ticket's failing test comes first. Build only what Behaviour asks, nothing from Out of scope. Use the project's own linters, type checker and extras for your role; before changing a function, find its other callers. A new seam, or a question the ticket doesn't answer: `ticket.py set <n> needs-info --note "<question>"`. Never guess. A bug you find outside the ticket: file it with `new --from <n>` and carry on.
@@ -17,7 +17,7 @@ Implement one ticket. If you're passed a reference, fetch it and state its title
 7. **Verify** in the worktree, at the commit you will push: `python3 tools/agents/job.py verify`, then `job.py wait verify --max 100s` (repeat while it says running), then `job.py tail verify -n 40` and read the output. New warnings fail. A bug ticket also needs the red proof first, once per branch: commit the failing test alone and verify it, then the fix (`--no-red-proof '<why>'` otherwise). Verify again after any fix. An unexpected failure is `bt-diagnosing-bugs`; record each attempt with `ticket.py tried`.
 8. **Push and open the PR** with `bt-pr`, based on Base; an open PR is updated by pushing.
 9. **Prove each acceptance criterion** by running its named proof now; passing tests alone aren't enough. Put each result in the handoff's Proof, and anything you doubt in Concerns.
-10. **Hand off:** `ticket.py handoff <n> --file <handoff>` with Status `done`, using `docs/agents/templates/handoff.md`. In a batch, merge your own PR next (`bt-implement-spec`).
+10. **Hand off:** `ticket.py handoff <n> --file <handoff>` with Status `done`, using `docs/agents/templates/handoff.md`. In a batch, merge your own PR next (`bt-implement-spec`). A ticket whose Safety says "No file changes" has no worktree, verify or PR: do the work, hand off `done` with no PR, and put the URL of what you filed in **Did:**.
 
 Without `job.py`, run the project's own tests for verify.
 

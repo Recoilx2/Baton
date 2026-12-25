@@ -637,14 +637,17 @@ class UpdateAndInstall(FixHelpers, InstalledProject):
         (root / "docs/agents/project.json").write_text(json.dumps({"main_branch": "master"}))
         c = ticket.Ctx.__new__(ticket.Ctx)
         c.root, c.r, c.sig = root, FakeGitHubRunner(g), SIG_CC
-        c.labels, c.project = LABELS, {"main_branch": "master", "mirror": False}
+        mirror_off = mock.patch.dict(os.environ, {"BATON_MIRROR": "0"})        # read GitHub directly, not the copy
+        mirror_off.start()
+        self.addCleanup(mirror_off.stop)
+        c.labels, c.project = LABELS, {"main_branch": "master"}
         with mock.patch.object(batch, "make_integration", side_effect=ticket.ContractError("heads/master: Not Found")):
             with self.assertRaises(ticket.ContractError):
                 batch.cmd_small_fixes(c, argparse.Namespace())
         spec = json.loads((root / "docs/agents/project.json").read_text())["small_fixes_spec"]
         self.assertIsInstance(spec, int)
         self.assertEqual(len([n for n, i in g.items.items() if i["title"] == "Small fixes"]), 1)
-        c.project = {"main_branch": "master", "mirror": False, "small_fixes_spec": spec}       # the retry reads project.json
+        c.project = {"main_branch": "master", "small_fixes_spec": spec}       # the retry reads project.json
         with mock.patch.object(batch, "make_integration", return_value="spec/1-small-fixes") as ci:
             batch.cmd_small_fixes(c, argparse.Namespace())
         ci.assert_called_once()
@@ -1103,6 +1106,9 @@ class HoldReadyTicket(unittest.TestCase):
         self.runner = FakeGitHubRunner(self.g)
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
+        mirror_off = mock.patch.dict(os.environ, {"BATON_MIRROR": "0"})        # read GitHub directly, not the copy
+        mirror_off.start()
+        self.addCleanup(mirror_off.stop)
         self.runner.run(["gh", "issue", "create", "--title", "T", "--body-file", "-"],
                         input=SLICE.replace("Part of: #10", "Part of: none"))
         self.issue = self.g.next - 1
@@ -1111,7 +1117,7 @@ class HoldReadyTicket(unittest.TestCase):
     def ctx(self, sig):
         c = ticket.Ctx.__new__(ticket.Ctx)
         c.root, c.r, c.sig = self.tmp, self.runner, sig
-        c.labels, c.project = LABELS, {"main_branch": "main", "mirror": False}
+        c.labels, c.project = LABELS, {"main_branch": "main"}
         return c
 
     def labels(self):

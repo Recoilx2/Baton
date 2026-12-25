@@ -9,10 +9,10 @@ import time
 import mirror
 
 from .model import (
-    BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
+    BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, closing_refs, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
     KW_HOUSEKEEPING, KW_LANDED, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
     door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
-    live_claims, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
+    live_claims, no_file_change, parent_of, parse_signature, pr_kind, role_of, spec_of, standing_spec, status_of, ticket_type,
 )
 from .approval import closing_issues, own_pr
 from .claims import batch_frontier, claim_blockers
@@ -173,6 +173,10 @@ def next_job(ctx, role: str, info: dict | None = None, relay: bool = False) -> s
             return (f"#{i['number']} has an unsigned reply, likely the owner's: record it with `ticket.py note {i['number']} "
                     f"--keyword Decided --file <their words>`, then act on it (`ticket.py set {i['number']} ready-for-agent "
                     f"--note <why> --owner \"<their words>\"`, or `ticket.py close`).")
+    for i in issues:                                    # a handed-off ticket that changes no file has no PR to merge
+        if st(i) == "needs-review" and no_file_change(i["body"]) and not any(i["number"] in closing_refs(p["body"]) for p in prs):
+            return (f"Close #{i['number']} ({i['title']}): it changes no file, so its Handoff is the review. Check its **Did:**, "
+                    f"then `ticket.py close {i['number']} --reason completed --note <URL of what it filed>`.")
     stages = {}                                         # each spec's stage, worked out once for this `next`
     for i in issues:
         names = label_names(i["labels"])
@@ -325,7 +329,7 @@ def housekeeping_target(ctx, issues: list[dict]) -> dict | None:
     specs = [i for i in issues if "spec" in label_names(i["labels"])]
     if not specs:
         return None
-    want = ctx.project.get("small_fixes_spec")
+    want = standing_spec(ctx)
     return next((i for i in specs if i["number"] == want), specs[0])
 
 
@@ -364,9 +368,8 @@ def retro_due(ctx, issues: list[dict]) -> str | None:
 def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info: dict | None = None) -> str | None:
     """After this many merges and review verdicts on open specs since the
     orchestrator's last Report note, post a Report and keep working. Counted from
-    GitHub activity, not from a model's guess at how full its context is.
-    `restart_after_jobs` is the old name of the setting; existing projects still have it."""
-    every = int(ctx.project.get("checkpoint_after_jobs", ctx.project.get("restart_after_jobs", 8)))
+    GitHub activity, not from a model's guess at how full its context is."""
+    every = int(ctx.project.get("checkpoint_after_jobs", 8))
     if every < 1:
         return None
     spec_issues = [i for i in issues if "spec" in label_names(i["labels"])]
@@ -383,8 +386,7 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info:
                             "number,body,comments,headRefName,baseRefName,state,mergedAt"])
     events = []
     for p in prs:
-        m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I)
-        if not m or int(m.group(1)) not in specs:
+        if spec_of(p.get("body")) not in specs:
             continue
         if (p.get("mergedAt") or "") > since and pr_kind(p.get("baseRefName")) is not BATCH:
             events.append(p["mergedAt"])            # the orchestrator's merge

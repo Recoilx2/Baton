@@ -4,7 +4,7 @@
 Passes every `git` command to the real git after this folder on PATH, except the
 ones that skip the git hooks (tools/agents/hooks) which enforce the branch
 rules: `--no-verify` on commit or push, and `commit -n`. The rule lives in the
-gh guard module and is shared with Claude's PreToolUse hook, so the three routes
+gh guard module and is shared with a harness's pre-tool-call hook, so the three routes
 can't drift apart. It never runs a subprocess before exec.
 """
 import importlib.machinery

@@ -11,10 +11,11 @@ TAIL_LINES = 5
 # A reverted run that fails only because the new tests no longer build (they use code the revert removed)
 # proves nothing about their assertions. BUILD_ERROR names such failures (TypeScript, Python, Node, Java, Rust,
 # C and Go linkers); ASSERTED names a real assertion failure (pytest/unittest, Jest, Chai, JUnit, Go), and one of
-# those anywhere in the output keeps the run a proof. A bare "Expected" isn't one: TypeScript says "Expected 2 arguments".
+# those anywhere in the output keeps the run a proof. Script and parse errors (GDScript, shell, a traceback) are crashes: not built. A bare "Expected" isn't one: TypeScript says "Expected 2 arguments".
 BUILD_ERROR = re.compile(r"error TS\d+|SyntaxError|ImportError|ModuleNotFoundError|Cannot find module|cannot find symbol"
-                         r"|unresolved import|undefined reference|error\[E\d+\]")
-ASSERTED = re.compile(r"AssertionError|\bassert|\bExpected:|\bexpected\b.*\bto\b|\bFAIL:")
+                         r"|unresolved import|undefined reference|error\[E\d+\]"
+                         r"|SCRIPT ERROR|Pars(?:e|er) Error|[Ss]yntax error|Traceback \(most recent call last\)")
+ASSERTED = re.compile(r"AssertionError|\bassert|\bExpected:|\bexpected\b.*\bto\b|\bFAIL:|\bFAIL \S+ ::")
 
 
 def revert_result(line: str) -> str | None:

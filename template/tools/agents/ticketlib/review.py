@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from harness import role_harness
 from .model import (
     ContractError, KW_APPROVED, KW_CHANGES, KW_DECIDED, KW_REVIEWING,
     keyword_comments, parse_signature, pr_kind, role_of,
@@ -41,12 +42,9 @@ def need_reviewer(ctx, owner_words: bool, second: bool = False):
     if ctx.role() != "reviewer":
         raise ContractError(f"A reviewer records its own verdict: run the review as reviewer#<n> (a sub-agent with "
                             f"that identity, or `relay.py review`), not as {ctx.role()}")
-    roles = ctx.project.get("roles") or {}
     role = "reviewer2" if second else "reviewer"
-    harness = {r: str((roles.get(r) or {}).get("harness") or "").strip().lower()
-               for r in (role, "orchestrator") if isinstance(roles.get(r), dict)}
-    want = harness.get(role)
-    if want and want != harness.get("orchestrator") and os.environ.get("BATON_HARNESS", "").strip().lower() != want:
+    want = role_harness(ctx.project, role)
+    if want and want != role_harness(ctx.project, "orchestrator") and os.environ.get("BATON_HARNESS", "").strip().lower() != want:
         raise ContractError(f"roles.{role} is on {want}: its verdict comes from a reviewer `relay.py review` launched there")
 
 

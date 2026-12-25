@@ -528,8 +528,9 @@ class NotifyAndSurvey(unittest.TestCase):
                 raise AssertionError(f"survey made an unexpected call: {args}")
 
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1, "mirror": False}
-        self.assertIsNone(ticket.survey_due(ctx))
+        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
+        with mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}):
+            self.assertIsNone(ticket.survey_due(ctx))
 
 
 class Guard(unittest.TestCase):
@@ -855,7 +856,7 @@ class Fixes(unittest.TestCase):
         self.assertIsNone(guard.refusal(["pr", "create", "--label", "bug"]))
 
     def test_claude_hook_unwraps_wrappers_and_checks_unbalanced_quotes(self):
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
 
         def run(cmd):
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
@@ -876,7 +877,7 @@ class Fixes(unittest.TestCase):
                 self.assertEqual(run(cmd), 0)
 
     def test_claude_hook_skips_timeout_and_xargs_options(self):
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
 
         def run(cmd):
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
@@ -894,7 +895,7 @@ class Fixes(unittest.TestCase):
                 self.assertEqual(run(cmd), 0)
 
     def test_claude_hook_blocks_raw_merges(self):
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
         def run(cmd):
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
             return subprocess.run([sys.executable, str(hook)], input=payload, text=True, capture_output=True).returncode
@@ -1003,7 +1004,7 @@ class Fixes(unittest.TestCase):
 
     def test_hook_records_the_hook_route_from_the_payload_cwd(self):
         _, repo = self.make_repo()
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
         for payload in (json.dumps({"tool_name": "Edit", "cwd": str(repo), "tool_input": {}}), "not json"):
             (repo / ".git/baton-guard-seen-hook").unlink(missing_ok=True)
             r = subprocess.run([sys.executable, str(hook)], input=payload, cwd=repo, text=True, capture_output=True)
@@ -1020,7 +1021,7 @@ class Fixes(unittest.TestCase):
         guard.record_seen("path", str(tmp / "odd"))                 # unreadable .git file: swallowed
         r = self.run_shim(tmp / "odd", "issue", "view", "5")
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "real-gh issue view 5"))
-        hook = TPL / "tools/agents/guard/claude_pretooluse.py"
+        hook = TPL / "tools/agents/guard/tool_call_hook.py"
         for cmd, rc in (("gh issue view 5", 0), ("gh pr merge 5", 2)):
             payload = json.dumps({"tool_name": "Bash", "cwd": str(tmp / "odd"), "tool_input": {"command": cmd}})
             self.assertEqual(subprocess.run([sys.executable, str(hook)], input=payload, text=True,
@@ -1052,18 +1053,6 @@ class DocsNameRealScripts(unittest.TestCase):
         missing = sorted(f"{f.relative_to(MASTER)}: {m}" for f, m in named
                          if not (TPL / "tools/agents" / m).is_file())
         self.assertEqual(missing, [])
-
-
-    def test_every_ticket_and_job_command_the_skills_name_is_allowed_by_the_opencode_sample(self):
-        """A skill that sends a headless role to a command the sample allowlist refuses is a dead end (issue #35)."""
-        doc = (MASTER / "harnesses/opencode.md").read_text()
-        block = re.search(r"```jsonc\n(.*?)```", doc, re.S).group(1)
-        rules = json.loads(re.sub(r"(?m)\s//[^\"\n]*$", "", block))["permissions"]
-        spans = {s for f in (TPL / "skills").glob("*/SKILL.md") for s in re.findall(r"`([^`\n]+)`", f.read_text())}
-        cmds = sorted({re.sub(r"^(?:python3 tools/agents/)?(?=(?:ticket|job)\.py\b)", "python3 tools/agents/", s)
-                       for s in spans if re.match(r"(?:python3 tools/agents/)?(?:ticket|job)\.py \S", s)})
-        self.assertTrue(cmds, "the skills name ticket.py and job.py commands")
-        self.assertEqual([c for c in cmds if setup.opencode_effect(rules, c, "") != "allow"], [])
 
 
 class LocalMirror(unittest.TestCase):
@@ -1215,13 +1204,12 @@ class LocalMirror(unittest.TestCase):
         self.assertIn("tracker copy unavailable", err.getvalue())
         self.assertIn("offline", err.getvalue())
 
-    def test_baton_mirror_zero_and_project_switch_turn_the_copy_off(self):
+    def test_baton_mirror_zero_turns_the_copy_off(self):
         ctx = self.ctx()
         with mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}), \
                 mock.patch.object(mirror, "sync", side_effect=AssertionError("must not sync")):
             self.assertFalse(ctx.mirror_enabled())
             self.assertIsNone(ctx.tracker())
-        self.assertFalse(self.ctx({"mirror": False}).mirror_enabled())
 
     def test_sync_status_and_rebuild_command(self):
         self.file_issue()
@@ -1440,6 +1428,8 @@ class Receipts(unittest.TestCase):
 
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
+EXCLUDED_SKILLS = ["chief-of-staff", "claude-handoff", "handoff", "git-guardrails-claude-code", "setup-ts-deep-modules",
+                   "setup-pre-commit", "setup-matt-pocock-skills", "loop-me", "ask-matt", "to-questionnaire"]   # Matt's, never installed
 OWNER_COMMANDS = ["bt-think", "bt-plan", "bt-build", "bt-fix", "bt-review", "bt-ship", "bt-status",
                   "bt-resume", "bt-architecture"]
 COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
@@ -1469,7 +1459,7 @@ class Skills(unittest.TestCase):
                     self.assertNotIn("disable-model-invocation", text)
 
     def test_no_references_to_superseded_or_excluded_skills(self):
-        names = SKILLS_CFG["superseded"] + SKILLS_CFG["excluded"]
+        names = SKILLS_CFG["superseded"] + EXCLUDED_SKILLS
         alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
         # A skill reference: the Skill tool, "the X skill", "skill X", or a /slash command.
         bare = re.compile(r"(?:Skill tool (?:with|for) [\"`]|skills? [\"`])(" + alt + r")[\"`]"
@@ -1552,7 +1542,7 @@ class CodeBudget(unittest.TestCase):
         tools = TPL / "tools"
         lines = sum(len(p.read_text().splitlines()) for p in tools.rglob("*.py")
                     if "setup" not in p.relative_to(tools).parts)
-        self.assertLessEqual(lines, 8943, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
+        self.assertLessEqual(lines, 8988, "runtime code (template/tools, setup/ excluded) grew past its budget: delete "
                                           "code to make room, or raise the budget with the reason in the changelog entry")
 
 
@@ -1690,9 +1680,8 @@ class Hooks(unittest.TestCase):
 
 
 class Defaults(unittest.TestCase):
-    def test_evidence_stays_in_the_pr_unless_a_folder_is_set(self):
+    def test_the_template_defaults(self):
         cfg = json.loads((TPL / "docs/agents/project.json").read_text())
-        self.assertIsNone(cfg["evidence_dir"])
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
         self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
         self.assertEqual(cfg["checkpoint_after_jobs"], 8)
@@ -1859,9 +1848,9 @@ class BaseMergeWithRealGit(unittest.TestCase):
             def json(self, args):
                 return prs if args[:3] == ["gh", "pr", "list"] else []
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {"mirror": False}, LABELS
+        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {}, LABELS
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}):
             rc = ticket.cmd_audit(ctx, argparse.Namespace(limit=50, timeline=False))
         self.assertEqual(rc, 1)
         self.assertIn("[base-merged-unverified]", out.getvalue())
@@ -2031,23 +2020,25 @@ class Setup(unittest.TestCase):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
         tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
+        for k in ("paid_run_switch", "harness_commands", "roles", "extras"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
+        for k in ("paid_run_switch", "harness_commands", "roles", "extras"):
             self.assertEqual(after[k], tpl[k])
             self.assertIn(f"project.json: added {k} = ", s.stdout)
 
     def test_sync_removes_a_retired_key_and_keeps_a_custom_one(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
-        cfg.update(stale_claim_hours=24, my_own_setting={"a": 1})
+        cfg.update(stale_claim_hours=24, my_own_setting={"a": 1}, evidence_dir="x", job_limit="9h", keep_session_logs=3, mirror=False)
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
         self.assertNotIn("stale_claim_hours", after)
+        for k in ("evidence_dir", "job_limit", "keep_session_logs", "mirror"):
+            self.assertNotIn(k, after)
         self.assertEqual(after["my_own_setting"], {"a": 1})
         self.assertIn("project.json: removed stale_claim_hours (retired in 5.0)", s.stdout)
         self.assertNotIn("my_own_setting", s.stdout)
@@ -2055,13 +2046,13 @@ class Setup(unittest.TestCase):
     def test_sync_never_changes_an_existing_value(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
-        cfg.update(job_limit="9h", review_rounds=7, extras={"Playwright": ["implementer"]}, main_branch="trunk")
+        cfg.update(paid_run_switch="MINE", review_rounds=7, extras={"Playwright": ["implementer"]}, main_branch="trunk")
         del cfg["notify_command"]
         self.project_json().write_text(json.dumps(cfg))
         self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        self.assertEqual((after["job_limit"], after["review_rounds"], after["extras"], after["main_branch"]),
-                         ("9h", 7, {"Playwright": ["implementer"]}, "trunk"))
+        self.assertEqual((after["paid_run_switch"], after["review_rounds"], after["extras"], after["main_branch"]),
+                         ("MINE", 7, {"Playwright": ["implementer"]}, "trunk"))
         self.assertIn("notify_command", after)
 
     def test_sync_twice_changes_nothing(self):
@@ -2159,19 +2150,9 @@ class Setup(unittest.TestCase):
                            cwd=self.proj, capture_output=True, text=True, env=env)
         return r.stdout
 
-    def test_opencode_warnings_clear_when_recorded(self):
+    def test_a_project_that_does_not_use_opencode_is_not_nagged_about_it(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        self.assertIn("no OpenCode config found", self.quick_check())
-        md = self.proj / "docs/agents/project.md"
-        text = md.read_text()
-        self.assertFalse(setup.opencode_recorded(self.proj), "the template's comment doesn't count")
-        for entry in ("- OpenCode: rules in ~/.config/opencode; guard first on PATH via its shell profile",
-                      "OpenCode: not used"):
-            md.write_text(text.replace("## Harness locations\n", f"## Harness locations\n\n{entry}\n"))
-            self.assertTrue(setup.opencode_recorded(self.proj), entry)
-            self.assertNotIn("no OpenCode config found", self.quick_check())
-        md.write_text(text + "\n- OpenCode: elsewhere in the file\n")
-        self.assertFalse(setup.opencode_recorded(self.proj), "only the Harness locations section counts")
+        self.assertNotIn("OpenCode", self.quick_check())
 
     def test_manifest_records_the_master_repo_and_install_prompts_for_standards(self):
         git("init", "-q", cwd=self.master)
@@ -2333,39 +2314,28 @@ class Setup(unittest.TestCase):
             guard.record_seen(route, str(self.proj))
             self.assertTrue(setup.guard_seen(self.proj, route), route)
 
-    def test_skills_resolved_by_path(self):
-        cfg = json.loads((TPL / "docs/agents/skills.json").read_text())
-        self.assertEqual(cfg["required"], [], "no Matt skill is required")
+    def test_our_skills_are_installed_and_a_missing_one_fails(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        resolved = json.loads((self.proj / ".work/skills.json").read_text())
-        self.assertEqual(resolved, {}, "no outside skill is resolved")
         for name in ("bt-codebase-design", "bt-wait-what", "bt-writing-for-agents"):
             for d in (".claude", ".agents"):
                 with self.subTest(skill=name, dest=d):
                     self.assertTrue((self.proj / d / "skills" / name / "SKILL.md").exists())
-
-        # Path resolution still works for an optional skill, without requiring it.
-        skills = self.ws / ".agents/skills"
-        (skills / "helper").mkdir(parents=True)
-        (skills / "helper" / "SKILL.md").write_text("# helper\n")
-        cfg_path = self.proj / "docs/agents/skills.json"
-        local = json.loads(cfg_path.read_text())
-        local["optional"] = ["helper"]
-        cfg_path.write_text(json.dumps(local))
-        self.run_py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
-        resolved = json.loads((self.proj / ".work/skills.json").read_text())
-        self.assertTrue(resolved["helper"].startswith(str(skills)))
-
-    def test_check_skills_never_requires_an_outside_skill(self):
-        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        cfg_path = self.proj / "docs/agents/skills.json"
-        cfg = json.loads(cfg_path.read_text())
-        cfg["required"] = ["matt-skill-not-installed"]
-        cfg_path.write_text(json.dumps(cfg))
         rep = setup.Report()
-        setup.check_skills(self.proj, rep, fix=True)
-        self.assertFalse(rep.failed, [m for level, m in rep.lines if level == "FAIL"])
-        self.assertNotIn("matt-skill-not-installed", (self.proj / ".work/skills.json").read_text())
+        setup.check_skills(self.proj, rep)
+        self.assertFalse(rep.failed, rep.lines)
+        (self.proj / ".claude/skills/bt-wait-what/SKILL.md").unlink()
+        rep = setup.Report()
+        setup.check_skills(self.proj, rep)
+        self.assertTrue(any("bt-wait-what" in m for lv, m in rep.lines if lv == "FAIL"), rep.lines)
+
+    def test_matts_original_next_to_our_version_warns(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        name = SKILLS_CFG["superseded"][0]
+        (self.proj / ".claude/skills" / name).mkdir(parents=True)
+        (self.proj / ".claude/skills" / name / "SKILL.md").write_text("# his\n")
+        rep = setup.Report()
+        setup.check_skills(self.proj, rep)
+        self.assertTrue(any(name in m for lv, m in rep.lines if lv == "WARN"), rep.lines)
 
 
 class ReviewFindings(unittest.TestCase):

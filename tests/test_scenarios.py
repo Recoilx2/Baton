@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_contract import LABELS, PR, SIG_CC, SIG_OC, SIG_RV, SLICE, TPL, mirror, ticket  # noqa: E402
 from fake_github import FakeGitHub, FakeGitHubRunner  # noqa: E402
 
+import harness  # noqa: E402  (test_contract puts the template's agents folder on sys.path)
 reports = sys.modules["ticketlib.reports"]   # cmd_next looks next_job and latest_update up here
 
 PROJECT = {"main_branch": "main",
@@ -148,6 +149,7 @@ class Sim(unittest.TestCase):
         cfg = ctx.root / "docs/agents/project.json"       # receipts name the current verify command
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text(json.dumps(ctx.project))
+        harness.forget_rules()                              # each command reads the harnesses' rules afresh, as main() does
         out = StringIO()
         try:
             with redirect_stdout(out):
@@ -155,6 +157,12 @@ class Sim(unittest.TestCase):
         finally:
             self.last_output = out.getvalue()
         return rc
+
+    def no_copy(self):
+        """Read GitHub directly, not the tracker copy (BATON_MIRROR=0), for the rest of the test."""
+        patch = mock.patch.dict(os.environ, {"BATON_MIRROR": "0"})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def cc(self, *a): return self.run_as(SIG_CC, *a)
     def oc(self, *a): return self.run_as(SIG_OC, *a)
@@ -434,7 +442,7 @@ class MainLoop(Sim):
         self.oc("set", "2", "needs-info", "--note", "Which API do we stub?")
         self.cc("report")
         self.assertIn("#2 Cut chapters", self.last_output.split("## Waiting on you")[0])
-        self.assertIn("#2 Cut chapters (stuck, needs-info)", self.last_output)
+        self.assertIn("#2 Cut chapters", self.last_output.split("## Waiting on you")[1])
 
 
 class RealRunner(unittest.TestCase):
@@ -709,6 +717,23 @@ class Tidy(Sim):
         self.tidy()
         self.assertFalse(wt.exists())
 
+    def test_scratch_anywhere_in_dot_work_does_not_stop_removal_but_what_is_not_scratch_does(self):
+        """AGENTS.md sends temp files to `.work/`: a merged ticket's worktree goes with them, except what is kept on purpose."""
+        wt = self.merged_wt("feat/x")
+        for rel in (".work/handoff-5.md", ".work/probe.py", ".work/drafts/pr/body.md"):
+            self.put(wt, rel)
+        self.tidy()
+        self.assertFalse(wt.exists())
+        deeper, open_ticket, env = (self.merged_wt(n) for n in ("feat/a", "feat/b", "feat/c"))
+        self.cc("new", "--title", "Chapters", "--file", self.file(SPEC))
+        self.put(deeper, ".work/paid-runs/more/7-x.log")
+        self.put(open_ticket, ".work/tickets/1/evidence.md")
+        self.put(env, ".work/handoff-5.md")
+        self.put(env, ".env")
+        out = self.tidy()
+        self.assertTrue(deeper.exists() and open_ticket.exists() and env.exists(), out)
+        self.assertTrue((env / ".env").exists() and (env / ".work/handoff-5.md").exists(), "nothing is cleared from a worktree that stays")
+
     def test_a_modified_tracked_file_keeps_the_worktree_even_where_the_name_looks_disposable(self):
         wt = self.wt("feat/x")
         self.put(wt, "fixture.pyc", "v1")
@@ -870,10 +895,6 @@ class Tidy(Sim):
         self.assertTrue((paid / "7-20261121T000000Z.log").exists())
         self.assertIn("relay session logs: removed 10 files", out)
         self.assertIn("paid-run logs: kept 1", out)
-        self.tidy(project=dict(PROJECT, keep_session_logs=3))
-        self.assertEqual(len(list(relay.glob("*.md"))), 3)
-        with self.assertRaisesRegex(ticket.ContractError, "keep_session_logs"):
-            self.tidy(project=dict(PROJECT, keep_session_logs=0))
 
 
 class SetupPRs(Sim):
@@ -1298,6 +1319,12 @@ class AuditFindingsFixed(Sim):
         self.assertNotIn("no active claim", self.last_output)
         self.assertIn("No stale claims.", self.last_output)
 
+    def test_claim_prints_the_ticket_it_hands_over(self):
+        self.plan()
+        self.oc("claim", "2")
+        self.assertIn(f"#2 {self.g.items[2]['title']}", self.last_output)
+        self.assertIn(self.g.items[2]["body"].strip(), self.last_output)
+
     def test_renamed_ticket_keeps_the_branch_from_its_first_claim(self):
         self.plan()
         self.oc("claim", "2")
@@ -1482,7 +1509,7 @@ class WhoClearsAPr(Sim):
         self.assertTrue(self.next_for(SIG_CC, "orchestrator").startswith("Ship spec #1"))
 
     def test_a_replaced_pr_is_read_the_same_when_the_open_prs_come_from_github_not_the_copy(self):
-        self.project = dict(PROJECT, mirror=False)
+        self.no_copy()
         target, stray, right = self.replaced_pr_in_a_batch()
         waiting = self.waiting_on_you()
         self.assertIn(f"PR #{stray}", waiting)
@@ -2846,6 +2873,7 @@ class NextLoops(Sim):
         ship = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
         self.g.items[ship]["baseRefName"] = "spec/other"      # an integration PR to review, the oldest open PR
         self.g.branches["spec/other"] = {"c0"}
+        self.no_copy()
         for k in range(31):
             self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
         self.assertRegex(self.next_for(SIG_CC, "orchestrator"), rf"Review (ship )?PR #{ship}\b")
@@ -2889,7 +2917,7 @@ class NextLoops(Sim):
         self.g.branches["spec/other"] = {"c0"}
         for k in range(31):
             self.g.open_pr(f"junk {k}", "no closing line", f"junk/{k}", "main")
-        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=dict(PROJECT, mirror=False))
+        self.run_as(SIG_CC, "next", "--role", "orchestrator", project=PROJECT)
         self.assertRegex(self.last_output, rf"Review (ship )?PR #{ship}\b")
 
     def test_second_next_uses_no_graphql_lists_and_one_conditional_probe(self):
@@ -3103,14 +3131,6 @@ class Duties(Sim):
         with mock.patch("ticketlib.merge.main_into_open_branches") as called:
             self.cc("merge", str(pr))
         called.assert_not_called()
-
-    def test_the_old_restart_setting_is_still_read_and_the_new_one_wins(self):
-        self.plan()
-        pr = self.g.open_pr("spec/1: chapters", pr_body(None, 1, SIG_CC), SPEC_BRANCH, "main")
-        self.g.raw_comment(pr, ticket.format_comment(ticket.KW_APPROVED, "Head: aaaaaaa", SIG_CC))
-        self.assertIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1)))
-        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=2)))
-        self.assertNotIn("Checkpoint due", self.next_with(dict(PROJECT, restart_after_jobs=1, checkpoint_after_jobs=0)))
 
     def test_checkpoint_counts_only_orchestrator_and_reviewer_verdicts_and_zero_turns_it_off(self):
         self.plan()
@@ -5019,7 +5039,7 @@ class DecisionDoorsAndReports(Sim):
         self.assertIn("Choice: keep the legacy flag", out)
         self.assertIn(f"o/demo/issues/{second}", out)
         self.assertNotIn("drop the old field", out)
-        self.assertIn("one-way decision", out)
+        self.assertIn("Weight field", out.split("## Waiting on you")[1].split("##")[0])
         self.assertIn("## Waiting on you", out)
         self.assertIn("## Open work", out)
         self.assertIn("## Merged since the last Report", out)

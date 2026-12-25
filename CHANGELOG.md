@@ -2,6 +2,141 @@
 
 The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8.0 entry is the first one.
 
+- **Baton 8.96: the open issues cleared at four shared causes, then every harness's shell permissions made one thing (2026-12-25, contract 8.96).**
+  MINOR. The owner asked for the whole board cleared (issues #62 to #72) after the 8.95 freeze. Eleven issues
+  came down to four causes, fixed once each. A sandbox run on the result then stalled in setup, and the owner asked
+  why a program that should be simple is so complicated: the last two sections below are the answer.
+  - A scratch verify's evidence was weak (#62, #63, #64):
+    - Every scratch verify runs with its own private user-data folder (`XDG_DATA_HOME` under the scratch
+      worktree), so two verifies at once no longer overwrite each other's save file. That shared file was what made
+      a flaky failure look like proof in a revert check.
+    - A merge refused for a failing verify shows the output's `FAIL` lines and its last line, not only the tail.
+    - A script or parse error in a reverted run is treated like a build error: inconclusive, not proved. An
+      assertion failure in the same run still proves.
+    - `bt-to-tickets` asks a ticket that retires something for a committed test that it stays gone, and
+      `bt-code-review` no longer lets `Revert check: n/a` stand for a deletion.
+  - Work only the orchestrator can do reached an implementer (#65, #66):
+    - One check in `lint_ticket` leaves a ticket for the orchestrator when it asks for `setup smoke` or
+      `setup sync`.
+    - A second check, in `ticket_problems` (every path that promotes or files a ticket has a context for it),
+      leaves a ticket for the orchestrator when its Touches or Exact targets name a permission file a harness
+      reads. The files come from `python3 tools/agents/setup permission-files`: each harness reader in setup
+      declares its own, and a project lists any other harness's under `permission_files` in `project.json`. They
+      are read once per command, and only when a ticket names a path. `ticket.py lint` stays offline, so it
+      reports only the first check.
+  - The model assumed every ticket changes a file (#72):
+    - A ticket whose Safety section says no file changes is handed off done with no PR and closed as completed on
+      the URL of its note, with no `--commit`. One function reads that marker. `next` hands a no-file ticket in
+      review to the orchestrator to close, and the audit no longer flags such a close.
+    - The empty-diff refusal in `merge` was never on this path, so `merge` is unchanged.
+  - Four commands acted without checking a related fact (#66, #67, #68, #69, #70, #71):
+    - `batch start` checks that every ticket can be made ready before it writes anything, then posts the batch
+      target before it makes them ready, so a ticket claimed at once has the batch branch as its base and a
+      refusal leaves no half-started batch.
+    - The watcher counts a live relay loop as the session being alive, so a long job no longer ends the session
+      falsely.
+    - After a merge into main the local main checkout is fast-forwarded when it is on main and clean, and `next`
+      warns when it is behind in `docs/agents/` and cannot be.
+    - `ticket.py close` ends a live claim itself, without making the ticket ready, and says who held it; that
+      session may still run to a handoff, which nothing in Baton can stop.
+    - `bt-to-tickets` sweeps sibling tickets for each review finding's shape; `bt-work` names the reviewer's own
+      harness and the second reviewer.
+  - Any harness works (owner's rule: Baton is agnostic, and the shared code names no harness):
+    - The check that a ticket's Verify commands are ones its role's harness may run no longer reads OpenCode's or
+      Claude Code's config in shared code, and no longer skips every other harness without a word. The shared
+      check judges a list of rules (the last match wins; no match is refused) that it gets from
+      `python3 tools/agents/setup allowlist --harness <name>`. Setup holds one small reader per harness it knows;
+      a project can instead declare any harness's rules as `allowed_commands` in `project.json`; a harness with
+      neither is skipped without a word at runtime, and a full `setup check` says so once. Adding a harness changes nothing in the shared code.
+    - The rules are read once per command (and once per pass of the routine loop), not once per ticket.
+    - The guard's hook is `guard/tool_call_hook.py` (was named for one harness; more than one uses it).
+    - A test fails if any file under `template/tools` outside `setup/` names a harness.
+    - Not changed: `setup/`, the harness profiles and the installed per-harness config files still name their
+      harnesses, since that is where per-harness knowledge lives.
+  - The guard (`guard/tool_call_hook.py`):
+    - It refuses a shell command that gives `AGENT_SIGNATURE` an identity other than the session's own (role and
+      instance), through the plain prefix, `env`, `export`/`declare`/`typeset`, `sh -c`, `xargs`, or unsetting it.
+      A harness that drops that label before checking its allowlist could otherwise let an implementer act as a
+      reviewer or the orchestrator. It does not judge an orchestrator session, whose sub-agents label their commands
+      with other identities on purpose, or an unlabelled one. `eval`, scripts, `python -c` and `env --unset=` are
+      not seen, and the `gh` and `git` shims cannot see the command text at all: the guard catches accidents. A
+      launch-time marker that `ticket.py` compares would close the shim route; it changes every launch line, so it
+      is not part of this release.
+    - It judges any tool call that carries a shell command string (under `tool_input`, `input`, `args`,
+      `arguments`, `parameters` or the top level), whatever the tool is called, not only one harness's shape.
+    - Its tokeniser no longer treats `#` as a comment: `echo a#1 && gh pr merge 5` passed the whole guard, and a
+      label such as `implementer#1` was cut to `implementer`.
+  - The sandbox run stalled because the orchestrator was refused every shell command; the permission handling was the
+    most tangled part of Baton. The OpenCode example allowlist had no `relay.py` rule while `bt-work` tells the
+    orchestrator to run it, and the Claude Code example refused `job.py`, `relay.py` and `watch.py` too. The list of
+    commands a role must be allowed was written by hand in seven places, and only one was ever compared with the
+    skills. Fixed once, for every harness:
+    - One table in setup (`ROLE_COMMANDS`) lists what Baton's skills hand each role. `setup check` compares it with
+      any harness's rules and warns when a rule refuses one of those commands, allows one that changes the setup
+      (`NEVER`: `setup install`, `sync`, `uninstall`, `smoke`, `extras`, `survey`, `bt-setup/home.py`) or denies
+      setup commands outright. A harness is judged only when a role or a headless command names it, and a missing
+      Claude Code session-start hook is reported on the same terms. The attended orchestrator is refused only by an
+      explicit deny (a list of approvals, like Claude Code's `permissions.allow`, only makes it ask); a headless
+      role is refused by whatever no rule allows. Checked against the three live projects' config: no new warning
+      for two, and for the third only the wildcard one below.
+    - `job.py` has no `run` or `list` command now, so one `job.py *` rule covers it. Both example allowlists allow
+      `job.py`, `relay.py` and `watch.py`.
+    - `bt-work` says one plain command per call: a harness that allowlists shell commands checks every part of a
+      chained one (`;`, `&&`, `|`). `bt-setup` says a permission file applies to the session the moment it is
+      written, so it is written after setup's other edits.
+    - `check` warns when a rule allows every tool of an MCP server by wildcard, since a browser server's code
+      runner is one and runs outside the shell list; the Playwright profile says to allow tools by name.
+    - `ticket.py claim` prints the ticket it hands over. A weak model in the sandbox spent 16 minutes finding out
+      how to read what it was to build; nothing in Baton printed it.
+    - `bt-retro` says Baton's own tools and skills are never a retro candidate. A sandbox retro filed a ticket to edit the
+      project's copy of `tidy.py`; a project that edits its copy is left behind by the next `setup sync`.
+    - `ticket.py tidy` treats `.work/` as the scratch folder AGENTS.md says it is. It kept any worktree holding a file
+      there other than a closed ticket's folder or a job log, so one handoff or PR-body draft kept a merged ticket's
+      worktree for good: the sandbox batch skipped six of six, and the three live projects hold 92 merged-ticket
+      worktrees that could never go (a read-only count; every one held only `.work/` files and bytecode). Everything in a
+      merged or abandoned ticket's `.work/` now goes with it, except paid-run logs (moved to the main worktree) and an
+      open ticket's `.work/tickets/<n>/`; a `.env` or any other ignored file still keeps the worktree. The first
+      `ticket.py tidy` after the upgrade clears them: `ticket.py tidy --dry-run` shows what it will remove.
+    - A refused done handoff no longer says "CI would fail it": nothing has run the lint in CI since the Actions were
+      dropped, so the clause only misled.
+  - One reader per fact, one place per rule:
+    - Setup lost the checks only one harness got: OpenCode's `gh` read and `job.py run` checks, the setup ask or
+      allow branch, three "record it" reminders, the Serena guard and the skills resolver (`.work/skills.json` is
+      now only `ours` and `superseded`). Setup's own code spells a harness name with one `harness_key`; the runtime's
+      `role_harness` and the `harness_commands` lookup keep theirs (see "Tried and undone").
+    - `spec_of(body)` reads "Part of #n" (seven copies were); the ship PR, the Small fixes spec (`standing_spec`,
+      `is_standing`) and a spec's children each have one reader too. A Small fixes spec that is not a whole number
+      raises the one error everywhere.
+    - `report`'s waiting list comes from `classify_flight`, as `next` and `card` do; its lines lose the "(stuck, ...)"
+      and "(one-way decision)" suffixes.
+    - `harness.role_harness` says which harness a role is on (`two_harness` compared names case-sensitively, which
+      was a latent bug), and `job.live_pid` is the one pid-file parser.
+    - Retired, and removed by `setup sync` with a line saying so: the keys `evidence_dir`, `job_limit`,
+      `keep_session_logs` and `mirror` (the `BATON_MIRROR=0` environment variable stays), and the
+      `restart_after_jobs` fallback.
+  - Found by the release audit (a read-only model review of the diff, then another on the result) and fixed here:
+    - `ticket.py close` posted "Released by the close" before its checks ran, so a refused close (a slice with no
+      on-main `--commit`, a spec not yet done) left the claimant without a claim. The release now follows every
+      check, as with every other command: write only when all checks pass.
+    - The revert check counted any `FAIL` word as an assertion failure after the script-error fix widened it, so a
+      Jest, Vitest or Go build failure (each prints a bare `FAIL` line) counted as proof. A bare `FAIL` is no
+      assertion again; `FAIL:` and the custom runner's `FAIL <name> ::` still are.
+    - The retired `keep_session_logs` key's parameter chain is gone; the PR-body lint reads `Part of #n` through
+      `spec_of`, and setup reads opencode.json's permissions in one place.
+    - Tried and undone: one `harness_key` for runtime and setup. The second reviewer found it broke
+      `relay.py review` for a harness whose name has a space (`Claude Code`): the smoke line in project.md is matched
+      by name, so `claudecode` never found it. A test now pins that path. Harness names are still compared three
+      ways (as recorded, lower-cased, spaces removed); one spelling means changing the smoke-line, command and role
+      lookups together.
+  - Upgrading from 8.95: the guard hook was renamed to `guard/tool_call_hook.py`, and a session opened before the
+    upgrade keeps calling the old name (`claude_pretooluse.py`) because a harness cannot reload its hook settings
+    mid-session. `setup sync` removed the retired file, python exits 2 on a missing script, and the guard reads exit 2
+    as a refusal: every tool call in that session was blocked until a restart, the orchestrator running the sync
+    included. The old name stays as a six-line forwarder to the hook, and a test pins that it answers as the hook
+    does. Delete it in a later release.
+  - Runtime code: 8,988 lines (8.95: 8,943); setup: 2,658 (8.95: 2,586). The four fixes, the permission files and
+    the guard first took the runtime to 9,062; the second half took 74 away (six of them are the forwarder) and the
+    cap is set to what is left. Skills, profiles and docs are 83 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**
   MINOR. Baton shipped 37 releases in 14 days, and projects filed every rough edge they hit as a Baton fault. This
   release fixes the faults still open and closes the rest. It also sets a standing rule: Baton releases only when a

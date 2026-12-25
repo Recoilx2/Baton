@@ -77,7 +77,7 @@ All of it is standard-library Python, installed into `tools/agents/` in each pro
 - **`mirror.py`.** A disposable local copy of the GitHub tracker, kept current by cheap delta reads, so idle waiting and many parallel agents don't spend the API budget. It serves lists and reports. Every gate decision reads GitHub itself.
 - **Guard and hooks.** `guard/gh` is an allowlist shim first on `PATH`: reads and the few raw writes the contract lists pass, every other `gh` write is refused. `guard/git` refuses `--no-verify`. `hooks/` are git hooks, so they work in any tool: no pushes to `main`, no force-pushes, no deleting `main`, spec or batch branches, no keys in commits, `Refs #n` on ticket branches. The guard catches accidents, not a deliberate bypass.
 
-The data files an install carries are small: `contract.md` (a version line and one paragraph; setup and sync read the version), `labels.json`, `project.json`, `project.md` (the project's own settings and rules), `skills.json` (which skills are core and which are library), and `templates/` (skeletons read only while drafting).
+The data files an install carries are small: `contract.md` (a version line and one paragraph; setup and sync read the version), `labels.json`, `project.json`, `project.md` (the project's own settings and rules), `skills.json` (our skills, and Matt's originals they replace), and `templates/` (skeletons read only while drafting).
 
 ## Planning gates
 
