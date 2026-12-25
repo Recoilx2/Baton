@@ -197,8 +197,8 @@ def command_parts(command: str) -> list[str]:
 
 def harness_rules(root: Path, harness: str) -> list[dict] | None:
     """A harness's shell rules, `[{"pattern": <glob>, "effect": "allow"|"deny"|"ask"}]` (last match wins, no match
-    refuses), from `setup allowlist`; None when it declares no allowlist or the reader fails. The reader's note goes
-    to stderr. Read once per command (`forget_rules` starts the next one), however many tickets it checks."""
+    refuses), from `setup allowlist`; None when it declares no allowlist or the reader fails (a failure is printed).
+    Read once per command (`forget_rules` starts the next one), however many tickets it checks."""
     if (root, harness) in RULES:
         return RULES[root, harness]
     RULES[root, harness] = rules = _read_rules(root, harness)
@@ -213,10 +213,10 @@ def forget_rules():
 
 
 def _setup_json(root: Path, *args: str):
-    """What a read-only `setup` command prints, as JSON (None if it isn't); its note goes to stderr."""
+    """What a read-only `setup` command prints, as JSON (None if it isn't); a failure's message goes to stderr."""
     r = subprocess.run([sys.executable, str(Path(__file__).parent / "setup"), *args, "--project", str(root)],
                        capture_output=True, text=True)
-    if r.stderr.strip():
+    if r.returncode and r.stderr.strip():
         print(r.stderr.strip(), file=sys.stderr)
     try:
         return json.loads(r.stdout)

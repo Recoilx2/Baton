@@ -47,7 +47,7 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       check judges a list of rules (the last match wins; no match is refused) that it gets from
       `python3 tools/agents/setup allowlist --harness <name>`. Setup holds one small reader per harness it knows;
       a project can instead declare any harness's rules as `allowed_commands` in `project.json`; a harness with
-      neither is skipped, and setup says so on stderr. Adding a harness changes nothing in the shared code.
+      neither is skipped without a word at runtime, and a full `setup check` says so once. Adding a harness changes nothing in the shared code.
     - The rules are read once per command (and once per pass of the routine loop), not once per ticket.
     - The guard's hook is `guard/tool_call_hook.py` (was named for one harness; more than one uses it).
     - A test fails if any file under `template/tools` outside `setup/` names a harness.
@@ -74,8 +74,11 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - One table in setup (`ROLE_COMMANDS`) lists what Baton's skills hand each role. `setup check` compares it with
       any harness's rules and warns when a rule refuses one of those commands, allows one that changes the setup
       (`NEVER`: `setup install`, `sync`, `uninstall`, `smoke`, `extras`, `survey`, `bt-setup/home.py`) or denies
-      setup commands outright. A harness is judged only when a role or a headless command names it. A missing
-      Claude Code session-start hook is reported on the same terms.
+      setup commands outright. A harness is judged only when a role or a headless command names it, and a missing
+      Claude Code session-start hook is reported on the same terms. The attended orchestrator is refused only by an
+      explicit deny (a list of approvals, like Claude Code's `permissions.allow`, only makes it ask); a headless
+      role is refused by whatever no rule allows. Checked against the three live projects' config: no new warning
+      for two, and for the third only the wildcard one below.
     - `job.py` has no `run` or `list` command now, so one `job.py *` rule covers it. Both example allowlists allow
       `job.py`, `relay.py` and `watch.py`.
     - `bt-work` says one plain command per call: a harness that allowlists shell commands checks every part of a
@@ -113,7 +116,7 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
       by name, so `claudecode` never found it. A test now pins that path. Harness names are still compared three
       ways (as recorded, lower-cased, spaces removed); one spelling means changing the smoke-line, command and role
       lookups together.
-  - Runtime code: 8,982 lines (8.95: 8,943); setup: 2,654 (8.95: 2,586). The four fixes, the permission files and
+  - Runtime code: 8,982 lines (8.95: 8,943); setup: 2,658 (8.95: 2,586). The four fixes, the permission files and
     the guard first took the runtime to 9,062; the second half took 75 away and the cap is set to what is left.
     Skills, profiles and docs are 84 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**

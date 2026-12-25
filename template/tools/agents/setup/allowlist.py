@@ -125,14 +125,18 @@ def check_role_commands(root: Path, rep: Report):
     rules_of = lambda h: rules_for(root, h)[0] if h else None
     for name, harness in by_role.items():
         rules = rules_of(harness)
-        refused = [c for c in ROLE_COMMANDS[name] if rules is not None and not all(allowed(rules, p) for p in command_parts(c))]
+        # a headless role is refused whatever no rule allows; the attended orchestrator is asked, so only a deny refuses it
+        ok = (lambda p: not allowed(rules, p, "deny")) if name == "orchestrator" else (lambda p: allowed(rules, p))
+        refused = [c for c in ROLE_COMMANDS[name] if rules is not None and not all(ok(p) for p in command_parts(c))]
         if refused:
             rep.warn(f"the {name} role's harness {harness} refuses " + ", ".join(f"`{c}`" for c in refused) +
                      ": add a rule for each in a setup PR (an unlisted command is refused in a headless run and "
                      "stops to ask an attended one)")
     for harness in dict.fromkeys([*by_role.values(), *harness_commands(root)]):
-        rules = rules_of(harness)
+        rules, why = rules_for(root, harness) if harness else (None, "")
         if rules is None:
+            if why:                                        # said once, at a full check: the runtime stays quiet
+                rep.ok(f"{harness}: setup has no permission reader for it, so its commands aren't checked (harnesses/README.md, A new harness)")
             continue
         if loose := [c for c in NEVER if allowed(rules, c)]:
             rep.warn(f"{harness}'s rules allow " + ", ".join(f"`{c}`" for c in loose) + ", which change the setup: "

@@ -58,6 +58,14 @@ class RoleCommandsAllowed(unittest.TestCase):
         self.assertFalse(any("relay.py" in l and "implementer" in l for l in got), got)
         self.assertEqual(self.warnings(self.project("Muse Ember", rules + [ALLOW(RELAY + " *")])), [])
 
+    def test_an_allow_only_list_refuses_the_headless_roles_but_only_asks_the_attended_orchestrator(self):
+        # Claude Code's permissions.allow is a list of approvals, not a deny-by-default list: unlisted commands ask.
+        got = self.warnings(self.project("Muse Ember", [ALLOW("gh issue edit *")]))
+        self.assertFalse(any("orchestrator" in l for l in got), got)
+        self.assertTrue(any("implementer" in l for l in got) and any("reviewer" in l for l in got), got)
+        explicit = self.warnings(self.project("Muse Ember", [ALLOW("gh issue edit *"), ALLOW(RELAY + " *", "deny")]))
+        self.assertTrue(any("orchestrator" in l and "relay.py" in l for l in explicit), explicit)
+
     def test_every_row_is_needed_by_some_role_so_each_one_warns_when_refused(self):
         for row in ROWS:
             with self.subTest(row=row):
@@ -100,6 +108,14 @@ class RoleCommandsAllowed(unittest.TestCase):
         self.assertEqual(len(self.warnings(root)), 1)
         root = self.project("Muse Ember", loose, roles=())
         self.assertEqual(self.warnings(root), [])
+
+    def test_a_harness_with_no_reader_gets_one_note_for_the_full_check_and_no_warning(self):
+        from setup.report import Report
+        root = self.project("Muse Ember")
+        rep = Report()
+        al.check_role_commands(root, rep)
+        self.assertEqual([lvl for lvl, _ in rep.lines], ["OK"])
+        self.assertIn("Muse Ember: setup has no permission reader", rep.lines[0][1])
 
     def test_a_harness_with_no_rules_is_not_warned_about(self):
         self.assertEqual(self.warnings(self.project("Muse Ember")), [])

@@ -78,7 +78,7 @@ class ThirdHarness(Sim):
         self.assertEqual(rc, 1)
         self.assertIn(GATE, err)
 
-    def test_a_harness_with_nothing_declared_is_skipped_and_setup_says_why(self):
+    def test_a_harness_with_nothing_declared_is_skipped_quietly_and_setup_says_why(self):
         n = self.filed(f"`{GATE}`")
         self.project = dict(PROJECT, roles=self.roles)
         self.assertEqual(self.problems(n)[0], 0)
@@ -88,7 +88,7 @@ class ThirdHarness(Sim):
         harness.forget_rules()                                              # the check above already read them
         with redirect_stderr(StringIO()) as err:
             self.assertEqual(harness.refused_commands(self.root, [GATE]), [])
-        self.assertIn("no allowlist reader", err.getvalue())
+        self.assertEqual(err.getvalue(), "", "the runtime stays quiet: setup check says it once")
 
     def reads(self):
         calls = []
