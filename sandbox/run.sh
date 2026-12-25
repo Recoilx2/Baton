@@ -49,10 +49,11 @@ fi
 models="implementer ${SANDBOX_MODEL_IMPL:-}, reviewer ${SANDBOX_MODEL_REVIEW:-}${SANDBOX_MODEL_REVIEW2:+, second reviewer $SANDBOX_MODEL_REVIEW2}"
 settings="survey_every_merged_tickets 4, max_parallel_implementers 1, watch_stale_minutes 10"   # README, The run
 say "4. owner-bot loop (cap ${hours}h): setup, specs A and B, the kill test, ship, report"
+bot=0
 do_ python3 "$here/owner_bot.py" --repo "$owner/baton-pantry" --checkout "$work" --max-hours "$hours" \
   --orch-model "${SANDBOX_MODEL_ORCH:-}" --owner-model "${SANDBOX_MODEL_OWNER:-}" \
   --first "Read $rc/skills/bt-setup/SKILL.md and set this project up. For your proposal: models $models; settings $settings." \
-  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: $models.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.} Settings: $settings."
+  --facts "Project: baton-pantry, a public GitHub repo $owner/baton-pantry, cloned at $work. Models to use for the other roles: $models.${SANDBOX_MODEL_FALLBACK:+ If a model keeps failing, switch its role to $SANDBOX_MODEL_FALLBACK.} Settings: $settings." || bot=$?      # a stalled run (exit 3) still gets its evidence saved below
 
 say "5. save evidence"
 do_ python3 "$here/reset.py" --evidence-only --checkout "$work"
@@ -65,3 +66,4 @@ say "7. next"
 echo "evidence and counts: $here/runs/$stamp/ (counts.json, counts.md)"
 echo "the runs-table row goes in $here/README.md; drafted issues in $here/runs/$stamp/issues.md"
 echo "next: grading by the sub-agent. This script can't spawn it; give a fresh sub-agent the brief in $here/README.md (section 'Grader brief') and the folder above."
+exit "$bot"
