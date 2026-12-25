@@ -15,7 +15,7 @@ from .base import (
     CONTRACT, MANIFEST, SKILL_DESTS, SKIP_DIRS, agents_md_is_projects_own, contract_version,
     find_project_root, harness_key, main_checkout, run, sha, vstr,
 )
-from .configs import check_opencode_permissions, check_opencode_plugin
+from .configs import check_opencode_permissions, check_opencode_plugin, harness_named
 from .extras import check_extras
 from .gitignore import ENV_OK, ensure_folders
 from .guard import check_guard, ensure_hooks
@@ -208,7 +208,7 @@ def cmd_check(a, root: Path | None = None) -> int:
     st = root / ".claude/settings.json"
     if st.exists() and "tools/agents/setup" in st.read_text() and "SessionStart" in st.read_text():
         rep.ok("Claude Code session-start hook present")
-    else:
+    elif harness_named(root, "claudecode"):     # a project on another harness has no use for it
         rep.warn("Claude Code session-start hook missing (.claude/settings.json)")
 
     check_guard(root, rep, a.harness, a.fix)

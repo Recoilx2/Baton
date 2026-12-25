@@ -97,10 +97,15 @@ def check_opencode_permissions(root: Path, rep: Report):
                                                          for i in missing) + f", {PR_NOTE}")
 
 
+def harness_named(root: Path, key: str) -> bool:
+    """Does a role or a headless command name this harness (`key` as harness_key spells it)?"""
+    named = [str(r.get("harness", "")) for r in roles_config(root).values() if isinstance(r, dict)] + list(harness_commands(root))
+    return any(harness_key(n) == key for n in named)
+
+
 def opencode_used(root: Path) -> bool:
     """Does this project use OpenCode: an opencode.json, or a role or headless command on it?"""
-    named = [str(r.get("harness", "")) for r in roles_config(root).values() if isinstance(r, dict)] + list(harness_commands(root))
-    return (root / "opencode.json").exists() or any(harness_key(n) == "opencode" for n in named)
+    return (root / "opencode.json").exists() or harness_named(root, "opencode")
 
 
 def mcp_servers_in(root: Path, harness: str) -> set[str] | None:
