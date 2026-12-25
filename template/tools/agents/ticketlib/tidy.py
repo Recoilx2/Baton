@@ -284,7 +284,7 @@ def tidy_relay_logs(ctx, dry: bool) -> tuple[list[str], list[str]]:
     removed, lines = [], []
     base = ctx.root / ".work" / "relay"
     for ident in sorted(base.iterdir()) if base.is_dir() else []:
-        for p in prune_sessions(ident, KEEP_SESSION_LOGS, dry):
+        for p in prune_sessions(ident, dry):
             removed.append(str(p))
             lines.append(f"  {'would remove' if dry else 'removed'} {p}")
     return removed, lines

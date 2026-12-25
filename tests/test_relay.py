@@ -215,7 +215,7 @@ class RelayLoop(RelayBase):
         self.assertTrue((wd / "001.md").exists() and (wd / "001.log").exists() and (wd / "002.md").exists())
 
     def test_the_relay_keeps_only_the_newest_session_logs(self):
-        keep = relay.KEEP_SESSION_LOGS
+        keep = sys.modules["ticketlib.sessions"].KEEP_SESSION_LOGS
         wd = self.proj / ".work/relay/implementer#1"
         wd.mkdir(parents=True, exist_ok=True)
         for n in range(1, keep + 4):
@@ -875,7 +875,7 @@ class RelayLoop(RelayBase):
         self.assertIn("session 1000", out.getvalue())
         self.assertNotIn("session 999", out.getvalue())
         files = relay.Files(self.proj, "implementer#1")
-        files.prune()
+        relay.prune_sessions(files.work)
         logs = sorted(p.name for p in wd.glob("*.log") if p.name != "relay.log")
         self.assertEqual(len(logs), 20)
         self.assertIn("1000.log", logs)

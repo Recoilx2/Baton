@@ -64,7 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job      # noqa: E402
 from harness import REVIEWER_ROLES, extras_lines, forget_rules, model_args_of, role_command, role_harness, smoke_verified   # noqa: E402  (one parser for Extras, one rule for command templates)
 import ticket   # noqa: E402
-from ticketlib.sessions import KEEP_SESSION_LOGS, prune_sessions   # noqa: E402
+from ticketlib.sessions import prune_sessions   # noqa: E402
 
 STOPPED, REFUSED, HALTED = 0, 2, 3
 LOG_DEFAULT, LOG_CAP = 20, 100
@@ -159,10 +159,6 @@ class Files:
     def next_seq(self) -> str:
         seqs = [int(m.group(1)) for p in self.work.glob("*.md") if (m := re.fullmatch(r"(\d+)\.md", p.name))]
         return f"{max(seqs, default=0) + 1:03d}"
-
-    def prune(self, keep: int = KEEP_SESSION_LOGS):
-        """Keep the newest sessions, prompts and logs alike (the same rule `ticket.py tidy` applies)."""
-        prune_sessions(self.work, keep)
 
 
 # --------------------------------------------------------------------------
@@ -483,7 +479,7 @@ class Relay:
             progressed = gh_read(snapshot, ctx, files.ident, watch) != before
             result = f"exit {rc}, {'progress' if progressed else 'no progress'}"
             files.update(state="idle", last=f"session {seq}: {result}", result=result)
-            files.prune()
+            prune_sessions(files.work)       # the newest sessions stay, prompts and logs alike (`ticket.py tidy` applies the same rule)
             say(f"session {seq} done: {result}")
             if not progressed:
                 return self.halt("session ended without progress", watch, log, words=last_words(log),
