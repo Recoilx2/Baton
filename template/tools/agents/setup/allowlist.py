@@ -110,14 +110,13 @@ ROLE_COMMANDS = {   # what Baton's own skills hand each role to run: the one lis
     "reviewer": ["python3 tools/agents/ticket.py next --role reviewer", *_WORK],
 }
 ROLE_COMMANDS["reviewer2"] = ROLE_COMMANDS["reviewer"]
-SETUP_NEVER = [f"python3 tools/agents/setup {s} --x" for s in ("install", "sync", "uninstall", "smoke", "extras", "survey")] + [
-    "python3 /home/u/.agents/skills/bt-setup/home.py", 'python3 "/home/u/.agents/skills/bt-setup/home.py"']
-NEVER = ["python3 tools/agents/job.py run --name x -- sh -c id", *SETUP_NEVER]   # what no headless role may be allowed
+NEVER = [f"python3 tools/agents/setup {s} --x" for s in ("install", "sync", "uninstall", "smoke", "extras", "survey")] + [
+    "python3 /home/u/.agents/skills/bt-setup/home.py", 'python3 "/home/u/.agents/skills/bt-setup/home.py"']   # what changes the setup: no headless role may be allowed it
 
 
 def check_role_commands(root: Path, rep: Report):
-    """Warn when a harness with rules refuses a command Baton's skills hand one of its roles, allows one that runs
-    anything or changes the setup, or denies setup's commands outright (the owner approves those). A harness is
+    """Warn when a harness with rules refuses a command Baton's skills hand one of its roles, allows one that
+    changes the setup, or denies setup's commands outright (the owner approves those). A harness is
     judged only when a role or `harness_commands` names it."""
     roles = roles_config(root)
     by_role = {n: str(r.get("harness") or "") for n in ROLE_NAMES for r in [roles.get(n)] if isinstance(r, dict)}
@@ -134,9 +133,9 @@ def check_role_commands(root: Path, rep: Report):
         if rules is None:
             continue
         if loose := [c for c in NEVER if allowed(rules, c)]:
-            rep.warn(f"{harness}'s rules allow " + ", ".join(f"`{c}`" for c in loose) + ", which run any command or "
-                     "change the setup: a headless role must not be allowed them; remove the rule in a setup PR")
-        if any(allowed(rules, c, "deny") for c in SETUP_NEVER):
+            rep.warn(f"{harness}'s rules allow " + ", ".join(f"`{c}`" for c in loose) + ", which change the setup: "
+                     "a headless role must not be allowed them; remove the rule in a setup PR")
+        if any(allowed(rules, c, "deny") for c in NEVER):
             rep.warn(f"{harness}'s rules deny setup's commands, so the owner can't approve an update: make them ask "
                      "(setup is attended) in a setup PR")
 

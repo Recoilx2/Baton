@@ -25,7 +25,7 @@ claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts non
 
 ```json
 "Claude Code": ["claude", "-p", "{prompt}", "--allowedTools",
-  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/job.py verify *),Bash(python3 tools/agents/job.py wait *),Bash(python3 tools/agents/job.py tail *),Bash(python3 tools/agents/job.py status *),Bash(python3 tools/agents/job.py revert-check *),Bash(python3 tools/agents/job.py merge *),Bash(python3 tools/agents/relay.py *),Bash(python3 tools/agents/watch.py *),Bash(python3 tools/agents/setup check *),Bash(git *),Bash(gh *),Bash(<verify command> *),Read,Edit,Write",
+  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/job.py *),Bash(python3 tools/agents/relay.py *),Bash(python3 tools/agents/watch.py *),Bash(python3 tools/agents/setup check *),Bash(git *),Bash(gh *),Bash(<verify command> *),Read,Edit,Write",
   "--permission-prompts", "none"]
 ```
 

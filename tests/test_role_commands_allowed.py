@@ -1,5 +1,5 @@
 """`setup check` judges any harness's permission rules by one table: `ROLE_COMMANDS` (what each role must be allowed to
-run) and `NEVER` (what no headless role may be allowed, because it runs anything or changes the setup).
+run) and `NEVER` (what no headless role may be allowed, because it changes the setup).
 
 The commands are Baton's own knowledge; the rules are the harness's. The check holds for any harness whose rules setup
 can read (an adapter, or `allowed_commands` in project.json); a harness with no rules is skipped. Each profile's example
@@ -77,15 +77,14 @@ class RoleCommandsAllowed(unittest.TestCase):
         got = self.warnings(self.project("Muse Ember", [DENY_ALL, check, *ASKS, *rest]))
         self.assertTrue(any("setup check" in w for w in got), got)
 
-    def test_a_rule_that_runs_anything_or_changes_the_setup_warns_for_any_harness(self):
-        for pattern in ("python3 tools/agents/job.py *", "python3 tools/agents/job.py run *", "python3 tools/agents/setup *",
-                        "python3 *bt-setup/home.py*", "*"):
+    def test_a_rule_that_changes_the_setup_warns_for_any_harness(self):
+        for pattern in ("python3 tools/agents/setup *", "python3 *bt-setup/home.py*", "*"):
             with self.subTest(pattern):
                 got = self.warnings(self.project("Muse Ember", EVERYTHING + [ALLOW(pattern)]))
                 self.assertEqual(len(got), 1, got)
                 self.assertIn("Muse Ember's rules allow", got[0])
-        subs = [ALLOW(f"python3 tools/agents/job.py {s} *") for s in ("verify", "wait", "tail", "status", "revert-check", "merge")]
-        self.assertEqual(self.warnings(self.project("Muse Ember", EVERYTHING + subs)), [])
+        whole_job = [ALLOW("python3 tools/agents/job.py *")]   # job.py has no command that runs anything: one rule is enough
+        self.assertEqual(self.warnings(self.project("Muse Ember", EVERYTHING + whole_job)), [])
 
     def test_a_deny_of_setups_commands_warns_and_an_ask_does_not(self):
         got = self.warnings(self.project("Muse Ember", EVERYTHING + [ALLOW("python3 tools/agents/setup sync *", "deny")]))
@@ -94,7 +93,7 @@ class RoleCommandsAllowed(unittest.TestCase):
         self.assertTrue(any("can't approve" in w for w in self.warnings(self.project("Muse Ember", EVERYTHING[:1] + EVERYTHING[3:]))))
 
     def test_a_harness_is_judged_when_a_role_or_harness_commands_names_it_and_only_then(self):
-        loose = EVERYTHING + [ALLOW("python3 tools/agents/job.py *")]
+        loose = EVERYTHING + [ALLOW("python3 tools/agents/setup *")]
         root = self.project("Muse Ember", loose, roles=("orchestrator",))
         self.assertEqual(len(self.warnings(root)), 1)
         root = self.project("Muse Ember", loose, roles=(), harness_commands={"Muse Ember": ["ember", "{prompt}"]})
@@ -110,7 +109,7 @@ class RoleCommandsAllowed(unittest.TestCase):
         rule = lambda p, e="allow": {"action": "shell", "resource": p, "effect": e}
         (root / "opencode.json").write_text(json.dumps({"permissions": [
             {"action": "*", "resource": "*", "effect": "deny"}, *[rule(a["pattern"], "ask") for a in ASKS],
-            *[rule(c) for c in ROWS], rule("python3 tools/agents/job.py *")]}))
+            *[rule(c) for c in ROWS], rule("python3 tools/agents/setup *")]}))
         self.assertEqual(len(self.warnings(root)), 1)
 
     def test_claude_codes_bare_bash_allow_runs_anything(self):
