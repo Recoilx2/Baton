@@ -6,6 +6,16 @@
 #   SANDBOX_MODEL_ORCH SANDBOX_MODEL_IMPL SANDBOX_MODEL_REVIEW SANDBOX_MODEL_OWNER
 # Optional: SANDBOX_MODEL_REVIEW2 (second reviewer)  SANDBOX_MODEL_FALLBACK (the owner's answer when a model keeps failing)  SANDBOX_MAX_HOURS (24; free models are rate-limited, so runs are slow)  SANDBOX_WORKDIR (/workspace/baton-pantry)  SANDBOX_RC (/workspace/baton-rc)
 set -euo pipefail
+# The agents' shells inherit this environment, and a model that prints it sends it to its provider: pass on only what a
+# run needs (the sandbox's own variables), never the maintainer's session variables.
+if [ -z "${SANDBOX_CLEAN_ENV:-}" ]; then
+  pass=()
+  for v in PATH HOME TERM LANG LC_ALL TZ TMPDIR GH_CONFIG_DIR GIT_CONFIG_GLOBAL OPENROUTER_API_KEY npm_config_cache npm_config_userconfig \
+           $(compgen -v | grep -E '^(SANDBOX_|XDG_)' | grep -v '^SANDBOX_OPENROUTER_API_KEY$' || true); do
+    [ -n "${!v+x}" ] && pass+=("$v=${!v}")
+  done
+  exec env -i SANDBOX_CLEAN_ENV=1 "${pass[@]}" bash "${BASH_SOURCE[0]}" "$@"
+fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dry=0; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
 branch="${1:?usage: run.sh [--dry-run] <baton-branch>}"
