@@ -40,8 +40,7 @@ per harness; `tools/agents/setup smoke` proves it.
 
 ## Harness locations
 
-<!-- Filled in at setup, one `- <Harness>: ...` line each (`- OpenCode: not used` if so; setup check
-stops warning once it's there): where the harness keeps its rules, hooks and session logs, how the gh
+<!-- Filled in at setup, one `- <Harness>: ...` line each: where the harness keeps its rules, hooks and session logs, how the gh
 guard is put first on its PATH, and how AGENT_SIGNATURE reaches a sub-agent's shell. The facts come
 from the harness's profile in the Baton repo's `harnesses/`. -->
 

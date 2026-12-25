@@ -17,6 +17,11 @@ SKIP_DIRS = {".git", ".work", "node_modules", ".venv", "venv", "env", "__pycache
 AGENTS_MARKERS = ("# Agent rules", "ticket.py next")   # both are in Baton's template AGENTS.md
 
 
+def harness_key(name: str) -> str:
+    """A harness's name as every comparison spells it: lower case, no spaces."""
+    return str(name).lower().replace(" ", "")
+
+
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

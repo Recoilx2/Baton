@@ -25,7 +25,7 @@ claude -p "{prompt}" --allowedTools "<allowlist below>" --permission-prompts non
 
 ```json
 "Claude Code": ["claude", "-p", "{prompt}", "--allowedTools",
-  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/setup check *),Bash(git *),Bash(gh *),Bash(<verify command> *),Read,Edit,Write",
+  "Bash(python3 tools/agents/ticket.py *),Bash(python3 tools/agents/job.py verify *),Bash(python3 tools/agents/job.py wait *),Bash(python3 tools/agents/job.py tail *),Bash(python3 tools/agents/job.py status *),Bash(python3 tools/agents/job.py revert-check *),Bash(python3 tools/agents/job.py merge *),Bash(python3 tools/agents/relay.py *),Bash(python3 tools/agents/watch.py *),Bash(python3 tools/agents/setup check *),Bash(git *),Bash(gh *),Bash(<verify command> *),Read,Edit,Write",
   "--permission-prompts", "none"]
 ```
 
@@ -41,7 +41,7 @@ This shape ran headless with no policy refusal, exit 0 [v: smoke, 2026-11-16]; a
 
 ## Permission allowlist
 
-Narrow, never blanket. `Bash(<prefix> *)` is a prefix match and the space before `*` matters (`Bash(git diff *)` doesn't match `git diff-index`) [v: headless docs]; `Bash(<verify command> *)` also matches the bare command [v: smoke]. Allow `ticket.py`, `job.py` `verify`/`wait`/`tail`/`status`/`revert-check`/`merge` (never `run`: it runs any command), `setup check`, `git`, `gh` (the guard hook decides which writes pass), the verify command, the project's language tooling, `Read`, `Edit`, `Write`; anything else (`curl`, `touch`) is denied under `--permission-prompts none` and never hangs [v: smoke]. `Bash(git *)` includes `git push`; the git hooks keep pushes off `main`. `permissions.allow` in `.claude/settings.json` takes the same syntax. `ticket.py new` and `check` refuse a ticket whose Verify names a command the implementer's or a reviewer's `--allowedTools` and `permissions.allow` refuse, so the rule is added in a setup PR before the ticket is made ready. The orchestrator's interactive session also needs `Bash(python3 tools/agents/watch.py *)` [?]; a headless implementer doesn't.
+Narrow, never blanket. `Bash(<prefix> *)` is a prefix match and the space before `*` matters (`Bash(git diff *)` doesn't match `git diff-index`) [v: headless docs]; `Bash(<verify command> *)` also matches the bare command [v: smoke]. Allow what the example lists (the commands Baton's roles run) and the project's language tooling; never `job.py run` (it runs any command) or setup's commands other than `check`; `gh` is allowed whole, since the guard decides which writes pass. Anything else (`curl`, `touch`) is denied under `--permission-prompts none` and never hangs [v: smoke]. `Bash(git *)` includes `git push`; the git hooks keep pushes off `main`. `permissions.allow` in `.claude/settings.json` takes the same syntax. `ticket.py new` and `check` refuse a ticket whose Verify names a command the implementer's or a reviewer's `--allowedTools` and `permissions.allow` refuse, so the rule is added in a setup PR before the ticket is made ready.
 
 ## Guard on PATH, signature, exit codes, logs
 

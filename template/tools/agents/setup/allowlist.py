@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 from harness import ROLE_NAMES, allowed, command_parts, command_template, glob_match, harness_commands, project_section, roles_config
-from .base import find_project_root
+from .base import find_project_root, harness_key
 from .report import Report
 
 ADAPTERS = {}
@@ -35,13 +35,10 @@ def adapter(name: str, files: tuple[str, ...] = ()):
     return register
 
 
-def opencode_effect(rules: list[dict], command: str, default: str = "ask", action: str = "shell") -> str:
-    """OpenCode's effect for a command: the last matching rule wins, `*` matches `/` too, no match asks."""
-    effect = default
-    for p in rules:
-        if glob_match(str(p.get("action", "")), action) and glob_match(str(p.get("resource", "")), command):
-            effect = str(p.get("effect", "ask"))
-    return effect
+def opencode_generic(rules: list[dict], action: str = "shell") -> list[dict]:
+    """OpenCode's {action, resource, effect} rules for one action, in the generic {pattern, effect} shape."""
+    return [{"pattern": str(p.get("resource", "")), "effect": str(p.get("effect", "ask"))}
+            for p in rules if glob_match(str(p.get("action", "")), action)]
 
 
 def opencode_allowlist(root: Path) -> list[dict] | None:
@@ -60,8 +57,7 @@ def opencode_allowlist(root: Path) -> list[dict] | None:
 @adapter("opencode", files=("opencode.json",))
 def opencode_rules(root: Path, harness: str) -> list[dict] | None:
     rules = opencode_allowlist(root)
-    return None if rules is None else [{"pattern": str(p.get("resource", "")), "effect": str(p.get("effect", "ask"))}
-                                       for p in rules if glob_match(str(p.get("action", "")), "shell")]
+    return None if rules is None else opencode_generic(rules)
 
 
 def claude_allowlist(root: Path, harness: str) -> list[str] | None:
@@ -94,8 +90,8 @@ def claude_rules(root: Path, harness: str) -> list[dict] | None:
 
 def rules_for(root: Path, harness: str) -> tuple[list[dict] | None, str]:
     """(rules, why) for a harness: the project's `allowed_commands` entry, else its adapter, else None."""
-    key = harness.lower().replace(" ", "")
-    declared = {k.lower().replace(" ", ""): v for k, v in project_section(root, "allowed_commands").items()}
+    key = harness_key(harness)
+    declared = {harness_key(k): v for k, v in project_section(root, "allowed_commands").items()}
     if key in declared:
         return (declared[key] if isinstance(declared[key], list) else None), ""
     if key in ADAPTERS:
@@ -105,30 +101,44 @@ def rules_for(root: Path, harness: str) -> tuple[list[dict] | None, str]:
                   "or add an adapter to tools/agents/setup/allowlist.py")
 
 
-_WORK = ["python3 tools/agents/job.py verify", "python3 tools/agents/job.py wait x", "git status", "gh pr view 1"]
-ROLE_COMMANDS = {   # what Baton's own skills hand each role to run
+JOB = [f"python3 tools/agents/job.py {v}" for v in ("verify", "wait x", "tail x", "status", "revert-check 1", "merge 1")]
+_WORK = ["python3 tools/agents/setup check --quick", "git status", "gh pr view 1", *JOB]
+ROLE_COMMANDS = {   # what Baton's own skills hand each role to run: the one list of what a role must be allowed
     "orchestrator": ["python3 tools/agents/ticket.py next --role orchestrator", "python3 tools/agents/relay.py loop",
-                     "python3 tools/agents/relay.py status", "python3 tools/agents/watch.py stop", "git status", "gh pr list"],
+                     "python3 tools/agents/relay.py status", "python3 tools/agents/watch.py stop", "gh pr list", *_WORK],
     "implementer": ["python3 tools/agents/ticket.py next --role implementer", *_WORK],
     "reviewer": ["python3 tools/agents/ticket.py next --role reviewer", *_WORK],
 }
 ROLE_COMMANDS["reviewer2"] = ROLE_COMMANDS["reviewer"]
+SETUP_NEVER = [f"python3 tools/agents/setup {s} --x" for s in ("install", "sync", "uninstall", "smoke", "extras", "survey")] + [
+    "python3 /home/u/.agents/skills/bt-setup/home.py", 'python3 "/home/u/.agents/skills/bt-setup/home.py"']
+NEVER = ["python3 tools/agents/job.py run --name x -- sh -c id", *SETUP_NEVER]   # what no headless role may be allowed
 
 
 def check_role_commands(root: Path, rep: Report):
-    """Warn when a harness with rules refuses a command Baton's skills hand one of its roles."""
+    """Warn when a harness with rules refuses a command Baton's skills hand one of its roles, allows one that runs
+    anything or changes the setup, or denies setup's commands outright (the owner approves those). A harness is
+    judged only when a role or `harness_commands` names it."""
     roles = roles_config(root)
-    for name in ROLE_NAMES:
-        role = roles.get(name)
-        harness = str(role.get("harness") or "") if isinstance(role, dict) else ""
-        rules = rules_for(root, harness)[0] if harness else None
-        if rules is None:
-            continue
-        refused = [c for c in ROLE_COMMANDS[name] if not all(allowed(rules, p) for p in command_parts(c))]
+    by_role = {n: str(r.get("harness") or "") for n in ROLE_NAMES for r in [roles.get(n)] if isinstance(r, dict)}
+    rules_of = lambda h: rules_for(root, h)[0] if h else None
+    for name, harness in by_role.items():
+        rules = rules_of(harness)
+        refused = [c for c in ROLE_COMMANDS[name] if rules is not None and not all(allowed(rules, p) for p in command_parts(c))]
         if refused:
             rep.warn(f"the {name} role's harness {harness} refuses " + ", ".join(f"`{c}`" for c in refused) +
                      ": add a rule for each in a setup PR (an unlisted command is refused in a headless run and "
                      "stops to ask an attended one)")
+    for harness in dict.fromkeys([*by_role.values(), *harness_commands(root)]):
+        rules = rules_of(harness)
+        if rules is None:
+            continue
+        if loose := [c for c in NEVER if allowed(rules, c)]:
+            rep.warn(f"{harness}'s rules allow " + ", ".join(f"`{c}`" for c in loose) + ", which run any command or "
+                     "change the setup: a headless role must not be allowed them; remove the rule in a setup PR")
+        if any(allowed(rules, c, "deny") for c in SETUP_NEVER):
+            rep.warn(f"{harness}'s rules deny setup's commands, so the owner can't approve an update: make them ask "
+                     "(setup is attended) in a setup PR")
 
 
 def cmd_allowlist(a) -> int:

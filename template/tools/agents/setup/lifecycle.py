@@ -109,7 +109,7 @@ def cmd_install(a) -> int:
         print("  NOTE: CODING_STANDARDS.md has no rules yet, so the Standards review gives only advisory smells. "
               "Ask the owner to add rules or accept the smell baseline.")
     print()
-    return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None, project=str(proj)), root=proj, writing=True)
+    return cmd_check(argparse.Namespace(quick=False, fix=a.fix, harness=None, project=str(proj)), root=proj)
 
 
 def standards_rules(path: Path) -> list[str]:

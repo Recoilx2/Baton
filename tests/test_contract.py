@@ -1054,18 +1054,6 @@ class DocsNameRealScripts(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
-    def test_every_ticket_and_job_command_the_skills_name_is_allowed_by_the_opencode_sample(self):
-        """A skill that sends a headless role to a command the sample allowlist refuses is a dead end (issue #35)."""
-        doc = (MASTER / "harnesses/opencode.md").read_text()
-        block = re.search(r"```jsonc\n(.*?)```", doc, re.S).group(1)
-        rules = json.loads(re.sub(r"(?m)\s//[^\"\n]*$", "", block))["permissions"]
-        spans = {s for f in (TPL / "skills").glob("*/SKILL.md") for s in re.findall(r"`([^`\n]+)`", f.read_text())}
-        cmds = sorted({re.sub(r"^(?:python3 tools/agents/)?(?=(?:ticket|job)\.py\b)", "python3 tools/agents/", s)
-                       for s in spans if re.match(r"(?:python3 tools/agents/)?(?:ticket|job)\.py \S", s)})
-        self.assertTrue(cmds, "the skills name ticket.py and job.py commands")
-        self.assertEqual([c for c in cmds if setup.opencode_effect(rules, c, "") != "allow"], [])
-
-
 class LocalMirror(unittest.TestCase):
     """The disposable copy: REST deltas from the fake, gh-shaped reads for ticket.py."""
 
@@ -1440,6 +1428,8 @@ class Receipts(unittest.TestCase):
 
 SKILLS = TPL / "skills"
 SKILLS_CFG = json.loads((TPL / "docs/agents/skills.json").read_text())
+EXCLUDED_SKILLS = ["chief-of-staff", "claude-handoff", "handoff", "git-guardrails-claude-code", "setup-ts-deep-modules",
+                   "setup-pre-commit", "setup-matt-pocock-skills", "loop-me", "ask-matt", "to-questionnaire"]   # Matt's, never installed
 OWNER_COMMANDS = ["bt-think", "bt-plan", "bt-build", "bt-fix", "bt-review", "bt-ship", "bt-status",
                   "bt-resume", "bt-architecture"]
 COMMANDS = set(ticket.build_parser()._subparsers._group_actions[0].choices)
@@ -1469,7 +1459,7 @@ class Skills(unittest.TestCase):
                     self.assertNotIn("disable-model-invocation", text)
 
     def test_no_references_to_superseded_or_excluded_skills(self):
-        names = SKILLS_CFG["superseded"] + SKILLS_CFG["excluded"]
+        names = SKILLS_CFG["superseded"] + EXCLUDED_SKILLS
         alt = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
         # A skill reference: the Skill tool, "the X skill", "skill X", or a /slash command.
         bare = re.compile(r"(?:Skill tool (?:with|for) [\"`]|skills? [\"`])(" + alt + r")[\"`]"
@@ -2159,19 +2149,9 @@ class Setup(unittest.TestCase):
                            cwd=self.proj, capture_output=True, text=True, env=env)
         return r.stdout
 
-    def test_opencode_warnings_clear_when_recorded(self):
+    def test_a_project_that_does_not_use_opencode_is_not_nagged_about_it(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        self.assertIn("no OpenCode config found", self.quick_check())
-        md = self.proj / "docs/agents/project.md"
-        text = md.read_text()
-        self.assertFalse(setup.opencode_recorded(self.proj), "the template's comment doesn't count")
-        for entry in ("- OpenCode: rules in ~/.config/opencode; guard first on PATH via its shell profile",
-                      "OpenCode: not used"):
-            md.write_text(text.replace("## Harness locations\n", f"## Harness locations\n\n{entry}\n"))
-            self.assertTrue(setup.opencode_recorded(self.proj), entry)
-            self.assertNotIn("no OpenCode config found", self.quick_check())
-        md.write_text(text + "\n- OpenCode: elsewhere in the file\n")
-        self.assertFalse(setup.opencode_recorded(self.proj), "only the Harness locations section counts")
+        self.assertNotIn("OpenCode", self.quick_check())
 
     def test_manifest_records_the_master_repo_and_install_prompts_for_standards(self):
         git("init", "-q", cwd=self.master)
@@ -2333,39 +2313,28 @@ class Setup(unittest.TestCase):
             guard.record_seen(route, str(self.proj))
             self.assertTrue(setup.guard_seen(self.proj, route), route)
 
-    def test_skills_resolved_by_path(self):
-        cfg = json.loads((TPL / "docs/agents/skills.json").read_text())
-        self.assertEqual(cfg["required"], [], "no Matt skill is required")
+    def test_our_skills_are_installed_and_a_missing_one_fails(self):
         self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        resolved = json.loads((self.proj / ".work/skills.json").read_text())
-        self.assertEqual(resolved, {}, "no outside skill is resolved")
         for name in ("bt-codebase-design", "bt-wait-what", "bt-writing-for-agents"):
             for d in (".claude", ".agents"):
                 with self.subTest(skill=name, dest=d):
                     self.assertTrue((self.proj / d / "skills" / name / "SKILL.md").exists())
-
-        # Path resolution still works for an optional skill, without requiring it.
-        skills = self.ws / ".agents/skills"
-        (skills / "helper").mkdir(parents=True)
-        (skills / "helper" / "SKILL.md").write_text("# helper\n")
-        cfg_path = self.proj / "docs/agents/skills.json"
-        local = json.loads(cfg_path.read_text())
-        local["optional"] = ["helper"]
-        cfg_path.write_text(json.dumps(local))
-        self.run_py(self.proj / "tools/agents/setup", "check", "--quick", "--fix", cwd=self.proj)
-        resolved = json.loads((self.proj / ".work/skills.json").read_text())
-        self.assertTrue(resolved["helper"].startswith(str(skills)))
-
-    def test_check_skills_never_requires_an_outside_skill(self):
-        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
-        cfg_path = self.proj / "docs/agents/skills.json"
-        cfg = json.loads(cfg_path.read_text())
-        cfg["required"] = ["matt-skill-not-installed"]
-        cfg_path.write_text(json.dumps(cfg))
         rep = setup.Report()
-        setup.check_skills(self.proj, rep, fix=True)
-        self.assertFalse(rep.failed, [m for level, m in rep.lines if level == "FAIL"])
-        self.assertNotIn("matt-skill-not-installed", (self.proj / ".work/skills.json").read_text())
+        setup.check_skills(self.proj, rep)
+        self.assertFalse(rep.failed, rep.lines)
+        (self.proj / ".claude/skills/bt-wait-what/SKILL.md").unlink()
+        rep = setup.Report()
+        setup.check_skills(self.proj, rep)
+        self.assertTrue(any("bt-wait-what" in m for lv, m in rep.lines if lv == "FAIL"), rep.lines)
+
+    def test_matts_original_next_to_our_version_warns(self):
+        self.run_py(self.setup_py, "install", "--project", self.proj, cwd=self.proj)
+        name = SKILLS_CFG["superseded"][0]
+        (self.proj / ".claude/skills" / name).mkdir(parents=True)
+        (self.proj / ".claude/skills" / name / "SKILL.md").write_text("# his\n")
+        rep = setup.Report()
+        setup.check_skills(self.proj, rep)
+        self.assertTrue(any(name in m for lv, m in rep.lines if lv == "WARN"), rep.lines)
 
 
 class ReviewFindings(unittest.TestCase):
