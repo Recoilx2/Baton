@@ -528,8 +528,9 @@ class NotifyAndSurvey(unittest.TestCase):
                 raise AssertionError(f"survey made an unexpected call: {args}")
 
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1, "mirror": False}
-        self.assertIsNone(ticket.survey_due(ctx))
+        ctx.r, ctx.project = Runner(), {"survey_every_merged_tickets": 1}
+        with mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}):
+            self.assertIsNone(ticket.survey_due(ctx))
 
 
 class Guard(unittest.TestCase):
@@ -1215,13 +1216,12 @@ class LocalMirror(unittest.TestCase):
         self.assertIn("tracker copy unavailable", err.getvalue())
         self.assertIn("offline", err.getvalue())
 
-    def test_baton_mirror_zero_and_project_switch_turn_the_copy_off(self):
+    def test_baton_mirror_zero_turns_the_copy_off(self):
         ctx = self.ctx()
         with mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}), \
                 mock.patch.object(mirror, "sync", side_effect=AssertionError("must not sync")):
             self.assertFalse(ctx.mirror_enabled())
             self.assertIsNone(ctx.tracker())
-        self.assertFalse(self.ctx({"mirror": False}).mirror_enabled())
 
     def test_sync_status_and_rebuild_command(self):
         self.file_issue()
@@ -1690,9 +1690,8 @@ class Hooks(unittest.TestCase):
 
 
 class Defaults(unittest.TestCase):
-    def test_evidence_stays_in_the_pr_unless_a_folder_is_set(self):
+    def test_the_template_defaults(self):
         cfg = json.loads((TPL / "docs/agents/project.json").read_text())
-        self.assertIsNone(cfg["evidence_dir"])
         self.assertIsNone(cfg["small_fixes_spec"], "setup files the spec and records its number")
         self.assertEqual(cfg["ticket_limits"], {"acceptance_criteria": 8, "touches": 10})
         self.assertEqual(cfg["checkpoint_after_jobs"], 8)
@@ -1859,9 +1858,9 @@ class BaseMergeWithRealGit(unittest.TestCase):
             def json(self, args):
                 return prs if args[:3] == ["gh", "pr", "list"] else []
         ctx = ticket.Ctx.__new__(ticket.Ctx)
-        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {"mirror": False}, LABELS
+        ctx.root, ctx.r, ctx.sig, ctx.project, ctx.labels = self.clone, Gh(self.clone), SIG_CC, {}, LABELS
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"BATON_MIRROR": "0"}):
             rc = ticket.cmd_audit(ctx, argparse.Namespace(limit=50, timeline=False))
         self.assertEqual(rc, 1)
         self.assertIn("[base-merged-unverified]", out.getvalue())
@@ -2031,23 +2030,25 @@ class Setup(unittest.TestCase):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
         tpl = json.loads((self.master / "template/docs/agents/project.json").read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
+        for k in ("paid_run_switch", "harness_commands", "roles", "extras"):
             del cfg[k]
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        for k in ("job_limit", "harness_commands", "roles", "extras", "mirror"):
+        for k in ("paid_run_switch", "harness_commands", "roles", "extras"):
             self.assertEqual(after[k], tpl[k])
             self.assertIn(f"project.json: added {k} = ", s.stdout)
 
     def test_sync_removes_a_retired_key_and_keeps_a_custom_one(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
-        cfg.update(stale_claim_hours=24, my_own_setting={"a": 1})
+        cfg.update(stale_claim_hours=24, my_own_setting={"a": 1}, evidence_dir="x", job_limit="9h", keep_session_logs=3, mirror=False)
         self.project_json().write_text(json.dumps(cfg))
         s = self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
         self.assertNotIn("stale_claim_hours", after)
+        for k in ("evidence_dir", "job_limit", "keep_session_logs", "mirror"):
+            self.assertNotIn(k, after)
         self.assertEqual(after["my_own_setting"], {"a": 1})
         self.assertIn("project.json: removed stale_claim_hours (retired in 5.0)", s.stdout)
         self.assertNotIn("my_own_setting", s.stdout)
@@ -2055,13 +2056,13 @@ class Setup(unittest.TestCase):
     def test_sync_never_changes_an_existing_value(self):
         self.installed()
         cfg = json.loads(self.project_json().read_text())
-        cfg.update(job_limit="9h", review_rounds=7, extras={"Playwright": ["implementer"]}, main_branch="trunk")
+        cfg.update(paid_run_switch="MINE", review_rounds=7, extras={"Playwright": ["implementer"]}, main_branch="trunk")
         del cfg["notify_command"]
         self.project_json().write_text(json.dumps(cfg))
         self.run_py(self.proj / "tools/agents/setup", "sync", cwd=self.proj)
         after = json.loads(self.project_json().read_text())
-        self.assertEqual((after["job_limit"], after["review_rounds"], after["extras"], after["main_branch"]),
-                         ("9h", 7, {"Playwright": ["implementer"]}, "trunk"))
+        self.assertEqual((after["paid_run_switch"], after["review_rounds"], after["extras"], after["main_branch"]),
+                         ("MINE", 7, {"Playwright": ["implementer"]}, "trunk"))
         self.assertIn("notify_command", after)
 
     def test_sync_twice_changes_nothing(self):

@@ -102,9 +102,8 @@ class Ctx:
             raise ContractError(f"Only the {role} may {what}")
 
     def mirror_enabled(self) -> bool:
-        """project.json's `mirror` is on by default; BATON_MIRROR=0 is the escape hatch."""
-        return (self.project.get("mirror", True) is not False
-                and os.environ.get("BATON_MIRROR", "1") != "0")
+        """On by default; BATON_MIRROR=0 switches it off."""
+        return os.environ.get("BATON_MIRROR", "1") != "0"
 
     def tracker(self):
         """The local tracker copy, synced once per process. None means read

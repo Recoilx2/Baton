@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-KEEP_SESSION_LOGS = 20          # session prompts and logs kept per identity; project.json keep_session_logs overrides
+KEEP_SESSION_LOGS = 20          # session prompts and logs kept per identity
 
 
 def prune_sessions(directory: Path, keep: int, dry: bool = False) -> list[Path]:

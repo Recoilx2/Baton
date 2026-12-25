@@ -20,7 +20,7 @@ from .approval import (
 from .verify import install_in, passing_receipt, scratch_worktree, verify_for_merge, verify_hint, write_receipt
 from .batch import standing_branch
 from .rules import BACK, FIXES, Blocker
-from .session import run_tool
+from .session import job, run_tool       # job: the one default time limit
 from .tidy import cmd_tidy
 from .decisions import (
     close_landed, close_landed_on_main, close_spec_if_done, open_tickets_under,
@@ -399,7 +399,7 @@ def cmd_merge(ctx, a):
         print(f"finishing bookkeeping for already-merged PR #{a.number}")
     else:
         failing = failing_checks(ctx, a.number)
-        give_up = time.monotonic() + parse_duration(ctx.project.get("job_limit") or "2h")   # job.py's own limit
+        give_up = time.monotonic() + parse_duration(job.DEFAULT_LIMIT)
         while failing and all(f.endswith("(pending)") for f in failing) and time.monotonic() < give_up:
             print(f"waiting for CI: {', '.join(failing)}")
             time.sleep(CHECKS_POLL)

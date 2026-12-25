@@ -368,9 +368,8 @@ def retro_due(ctx, issues: list[dict]) -> str | None:
 def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info: dict | None = None) -> str | None:
     """After this many merges and review verdicts on open specs since the
     orchestrator's last Report note, post a Report and keep working. Counted from
-    GitHub activity, not from a model's guess at how full its context is.
-    `restart_after_jobs` is the old name of the setting; existing projects still have it."""
-    every = int(ctx.project.get("checkpoint_after_jobs", ctx.project.get("restart_after_jobs", 8)))
+    GitHub activity, not from a model's guess at how full its context is."""
+    every = int(ctx.project.get("checkpoint_after_jobs", 8))
     if every < 1:
         return None
     spec_issues = [i for i in issues if "spec" in label_names(i["labels"])]
