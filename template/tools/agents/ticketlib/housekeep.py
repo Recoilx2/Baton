@@ -4,7 +4,7 @@ import argparse
 import contextlib
 import io
 
-from .model import ContractError, KW_HOUSEKEEPING, is_held, label_names
+from .model import ContractError, KW_HOUSEKEEPING, is_held, is_standing, label_names
 from .decisions import cmd_close, spec_state
 from .merge import delete_remote_head
 from .nextjob import housekeeping_target, load_issues, load_prs, next_job, with_shipped
@@ -96,7 +96,7 @@ def shipped_specs_step(ctx, issues) -> list[str]:
     """A spec whose ship PR merged but that is still open: close it when nothing under it is open, else say what is."""
     res = []
     for spec in (i for i in issues if "spec" in label_names(i["labels"])):
-        if ctx.project.get("small_fixes_spec") == spec["number"]:
+        if is_standing(ctx, spec["number"]):
             continue
         ship, still_open = spec_state(ctx, spec)
         if not ship:

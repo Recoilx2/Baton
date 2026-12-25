@@ -188,6 +188,25 @@ def strip_comments(text: str) -> str:
     return re.sub(r"<!--.*?-->", "", text, flags=re.S)
 
 
+def standing_spec(ctx) -> int | None:
+    """The Small fixes spec's number from project.json, validated here and nowhere else (a bool is not a number)."""
+    n = ctx.project.get("small_fixes_spec")
+    if n is not None and (not isinstance(n, int) or isinstance(n, bool)):
+        raise ContractError("project.json small_fixes_spec must be an issue number or null")
+    return n
+
+
+def is_standing(ctx, number: int) -> bool:
+    """The Small fixes spec is a queue reused across ships: no approval, no breakdown review, never closed."""
+    return number is not None and standing_spec(ctx) == number
+
+
+def spec_of(body: str | None) -> int | None:
+    """The spec a PR body names with `Part of #<n>`, outside comments; the one place that reads it."""
+    m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(body or ""), re.M | re.I)
+    return int(m.group(1)) if m else None
+
+
 def parse_body(text: str) -> dict:
     """Split an issue body into header lines and `## ` sections."""
     text = strip_comments(text or "")

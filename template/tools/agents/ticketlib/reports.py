@@ -11,14 +11,13 @@ from pathlib import Path
 import mirror
 
 from .model import (
-    ContractError, KW_BATCH_END, KW_CLAIMED, KW_DECIDED, KW_HANDOFF, KW_LANDED, OWNER_STATES, is_held,
+    ContractError, KW_BATCH_END, KW_CLAIMED, KW_DECIDED, KW_HANDOFF, KW_LANDED, is_held,
     active_batch, active_claim, blocked_by_line, door_field, first_line, handoff_fields,
     hours_since, identity_of, keyword_comments, label_names, now, parent_of, parse_duration,
-    parse_signature, status_of, strip_comments, ticket_type, to_time,
+    parse_signature, spec_of, status_of, to_time,
 )
-from .approval import owner_gate
 from .claims import batch_active, cmd_release
-from .nextjob import card, comments_truncated, idle_note, inflight_line, latest_update, next_job, numbered
+from .nextjob import card, classify_flight, comments_truncated, idle_note, inflight_line, latest_update, load_prs, next_job, numbered
 from .session import fresh_session_offer, loop_does, running_loop, session_identity, session_start, stamp_session
 
 
@@ -220,8 +219,7 @@ def report_merged(ctx, since: str, spec: int | None, repo: str):
                 if m and line:
                     receipts[int(m.group(1))] = line
     for p in sorted(prs, key=lambda p: p.get("mergedAt") or ""):
-        if (p.get("mergedAt") or "") <= since or spec and not re.search(
-                rf"^\s*Part of\s+#{spec}\b", strip_comments(p.get("body") or ""), re.M | re.I):
+        if (p.get("mergedAt") or "") <= since or spec and spec_of(p.get("body")) != spec:
             continue
         print(f"- PR #{p['number']} {p['title']} — {repo}/pull/{p['number']}")
         line = verify_receipt_line(" ".join(c["body"] for c in p.get("comments") or [])) \
@@ -251,29 +249,14 @@ def report_open(ctx, spec: int | None) -> list[dict]:
 
 
 def report_waiting(ctx, issues: list[dict]):
-    """One-way decisions, owner-review PRs and stuck tickets: only the owner moves them."""
+    """What only the owner moves: `card`'s list (classify_flight), plus tickets handed off without red proof."""
     print("\n## Waiting on you")
-    waiting = []
+    waiting = classify_flight(ctx, issues, load_prs(ctx))[1]
     for i in issues:
-        statuses = status_of(i["labels"], ctx.labels)
-        if ticket_type(i["body"]) == "decision" and door_field(i["body"]) == "one-way":
-            waiting.append(f"{numbered(i)} (one-way decision)")
-        elif any(s in OWNER_STATES for s in statuses):
-            waiting.append(f"{numbered(i)} (stuck, {statuses[0]})")
         for c in keyword_comments(i.get("comments"), KW_HANDOFF):
             m = re.search(r"^No red proof:\s*(.+)$", c["body"], re.M | re.I)
             if m:
                 waiting.append(f"{numbered(i)} (handed off without red proof): {m.group(1).strip()}")
-    prs = ctx.mirror_or_gh(lambda m: m.prs("open", limit=300),
-                           ["gh", "pr", "list", "--state", "open", "--limit", "300", "--json",
-                            "number,title,body,comments,headRefName,headRefOid,baseRefName,state"])
-    for p in prs:
-        try:
-            matched, manifests, approved = owner_gate(ctx, p)
-        except ContractError:                   # an unreadable gate is reported, not silently passed
-            matched, manifests, approved = [], [], False
-        if (matched or manifests) and not approved:
-            waiting.append(f"{numbered(p, 'PR ')} waits on approval: {', '.join(matched + manifests)}")
     print("\n".join(f"- {w}" for w in waiting) or "- none")
 
 

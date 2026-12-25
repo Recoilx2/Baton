@@ -6,11 +6,12 @@ import re
 
 from .model import (
     CLAIM_STATES, CLOSE_ON_MAIN, ContractError, KW_DECIDED, KW_HELD, KW_LANDED, KW_PAID_RUN, KW_RELEASED, OWNER_STATES, active_claim, is_held,
-    decision_note_problems, door_field, identity_of, is_wayfinder, keyword_comments, label_names, no_file_change, status_of,
-    children_of, integration_branch, parent_of, parse_signature, strip_comments, ticket_type,
+    decision_note_problems, door_field, identity_of, is_standing, is_wayfinder, keyword_comments, label_names, no_file_change, status_of,
+    children_of, integration_branch, parent_of, parse_signature, ticket_type,
 )
 from .github import read_file, report
 from .nextjob import owner_answer_ok, ticket_comment
+from .planning import ship_pr_of
 from .verify import receipts_dir
 
 
@@ -89,7 +90,7 @@ def cmd_close(ctx, a):
     if "spec" in label_names(issue["labels"]):
         if a.reason != "completed":
             raise ContractError("Agents close a spec only as completed, when it is done; any other close is the owner's")
-        if ctx.project.get("small_fixes_spec") == a.number:
+        if is_standing(ctx, a.number):
             raise ContractError(f"#{a.number} is the standing Small fixes spec: a queue reused across ships, never closed")
         given = getattr(a, "ship_pr", None)           # merge hands over the PR it just merged
         spec_pr, still_open = spec_state(ctx, issue, [given] if given else None)
@@ -176,9 +177,7 @@ def spec_state(ctx, spec: dict, prs: list[dict] | None = None) -> tuple[dict | N
     n, integ = spec["number"], integration_branch(spec["comments"])
     prs = prs if prs is not None else ctx.r.json(      # live: this decides whether a spec is done
         ["gh", "pr", "list", "--state", "merged", "--limit", "300", "--json", "number,body,headRefName,baseRefName"]) or []
-    ship = next((p for p in prs if p.get("baseRefName") == ctx.main
-                 and ((p.get("headRefName") or "").startswith(f"spec/{n}-") or p.get("headRefName") == integ)
-                 and re.search(rf"^\s*Part of\s+#{n}\b", strip_comments(p.get("body") or ""), re.M | re.I)), None)
+    ship = ship_pr_of(ctx, spec, prs)
     return ship, (open_tickets_under(ctx, integ, n, fresh=True, listed=children_of(spec)) if ship else [])
 
 
@@ -187,7 +186,7 @@ def close_spec_if_done(ctx, n: int, pr: dict):
     The standing Small fixes spec is a queue reused across ships and never closes."""
     spec = ctx.issue(n)
     if ("spec" not in label_names(spec["labels"]) or spec["state"] != "OPEN"
-            or ctx.project.get("small_fixes_spec") == n):
+            or is_standing(ctx, n)):
         return
     ship, still_open = spec_state(ctx, spec, [pr])
     if not ship:

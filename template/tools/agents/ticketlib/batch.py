@@ -7,7 +7,7 @@ import sys
 
 from .model import (
     ContractError, KW_BATCH, KW_BATCH_END, KW_INTEGRATION, active_batch, active_claim,
-    batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names,
+    batch_branch_has_commits, batch_pr_heads, ended_batch_targets, integration_branch, label_names, standing_spec,
     SIG_LINE, dependency_entries, lint_ticket, now, parent_of, slug, touch_clashes,
 )
 from .github import file_ticket, report
@@ -72,8 +72,8 @@ Anything that needs its own spec.
 def cmd_small_fixes(ctx, a):
     """Set up the standing "Small fixes" spec and its integration branch; record it in project.json."""
     ctx.need_role("orchestrator", "set up the Small fixes spec")
-    existing = ctx.project.get("small_fixes_spec")
-    if isinstance(existing, int):
+    existing = standing_spec(ctx)
+    if existing is not None:
         branch = integration_branch(ctx.issue(existing)["comments"])
         if branch and ctx.branch_exists(branch):
             print(f"The Small fixes spec is #{existing} ({branch}); nothing to do.")
@@ -99,8 +99,8 @@ def cmd_small_fixes(ctx, a):
 
 def standing_branch(ctx) -> str | None:
     """The Small fixes spec's integration branch: it outlives each ship, so merge keeps it."""
-    n = ctx.project.get("small_fixes_spec")
-    return integration_branch(ctx.issue(n)["comments"]) if isinstance(n, int) else None
+    n = standing_spec(ctx)
+    return integration_branch(ctx.issue(n)["comments"]) if n is not None else None
 
 
 def cmd_batch_next(ctx, a):

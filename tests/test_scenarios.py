@@ -436,7 +436,7 @@ class MainLoop(Sim):
         self.oc("set", "2", "needs-info", "--note", "Which API do we stub?")
         self.cc("report")
         self.assertIn("#2 Cut chapters", self.last_output.split("## Waiting on you")[0])
-        self.assertIn("#2 Cut chapters (stuck, needs-info)", self.last_output)
+        self.assertIn("#2 Cut chapters", self.last_output.split("## Waiting on you")[1])
 
 
 class RealRunner(unittest.TestCase):
@@ -5021,7 +5021,7 @@ class DecisionDoorsAndReports(Sim):
         self.assertIn("Choice: keep the legacy flag", out)
         self.assertIn(f"o/demo/issues/{second}", out)
         self.assertNotIn("drop the old field", out)
-        self.assertIn("one-way decision", out)
+        self.assertIn("Weight field", out.split("## Waiting on you")[1].split("##")[0])
         self.assertIn("## Waiting on you", out)
         self.assertIn("## Open work", out)
         self.assertIn("## Merged since the last Report", out)

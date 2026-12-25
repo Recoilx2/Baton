@@ -12,7 +12,7 @@ from .model import (
     BATCH, COMMENT_URL, SHIP, ContractError, IDENTITY, closing_refs, KW_APPROVED, is_held, KW_BATCH, KW_BATCH_END, KW_CHANGES,
     KW_HOUSEKEEPING, KW_LANDED, KW_RETRO, KW_SHIPPED, KW_SURVEY, LIST_COMMENTS_CAP, OWNER_STATES, active_batch, active_claim,
     door_field, field, first_line, identity_of, is_wayfinder, keyword_comments, label_names,
-    live_claims, no_file_change, parent_of, parse_signature, pr_kind, role_of, status_of, strip_comments, ticket_type,
+    live_claims, no_file_change, parent_of, parse_signature, pr_kind, role_of, spec_of, standing_spec, status_of, ticket_type,
 )
 from .approval import closing_issues, own_pr
 from .claims import batch_frontier, claim_blockers
@@ -329,7 +329,7 @@ def housekeeping_target(ctx, issues: list[dict]) -> dict | None:
     specs = [i for i in issues if "spec" in label_names(i["labels"])]
     if not specs:
         return None
-    want = ctx.project.get("small_fixes_spec")
+    want = standing_spec(ctx)
     return next((i for i in specs if i["number"] == want), specs[0])
 
 
@@ -387,8 +387,7 @@ def checkpoint_due(ctx, issues: list[dict], closed_specs: list[dict] = (), info:
                             "number,body,comments,headRefName,baseRefName,state,mergedAt"])
     events = []
     for p in prs:
-        m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(p.get("body") or ""), re.M | re.I)
-        if not m or int(m.group(1)) not in specs:
+        if spec_of(p.get("body")) not in specs:
             continue
         if (p.get("mergedAt") or "") > since and pr_kind(p.get("baseRefName")) is not BATCH:
             events.append(p["mergedAt"])            # the orchestrator's merge

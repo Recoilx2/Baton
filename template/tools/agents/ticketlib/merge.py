@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .model import (
     BATCH, SETUP, SHIP, ContractError, KW_BASE_MERGED, KW_CLEANUP, KW_LANDED, KW_SHIPPED,
-    TICKET, active_batch, closing_refs, keyword_comments, label_names, lint_pr, parse_duration, pr_kind, status_of, strip_comments,
+    TICKET, active_batch, closing_refs, keyword_comments, label_names, lint_pr, parse_duration, pr_kind, spec_of, status_of,
 )
 from .approval import (
     base_mismatch, changes_at_head, closing_issues, own_pr, owner_gate, owner_gate_refusal, pr_conflicts, pr_files, valid_approval, wants_second,
@@ -156,9 +156,9 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
     check is `merge`'s to wait for."""
     n, base, head = pr["number"], pr["baseRefName"], pr["headRefName"]
     kind = pr_kind(head)
-    spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
+    spec = spec_of(pr["body"])
     second = " roles.reviewer2 is set: a second reviewer also records `approved --second`." if wants_second(ctx, pr) else ""
-    fields = {"pr": n, "base": base, "title": pr.get("title", ""), "spec": spec.group(1) if spec else "", "second": second,
+    fields = {"pr": n, "base": base, "title": pr.get("title", ""), "spec": spec or "", "second": second,
               "ticket": issues[0]["number"] if issues else "<n>",
               "back": f", or, if its implementer must fix it, {BACK.format(ticket=issues[0]['number'])}" if issues else ""}
     B = partial(Blocker, fields=fields)
@@ -230,13 +230,13 @@ def merge_blockers(ctx, pr: dict, issues: list[dict], go_ahead: str = "", batch:
                         + ("" if kind.own_verdict else ", from a different role than the author")
                         + (", from each of two reviewers (roles.reviewer2 is set; the second records `--second`)" if second else ""))
         if base == ctx.main and kind is SHIP and spec and not done:      # a spec that ships again (the standing Small fixes) closes out each ship
-            found = ctx.find_issue(int(spec.group(1)))
+            found = ctx.find_issue(spec)
             if not found:
-                yield B("body", f"PR #{n} is part of #{spec.group(1)}, which GitHub can't find")
+                yield B("body", f"PR #{n} is part of #{spec}, which GitHub can't find")
             else:
                 since = max((c["createdAt"] for c in keyword_comments(found["comments"], KW_SHIPPED)), default="")
                 if not any(c["createdAt"] > since for c in keyword_comments(found["comments"], KW_CLEANUP)):
-                    yield B("cleanup", f"Spec #{spec.group(1)} has no Cleanup note{' since its last ship' if since else ''}: after the final review, "
+                    yield B("cleanup", f"Spec #{spec} has no Cleanup note{' since its last ship' if since else ''}: after the final review, "
                                        "`ticket.py note <spec> --keyword Cleanup --file f` listing the cleanup "
                                        "tickets filed, or 'none found'")
         with suppress(ContractError):                   # an unreadable CI read is left for `merge` to explain
@@ -308,8 +308,7 @@ def closed_spec_of(ctx, b: str, pr: dict | None, seen: dict) -> int | None:
     PR's `Part of`, else the number in its name. A spec whose state can't be read counts as open."""
     n = None
     if pr_kind(b) is BATCH and pr:
-        m = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr.get("body") or ""), re.M | re.I)
-        n = int(m.group(1)) if m else None
+        n = spec_of(pr.get("body"))
     if n is None:
         m = re.match(r"^(?:spec|batch)/(\d+)-", b)
         n = int(m.group(1)) if m else None
@@ -380,7 +379,7 @@ def cmd_merge(ctx, a):
     base, head = pr["baseRefName"], pr["headRefName"]
     refs, issues = closing_refs(pr["body"]), closing_issues(ctx, pr)
     kind = pr_kind(head)
-    spec = re.search(r"^\s*Part of\s+#(\d+)", strip_comments(pr["body"] or ""), re.M | re.I)
+    spec = spec_of(pr["body"])
     if base == ctx.main or not a.batch:
         ctx.need_role("orchestrator", "merge into main" if base == ctx.main else "merge outside a batch run")
     if done:
@@ -470,11 +469,11 @@ def cmd_merge(ctx, a):
         close_landed(ctx)
         close_landed_on_main(ctx, refs, sha)
         if spec and kind is SHIP:
-            post_shipped(ctx, int(spec.group(1)), a.number, sha, a.owner_go_ahead)
-            close_spec_if_done(ctx, int(spec.group(1)), pr)
+            post_shipped(ctx, spec, a.number, sha, a.owner_go_ahead)
+            close_spec_if_done(ctx, spec, pr)
             shipped = True
     if not done:        # after the bookkeeping: landed tickets are closed by now, so they don't hold the branch
-        keep = (spec_branch_in_use(ctx, head, int(spec.group(1)) if spec else None)
+        keep = (spec_branch_in_use(ctx, head, spec)
                 if kind is SHIP else "")
         if head == standing_branch(ctx) or keep:
             if keep:

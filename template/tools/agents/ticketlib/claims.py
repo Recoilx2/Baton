@@ -9,7 +9,7 @@ from .model import (
     CLAIM_STATES, ContractError, FAILURE_LADDER_SKILL, HANDOFF_LABEL, KW_CLAIMED, KW_HANDOFF, KW_LADDER,
     KW_RELEASED, KW_RETRACTED, KW_TRIED, TRIED_LIMIT, UNCLAIMABLE, active_batch, active_claim,
     claim_race_loser, claimed_branch, closing_refs, field, handoff_fields, handoff_pr, identity_of,
-    is_wayfinder, keyword_comments, label_names, lint_handoff, no_file_change, lint_pr, parent_of, parse_signature, slug,
+    is_standing, is_wayfinder, keyword_comments, label_names, lint_handoff, no_file_change, lint_pr, parent_of, parse_signature, slug,
     status_of, ticket_type, worktree_path,
 )
 from .approval import base_mismatch, pr_files
@@ -71,8 +71,7 @@ def cmd_claim(ctx, a):
         raise ContractError(blockers[0].why)
     branch = claimed_branch(issue["comments"]) or f"ticket/{a.number}-{slug(issue['title'])}"
     base = ctx.spec_branch(issue)
-    small = ctx.project.get("small_fixes_spec")
-    if small and base != ctx.main and parent_of(issue["body"]) == small:
+    if is_standing(ctx, parent_of(issue["body"])) and base != ctx.main:
         from . import merge, nextjob                       # both import this module
         ship = next((p for p in nextjob.load_prs(ctx) if p["headRefName"] == base), None)    # an open PR keeps its approval
         said = io.StringIO()                                       # its result line goes in the refusal: a relay drops stdout

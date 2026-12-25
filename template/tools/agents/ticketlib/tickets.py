@@ -10,7 +10,7 @@ import mirror
 from harness import permission_files, refused_commands
 
 from .model import (
-    parent_of,
+    parent_of, standing_spec,
     BATCH, ContractError, KW_BATCH, KW_LADDER, NOTE_KEYWORDS, RESERVED, add_blocker_line, is_held,
     blocked_by_line, blocker_done, is_wayfinder, keyword_comments, label_names,
     UNCLAIMABLE, is_test_path, label_problems, lint_handoff, lint_pr, lint_ticket, pr_kind, role_of, target_paths, ticket_type, touch_clashes, verify_commands, verify_script, worktree_path,
@@ -80,12 +80,11 @@ def cmd_new(ctx, a):
                             f"{('#%d' % parent_of(body)) if parent_of(body) else 'none'}; make them agree")
     parent = a.parent if a.parent is not None else parent_of(body)
     if parent is not None and not mapped and (ctx.issue(parent).get("state") or "").upper() == "CLOSED":
-        small = ctx.project.get("small_fixes_spec")
-        has_small = isinstance(small, int) and not isinstance(small, bool)
+        small = standing_spec(ctx)
         raise ContractError(f"#{parent} is closed; a new ticket can't be Part of it. " + (
             f"#{parent} is the Small fixes spec, which should never be closed: reopen it or ask the owner."
-            if has_small and small == parent else
-            f"File it under the Small fixes spec: --parent {small} and `Part of: #{small}`." if has_small
+            if small == parent else
+            f"File it under the Small fixes spec: --parent {small} and `Part of: #{small}`." if small is not None
             else "Reopen #%d or pick an open parent." % parent))
     url = file_ticket(ctx, a.title, body, a.parent, a.blocked_by, a.label, a.from_issue)
     if url and a.from_issue and not mapped:
@@ -111,9 +110,7 @@ def join_batch_pr(ctx, pr: int, n: int):
 def cmd_quick(ctx, a):
     """File a small fix and make it startable at once; the body is valid by construction."""
     ctx.need_sig()
-    parent = a.parent if a.parent is not None else ctx.project.get("small_fixes_spec")
-    if parent is not None and not isinstance(parent, int):
-        raise ContractError("project.json small_fixes_spec must be an issue number or null")
+    parent = a.parent if a.parent is not None else standing_spec(ctx)
     verify = a.verify.strip()
     if not verify or "`" in verify or "\n" in verify:
         raise ContractError("--verify must be one command, without backticks or newlines")
