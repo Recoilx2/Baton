@@ -41,17 +41,19 @@ def opencode_generic(rules: list[dict], action: str = "shell") -> list[dict]:
             for p in rules if glob_match(str(p.get("action", "")), action)]
 
 
-def opencode_allowlist(root: Path) -> list[dict] | None:
-    """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
+def opencode_permissions(root: Path) -> list[dict] | None:
+    """The rules in the project's opencode.json `permissions` ([] when it holds no list); None when the file is unreadable."""
     try:
         perms = json.loads((root / "opencode.json").read_text()).get("permissions", [])
     except (OSError, ValueError, AttributeError):
         return None
-    if not isinstance(perms, list):
-        return None
-    rules = [p for p in perms if isinstance(p, dict)]
-    denied = any(glob_match(str(p.get("action", "")), "shell") and p.get("effect") == "deny" for p in rules)
-    return rules if denied else None
+    return [p for p in perms if isinstance(p, dict)] if isinstance(perms, list) else []
+
+
+def opencode_allowlist(root: Path) -> list[dict] | None:
+    """The project's OpenCode permission rules when its shell is allowlisted (a broad deny), else None."""
+    rules = opencode_permissions(root) or []
+    return rules if any(glob_match(str(p.get("action", "")), "shell") and p.get("effect") == "deny" for p in rules) else None
 
 
 @adapter("opencode", files=("opencode.json",))

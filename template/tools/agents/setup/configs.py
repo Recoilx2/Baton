@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from harness import REVIEWER_ROLES, allowed, glob_match, harness_commands, roles_config
-from .allowlist import opencode_generic
+from .allowlist import opencode_generic, opencode_permissions
 from .base import harness_key, worktree_folder
 from .report import Report
 
@@ -59,14 +59,9 @@ def opencode_sub_agents(root: Path) -> bool:
 
 def check_opencode_permissions(root: Path, rep: Report):
     """OpenCode projects deny by default; `execute` and `automation*` are never allowed; the worktree folder is allowed."""
-    f = root / "opencode.json"
-    if not f.exists():
+    rules = opencode_permissions(root)
+    if rules is None:
         return
-    try:
-        perms = json.loads(f.read_text()).get("permissions", [])
-    except (OSError, ValueError, AttributeError):
-        return
-    rules = [p for p in perms if isinstance(p, dict)] if isinstance(perms, list) else []
     first = rules[0] if rules else {}
     first_is_deny = (first.get("action"), first.get("resource"), first.get("effect")) == ("*", "*", "deny")
     if not first_is_deny:

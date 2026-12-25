@@ -542,7 +542,7 @@ def lint_pr(text: str, head: str | None = None, files: list[str] | None = None,
     own = {int(n) for n in re.findall(r"^\s*Closes\s+#(\d+)", text, re.M | re.I)}
     stray = closing_keywords(text)
     if kind.body == "part_of":
-        if not re.search(r"^\s*Part of\s+#\d+", text, re.M | re.I):
+        if spec_of(text) is None:
             problems.append("An integration or batch PR needs 'Part of #<spec>'")
         if (base or main) != main:
             stray = []

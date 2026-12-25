@@ -106,9 +106,14 @@ The dated decision log, newest first, moved here unchanged from DESIGN.md; the 8
     - The revert check counted any `FAIL` word as an assertion failure after the script-error fix widened it, so a
       Jest, Vitest or Go build failure (each prints a bare `FAIL` line) counted as proof. A bare `FAIL` is no
       assertion again; `FAIL:` and the custom runner's `FAIL <name> ::` still are.
-    - One `harness_key` in `harness.py` serves runtime and setup (a role on `ClaudeCode` and one on `Claude Code` are
-      one harness), and the retired `keep_session_logs` key's parameter chain is gone.
-  - Runtime code: 8,987 lines (8.95: 8,943); setup: 2,652 (8.95: 2,586). The four fixes, the permission files and
+    - The retired `keep_session_logs` key's parameter chain is gone; the PR-body lint reads `Part of #n` through
+      `spec_of`, and setup reads opencode.json's permissions in one place.
+    - Tried and undone: one `harness_key` for runtime and setup. The second reviewer found it broke
+      `relay.py review` for a harness whose name has a space (`Claude Code`): the smoke line in project.md is matched
+      by name, so `claudecode` never found it. A test now pins that path. Harness names are still compared three
+      ways (as recorded, lower-cased, spaces removed); one spelling means changing the smoke-line, command and role
+      lookups together.
+  - Runtime code: 8,982 lines (8.95: 8,943); setup: 2,654 (8.95: 2,586). The four fixes, the permission files and
     the guard first took the runtime to 9,062; the second half took 75 away and the cap is set to what is left.
     Skills, profiles and docs are 84 lines shorter than in 8.95.
 - **Baton 8.95: the last batch before a freeze; two runs never share a file, only a real proof counts, and projects stop reporting Baton (2026-12-21, contract 8.95).**

@@ -30,6 +30,17 @@ class RoleHarness(unittest.TestCase):
                 self.assertEqual(harness.role_harness(source, role), "")
         self.assertEqual(harness.role_harness({"roles": None}, "orchestrator"), "")
 
+    def test_a_role_on_a_harness_with_a_space_finds_its_smoke_line_and_command(self):
+        # relay.py review looks the reviewer's harness up in project.md's smoke lines and in harness_commands.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "docs/agents").mkdir(parents=True)
+            (root / "docs/agents/project.md").write_text("## Smoke test results\n\n- Claude Code reviewer verified 2026-12-04: passed\n")
+            project = {"roles": {"reviewer": {"harness": "Claude Code"}}, "harness_commands": {"Claude Code": ["claude", "-p", "{prompt}"]}}
+            name = harness.role_harness(project, "reviewer")
+            self.assertTrue(harness.smoke_verified(root, name, "reviewer"), name)
+            self.assertEqual(harness.command_template(project, name), ["claude", "-p", "{prompt}"])
+
     def test_the_implementer_is_on_another_harness_whatever_the_case(self):
         self.assertFalse(session.two_harness(Ctx({"orchestrator": {"harness": "Claude Code"},
                                                   "implementer": {"harness": "claude code"}})))
