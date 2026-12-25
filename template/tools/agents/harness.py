@@ -231,6 +231,12 @@ def permission_files(root: Path) -> list[str]:
     return RULES[root, None]
 
 
+def allowed(rules: list[dict], command: str) -> bool:
+    """Do a harness's rules allow one simple command: the last matching rule wins, only `allow` counts, no match refuses."""
+    hits = [str(r.get("effect", "")) for r in rules if isinstance(r, dict) and glob_match(str(r.get("pattern", "")), command)]
+    return hits[-1:] == ["allow"]
+
+
 def refused_commands(root: Path, commands: list[str]) -> list[tuple[str, list[str], str]]:
     """(harness, roles, command) for each command an allowlisted headless role's harness refuses. Roles on one
     harness share its rules; a harness with none refuses nothing."""
@@ -245,11 +251,5 @@ def refused_commands(root: Path, commands: list[str]) -> list[tuple[str, list[st
         rules = harness_rules(root, h) if commands else None
         if rules is None:
             continue
-        def allowed(c: str) -> bool:
-            effect = ""
-            for rule in rules:
-                if isinstance(rule, dict) and glob_match(str(rule.get("pattern", "")), c):
-                    effect = str(rule.get("effect", ""))
-            return effect == "allow"
-        out += [(h, names, c) for c in commands if not all(allowed(p) for p in command_parts(c))]
+        out += [(h, names, c) for c in commands if not all(allowed(rules, p) for p in command_parts(c))]
     return out
