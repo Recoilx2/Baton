@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from harness import common_dir, harness_key  # noqa: F401  (setup's modules take it from here)
+from harness import common_dir
 
 MANIFEST = "docs/agents/.contract-manifest.json"
 CONTRACT = "docs/agents/contract.md"
@@ -15,6 +15,11 @@ CONTRACT = "docs/agents/contract.md"
 PROJECT_OWNED = {"docs/agents/project.json", "docs/agents/project.md", "CODING_STANDARDS.md"}
 SKIP_DIRS = {".git", ".work", "node_modules", ".venv", "venv", "env", "__pycache__", ".worktrees"}
 AGENTS_MARKERS = ("# Agent rules", "ticket.py next")   # both are in Baton's template AGENTS.md
+
+
+def harness_key(name: str) -> str:
+    """A harness's name as every comparison spells it: lower case, no spaces."""
+    return str(name).lower().replace(" ", "")
 
 
 def sha(path: Path) -> str:
